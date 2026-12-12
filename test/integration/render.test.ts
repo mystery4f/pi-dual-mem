@@ -1,5 +1,5 @@
 /**
- * Renderer contract tests for the three `dual_mem_` tool cards.
+ * Renderer contract tests for the four `dual_mem_` tool cards.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -8,6 +8,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import type { MemoryStore } from "../../src/store.js";
 import { createDeleteTool } from "../../src/tools/delete.js";
+import { createMoveTool } from "../../src/tools/move.js";
 import { createReadTool } from "../../src/tools/read.js";
 import { createUpsertTool } from "../../src/tools/upsert.js";
 
@@ -20,6 +21,7 @@ const store = {} as MemoryStore;
 const upsertTool = createUpsertTool({ globalStore: store });
 const deleteTool = createDeleteTool({ globalStore: store });
 const readTool = createReadTool({ globalStore: store });
+const moveTool = createMoveTool({ globalStore: store });
 
 function renderCall(
   tool: ToolDefinition,
@@ -65,7 +67,8 @@ function expectFits(lines: readonly string[], width: number): void {
 
 describe("dual_mem tool cards", () => {
   it("registers the self render shell on every dual_mem tool", () => {
-    for (const tool of [upsertTool, deleteTool, readTool]) expect(tool.renderShell).toBe("self");
+    for (const tool of [upsertTool, deleteTool, readTool, moveTool])
+      expect(tool.renderShell).toBe("self");
   });
   it("renders the upsert title with scope and category badges", () => {
     const output = text(
@@ -201,6 +204,38 @@ describe("dual_mem tool cards", () => {
     expect(output).toContain("Candidates:");
     expect(output).toContain("use pnpm in CI");
     expect(output).toContain("use pnpm always");
+  });
+
+  it("renders move with both scopes and the moved category", () => {
+    const call = text(
+      renderCall(moveTool, { from: "project", to: "global", query: "use pnpm" }, 80),
+    );
+    expect(call).toContain("dual_mem_move");
+    expect(call).toContain("project→global");
+    expect(call).toContain("use pnpm");
+
+    const result = text(
+      renderResult(
+        moveTool,
+        {
+          ok: true,
+          from: "project",
+          to: "global",
+          message: "Moved",
+          category: "preference",
+          content: "use pnpm",
+          sourceUsage: 1,
+          sourceCharLimit: 12_000,
+          targetUsage: 2,
+          targetCharLimit: 8_000,
+        },
+        80,
+        true,
+      ),
+    );
+    expect(result).toContain("project→global");
+    expect(result).toContain("[preference]");
+    expect(result).toContain("已搬移");
   });
 
   it("shows unsaved for a capacity rejection in the default compact state and expands the reason", () => {

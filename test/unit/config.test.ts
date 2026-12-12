@@ -36,4 +36,39 @@ describe("loadConfig", () => {
     expect(config.projectCharLimit).toBe(DEFAULT_PROJECT_CHAR_LIMIT);
     expect(config.warnings).toHaveLength(2);
   });
+
+  it("defaults to automatic writes and no project overrides", () => {
+    const config = loadConfig({});
+    expect(config.writePolicy).toEqual({ global: "auto", project: "auto" });
+    expect(config.projectKey).toBeUndefined();
+    expect(config.projectAliases).toEqual({});
+  });
+
+  it("reads write policies and warns per invalid scope", () => {
+    const config = loadConfig({
+      "pi-dual-mem": { writePolicy: { global: "confirm", project: "sometimes" } },
+    });
+    expect(config.writePolicy).toEqual({ global: "confirm", project: "auto" });
+    expect(config.warnings.some((warning) => warning.includes("writePolicy.project"))).toBe(true);
+  });
+
+  it("reads a manual project key and aliases", () => {
+    const config = loadConfig({
+      "pi-dual-mem": {
+        projectKey: "shared",
+        projectAliases: { "github.com/acme/old": "shared" },
+      },
+    });
+    expect(config.projectKey).toBe("shared");
+    expect(config.projectAliases).toEqual({ "github.com/acme/old": "shared" });
+  });
+
+  it("warns and falls back for invalid project overrides", () => {
+    const config = loadConfig({
+      "pi-dual-mem": { projectKey: 42, projectAliases: ["nope"] },
+    });
+    expect(config.projectKey).toBeUndefined();
+    expect(config.projectAliases).toEqual({});
+    expect(config.warnings).toHaveLength(2);
+  });
 });

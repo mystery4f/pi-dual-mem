@@ -184,3 +184,57 @@ describe("legacy import script", () => {
     expect(await readFile(globalFile, "utf8")).toBe(afterFirstRun);
   });
 });
+
+describe("changes, undo and dates", () => {
+  it("shows dates, lists changes and undoes the latest write", async () => {
+    const { dataDir, fake, ctx } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "change-1",
+      { scope: "global", category: "preference", content: "use pnpm" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await appendFile(join(dataDir, "global", "MEMORY.md"), "- [gotcha] legacy line\n", "utf8");
+
+    const show = await runCommand(fake, ctx, "show global");
+    expect(show).toContain("记录 ");
+    expect(show).toContain("更新 ");
+    expect(show).toContain("记录 未知");
+
+    const log = await runCommand(fake, ctx, "log 5");
+    expect(log).toContain("upsert");
+    expect(log).toContain("use pnpm");
+
+    await runCommand(fake, ctx, "undo");
+    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).not.toContain(
+      "- [preference] use pnpm",
+    );
+  });
+
+  it("skips an already undone change when undoing again", async () => {
+    const { dataDir, fake, ctx } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    for (const [id, content] of [
+      ["undo-1", "first fact"],
+      ["undo-2", "second fact"],
+    ] as const) {
+      await upsert?.execute(
+        id,
+        { scope: "global", category: "gotcha", content },
+        undefined,
+        undefined,
+        ctx,
+      );
+    }
+
+    await runCommand(fake, ctx, "undo");
+    await runCommand(fake, ctx, "undo");
+    const file = await readFile(join(dataDir, "global", "MEMORY.md"), "utf8");
+    expect(file).not.toContain("first fact");
+    expect(file).not.toContain("second fact");
+    const log = await runCommand(fake, ctx, "log 10");
+    expect(log.match(/undo of/g)).toHaveLength(2);
+  });
+});

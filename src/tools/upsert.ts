@@ -7,11 +7,12 @@
  */
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { MEMORY_CATEGORIES } from "../memory.js";
+import type { ChangeLog } from "../changes.js";
+import type { WritePolicyConfig } from "../config.js";
+import { MEMORY_CATEGORIES, type MemoryCategory, type MemoryScope } from "../memory.js";
+import type { PendingWrites } from "../pending.js";
 import { MemoryLockTimeoutError, type MemoryStore, MemoryUnavailableError } from "../store.js";
 import { firstLine, formatUsage, MemoryCard } from "../ui/memory-card.js";
-
-export type MemoryScope = "global" | "project";
 
 export interface UpsertToolDetails {
   readonly ok: boolean;
@@ -24,6 +25,7 @@ export interface UpsertToolDetails {
   readonly usage?: number;
   readonly charLimit?: number;
   readonly candidates?: string[];
+  readonly pendingId?: string;
 }
 
 export interface UpsertToolOptions {
@@ -32,7 +34,23 @@ export interface UpsertToolOptions {
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
   /** Called after a successful write so the status bar can refresh. */
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
+  readonly writePolicy?: WritePolicyConfig;
+  readonly pendingWrites?: PendingWrites;
+  readonly changeLog?: ChangeLog;
 }
+
+type UpsertParams = {
+  scope: MemoryScope;
+  category: string;
+  content: string;
+  replaces?: string;
+};
+
+type UpsertResult = {
+  content: Array<{ type: "text"; text: string }>;
+  details: UpsertToolDetails;
+  isError?: boolean;
+};
 
 const UpsertParameters = Type.Object({
   scope: Type.Union([Type.Literal("global"), Type.Literal("project")], {
@@ -106,12 +124,18 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
       const failed = details.ok === false || result.isError === true;
       const statusText = failed
         ? "未保存"
-        : details.action === "unchanged"
-          ? "无需更改"
-          : details.action === "replaced"
-            ? "已更新"
-            : "已保存";
-      const summary = failed ? [details.message] : [firstLine(details.content ?? "")];
+        : details.pendingId !== undefined
+          ? "待确认"
+          : details.action === "unchanged"
+            ? "无需更改"
+            : details.action === "replaced"
+              ? "已更新"
+              : "已保存";
+      const summary = failed
+        ? [details.message]
+        : details.pendingId !== undefined
+          ? [details.message]
+          : [firstLine(details.content ?? "")];
       const expandedDetails: string[] = [];
       if (failed) {
         expandedDetails.push(`原因：${details.message}`);
@@ -127,7 +151,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           toolName: "dual_mem_upsert",
           scope: details.scope,
           category: details.category,
-          status: failed ? "error" : "success",
+          status: failed ? "error" : details.pendingId !== undefined ? "pending" : "success",
           statusText,
           summary,
           candidates: failed ? details.candidates : undefined,
@@ -139,15 +163,11 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     },
     async execute(
       _toolCallId: string,
-      params: { scope: MemoryScope; category: string; content: string; replaces?: string },
+      params: UpsertParams,
       _signal: AbortSignal | undefined,
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
-    ): Promise<{
-      content: Array<{ type: "text"; text: string }>;
-      details: UpsertToolDetails;
-      isError?: boolean;
-    }> {
+    ): Promise<UpsertResult> {
       const store =
         params.scope === "global" ? options.globalStore : await options.resolveProjectStore?.(ctx);
       if (store === undefined) {
@@ -170,65 +190,138 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         };
       }
 
-      const category = params.category as (typeof MEMORY_CATEGORIES)[number];
-      try {
-        const result = await store.upsert({
-          category,
-          content: params.content,
-          replaces: params.replaces,
+      const policy = options.writePolicy?.[params.scope] ?? "auto";
+      if (policy === "off") {
+        return failureResult(
+          params.scope,
+          params.category,
+          `Memory writes are disabled for ${params.scope} scope (writePolicy=off). The memory file was unchanged.`,
+          undefined,
+          undefined,
+          undefined,
+          params.content,
+          params.replaces,
+        );
+      }
+
+      const perform = (): Promise<UpsertResult> => performUpsert(store, params, options, ctx);
+      if (policy === "confirm") {
+        const pending = options.pendingWrites?.add({
+          scope: params.scope,
+          operation: "upsert",
+          description: `upsert ${params.category}: ${firstLine(params.content)}`,
+          execute: perform,
         });
-        if (!result.ok) {
+        if (pending === undefined) {
           return failureResult(
             params.scope,
             params.category,
-            result.message,
-            result.candidates,
-            result.usage,
-            result.charLimit,
+            "The global write policy is confirm, but the pending queue is unavailable. Nothing was written.",
+            undefined,
+            undefined,
+            undefined,
             params.content,
             params.replaces,
           );
         }
-        const suffix =
-          result.value.action === "unchanged"
-            ? "Already saved; no changes written."
-            : "This change takes effect in a new session or after compaction.";
-        const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${params.scope} memory (${params.category}). ${result.value.usage} / ${result.value.charLimit} characters. ${suffix}`;
-        await options.onChanged?.(ctx).catch(() => {});
+        const message = `Pending confirmation ${pending.id}: ${params.scope} memory (${params.category}). Confirm with /memory confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
           details: {
             ok: true,
             scope: params.scope,
             category: params.category,
-            action: result.value.action,
             message,
             content: params.content,
             replaces: params.replaces,
-            usage: result.value.usage,
-            charLimit: result.value.charLimit,
+            pendingId: pending.id,
           },
-        };
-      } catch (error) {
-        const message =
-          error instanceof MemoryUnavailableError || error instanceof MemoryLockTimeoutError
-            ? error.message
-            : `Unexpected error while saving memory: ${String(error)}`;
-        return {
-          content: [{ type: "text", text: message }],
-          details: {
-            ok: false,
-            scope: params.scope,
-            category: params.category,
-            message,
-            content: params.content,
-            replaces: params.replaces,
-          },
-          isError: true,
         };
       }
+
+      return perform();
     },
   };
+}
+
+async function performUpsert(
+  store: MemoryStore,
+  params: UpsertParams,
+  options: UpsertToolOptions,
+  ctx: ExtensionToolContext,
+): Promise<UpsertResult> {
+  const category = params.category as MemoryCategory;
+  try {
+    const result = await store.upsert({
+      category,
+      content: params.content,
+      replaces: params.replaces,
+    });
+    if (!result.ok) {
+      return failureResult(
+        params.scope,
+        params.category,
+        result.message,
+        result.candidates,
+        result.usage,
+        result.charLimit,
+        params.content,
+        params.replaces,
+      );
+    }
+    let logNote = "";
+    if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
+      try {
+        await options.changeLog.append({
+          scope: params.scope,
+          operation: "upsert",
+          oldContent: result.value.previous?.content ?? null,
+          newContent: result.value.entry.content,
+          oldCategory: result.value.previous?.category ?? null,
+          newCategory: result.value.entry.category,
+        });
+      } catch {
+        logNote = " The change log could not be written.";
+      }
+    }
+    const suffix =
+      result.value.action === "unchanged"
+        ? "Already saved; no changes written."
+        : "This change takes effect in a new session or after compaction.";
+    const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${params.scope} memory (${params.category}). ${result.value.usage} / ${result.value.charLimit} characters. ${suffix}${logNote}`;
+    await options.onChanged?.(ctx).catch(() => {});
+    return {
+      content: [{ type: "text", text: message }],
+      details: {
+        ok: true,
+        scope: params.scope,
+        category: params.category,
+        action: result.value.action,
+        message,
+        content: params.content,
+        replaces: params.replaces,
+        usage: result.value.usage,
+        charLimit: result.value.charLimit,
+      },
+    };
+  } catch (error) {
+    const message =
+      error instanceof MemoryUnavailableError || error instanceof MemoryLockTimeoutError
+        ? error.message
+        : `Unexpected error while saving memory: ${String(error)}`;
+    return {
+      content: [{ type: "text", text: message }],
+      details: {
+        ok: false,
+        scope: params.scope,
+        category: params.category,
+        message,
+        content: params.content,
+        replaces: params.replaces,
+      },
+      isError: true,
+    };
+  }
 }
 
 function failureResult(
@@ -240,7 +333,7 @@ function failureResult(
   charLimit: number | undefined,
   content: string,
   replaces: string | undefined,
-): { content: Array<{ type: "text"; text: string }>; details: UpsertToolDetails; isError: true } {
+): UpsertResult {
   const body =
     candidates && candidates.length > 0
       ? `${message}\nCandidates:\n${candidates.join("\n")}`

@@ -11,14 +11,17 @@ import type {
   ExtensionContext,
   ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
+import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { loadConfig } from "./config.js";
 import { MEMORY_GUIDANCE, renderMemorySection } from "./injection.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
+import { PendingWrites } from "./pending.js";
 import { ProjectStoreResolver } from "./project-store.js";
 import { SnapshotService } from "./snapshot.js";
 import { MemoryStore } from "./store.js";
 import { createDeleteTool } from "./tools/delete.js";
+import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
 
@@ -32,10 +35,14 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     filePath: join(config.dataDir, "global", "MEMORY.md"),
     charLimit: config.globalCharLimit,
   });
-  const projectResolver = new ProjectStoreResolver(config.dataDir, config.projectCharLimit);
+  const changeLog = new ChangeLog(config.dataDir);
+  const pendingWrites = new PendingWrites();
+  const projectResolver = new ProjectStoreResolver(config.dataDir, config.projectCharLimit, {
+    projectKey: config.projectKey,
+    aliases: config.projectAliases,
+  });
   const resolveProjectStore = async (ctx: ExtensionToolContext) =>
     (await projectResolver.resolve(ctx.cwd)).store;
-
   const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
     const global = await readSection(globalStore);
     const project = await readProjectSection(projectResolver, ctx);
@@ -81,11 +88,17 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     await refreshStatus(ctx).catch(() => {});
   });
 
+  const writeOptions = {
+    writePolicy: config.writePolicy,
+    pendingWrites,
+    changeLog,
+  };
   pi.registerTool(
     createUpsertTool({
       globalStore,
       resolveProjectStore,
       onChanged: refreshStatus,
+      ...writeOptions,
     }),
   );
   pi.registerTool(
@@ -93,10 +106,25 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
       globalStore,
       resolveProjectStore,
       onChanged: refreshStatus,
+      ...writeOptions,
+    }),
+  );
+  pi.registerTool(
+    createMoveTool({
+      globalStore,
+      resolveProjectStore,
+      onChanged: refreshStatus,
+      ...writeOptions,
     }),
   );
   pi.registerTool(createReadTool({ globalStore, resolveProjectStore }));
-  registerMemoryCommand(pi, { globalStore, projectResolver, snapshots });
+  registerMemoryCommand(pi, {
+    globalStore,
+    projectResolver,
+    snapshots,
+    changeLog,
+    pendingWrites,
+  });
 }
 
 async function readProjectSection(

@@ -8,6 +8,7 @@
 import { randomBytes } from "node:crypto";
 import { copyFile, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { EntryDateStore, entryDateKey } from "./dates.js";
 import {
   foldToSingleLine,
   formatEntry,
@@ -15,10 +16,10 @@ import {
   type MemoryCategory,
   type MemoryEntry,
   normalizeLineEndings,
+  type ParsedMemory,
   parseMemory,
   stripBom,
 } from "./memory.js";
-
 export const ENTRY_CONTENT_LIMIT = 500;
 export const LOCK_WAIT_MS = 2_000;
 export const LOCK_STALE_MS = 10_000;
@@ -50,17 +51,22 @@ export interface MemoryReadState {
   readonly charLimit: number;
   readonly path: string;
   readonly backupPath: string;
+  readonly datesPath: string;
 }
 
 export interface UpsertInput {
   readonly category: MemoryCategory;
   readonly content: string;
   readonly replaces?: string;
+  /** Internal move/import handoff; normal tool writes leave these undefined. */
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
 }
 
 export interface UpsertOutcome {
   readonly action: "added" | "replaced" | "unchanged";
   readonly entry: Pick<MemoryEntry, "category" | "content">;
+  readonly previous?: Pick<MemoryEntry, "category" | "content">;
   readonly usage: number;
   readonly charLimit: number;
 }
@@ -80,16 +86,26 @@ export class MemoryStore {
   readonly filePath: string;
   readonly charLimit: number;
   readonly backupPath: string;
+  readonly datesPath: string;
+  private readonly dateStore: EntryDateStore;
 
   constructor(options: StoreOptions) {
     this.filePath = options.filePath;
     this.charLimit = options.charLimit;
     this.backupPath = `${options.filePath}.bak`;
+    this.datesPath = `${options.filePath}.dates.json`;
+    this.dateStore = new EntryDateStore(options.filePath);
   }
 
   async read(): Promise<MemoryReadState> {
     const text = await this.readText();
-    return this.stateFromText(text);
+    const parsed = parseMemory(text);
+    const dates = await this.dateStore.read();
+    const entries = parsed.entries.map((entry) => {
+      const stored = dates[entryDateKey(entry.category, entry.content)];
+      return stored === undefined ? entry : { ...entry, ...stored };
+    });
+    return this.stateFromParsed(parsed, entries);
   }
 
   async upsert(input: UpsertInput): Promise<MemoryResult<UpsertOutcome>> {
@@ -113,11 +129,15 @@ export class MemoryStore {
     const text = await this.readText();
     const parsed = parseMemory(text);
     const lines = bodyLines(parsed.text);
+    const now = new Date().toISOString();
+    const dates = { ...(await this.dateStore.read()) };
     let action: UpsertOutcome["action"] = "added";
     let entry: Pick<MemoryEntry, "category" | "content"> = {
       category: input.category,
       content,
     };
+    let previous: Pick<MemoryEntry, "category" | "content"> | undefined;
+    let datesChanged = false;
 
     if (replaces !== undefined) {
       const matches = parsed.entries.filter((candidate) => candidate.content.includes(replaces));
@@ -142,11 +162,22 @@ export class MemoryStore {
       const target = matches[0];
       if (target === undefined)
         return failure("E_INVALID", "No entry contains the replacement query.");
-      const replacementLine = formatEntry({ category: input.category, content });
-      lines[target.line - 1] = replacementLine;
+      previous = { category: target.category, content: target.content };
+      lines[target.line - 1] = formatEntry({ category: input.category, content });
       action =
         target.category === input.category && target.content === content ? "unchanged" : "replaced";
       entry = { category: input.category, content };
+      if (action !== "unchanged") {
+        const oldKey = entryDateKey(target.category, target.content);
+        const newKey = entryDateKey(input.category, content);
+        const existing = dates[oldKey];
+        if (oldKey !== newKey) delete dates[oldKey];
+        dates[newKey] = {
+          createdAt: input.createdAt ?? existing?.createdAt ?? now,
+          updatedAt: input.updatedAt ?? now,
+        };
+        datesChanged = true;
+      }
     } else {
       const duplicate = parsed.entries.find(
         (candidate) => candidate.category === input.category && candidate.content === content,
@@ -163,6 +194,11 @@ export class MemoryStore {
         };
       }
       lines.push(formatEntry({ category: input.category, content }));
+      dates[entryDateKey(input.category, content)] = {
+        createdAt: input.createdAt ?? now,
+        updatedAt: input.updatedAt ?? now,
+      };
+      datesChanged = true;
     }
 
     const nextText = joinBodyLines(lines);
@@ -171,13 +207,20 @@ export class MemoryStore {
     if (action === "unchanged") {
       return {
         ok: true,
-        value: { action, entry, usage: nextText.length, charLimit: this.charLimit },
+        value: { action, entry, previous, usage: nextText.length, charLimit: this.charLimit },
       };
     }
     await this.persistLocked(nextText);
+    if (datesChanged) {
+      try {
+        await this.dateStore.write(dates);
+      } catch {
+        // Date metadata is best effort; the memory entry itself was saved.
+      }
+    }
     return {
       ok: true,
-      value: { action, entry, usage: nextText.length, charLimit: this.charLimit },
+      value: { action, entry, previous, usage: nextText.length, charLimit: this.charLimit },
     };
   }
 
@@ -214,7 +257,14 @@ export class MemoryStore {
     const lines = bodyLines(parsed.text);
     lines.splice(target.line - 1, 1);
     const nextText = joinBodyLines(lines);
+    const dates = { ...(await this.dateStore.read()) };
+    delete dates[entryDateKey(target.category, target.content)];
     await this.persistLocked(nextText);
+    try {
+      await this.dateStore.write(dates);
+    } catch {
+      // Date metadata is best effort; the memory entry itself was deleted.
+    }
     return {
       ok: true,
       value: {
@@ -225,15 +275,15 @@ export class MemoryStore {
     };
   }
 
-  private stateFromText(text: string): MemoryReadState {
-    const parsed = parseMemory(text);
+  private stateFromParsed(parsed: ParsedMemory, entries: readonly MemoryEntry[]): MemoryReadState {
     return {
-      entries: parsed.entries,
+      entries: [...entries],
       invalid: parsed.invalid,
       usage: parsed.text.length,
       charLimit: this.charLimit,
       path: this.filePath,
       backupPath: this.backupPath,
+      datesPath: this.datesPath,
     };
   }
 

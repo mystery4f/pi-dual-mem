@@ -1,11 +1,16 @@
 ---
 name: pi-dual-mem
-description: Inspect and maintain pi-dual-mem's two-layer long-term memory files. Triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting.
+description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting."
+metadata:
+  author: mystery4f
+  version: "1.1"
+created: 2026-12-12T23:57
+updated: 2026-12-13T05:04
 ---
 
 # pi-dual-mem maintenance
 
-pi-dual-mem keeps long-term memory in two plain Markdown files: global memory is shared across projects, and project memory is isolated to one repository. The model reads and writes them through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read`; users can also edit the files directly.
+pi-dual-mem keeps long-term memory in two plain Markdown files: global memory is shared across projects, and project memory is isolated to one repository. The model reads and writes them through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` / `dual_mem_move`; users can also edit the files directly.
 
 ## File locations
 
@@ -26,6 +31,9 @@ Settings live under the `pi-dual-mem` object in pi's `settings.json`:
 | --- | --- | --- |
 | `globalCharLimit` | `8000` | Total character limit for the global `MEMORY.md`; writes over the limit are rejected |
 | `projectCharLimit` | `12000` | Character limit for one project's `MEMORY.md`; writes over the limit are rejected |
+| `writePolicy` | `{ "global": "auto", "project": "auto" }` | Per-scope write policy: `auto` writes immediately, `confirm` returns a pending id until `/memory confirm <id>`, `off` rejects writes |
+| `projectKey` | derived from git | Manual project key override; applies to the current settings scope |
+| `projectAliases` | `{}` | Maps a derived project key to another key, so several remotes can share one store |
 | `dataDir` | `<agentDir>/dual-mem` | Root directory for both stores; `~` expands to the user's home and `~/x` is `x` under home |
 
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
@@ -38,11 +46,16 @@ A project key comes from the current repository's git remotes. The plugin sorts 
 - With no usable remote, the key is `local/<absolute path of the current directory>`; local-path remotes do not participate in naming.
 - The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
 
+A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key. The manual key wins when both apply, and an alias is applied once.
+
 Different clones of the same remote share one project store; repositories with the same name but different remotes never mix.
 
 ## Troubleshooting order
 
 - Start with `/memory status`: it shows both store paths, entry counts, character usage and percentages, backup paths, invalid lines, and how many entries the current session snapshot is behind disk.
+- Inspect recent writes with `/memory log [n]`; undo the latest one with `/memory undo`. The append-only log is `changes.jsonl` under `dataDir`, and an undo appends its own record instead of deleting history.
+- Entry timestamps live in `MEMORY.md.dates.json` next to each store; `/memory show` prints the recorded and updated timestamps, and shows an unknown marker for an entry written by hand without a sidecar record. The sidecar does not count toward the character limits.
+- A `confirm` write is only pending in the current process; after a restart its id no longer exists and the write must be issued again.
 - For a machine-readable full listing, run `node scripts/list-memories.mjs` in the plugin repository: it needs no build and prints every store's path, entry count and every description.
 - File not found: check `dataDir` and the two default paths above; for a project file also check that the current directory's git remote matches the one used when the entry was written.
 - Written entry not visible to the model: the current session uses a frozen snapshot, so this is expected; open a new session or compact, or run `/memory refresh` to refresh immediately. `dual_mem_read` can always read new entries from disk.

@@ -7,9 +7,12 @@
  */
 import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import type { ChangeLog } from "../changes.js";
+import type { WritePolicyConfig } from "../config.js";
+import type { MemoryScope } from "../memory.js";
+import type { PendingWrites } from "../pending.js";
 import { MemoryLockTimeoutError, type MemoryStore, MemoryUnavailableError } from "../store.js";
 import { firstLine, formatUsage, MemoryCard } from "../ui/memory-card.js";
-import type { MemoryScope } from "./read.js";
 
 export interface DeleteToolDetails {
   readonly ok: boolean;
@@ -19,6 +22,7 @@ export interface DeleteToolDetails {
   readonly candidates?: string[];
   readonly usage?: number;
   readonly charLimit?: number;
+  readonly pendingId?: string;
 }
 
 export interface DeleteToolOptions {
@@ -26,7 +30,18 @@ export interface DeleteToolOptions {
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
   /** Called after a successful write so the status bar can refresh. */
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
+  readonly writePolicy?: WritePolicyConfig;
+  readonly pendingWrites?: PendingWrites;
+  readonly changeLog?: ChangeLog;
 }
+
+type DeleteParams = { scope: MemoryScope; query: string };
+
+type DeleteResult = {
+  content: Array<{ type: "text"; text: string }>;
+  details: DeleteToolDetails;
+  isError?: boolean;
+};
 
 const DeleteParameters = Type.Object({
   scope: Type.Union([Type.Literal("global"), Type.Literal("project")], {
@@ -76,6 +91,7 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         );
       }
       const failed = details.ok === false || result.isError === true;
+      const pending = details.pendingId !== undefined;
       const expandedDetails: string[] = [];
       if (failed) {
         expandedDetails.push(`原因：${details.message}`);
@@ -91,9 +107,10 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
           scope: details.scope,
           matchLabel: "按关键词匹配",
           category: details.deleted?.category,
-          status: failed ? "error" : "success",
-          statusText: failed ? "未保存" : "已删除",
-          summary: failed ? [details.message] : [firstLine(details.deleted?.content ?? "")],
+          status: failed ? "error" : pending ? "pending" : "success",
+          statusText: failed ? "未保存" : pending ? "待确认" : "已删除",
+          summary:
+            failed || pending ? [details.message] : [firstLine(details.deleted?.content ?? "")],
           candidates: failed ? details.candidates : undefined,
           expandedDetails,
           expanded: renderOptions.expanded,
@@ -103,15 +120,11 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
     },
     async execute(
       _toolCallId: string,
-      params: { scope: MemoryScope; query: string },
+      params: DeleteParams,
       _signal: AbortSignal | undefined,
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
-    ): Promise<{
-      content: Array<{ type: "text"; text: string }>;
-      details: DeleteToolDetails;
-      isError?: boolean;
-    }> {
+    ): Promise<DeleteResult> {
       let store: MemoryStore | undefined;
       try {
         store =
@@ -125,39 +138,92 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         return failure(params.scope, "Project memory is unavailable for this directory.");
       }
 
-      try {
-        const result = await store.delete(params.query);
-        if (!result.ok) {
+      const policy = options.writePolicy?.[params.scope] ?? "auto";
+      if (policy === "off") {
+        return failure(
+          params.scope,
+          `Memory writes are disabled for ${params.scope} scope (writePolicy=off). The memory file was unchanged.`,
+        );
+      }
+
+      const perform = (): Promise<DeleteResult> => performDelete(store, params, options, ctx);
+      if (policy === "confirm") {
+        const pending = options.pendingWrites?.add({
+          scope: params.scope,
+          operation: "delete",
+          description: `delete ${params.scope}: ${firstLine(params.query, 80)}`,
+          execute: perform,
+        });
+        if (pending === undefined) {
           return failure(
             params.scope,
-            result.message,
-            result.candidates,
-            result.usage,
-            result.charLimit,
+            "The write policy is confirm, but the pending queue is unavailable. Nothing was deleted.",
           );
         }
-        const message = `Deleted from ${params.scope} memory: - [${result.value.deleted.category}] ${result.value.deleted.content}. ${result.value.usage} / ${result.value.charLimit} characters. This change takes effect in a new session or after compaction.`;
-        await options.onChanged?.(ctx).catch(() => {});
+        const message = `Pending confirmation ${pending.id}: delete from ${params.scope} memory. Confirm with /memory confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
-          details: {
-            ok: true,
-            scope: params.scope,
-            message,
-            deleted: result.value.deleted,
-            usage: result.value.usage,
-            charLimit: result.value.charLimit,
-          },
+          details: { ok: true, scope: params.scope, message, pendingId: pending.id },
         };
-      } catch (error) {
-        const message =
-          error instanceof MemoryUnavailableError || error instanceof MemoryLockTimeoutError
-            ? error.message
-            : `Unexpected error while deleting memory: ${String(error)}`;
-        return failure(params.scope, message);
       }
+
+      return perform();
     },
   };
+}
+
+async function performDelete(
+  store: MemoryStore,
+  params: DeleteParams,
+  options: DeleteToolOptions,
+  ctx: ExtensionToolContext,
+): Promise<DeleteResult> {
+  try {
+    const result = await store.delete(params.query);
+    if (!result.ok) {
+      return failure(
+        params.scope,
+        result.message,
+        result.candidates,
+        result.usage,
+        result.charLimit,
+      );
+    }
+    let logNote = "";
+    if (options.changeLog !== undefined) {
+      try {
+        await options.changeLog.append({
+          scope: params.scope,
+          operation: "delete",
+          oldContent: result.value.deleted.content,
+          newContent: null,
+          oldCategory: result.value.deleted.category,
+          newCategory: null,
+        });
+      } catch {
+        logNote = " The change log could not be written.";
+      }
+    }
+    const message = `Deleted from ${params.scope} memory: - [${result.value.deleted.category}] ${result.value.deleted.content}. ${result.value.usage} / ${result.value.charLimit} characters. This change takes effect in a new session or after compaction.${logNote}`;
+    await options.onChanged?.(ctx).catch(() => {});
+    return {
+      content: [{ type: "text", text: message }],
+      details: {
+        ok: true,
+        scope: params.scope,
+        message,
+        deleted: result.value.deleted,
+        usage: result.value.usage,
+        charLimit: result.value.charLimit,
+      },
+    };
+  } catch (error) {
+    const message =
+      error instanceof MemoryUnavailableError || error instanceof MemoryLockTimeoutError
+        ? error.message
+        : `Unexpected error while deleting memory: ${String(error)}`;
+    return failure(params.scope, message);
+  }
 }
 
 function failure(
@@ -166,7 +232,7 @@ function failure(
   candidates?: readonly string[],
   usage?: number,
   charLimit?: number,
-): { content: Array<{ type: "text"; text: string }>; details: DeleteToolDetails; isError: true } {
+): DeleteResult {
   const body =
     candidates && candidates.length > 0
       ? `${message}\nCandidates:\n${candidates.join("\n")}`

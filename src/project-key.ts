@@ -33,6 +33,24 @@ interface RemoteEntry {
  * Resolve the project key for a working directory. Git commands run with
  * `-C <cwd>` so a subdirectory resolves to its repository root.
  */
+export interface ProjectKeyOptions {
+  /** Manual key from settings; applies to the current settings scope. */
+  readonly projectKey?: string;
+  /** Alias key to canonical key, letting several remotes share one store. */
+  readonly aliases?: Readonly<Record<string, string>>;
+}
+
+/**
+ * Apply manual project-key overrides and aliases to a derived key. A manual
+ * key wins over a derived-key alias; aliases are applied once to the result.
+ */
+export function resolveProjectKey(derivedKey: string, options: ProjectKeyOptions = {}): string {
+  let key = options.projectKey ?? options.aliases?.[derivedKey] ?? derivedKey;
+  const alias = options.aliases?.[key];
+  if (alias !== undefined && alias !== key) key = alias;
+  return key;
+}
+
 export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdentity> {
   let root: string;
   try {

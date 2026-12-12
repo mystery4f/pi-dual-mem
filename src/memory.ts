@@ -14,16 +14,19 @@ export const MEMORY_CATEGORIES = [
   "gotcha",
   "workflow",
 ] as const;
-
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
+
+export type MemoryScope = "global" | "project";
 
 export interface MemoryEntry {
   readonly category: MemoryCategory;
   readonly content: string;
   /** 1-based line number in the stored file, for status and candidate lists. */
   readonly line: number;
+  /** Sidecar timestamps; absent for entries written before v1.1. */
+  readonly createdAt?: string;
+  readonly updatedAt?: string;
 }
-
 export interface InvalidMemoryLine {
   readonly line: number;
   readonly text: string;

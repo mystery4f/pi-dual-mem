@@ -1,20 +1,25 @@
 /**
- * `/memory` command: status and show. Status is the human-facing view of both
- * stores, including invalid lines and how far the session snapshot lags the
- * files on disk; show prints the entries themselves.
+ * `/memory` command: status, show, refresh, log, undo and confirm. Status is
+ * the human-facing view of both stores; show prints entries with their sidecar
+ * timestamps; the write commands expose the append-only change history.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { ChangeLog, ChangeRecord } from "../changes.js";
 import { formatEntry, type MemoryEntry, sortEntriesForInjection } from "../memory.js";
+import type { PendingWrites } from "../pending.js";
 import type { ProjectStoreResolver } from "../project-store.js";
 import type { SnapshotService } from "../snapshot.js";
 import type { MemoryReadState, MemoryStore } from "../store.js";
+import { undoLastChange } from "../undo.js";
 
 export interface MemoryCommandOptions {
   readonly globalStore: MemoryStore;
   readonly projectResolver: ProjectStoreResolver;
   readonly snapshots: SnapshotService;
+  readonly changeLog?: ChangeLog;
+  readonly pendingWrites?: PendingWrites;
 }
 
 interface StoreReport {
@@ -26,7 +31,8 @@ interface StoreReport {
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
   pi.registerCommand("memory", {
-    description: "Show dual-layer memory status, entries, or refresh the snapshot",
+    description:
+      "Show dual-layer memory status, entries, refresh, log, undo, or confirm a pending write",
     handler: async (args, ctx) => {
       const parts = args.trim() === "" ? [] : args.trim().split(/\s+/);
       const action = parts[0] ?? "status";
@@ -48,8 +54,20 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showEntries(ctx, options, target);
         return;
       }
+      if (action === "log" && parts.length <= 2) {
+        await showLog(ctx, options, parts[1]);
+        return;
+      }
+      if (action === "undo" && parts.length <= 1) {
+        await undo(ctx, options);
+        return;
+      }
+      if (action === "confirm" && parts.length === 2) {
+        await confirm(ctx, options, parts[1] ?? "");
+        return;
+      }
       ctx.ui.notify(
-        "Usage: /memory status | /memory show [global|project] | /memory refresh",
+        "Usage: /memory status | /memory show [global|project] | /memory refresh | /memory log [n] | /memory undo | /memory confirm <id>",
         "info",
       );
     },
@@ -153,6 +171,69 @@ async function showEntries(
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
+async function showLog(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  rawLimit: string | undefined,
+): Promise<void> {
+  if (options.changeLog === undefined) {
+    ctx.ui.notify("The change log is not configured.", "warning");
+    return;
+  }
+  const limit = rawLimit === undefined ? 10 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit <= 0) {
+    ctx.ui.notify("Usage: /memory log [positive integer]", "info");
+    return;
+  }
+  const records = await options.changeLog.recent(limit);
+  if (records.length === 0) {
+    ctx.ui.notify("No changes recorded.", "info");
+    return;
+  }
+  ctx.ui.notify([...records].reverse().map(formatChange).join("\n"), "info");
+}
+
+async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions): Promise<void> {
+  if (options.changeLog === undefined) {
+    ctx.ui.notify("The change log is not configured; nothing was changed.", "warning");
+    return;
+  }
+  const outcome = await undoLastChange(
+    options.changeLog,
+    {
+      globalStore: options.globalStore,
+      resolveProjectStore: async (commandCtx) => {
+        try {
+          return (await options.projectResolver.resolve(commandCtx.cwd)).store;
+        } catch {
+          return undefined;
+        }
+      },
+    },
+    ctx,
+  );
+  ctx.ui.notify(outcome.message, outcome.ok ? "info" : "warning");
+}
+
+async function confirm(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  id: string,
+): Promise<void> {
+  if (options.pendingWrites === undefined) {
+    ctx.ui.notify("No pending write queue is configured.", "warning");
+    return;
+  }
+  const pending = options.pendingWrites.take(id);
+  if (pending === undefined) {
+    ctx.ui.notify(`Unknown pending write: ${id}.`, "warning");
+    return;
+  }
+  const result = await pending.execute();
+  const text = result.content.map((part) => part.text).join("\n");
+  ctx.ui.notify(text, result.isError === true ? "error" : "info");
+}
+
 async function readStoreReport(
   label: StoreReport["label"],
   store: MemoryStore,
@@ -165,7 +246,33 @@ async function readStoreReport(
 }
 
 function formatEntries(entries: readonly MemoryEntry[]): string[] {
-  return sortEntriesForInjection(entries).map((entry) => formatEntry(entry));
+  return sortEntriesForInjection(entries).map((entry) => {
+    const created = formatDate(entry.createdAt) ?? "未知";
+    const updated = formatDate(entry.updatedAt) ?? "未知";
+    return `${formatEntry(entry)}  · 记录 ${created} · 更新 ${updated}`;
+  });
+}
+
+function formatChange(record: ChangeRecord): string {
+  const scope =
+    record.operation === "move" && record.targetScope !== undefined
+      ? `${record.scope}→${record.targetScope}`
+      : record.scope;
+  const oldText = record.oldContent ?? "(none)";
+  const newText = record.newContent ?? "(deleted)";
+  const undo = record.undoneId === undefined ? "" : ` (undo of ${record.undoneId})`;
+  return `${formatDate(record.timestamp) ?? record.timestamp} ${scope} ${record.operation}${undo}\n  ${shorten(oldText)} → ${shorten(newText)}`;
+}
+
+function shorten(text: string): string {
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}
+
+function formatDate(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString().slice(0, 16).replace("T", " ");
 }
 
 function countSnapshotEntries(section: string): number {

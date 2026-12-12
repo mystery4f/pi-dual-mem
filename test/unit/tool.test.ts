@@ -195,3 +195,84 @@ describe("dual_mem_upsert capacity", () => {
     await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
   });
 });
+
+describe("write policies", () => {
+  it("defers a global write until /memory confirm", async () => {
+    const { root, dataDir, fake } = await setup({ writePolicy: { global: "confirm" } });
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "policy-1",
+      { scope: "global", category: "preference", content: "use pnpm" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("Pending confirmation");
+    const details = result?.details as { pendingId?: string };
+    expect(details.pendingId).toMatch(/^pending-\d+$/);
+    await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
+
+    const command = fake.commands.get("memory") as {
+      handler(args: string, ctx: unknown): Promise<void>;
+    };
+    await command.handler(`confirm ${details.pendingId ?? ""}`, ctx);
+    expect(ctx.testUi.notifications.at(-1)?.message).toContain("Saved");
+    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
+      "- [preference] use pnpm",
+    );
+  });
+
+  it("refuses writes when the scope policy is off", async () => {
+    const { root, dataDir, fake } = await setup({ writePolicy: { global: "off" } });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "policy-2",
+      { scope: "global", category: "preference", content: "use pnpm" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBe(true);
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "writePolicy=off",
+    );
+    await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
+  });
+});
+
+describe("dual_mem_move", () => {
+  it("moves one project entry to global and appends a move record", async () => {
+    const { root, dataDir, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "move-setup-1",
+      { scope: "project", category: "architecture", content: "move me" },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    const move = fake.tools.get("dual_mem_move");
+    const result = await move?.execute(
+      "move-1",
+      { from: "project", to: "global", query: "move me" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "Moved",
+    );
+    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
+      "- [architecture] move me",
+    );
+    const log = await readFile(join(dataDir, "changes.jsonl"), "utf8");
+    expect(log).toContain('"operation":"move"');
+    expect(log).toContain('"targetScope":"global"');
+  });
+});

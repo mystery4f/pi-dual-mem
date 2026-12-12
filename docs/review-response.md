@@ -35,6 +35,20 @@
 
 完整改动日志 + `/memory undo`、写入策略 `auto` / `confirm` / `off`、跨库搬移动词、手动 `projectKey` 与别名、条目日期显示。
 
+## v1.1 落实（2026-12-13）
+
+上节五项已实现，设计见 `docs/adr/0010-v1-1-changes-policy-move.md`，范围与验收见 `docs/scope-v1.1.md`。
+
+| # | 落实 | 位置 |
+|---|---|---|
+| 2 / 8 | 追加式 `changes.jsonl`、`/memory log`、`/memory undo` | `src/changes.ts`、`src/undo.ts`、`src/commands/memory.ts` |
+| 9 | `writePolicy.global` / `writePolicy.project` 取 `auto` / `confirm` / `off`；`confirm` 用进程内待确认 id | `src/config.ts`、`src/pending.ts`、`src/tools/*.ts` |
+| 10 | 新工具 `dual_mem_move`，先写目标后删源，失败回滚目标 | `src/move.ts`、`src/tools/move.ts` |
+| 11 | `projectKey` 与 `projectAliases` 覆盖推导键 | `src/project-key.ts`、`src/project-store.ts` |
+| 13 | 旁车日期文件与 `/memory show` 的“记录 / 更新” | `src/dates.ts`、`src/store.ts`、`src/commands/memory.ts` |
+
+验收：`npm run verify` 12 files / 86 tests passed。
+
 ## v2 必须提供
 
 自动收集：从对话自动提取候选记忆；触发时机、用户确认、去重与容量策略在 v2 设计时定，跟踪 issue #8。

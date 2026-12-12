@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeProjectKey, normalizeRemoteUrl } from "../../src/project-key.js";
+import { encodeProjectKey, normalizeRemoteUrl, resolveProjectKey } from "../../src/project-key.js";
 
 describe("normalizeRemoteUrl", () => {
   it("normalizes https, http, ssh, git and scp remotes", () => {
@@ -47,5 +47,26 @@ describe("encodeProjectKey", () => {
     expect(Buffer.byteLength(encoded, "utf8")).toBeLessThanOrEqual(200);
     expect(encoded).toMatch(/-[0-9a-f]{8}$/);
     expect(encodeProjectKey(key)).toBe(encoded);
+  });
+});
+
+describe("resolveProjectKey", () => {
+  it("lets a manual key override the derived key", () => {
+    expect(resolveProjectKey("github.com/acme/repo", { projectKey: "shared" })).toBe("shared");
+  });
+
+  it("applies one alias to the derived key", () => {
+    expect(
+      resolveProjectKey("github.com/acme/old", { aliases: { "github.com/acme/old": "shared" } }),
+    ).toBe("shared");
+  });
+
+  it("prefers the manual key over an alias for the derived key", () => {
+    expect(
+      resolveProjectKey("github.com/acme/repo", {
+        projectKey: "manual",
+        aliases: { "github.com/acme/repo": "shared" },
+      }),
+    ).toBe("manual");
   });
 });

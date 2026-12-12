@@ -63,6 +63,8 @@
 | Windows 与 POSIX 以外的项目键规则 | 出现第三个平台或用户报告的路径不一致案例 |
 | 条目日期显示 | v1.1；改动日志自带写入时间，届时在 `/memory show` 显示 |
 
+> v1.1 已实现本表最后五个暂缓项：完整改动日志与 `/memory undo`、写入策略 `auto` / `confirm` / `off`、跨库搬移 `dual_mem_move`、手动 `projectKey` 与别名、条目日期显示。验收见 `docs/scope-v1.1.md`。
+
 ## 验收线
 
 - 新会话里，上一会话保存的全局条目出现在 `<global_memory>`，同一项目保存的项目条目出现在 `<project_memory>`；两个块都不为空时各自保留条目边界 — `test/integration/injection.test.ts`

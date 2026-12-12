@@ -6,9 +6,14 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { join } from "node:path";
-import { encodeProjectKey, type ProjectIdentity, resolveProjectIdentity } from "./project-key.js";
+import {
+  encodeProjectKey,
+  type ProjectIdentity,
+  type ProjectKeyOptions,
+  resolveProjectIdentity,
+  resolveProjectKey,
+} from "./project-key.js";
 import { MemoryStore } from "./store.js";
-
 export interface ResolvedProjectStore {
   readonly identity: ProjectIdentity;
   readonly store: MemoryStore;
@@ -21,6 +26,7 @@ export class ProjectStoreResolver {
   constructor(
     private readonly dataDir: string,
     private readonly charLimit: number,
+    private readonly keyOptions: ProjectKeyOptions = {},
   ) {}
 
   resolve(cwd: string): Promise<ResolvedProjectStore> {
@@ -37,11 +43,12 @@ export class ProjectStoreResolver {
 
   private async resolveUncached(cwd: string): Promise<ResolvedProjectStore> {
     const identity = await resolveProjectIdentity(cwd);
-    const directory = join(this.dataDir, "projects", encodeProjectKey(identity.key));
+    const key = resolveProjectKey(identity.key, this.keyOptions);
+    const directory = join(this.dataDir, "projects", encodeProjectKey(key));
     const store = new MemoryStore({
       filePath: join(directory, "MEMORY.md"),
       charLimit: this.charLimit,
     });
-    return { identity, store, directory };
+    return { identity: { ...identity, key }, store, directory };
   }
 }

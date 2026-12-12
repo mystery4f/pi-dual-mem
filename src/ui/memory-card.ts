@@ -1,5 +1,5 @@
 /**
- * Shared card renderer for the three `dual_mem_` tools. The card carries the
+ * Shared card renderer for the `dual_mem_` tools. The card carries the
  * tool name, scope and category on its first line and keeps the raw arguments
  * out of the transcript.
  *
