@@ -20,22 +20,15 @@ export const MEMORY_GUIDANCE = [
 
 const CLOSING_TAG_PATTERN = /<\s*\/\s*(global_memory|project_memory)\s*>/gi;
 
-export function renderMemorySection(
-  entries: readonly MemoryEntry[],
-  section: "global_memory" | "project_memory",
-): string {
+export function renderMemorySection(entries: readonly MemoryEntry[]): string {
   const sorted = sortEntriesForInjection(entries);
   return sorted
-    .map((entry) => neutralizeClosingTags(`- [${entry.category}] ${entry.content}`, section))
+    .map((entry) => neutralizeClosingTags(`- [${entry.category}] ${entry.content}`))
     .join("\n");
 }
 
 /** `</global_memory>` and friends become text; every other angle bracket stays untouched. */
-export function neutralizeClosingTags(
-  text: string,
-  section: "global_memory" | "project_memory",
-): string {
-  void section;
+export function neutralizeClosingTags(text: string): string {
   return text.replace(
     CLOSING_TAG_PATTERN,
     (_match, tag: string) => `&lt;/${tag.toLowerCase()}&gt;`,

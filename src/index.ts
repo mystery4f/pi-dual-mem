@@ -1,18 +1,27 @@
 /**
  * pi-dual-mem: a global memory store shared across projects and a project
  * memory store isolated to the current repository. This entry registers the
- * prompt sections, the snapshot lifecycle and the memory tools.
+ * prompt sections, the snapshot lifecycle, the memory tools and `/memory`.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionContext,
+  ExtensionToolContext,
+} from "@earendil-works/pi-coding-agent";
+import { registerMemoryCommand } from "./commands/memory.js";
 import { loadConfig } from "./config.js";
 import { MEMORY_GUIDANCE, renderMemorySection } from "./injection.js";
 import { ProjectStoreResolver } from "./project-store.js";
 import { SnapshotService } from "./snapshot.js";
 import { MemoryStore } from "./store.js";
+import { createDeleteTool } from "./tools/delete.js";
+import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
+
+const STATUS_KEY = "pi-dual-mem";
 
 export default function piDualMemExtension(pi: ExtensionAPI): void {
   const config = loadConfig(pi.getSettings());
@@ -23,16 +32,24 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     charLimit: config.globalCharLimit,
   });
   const projectResolver = new ProjectStoreResolver(config.dataDir, config.projectCharLimit);
+  const resolveProjectStore = async (ctx: ExtensionToolContext) =>
+    (await projectResolver.resolve(ctx.cwd)).store;
 
   const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
-    const global = await readSection(globalStore, "global_memory");
+    const global = await readSection(globalStore);
     const project = await readProjectSection(projectResolver, ctx);
     return { global, project };
   });
 
-  pi.on("session_start", () => {
+  const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
+    const status = await buildStatus(globalStore, projectResolver, ctx);
+    ctx.ui.setStatus(STATUS_KEY, status);
+  };
+
+  pi.on("session_start", async (_event, ctx) => {
     snapshots.reset();
     projectResolver.clear();
+    await refreshStatus(ctx).catch(() => {});
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
@@ -43,14 +60,25 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
       project_memory: snapshot.project,
       memory_guidance: MEMORY_GUIDANCE,
     };
+    await refreshStatus(ctx).catch(() => {});
   });
 
   pi.registerTool(
     createUpsertTool({
       globalStore,
-      resolveProjectStore: async (ctx) => (await projectResolver.resolve(ctx.cwd)).store,
+      resolveProjectStore,
+      onChanged: refreshStatus,
     }),
   );
+  pi.registerTool(
+    createDeleteTool({
+      globalStore,
+      resolveProjectStore,
+      onChanged: refreshStatus,
+    }),
+  );
+  pi.registerTool(createReadTool({ globalStore, resolveProjectStore }));
+  registerMemoryCommand(pi, { globalStore, projectResolver, snapshots });
 }
 
 async function readProjectSection(
@@ -59,22 +87,45 @@ async function readProjectSection(
 ): Promise<string> {
   try {
     const resolved = await resolver.resolve(ctx.cwd);
-    return await readSection(resolved.store, "project_memory");
+    return await readSection(resolved.store);
   } catch {
     return "";
   }
 }
 
-async function readSection(
-  store: MemoryStore,
-  section: "global_memory" | "project_memory",
-): Promise<string> {
+async function readSection(store: MemoryStore): Promise<string> {
   try {
     const state = await store.read();
-    return renderMemorySection(state.entries, section);
+    return renderMemorySection(state.entries);
   } catch {
-    // Injection treats an unreadable store as empty; the status command reports
+    // Injection treats an unreadable store as empty; /memory status reports
     // the failure separately instead of breaking every turn.
     return "";
+  }
+}
+
+async function buildStatus(
+  globalStore: MemoryStore,
+  resolver: ProjectStoreResolver,
+  ctx: ExtensionContext,
+): Promise<string> {
+  const [global, project] = await Promise.all([
+    storePercentage(globalStore),
+    resolver
+      .resolve(ctx.cwd)
+      .then((resolved) => storePercentage(resolved.store))
+      .catch(() => "unavailable"),
+  ]);
+  if (global === "unavailable" && project === "unavailable") return "memory unavailable";
+  return `mem G ${global} · P ${project}`;
+}
+
+async function storePercentage(store: MemoryStore): Promise<string> {
+  try {
+    const state = await store.read();
+    if (state.charLimit === 0) return "0%";
+    return `${Math.round((state.usage / state.charLimit) * 1000) / 10}%`;
+  } catch {
+    return "unavailable";
   }
 }

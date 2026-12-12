@@ -48,15 +48,13 @@ describe("sortEntriesForInjection", () => {
 
 describe("renderMemorySection", () => {
   it("neutralizes only section closing tags", () => {
-    expect(neutralizeClosingTags("List<T> and 2>&1 and </global_memory>", "global_memory")).toBe(
+    expect(neutralizeClosingTags("List<T> and 2>&1 and </global_memory>")).toBe(
       "List<T> and 2>&1 and &lt;/global_memory&gt;",
     );
-    expect(neutralizeClosingTags("a </project_memory> b", "global_memory")).toBe(
-      "a &lt;/project_memory&gt; b",
-    );
+    expect(neutralizeClosingTags("a </project_memory> b")).toBe("a &lt;/project_memory&gt; b");
   });
 
   it("renders an empty section as an empty string", () => {
-    expect(renderMemorySection([], "global_memory")).toBe("");
+    expect(renderMemorySection([])).toBe("");
   });
 });

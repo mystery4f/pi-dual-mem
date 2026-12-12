@@ -31,6 +31,10 @@ export class SnapshotService {
     this.current = undefined;
   }
 
+  getCurrent(): MemorySnapshot | undefined {
+    return this.current;
+  }
+
   async ensure(ctx: ExtensionContext): Promise<MemorySnapshot> {
     const sessionId = ctx.sessionManager.getSessionId();
     if (this.current?.sessionId === sessionId) return this.current;

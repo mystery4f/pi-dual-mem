@@ -63,17 +63,40 @@ export function createFakePi(settings: Record<string, unknown> = {}): FakePi {
   };
 }
 
+export interface FakeUi {
+  readonly notifications: Array<{ message: string; type?: "info" | "warning" | "error" }>;
+  readonly statuses: Map<string, string | undefined>;
+  notify(message: string, type?: "info" | "warning" | "error"): void;
+  setStatus(key: string, text: string | undefined): void;
+}
+
+export type FakeContext = ExtensionToolContext & { readonly testUi: FakeUi };
+
 export interface FakeContextOptions {
   sessionId?: string;
   cwd?: string;
   branch?: unknown[];
 }
 
-export function createFakeContext(options: FakeContextOptions = {}): ExtensionToolContext {
+export function createFakeContext(options: FakeContextOptions = {}): FakeContext {
   const sessionId = options.sessionId ?? "session-1";
   const branch = options.branch ?? [];
+  const notifications: Array<{ message: string; type?: "info" | "warning" | "error" }> = [];
+  const statuses = new Map<string, string | undefined>();
+  const testUi: FakeUi = {
+    notifications,
+    statuses,
+    notify(message, type) {
+      notifications.push({ message, type });
+    },
+    setStatus(key, text) {
+      statuses.set(key, text);
+    },
+  };
   return {
     cwd: options.cwd ?? process.cwd(),
+    ui: testUi,
+    testUi,
     sessionManager: {
       getSessionId: () => sessionId,
       getBranch: () => branch,
@@ -82,7 +105,7 @@ export function createFakeContext(options: FakeContextOptions = {}): ExtensionTo
     executeTool: async () => {
       throw new Error("executeTool is not available in tests");
     },
-  } as unknown as ExtensionToolContext;
+  } as unknown as FakeContext;
 }
 
 export function createBeforeAgentStartEvent() {

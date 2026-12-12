@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 
@@ -68,8 +69,8 @@ function resolveDataDir(value: unknown, warnings: string[]): string {
 }
 
 function expandHome(path: string): string {
-  if (path === "~") return getAgentDir();
-  if (path.startsWith("~/") || path.startsWith("~\\")) return join(getAgentDir(), path.slice(2));
+  if (path === "~") return homedir();
+  if (path.startsWith("~/") || path.startsWith("~\\")) return join(homedir(), path.slice(2));
   return path;
 }
 

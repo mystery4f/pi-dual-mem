@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -80,6 +80,39 @@ describe("MemoryStore.upsert", () => {
     await store.upsert({ category: "preference", content: "first" });
     await store.upsert({ category: "preference", content: "second" });
     expect(await readFile(`${file}.bak`, "utf8")).toBe("- [preference] first\n");
+  });
+
+  it("does not modify the memory file when the backup cannot be written", async () => {
+    await store.upsert({ category: "preference", content: "first" });
+    await mkdir(`${file}.bak`, { recursive: true });
+    const before = await readFile(file, "utf8");
+    await expect(store.upsert({ category: "preference", content: "second" })).rejects.toThrow(
+      /Could not create the backup/,
+    );
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
+  it("fails with a lock timeout when another session holds the lock", async () => {
+    await mkdir(join(root, "global"), { recursive: true });
+    await writeFile(file, "- [preference] base\n", "utf8");
+    await writeFile(`${file}.lock`, "99999\nnow\n", "utf8");
+    const before = await readFile(file, "utf8");
+    await expect(store.upsert({ category: "preference", content: "second" })).rejects.toThrow(
+      /Another session is writing/,
+    );
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
+  it("takes over a stale lock left by a dead process", async () => {
+    await mkdir(join(root, "global"), { recursive: true });
+    await writeFile(file, "- [preference] base\n", "utf8");
+    const lockPath = `${file}.lock`;
+    await writeFile(lockPath, "99999\nold\n", "utf8");
+    const old = new Date(Date.now() - 20_000);
+    await utimes(lockPath, old, old);
+    const result = await store.upsert({ category: "preference", content: "second" });
+    expect(result.ok).toBe(true);
+    expect(await readFile(file, "utf8")).toContain("- [preference] second");
   });
 
   it("folds newlines into spaces", async () => {

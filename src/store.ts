@@ -369,6 +369,11 @@ async function withLock<T>(filePath: string, work: () => Promise<T>): Promise<T>
       handle = await open(lockPath, "wx");
       await handle.writeFile(`${process.pid}\n${Date.now()}\n`, "utf8");
     } catch (error) {
+      if (handle !== undefined) {
+        await handle.close().catch(() => {});
+        await rm(lockPath, { force: true }).catch(() => {});
+        handle = undefined;
+      }
       if (errorCode(error) !== "EEXIST") {
         throw new MemoryUnavailableError(filePath, error);
       }

@@ -27,6 +27,8 @@ export interface UpsertToolOptions {
   readonly globalStore: MemoryStore;
   /** Resolve the project store for the call context's cwd. */
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
+  /** Called after a successful write so the status bar can refresh. */
+  readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
 }
 
 const UpsertParameters = Type.Object({
@@ -114,6 +116,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             ? "Already saved; no changes written."
             : "This change takes effect in a new session or after compaction.";
         const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${params.scope} memory (${params.category}). ${result.value.usage} / ${result.value.charLimit} characters. ${suffix}`;
+        await options.onChanged?.(ctx).catch(() => {});
         return {
           content: [{ type: "text", text: message }],
           details: {
