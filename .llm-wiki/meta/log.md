@@ -17,3 +17,6 @@
 ## [2026-12-12T18:31:23.434Z] ensure_page
 - page_type: "synthesis", title: "pi-dual-mem 评审 v1 处理清单（共识版）", path: "syntheses/pi-dual-mem-评审-v1-处理清单共识版"
 
+## [2026-12-12T20:23:34.840Z] observe
+- slug: "obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件", title: "pi-dual-mem v1 已安装并禁用旧记忆插件", relevance: "high"
+

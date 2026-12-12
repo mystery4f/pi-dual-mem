@@ -2,6 +2,7 @@
 
 ## 2026-12-12
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件","title":"pi-dual-mem v1 已安装并禁用旧记忆插件"}
 - **ensure\_page**: {"page_type":"synthesis","path":"syntheses/pi-dual-mem-评审-v1-处理清单共识版","title":"pi-dual-mem 评审 v1 处理清单（共识版）"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-12-v2-自动收集记忆已列为必做","title":"v2 自动收集记忆已列为必做"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定","title":"pi-dual-mem 工具卡片与第三个读取工具已定"}

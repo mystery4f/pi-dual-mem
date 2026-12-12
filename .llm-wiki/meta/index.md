@@ -5,6 +5,7 @@
 ## Sources
 
 - [[sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定]] — Observation: pi-dual-mem 工具卡片与第三个读取工具已定 *(created: 2026-12-12)*
+- [[sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件]] — Observation: pi-dual-mem v1 已安装并禁用旧记忆插件 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-v2-自动收集记忆已列为必做]] — Observation: v2 自动收集记忆已列为必做 *(created: 2026-12-12)*
 
 ## Synthesiss
@@ -13,4 +14,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-12T18:31:23.436Z* | *Total pages: 4*
+*Last updated: 2026-12-12T20:23:34.842Z* | *Total pages: 5*

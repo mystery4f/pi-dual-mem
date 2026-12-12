@@ -1,7 +1,24 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-12T18:31:23.436Z",
+  "last_updated": "2026-12-12T20:23:34.842Z",
   "pages": {
+    "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem v1 已安装并禁用旧记忆插件",
+      "tags": [
+        "pi-dual-mem",
+        "settings",
+        "install",
+        "memory-plugins"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件",
+      "relevance": "high",
+      "observed_at": "2026-12-12T20:23:34.837Z",
+      "source_context": "pi-dual-mem v1 安装配置",
+      "created": "2026-12-12",
+      "updated": "2026-12-12"
+    },
     "sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定": {
       "type": "source",
       "title": "Observation: pi-dual-mem 工具卡片与第三个读取工具已定",
