@@ -26,6 +26,14 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败",
+      "contentHash": "5e596d2bcb112ee6a5999c1a20de1c499bc32d39aa07e252de40737c8c10ddcc",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-12-v2-自动收集记忆已列为必做.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-12-v2-自动收集记忆已列为必做.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",

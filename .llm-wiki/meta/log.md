@@ -23,3 +23,6 @@
 ## [2026-12-12T21:21:41.336Z] observe
 - slug: "obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section", title: "pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section", relevance: "medium"
 
+## [2026-12-12T21:53:43.062Z] observe
+- slug: "obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败", title: "pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败", relevance: "high"
+

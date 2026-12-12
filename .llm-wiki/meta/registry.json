@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-12T21:21:41.338Z",
+  "last_updated": "2026-12-12T21:53:43.065Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -49,6 +49,24 @@
       "relevance": "medium",
       "observed_at": "2026-12-12T21:21:41.333Z",
       "source_context": "回答用户关于 pi-dual-mem 规范注入位置的追问",
+      "created": "2026-12-12",
+      "updated": "2026-12-12"
+    },
+    "sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败",
+      "tags": [
+        "pi-dual-mem",
+        "extension-loading",
+        "getSettings",
+        "regression",
+        "root-cause"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败",
+      "relevance": "high",
+      "observed_at": "2026-12-12T21:53:43.060Z",
+      "source_context": "排查用户报告的“规则没注入”，经 intercom 交给实现会话修复并验证",
       "created": "2026-12-12",
       "updated": "2026-12-12"
     },
