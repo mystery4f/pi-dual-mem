@@ -47,6 +47,7 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   };
 
   pi.on("session_start", async (_event, ctx) => {
+    for (const warning of config.warnings) ctx.ui.notify(`[pi-dual-mem] ${warning}`, "warning");
     snapshots.reset();
     projectResolver.clear();
     await refreshStatus(ctx).catch(() => {});
