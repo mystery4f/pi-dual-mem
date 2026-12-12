@@ -1,0 +1,87 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import piDualMemExtension from "../../src/index.js";
+import {
+  createBeforeAgentStartEvent,
+  createFakeContext,
+  createFakePi,
+} from "../support/fake-pi.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-injection-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const fake = createFakePi({ "pi-dual-mem": { dataDir } });
+  piDualMemExtension(fake.api);
+  return { root, dataDir, fake };
+}
+
+describe("global memory injection", () => {
+  it("saves a global memory and injects it in a new session", async () => {
+    const { dataDir, fake } = await setup();
+    const tool = fake.tools.get("dual_mem_upsert");
+    expect(tool).toBeDefined();
+    const result = await tool?.execute(
+      "call-1",
+      { scope: "global", category: "preference", content: "以后都用 pnpm" },
+      undefined,
+      undefined,
+      createFakeContext({ sessionId: "session-a" }),
+    );
+    expect(result?.isError).toBeFalsy();
+    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
+      "- [preference] 以后都用 pnpm",
+    );
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-b" }));
+    expect(event.systemPromptOptions.sections.global_memory).toContain(
+      "- [preference] 以后都用 pnpm",
+    );
+    expect(event.systemPromptOptions.sections.project_memory).toBe("");
+    expect(event.systemPromptOptions.sections.memory_guidance).toContain("Long-term memory rules:");
+  });
+
+  it("keeps both memory sections empty when the library is empty", async () => {
+    const { fake } = await setup();
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-c" }));
+    expect(event.systemPromptOptions.sections.global_memory).toBe("");
+    expect(event.systemPromptOptions.sections.project_memory).toBe("");
+  });
+
+  it("writes one snapshot entry per session, not per turn", async () => {
+    const { fake } = await setup();
+    const ctx = createFakeContext({ sessionId: "session-d" });
+    const first = createBeforeAgentStartEvent();
+    const second = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", first, ctx);
+    await fake.emit("before_agent_start", second, ctx);
+    expect(
+      fake.entries.filter((entry) => entry.customType === "pi-dual-mem:snapshot"),
+    ).toHaveLength(1);
+  });
+
+  it("does not claim project memory before that slice exists", async () => {
+    const { fake } = await setup();
+    const tool = fake.tools.get("dual_mem_upsert");
+    const result = await tool?.execute(
+      "call-2",
+      { scope: "project", category: "architecture", content: "uses vitest" },
+      undefined,
+      undefined,
+      createFakeContext({ sessionId: "session-e" }),
+    );
+    expect(result?.isError).toBe(true);
+    expect((result?.content[0] as { text?: string } | undefined)?.text).toContain("not available");
+  });
+});

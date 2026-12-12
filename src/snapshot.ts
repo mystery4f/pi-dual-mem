@@ -1,0 +1,81 @@
+/**
+ * Per-session frozen memory snapshot. The first turn of a session captures both
+ * stores and persists the result as a custom session entry; every later turn on
+ * the same branch reuses that entry. A session replacement resets the cache.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+
+export const SNAPSHOT_CUSTOM_TYPE = "pi-dual-mem:snapshot";
+
+export interface SnapshotContent {
+  readonly global: string;
+  readonly project: string;
+}
+
+export interface MemorySnapshot extends SnapshotContent {
+  readonly sessionId: string;
+  readonly createdAt: string;
+}
+
+export class SnapshotService {
+  private current: MemorySnapshot | undefined;
+
+  constructor(
+    private readonly pi: ExtensionAPI,
+    private readonly capture: () => Promise<SnapshotContent>,
+  ) {}
+
+  reset(): void {
+    this.current = undefined;
+  }
+
+  async ensure(ctx: ExtensionContext): Promise<MemorySnapshot> {
+    const sessionId = ctx.sessionManager.getSessionId();
+    if (this.current?.sessionId === sessionId) return this.current;
+    const existing = findLatestSnapshot(ctx.sessionManager.getBranch(), sessionId);
+    if (existing) {
+      this.current = existing;
+      return existing;
+    }
+    return this.refresh(ctx);
+  }
+
+  async refresh(ctx: ExtensionContext): Promise<MemorySnapshot> {
+    const content = await this.capture();
+    const snapshot: MemorySnapshot = {
+      sessionId: ctx.sessionManager.getSessionId(),
+      createdAt: new Date().toISOString(),
+      ...content,
+    };
+    this.pi.appendEntry(SNAPSHOT_CUSTOM_TYPE, snapshot);
+    this.current = snapshot;
+    return snapshot;
+  }
+}
+
+export function findLatestSnapshot(
+  entries: readonly SessionEntry[],
+  sessionId: string,
+): MemorySnapshot | undefined {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry?.type !== "custom" || entry.customType !== SNAPSHOT_CUSTOM_TYPE) continue;
+    const data = entry.data;
+    if (!isSnapshot(data)) continue;
+    if (data.sessionId !== sessionId) continue;
+    return data;
+  }
+  return undefined;
+}
+
+function isSnapshot(value: unknown): value is MemorySnapshot {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { sessionId?: unknown }).sessionId === "string" &&
+    typeof (value as { global?: unknown }).global === "string" &&
+    typeof (value as { project?: unknown }).project === "string"
+  );
+}

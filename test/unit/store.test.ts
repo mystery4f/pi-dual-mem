@@ -1,0 +1,121 @@
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MemoryStore } from "../../src/store.js";
+
+let root: string;
+let file: string;
+let store: MemoryStore;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "pi-dual-mem-store-"));
+  file = join(root, "global", "MEMORY.md");
+  store = new MemoryStore({ filePath: file, charLimit: 8_000 });
+});
+
+afterEach(async () => {
+  await import("node:fs/promises").then(({ rm }) => rm(root, { recursive: true, force: true }));
+});
+
+describe("MemoryStore.upsert", () => {
+  it("adds an entry and creates the file on first write", async () => {
+    const result = await store.upsert({ category: "preference", content: "以后都用 pnpm" });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.action).toBe("added");
+    expect(await readFile(file, "utf8")).toBe("- [preference] 以后都用 pnpm\n");
+  });
+
+  it("does not write an exact duplicate", async () => {
+    await store.upsert({ category: "preference", content: "pnpm" });
+    const result = await store.upsert({ category: "preference", content: "pnpm" });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.action).toBe("unchanged");
+    expect((await readFile(file, "utf8")).match(/- \[preference\] pnpm/g)).toHaveLength(1);
+  });
+
+  it("replaces a unique match in place", async () => {
+    await store.upsert({ category: "preference", content: "use npm" });
+    const result = await store.upsert({
+      category: "preference",
+      content: "use pnpm",
+      replaces: "use npm",
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.action).toBe("replaced");
+    expect(await readFile(file, "utf8")).toBe("- [preference] use pnpm\n");
+  });
+
+  it("returns an ambiguous candidate list and leaves the file unchanged", async () => {
+    await store.upsert({ category: "preference", content: "use pnpm always" });
+    await store.upsert({ category: "convention", content: "use pnpm in CI" });
+    const before = await readFile(file, "utf8");
+    const result = await store.upsert({
+      category: "preference",
+      content: "use bun",
+      replaces: "pnpm",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("E_AMBIGUOUS");
+      expect(result.candidates).toHaveLength(2);
+    }
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
+  it("refuses a write over the limit and leaves the file unchanged", async () => {
+    const small = new MemoryStore({ filePath: file, charLimit: 40 });
+    await small.upsert({ category: "preference", content: "abc" });
+    const before = await readFile(file, "utf8");
+    const result = await small.upsert({ category: "preference", content: "x".repeat(40) });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("E_CAPACITY");
+      expect(result.usage).toBeGreaterThan(40);
+    }
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
+  it("keeps a backup of the previous file on every write", async () => {
+    await store.upsert({ category: "preference", content: "first" });
+    await store.upsert({ category: "preference", content: "second" });
+    expect(await readFile(`${file}.bak`, "utf8")).toBe("- [preference] first\n");
+  });
+
+  it("folds newlines into spaces", async () => {
+    await store.upsert({ category: "gotcha", content: "line one\nline two" });
+    expect(await readFile(file, "utf8")).toBe("- [gotcha] line one line two\n");
+  });
+
+  it("rejects entries over 500 characters", async () => {
+    const result = await store.upsert({ category: "preference", content: "x".repeat(501) });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("E_INVALID");
+  });
+
+  it("preserves invalid lines when adding an entry", async () => {
+    await mkdir(join(root, "global"), { recursive: true });
+    await writeFile(file, "- [preference] valid\nnot a memory line\n", "utf8");
+    await store.upsert({ category: "gotcha", content: "new" });
+    expect(await readFile(file, "utf8")).toBe(
+      "- [preference] valid\nnot a memory line\n- [gotcha] new\n",
+    );
+  });
+
+  it("rejects a UTF-16 file with a conversion hint", async () => {
+    await mkdir(join(root, "global"), { recursive: true });
+    const buffer = Buffer.from("\uFEFF- [preference] utf16", "utf16le");
+    await writeFile(file, buffer);
+    await expect(store.read()).rejects.toThrow(/UTF-16/);
+  });
+});
+
+describe("MemoryStore.delete", () => {
+  it("deletes the one matched entry", async () => {
+    await store.upsert({ category: "preference", content: "use npm" });
+    await store.upsert({ category: "preference", content: "use pnpm" });
+    const result = await store.delete("use npm");
+    expect(result.ok).toBe(true);
+    expect(await readFile(file, "utf8")).toBe("- [preference] use pnpm\n");
+  });
+});
