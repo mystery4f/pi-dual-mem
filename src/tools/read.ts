@@ -9,6 +9,7 @@ import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-co
 import { Type } from "typebox";
 import { formatEntry, type MemoryEntry, sortEntriesForInjection } from "../memory.js";
 import { type MemoryStore, MemoryUnavailableError } from "../store.js";
+import { formatUsage, MemoryCard } from "../ui/memory-card.js";
 
 export type MemoryScope = "global" | "project";
 
@@ -50,6 +51,61 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
     description:
       "Read long-term memory entries. Use this before saving or updating a related fact, to avoid duplicates and to route the fact to the correct scope.",
     parameters: ReadParameters,
+    renderShell: "self",
+    renderCall(args, theme, context) {
+      const params = args as { scope?: MemoryScope };
+      return new MemoryCard(
+        {
+          toolName: "dual_mem_read",
+          scope: params.scope ?? "both",
+          summary: ["读取长期记忆"],
+          expanded: context.expanded,
+        },
+        theme,
+      );
+    },
+    renderResult(result, renderOptions, theme) {
+      const details = result.details as ReadToolDetails | undefined;
+      if (details === undefined) {
+        return new MemoryCard(
+          {
+            toolName: "dual_mem_read",
+            status: "error",
+            statusText: "读取失败",
+            summary: ["No result details."],
+            expanded: renderOptions.expanded,
+          },
+          theme,
+        );
+      }
+      const failed = details.ok === false || result.isError === true;
+      const summary = details.stores.map((store) => {
+        const label = store.scope === "global" ? "global" : "project";
+        if (store.error !== undefined) return `${label} · 不可用：${store.error}`;
+        return `${label} · ${store.entries.length} 条 · ${formatUsage(store.usage, store.charLimit)}`;
+      });
+      const expandedDetails = details.stores.flatMap((store) => {
+        const label = store.scope === "global" ? "Global memory" : "Project memory";
+        if (store.error !== undefined) return [`${label}：不可用（${store.error}）`];
+        const entries =
+          store.entries.length === 0
+            ? ["(empty)"]
+            : sortEntriesForInjection(store.entries).map((entry) => formatEntry(entry));
+        return [`${label}（${store.path}）`, ...entries];
+      });
+      return new MemoryCard(
+        {
+          toolName: "dual_mem_read",
+          scope: details.scope,
+          status: failed ? "error" : "success",
+          statusText: failed ? "读取失败" : "已读取",
+          summary,
+          expandedDetails,
+          expanded: renderOptions.expanded,
+        },
+        theme,
+      );
+    },
     async execute(
       _toolCallId: string,
       params: { scope?: MemoryScope },

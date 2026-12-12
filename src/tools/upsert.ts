@@ -5,10 +5,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { MEMORY_CATEGORIES } from "../memory.js";
 import { MemoryLockTimeoutError, type MemoryStore, MemoryUnavailableError } from "../store.js";
+import { firstLine, formatUsage, MemoryCard } from "../ui/memory-card.js";
 
 export type MemoryScope = "global" | "project";
 
@@ -18,6 +19,8 @@ export interface UpsertToolDetails {
   readonly category: string;
   readonly action?: "added" | "replaced" | "unchanged";
   readonly message: string;
+  readonly content?: string;
+  readonly replaces?: string;
   readonly usage?: number;
   readonly charLimit?: number;
   readonly candidates?: string[];
@@ -63,6 +66,77 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     description:
       "Save or update a long-term memory. Call this when you find a valuable personal coding preference (global) or a current codebase's architecture, decisions, conventions, gotchas, or workflows (project).",
     parameters: UpsertParameters,
+    renderShell: "self",
+    renderCall(args, theme, context) {
+      const params = args as {
+        scope?: MemoryScope;
+        category?: string;
+        content?: string;
+        replaces?: string;
+      };
+      return new MemoryCard(
+        {
+          toolName: "dual_mem_upsert",
+          scope: params.scope,
+          category: params.category,
+          summary: [firstLine(params.content ?? "")],
+          expandedDetails: [
+            `完整内容：${params.content ?? "(empty)"}`,
+            ...(params.replaces ? [`替换：${params.replaces}`] : []),
+          ],
+          expanded: context.expanded,
+        },
+        theme as Theme,
+      );
+    },
+    renderResult(result, renderOptions, theme) {
+      const details = result.details as UpsertToolDetails | undefined;
+      if (details === undefined) {
+        return new MemoryCard(
+          {
+            toolName: "dual_mem_upsert",
+            status: "error",
+            statusText: "未保存",
+            summary: ["No result details."],
+            expanded: renderOptions.expanded,
+          },
+          theme,
+        );
+      }
+      const failed = details.ok === false || result.isError === true;
+      const statusText = failed
+        ? "未保存"
+        : details.action === "unchanged"
+          ? "无需更改"
+          : details.action === "replaced"
+            ? "已更新"
+            : "已保存";
+      const summary = failed ? [details.message] : [firstLine(details.content ?? "")];
+      const expandedDetails: string[] = [];
+      if (failed) {
+        expandedDetails.push(`原因：${details.message}`);
+      } else {
+        expandedDetails.push(`完整内容：${details.content ?? "(empty)"}`);
+        if (details.replaces !== undefined) expandedDetails.push(`替换：${details.replaces}`);
+      }
+      if (details.usage !== undefined && details.charLimit !== undefined) {
+        expandedDetails.push(`用量：${formatUsage(details.usage, details.charLimit)}`);
+      }
+      return new MemoryCard(
+        {
+          toolName: "dual_mem_upsert",
+          scope: details.scope,
+          category: details.category,
+          status: failed ? "error" : "success",
+          statusText,
+          summary,
+          candidates: failed ? details.candidates : undefined,
+          expandedDetails,
+          expanded: renderOptions.expanded,
+        },
+        theme,
+      );
+    },
     async execute(
       _toolCallId: string,
       params: { scope: MemoryScope; category: string; content: string; replaces?: string },
@@ -89,6 +163,8 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             scope: params.scope,
             category: params.category,
             message: "Project memory is unavailable for this directory.",
+            content: params.content,
+            replaces: params.replaces,
           },
           isError: true,
         };
@@ -109,6 +185,8 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             result.candidates,
             result.usage,
             result.charLimit,
+            params.content,
+            params.replaces,
           );
         }
         const suffix =
@@ -125,6 +203,8 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             category: params.category,
             action: result.value.action,
             message,
+            content: params.content,
+            replaces: params.replaces,
             usage: result.value.usage,
             charLimit: result.value.charLimit,
           },
@@ -136,7 +216,14 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             : `Unexpected error while saving memory: ${String(error)}`;
         return {
           content: [{ type: "text", text: message }],
-          details: { ok: false, scope: params.scope, category: params.category, message },
+          details: {
+            ok: false,
+            scope: params.scope,
+            category: params.category,
+            message,
+            content: params.content,
+            replaces: params.replaces,
+          },
           isError: true,
         };
       }
@@ -151,6 +238,8 @@ function failureResult(
   candidates: readonly string[] | undefined,
   usage: number | undefined,
   charLimit: number | undefined,
+  content: string,
+  replaces: string | undefined,
 ): { content: Array<{ type: "text"; text: string }>; details: UpsertToolDetails; isError: true } {
   const body =
     candidates && candidates.length > 0
@@ -163,6 +252,8 @@ function failureResult(
       scope,
       category,
       message,
+      content,
+      replaces,
       usage,
       charLimit,
       candidates: candidates ? [...candidates] : undefined,

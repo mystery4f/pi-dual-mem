@@ -8,6 +8,7 @@
 import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { MemoryLockTimeoutError, type MemoryStore, MemoryUnavailableError } from "../store.js";
+import { firstLine, formatUsage, MemoryCard } from "../ui/memory-card.js";
 import type { MemoryScope } from "./read.js";
 
 export interface DeleteToolDetails {
@@ -44,6 +45,62 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
     description:
       "Delete one long-term memory entry by a unique substring. If the query matches no entry or several entries, nothing is deleted and the candidates are returned.",
     parameters: DeleteParameters,
+    renderShell: "self",
+    renderCall(args, theme, context) {
+      const params = args as { scope?: MemoryScope; query?: string };
+      return new MemoryCard(
+        {
+          toolName: "dual_mem_delete",
+          scope: params.scope,
+          matchLabel: "按关键词匹配",
+          summary: [`“${params.query ?? ""}”`],
+          expandedDetails: [`完整查询：${params.query ?? ""}`],
+          expanded: context.expanded,
+        },
+        theme,
+      );
+    },
+    renderResult(result, renderOptions, theme) {
+      const details = result.details as DeleteToolDetails | undefined;
+      if (details === undefined) {
+        return new MemoryCard(
+          {
+            toolName: "dual_mem_delete",
+            matchLabel: "按关键词匹配",
+            status: "error",
+            statusText: "未保存",
+            summary: ["No result details."],
+            expanded: renderOptions.expanded,
+          },
+          theme,
+        );
+      }
+      const failed = details.ok === false || result.isError === true;
+      const expandedDetails: string[] = [];
+      if (failed) {
+        expandedDetails.push(`原因：${details.message}`);
+      } else if (details.deleted !== undefined) {
+        expandedDetails.push(`完整内容：${details.deleted.content}`);
+      }
+      if (details.usage !== undefined && details.charLimit !== undefined) {
+        expandedDetails.push(`用量：${formatUsage(details.usage, details.charLimit)}`);
+      }
+      return new MemoryCard(
+        {
+          toolName: "dual_mem_delete",
+          scope: details.scope,
+          matchLabel: "按关键词匹配",
+          category: details.deleted?.category,
+          status: failed ? "error" : "success",
+          statusText: failed ? "未保存" : "已删除",
+          summary: failed ? [details.message] : [firstLine(details.deleted?.content ?? "")],
+          candidates: failed ? details.candidates : undefined,
+          expandedDetails,
+          expanded: renderOptions.expanded,
+        },
+        theme,
+      );
+    },
     async execute(
       _toolCallId: string,
       params: { scope: MemoryScope; query: string },

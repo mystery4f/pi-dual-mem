@@ -93,6 +93,48 @@ describe("global memory injection", () => {
       "- [architecture] uses vitest",
     );
   });
+  it("keeps both non-empty sections separate and preserves each entry boundary", async () => {
+    const { fake, root } = await setup();
+    const tool = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root, sessionId: "session-both" });
+    await tool?.execute(
+      "both-1",
+      { scope: "global", category: "preference", content: "global one" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await tool?.execute(
+      "both-2",
+      { scope: "global", category: "gotcha", content: "global two" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await tool?.execute(
+      "both-3",
+      { scope: "project", category: "architecture", content: "project one" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await tool?.execute(
+      "both-4",
+      { scope: "project", category: "convention", content: "project two" },
+      undefined,
+      undefined,
+      ctx,
+    );
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, ctx);
+    expect(event.systemPromptOptions.sections.global_memory).toBe(
+      "- [preference] global one\n- [gotcha] global two",
+    );
+    expect(event.systemPromptOptions.sections.project_memory).toBe(
+      "- [architecture] project one\n- [convention] project two",
+    );
+  });
 });
 
 describe("legacy memory plugin detection", () => {

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -140,6 +140,37 @@ describe("MemoryStore.upsert", () => {
     const buffer = Buffer.from("\uFEFF- [preference] utf16", "utf16le");
     await writeFile(file, buffer);
     await expect(store.read()).rejects.toThrow(/UTF-16/);
+  });
+  it("serializes concurrent writes without losing entries or leaving a partial file", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) =>
+        store.upsert({ category: "preference", content: `concurrent-${index}` }),
+      ),
+    );
+    expect(results.every((result) => result.ok)).toBe(true);
+    const text = await readFile(file, "utf8");
+    for (let index = 0; index < 8; index += 1) {
+      expect(text).toContain(`- [preference] concurrent-${index}`);
+    }
+    const lines = text.split("\n").filter((line) => line !== "");
+    expect(lines).toHaveLength(8);
+    expect(lines.every((line) => /^- \[preference\] concurrent-\d+$/.test(line))).toBe(true);
+  });
+
+  it("keeps the original file readable after a simulated write failure", async () => {
+    if (process.platform === "win32" || process.getuid?.() === 0) return;
+    await store.upsert({ category: "preference", content: "original" });
+    const before = await readFile(file, "utf8");
+    const directory = join(root, "global");
+    await chmod(directory, 0o555);
+    try {
+      await expect(
+        store.upsert({ category: "preference", content: "should-not-land" }),
+      ).rejects.toThrow();
+    } finally {
+      await chmod(directory, 0o755);
+    }
+    expect(await readFile(file, "utf8")).toBe(before);
   });
 });
 

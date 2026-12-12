@@ -93,6 +93,10 @@ export class MemoryStore {
   }
 
   async upsert(input: UpsertInput): Promise<MemoryResult<UpsertOutcome>> {
+    return withLock(this.filePath, () => this.upsertLocked(input));
+  }
+
+  private async upsertLocked(input: UpsertInput): Promise<MemoryResult<UpsertOutcome>> {
     const content = foldToSingleLine(input.content).trim();
     if (content === "") return failure("E_INVALID", "Content must not be empty.");
     if (content.length > ENTRY_CONTENT_LIMIT) {
@@ -170,7 +174,7 @@ export class MemoryStore {
         value: { action, entry, usage: nextText.length, charLimit: this.charLimit },
       };
     }
-    await this.persist(nextText);
+    await this.persistLocked(nextText);
     return {
       ok: true,
       value: { action, entry, usage: nextText.length, charLimit: this.charLimit },
@@ -178,6 +182,10 @@ export class MemoryStore {
   }
 
   async delete(query: string): Promise<MemoryResult<DeleteOutcome>> {
+    return withLock(this.filePath, () => this.deleteLocked(query));
+  }
+
+  private async deleteLocked(query: string): Promise<MemoryResult<DeleteOutcome>> {
     const needle = query.trim();
     if (needle === "") return failure("E_INVALID", "The query must not be empty.");
     const text = await this.readText();
@@ -206,7 +214,7 @@ export class MemoryStore {
     const lines = bodyLines(parsed.text);
     lines.splice(target.line - 1, 1);
     const nextText = joinBodyLines(lines);
-    await this.persist(nextText);
+    await this.persistLocked(nextText);
     return {
       ok: true,
       value: {
@@ -264,23 +272,21 @@ export class MemoryStore {
     return normalizeLineEndings(stripBom(buffer.toString("utf8")));
   }
 
-  private async persist(text: string): Promise<void> {
+  private async persistLocked(text: string): Promise<void> {
     try {
       await mkdir(dirname(this.filePath), { recursive: true });
     } catch (error) {
       throw new MemoryUnavailableError(this.filePath, error);
     }
-    await withLock(this.filePath, async () => {
-      await this.backupExisting();
-      const temporaryPath = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-      try {
-        await writeFile(temporaryPath, text, "utf8");
-        await rename(temporaryPath, this.filePath);
-      } catch (error) {
-        await rm(temporaryPath, { force: true }).catch(() => {});
-        throw new MemoryUnavailableError(this.filePath, error);
-      }
-    });
+    await this.backupExisting();
+    const temporaryPath = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    try {
+      await writeFile(temporaryPath, text, "utf8");
+      await rename(temporaryPath, this.filePath);
+    } catch (error) {
+      await rm(temporaryPath, { force: true }).catch(() => {});
+      throw new MemoryUnavailableError(this.filePath, error);
+    }
   }
 
   private async backupExisting(): Promise<void> {
@@ -361,6 +367,11 @@ function errorCode(error: unknown): string | undefined {
 }
 
 async function withLock<T>(filePath: string, work: () => Promise<T>): Promise<T> {
+  try {
+    await mkdir(dirname(filePath), { recursive: true });
+  } catch (error) {
+    throw new MemoryUnavailableError(filePath, error);
+  }
   const lockPath = `${filePath}.lock`;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let handle: Awaited<ReturnType<typeof open>> | undefined;
