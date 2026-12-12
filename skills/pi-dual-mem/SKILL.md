@@ -1,57 +1,57 @@
 ---
 name: pi-dual-mem
-description: 查看和手动维护 pi-dual-mem 的两层长期记忆文件。触发词：pi-dual-mem、记忆文件在哪、MEMORY.md、记忆存哪里、手动改记忆、记忆排障。
+description: Inspect and maintain pi-dual-mem's two-layer long-term memory files. Triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting.
 ---
 
-# pi-dual-mem 维护
+# pi-dual-mem maintenance
 
-pi-dual-mem 把长期记忆分成两个普通 Markdown 文件：全局记忆跨项目共享，项目记忆按仓库隔离。模型通过 `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` 读写，用户也可以直接编辑文件。
+pi-dual-mem keeps long-term memory in two plain Markdown files: global memory is shared across projects, and project memory is isolated to one repository. The model reads and writes them through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read`; users can also edit the files directly.
 
-## 文件位置
+## File locations
 
-默认根目录是 `~/.pi/agent/dual-mem`（由 `pi-dual-mem.dataDir` 改变）：
+The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`):
 
-| 库 | 默认文件 |
+| Store | Default file |
 | --- | --- |
-| 全局记忆 | `~/.pi/agent/dual-mem/global/MEMORY.md` |
-| 项目记忆 | `~/.pi/agent/dual-mem/projects/<项目键>/MEMORY.md` |
+| Global memory | `~/.pi/agent/dual-mem/global/MEMORY.md` |
+| Project memory | `~/.pi/agent/dual-mem/projects/<project-key>/MEMORY.md` |
 
-每个文件一行一条：`- [category] content`。`category` 只能是 `preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`；单条正文最多 500 字符，不能换行。注入时按上述分类顺序分组，非法行不会进入系统提示，但会保留在文件里。
+Each line is one entry: `- [category] content`. `category` must be one of `preference`, `architecture`, `decision`, `convention`, `gotcha`, `workflow`; one entry body is at most 500 characters and cannot contain a line break. Injection groups entries in that category order; invalid lines never enter the system prompt but stay in the file.
 
-## 配置键
+## Settings
 
-配置写在 pi 的 `settings.json` 的 `pi-dual-mem` 对象下：
+Settings live under the `pi-dual-mem` object in pi's `settings.json`:
 
-| 键 | 默认值 | 作用 |
+| Key | Default | Purpose |
 | --- | --- | --- |
-| `globalCharLimit` | `8000` | 全局 `MEMORY.md` 的总字符上限，超限写入被拒绝 |
-| `projectCharLimit` | `12000` | 单个项目 `MEMORY.md` 的总字符上限，超限写入被拒绝 |
-| `dataDir` | `<agentDir>/dual-mem` | 两个库的根目录；`~` 按用户 home 展开，`~/x` 是 home 下的 `x` |
+| `globalCharLimit` | `8000` | Total character limit for the global `MEMORY.md`; writes over the limit are rejected |
+| `projectCharLimit` | `12000` | Character limit for one project's `MEMORY.md`; writes over the limit are rejected |
+| `dataDir` | `<agentDir>/dual-mem` | Root directory for both stores; `~` expands to the user's home and `~/x` is `x` under home |
 
-非法值不会让插件崩溃：启动时会提示哪个键无效并回退默认值。
+Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 
-## 项目键怎么命名
+## How project keys are named
 
-项目键来自当前仓库的 git remote，按 remote 名字排序后取第一个可用地址：
+A project key comes from the current repository's git remotes. The plugin sorts remotes by name and takes the first usable URL:
 
-- URL 归一化为 `host[:port]/path`，去掉凭据和末尾 `.git`，例如 `github.com/owner/repo`。
-- 没有可用 remote 时使用 `local/<当前目录的绝对路径>`；本地文件路径的 remote 不参与命名。
-- 归一化后的键编码成单级安全目录名：路径分隔符变成 `__`，Windows 非法字符和保留设备名会清理，超过 200 字节时截断并追加一段短哈希。
+- A URL is normalized to `host[:port]/path`, dropping credentials and a trailing `.git`, for example `github.com/owner/repo`.
+- With no usable remote, the key is `local/<absolute path of the current directory>`; local-path remotes do not participate in naming.
+- The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
 
-同一个 remote 的不同 clone 会落在同一个项目库；同名但 remote 不同的仓库不会混在一起。
+Different clones of the same remote share one project store; repositories with the same name but different remotes never mix.
 
-## 排障顺序
+## Troubleshooting order
 
-- 先运行 `/memory status`：它显示两库路径、条目数、字符用量与百分比、备份路径、非法行，以及当前会话快照落后磁盘的条数。
-- 要机器可读的全量清单，在插件仓库运行 `node scripts/list-memories.mjs`：不需要构建，会打印每个库的路径、条目数和每条描述。
-- 文件找不到：先确认 `dataDir` 和上面两个默认路径；项目文件还要确认当前目录的 git remote 是否和写入时一致。
-- 写入后模型没看见：当前会话使用冻结快照，正常，开新会话或压缩后才进入系统提示；需要立刻刷新时用 `/memory refresh`，但 `dual_mem_read` 本来就能读回磁盘上的新条目。
-- 写入被容量拒绝：`/memory status` 查看当前用量和上限；插件不会自动删除或摘要，由用户决定删哪条，删前备份在 `MEMORY.md.bak`。
-- 加载失败：错误信息会带 `E_MEMORY_UNAVAILABLE` 和文件路径；检查目录写权限、文件是否为 UTF-8 无 BOM，UTF-16 文件需要先转换。`.bak` 保留着上一次成功写入前的内容。
+- Start with `/memory status`: it shows both store paths, entry counts, character usage and percentages, backup paths, invalid lines, and how many entries the current session snapshot is behind disk.
+- For a machine-readable full listing, run `node scripts/list-memories.mjs` in the plugin repository: it needs no build and prints every store's path, entry count and every description.
+- File not found: check `dataDir` and the two default paths above; for a project file also check that the current directory's git remote matches the one used when the entry was written.
+- Written entry not visible to the model: the current session uses a frozen snapshot, so this is expected; open a new session or compact, or run `/memory refresh` to refresh immediately. `dual_mem_read` can always read new entries from disk.
+- Write rejected for capacity: `/memory status` shows current usage and limits; the plugin never auto-deletes or summarizes, so the user decides which entry to remove. The previous file is backed up at `MEMORY.md.bak`.
+- Load failure: the error message includes `E_MEMORY_UNAVAILABLE` and the file path. Check directory write permission and that the file is UTF-8 without BOM; convert UTF-16 files first. `.bak` holds the content from before the last successful write.
 
-## 手动修正一条记忆
+## Manually fixing one entry
 
-- 用编辑器打开对应 `MEMORY.md`，找到要改的 `- [category] content` 行。
-- 把整行替换成新的 `- [category] content`，保持分类名合法、正文在一行内且不超过 500 字符。
-- 保存后运行 `/memory show` 或 `node scripts/list-memories.mjs` 确认；新内容会在下一次会话、压缩或 `/memory refresh` 后进入系统提示，`dual_mem_read` 可立即读到。
-- 不要删除 `MEMORY.md.bak`；它是下一次写入失败时的恢复点。
+- Open the relevant `MEMORY.md` in an editor and find the `- [category] content` line to change.
+- Replace the whole line with a new `- [category] content`; keep the category valid and the body on one line of at most 500 characters.
+- After saving, run `/memory show` or `node scripts/list-memories.mjs` to confirm. New content enters the system prompt at the next session, compaction, or `/memory refresh`; `dual_mem_read` can read it immediately.
+- Do not delete `MEMORY.md.bak`; it is the recovery point if the next write fails.

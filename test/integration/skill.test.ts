@@ -44,7 +44,7 @@ describe("companion skill", () => {
   it("names both stores, every setting and the troubleshooting order", async () => {
     const text = await readFile(skillPath, "utf8");
     expect(text).toContain("~/.pi/agent/dual-mem/global/MEMORY.md");
-    expect(text).toContain("~/.pi/agent/dual-mem/projects/<项目键>/MEMORY.md");
+    expect(text).toContain("~/.pi/agent/dual-mem/projects/<project-key>/MEMORY.md");
     expect(text).toContain("globalCharLimit");
     expect(text).toContain("8000");
     expect(text).toContain("projectCharLimit");
@@ -54,7 +54,7 @@ describe("companion skill", () => {
     expect(text).toContain("git remote");
     expect(text).toContain("host[:port]/path");
     expect(text).toContain("local/");
-    expect(text).toContain("排障顺序");
+    expect(text).toContain("Troubleshooting order");
     expect(text).toContain("E_MEMORY_UNAVAILABLE");
     expect(text).toContain("MEMORY.md.bak");
   });
