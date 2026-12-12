@@ -17,10 +17,14 @@ export interface FakePi {
   entries: CapturedEntry[];
   settings: Record<string, unknown>;
   emit(event: string, payload: unknown, ctx?: ExtensionContext): Promise<unknown[]>;
+  /** Mark the fake runtime as bound after factory loading. */
+  markReady(): void;
 }
 
 export interface FakePiOptions {
   activeTools?: string[];
+  /** Throw action-method errors while the extension factory runs, like pi's loader. */
+  strictFactory?: boolean;
 }
 
 export function createFakePi(
@@ -28,6 +32,14 @@ export function createFakePi(
   options: FakePiOptions = {},
 ): FakePi {
   const activeTools = [...(options.activeTools ?? [])];
+  let ready = options.strictFactory !== true;
+  const requireReady = (): void => {
+    if (!ready) {
+      throw new Error(
+        "Extension runtime not initialized. Action methods cannot be called during extension loading.",
+      );
+    }
+  };
   const tools = new Map<string, ToolDefinition>();
   const commands = new Map<string, unknown>();
   const entries: CapturedEntry[] = [];
@@ -47,12 +59,15 @@ export function createFakePi(
       commands.set(name, options);
     },
     appendEntry(customType: string, data?: unknown) {
+      requireReady();
       entries.push({ customType, data });
     },
     getSettings() {
+      requireReady();
       return settings;
     },
     getActiveTools() {
+      requireReady();
       return [...activeTools];
     },
   } as unknown as ExtensionAPI;
@@ -63,6 +78,9 @@ export function createFakePi(
     commands,
     entries,
     settings,
+    markReady() {
+      ready = true;
+    },
     async emit(event, payload, ctx) {
       const list = handlers.get(event) ?? [];
       const results: unknown[] = [];

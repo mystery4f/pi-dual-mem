@@ -34,7 +34,9 @@ export interface MoveToolOptions {
   readonly globalStore: MemoryStore;
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
-  readonly writePolicy?: WritePolicyConfig;
+  readonly writePolicy?: WritePolicyConfig | (() => WritePolicyConfig);
+  /** Resolve deferred settings before the first action. */
+  readonly ensureConfig?: () => void;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
 }
@@ -143,6 +145,7 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
     ): Promise<MoveResult> {
+      options.ensureConfig?.();
       if (params.from === params.to) {
         return failure(params, "The source and destination scopes must differ. Nothing was moved.");
       }
@@ -160,10 +163,9 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
         return failure(params, "Project memory is unavailable for this directory.");
       }
 
-      const policies = [
-        options.writePolicy?.[params.from] ?? "auto",
-        options.writePolicy?.[params.to] ?? "auto",
-      ];
+      const policyConfig =
+        typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy;
+      const policies = [policyConfig?.[params.from] ?? "auto", policyConfig?.[params.to] ?? "auto"];
       if (policies.includes("off")) {
         return failure(
           params,

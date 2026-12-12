@@ -30,7 +30,9 @@ export interface DeleteToolOptions {
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
   /** Called after a successful write so the status bar can refresh. */
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
-  readonly writePolicy?: WritePolicyConfig;
+  readonly writePolicy?: WritePolicyConfig | (() => WritePolicyConfig);
+  /** Resolve deferred settings before the first action. */
+  readonly ensureConfig?: () => void;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
 }
@@ -125,6 +127,7 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
     ): Promise<DeleteResult> {
+      options.ensureConfig?.();
       let store: MemoryStore | undefined;
       try {
         store =
@@ -138,7 +141,9 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         return failure(params.scope, "Project memory is unavailable for this directory.");
       }
 
-      const policy = options.writePolicy?.[params.scope] ?? "auto";
+      const policyConfig =
+        typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy;
+      const policy = policyConfig?.[params.scope] ?? "auto";
       if (policy === "off") {
         return failure(
           params.scope,

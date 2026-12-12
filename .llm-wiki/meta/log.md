@@ -20,3 +20,6 @@
 ## [2026-12-12T20:23:34.840Z] observe
 - slug: "obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件", title: "pi-dual-mem v1 已安装并禁用旧记忆插件", relevance: "high"
 
+## [2026-12-12T21:21:41.336Z] observe
+- slug: "obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section", title: "pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section", relevance: "medium"
+

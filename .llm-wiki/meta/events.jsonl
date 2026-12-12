@@ -4,3 +4,4 @@
 {"slug":"obs-2026-12-12-v2-自动收集记忆已列为必做","title":"v2 自动收集记忆已列为必做","relevance":"medium","timestamp":"2026-12-12T17:17:29.875Z","kind":"observe"}
 {"page_type":"synthesis","title":"pi-dual-mem 评审 v1 处理清单（共识版）","path":"syntheses/pi-dual-mem-评审-v1-处理清单共识版","timestamp":"2026-12-12T18:31:23.434Z","kind":"ensure_page"}
 {"slug":"obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件","title":"pi-dual-mem v1 已安装并禁用旧记忆插件","relevance":"high","timestamp":"2026-12-12T20:23:34.840Z","kind":"observe"}
+{"slug":"obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section","title":"pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section","relevance":"medium","timestamp":"2026-12-12T21:21:41.336Z","kind":"observe"}

@@ -21,6 +21,8 @@ export interface MemoryCommandOptions {
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
+  /** Resolve deferred settings before the first action. */
+  readonly ensureConfig?: () => void;
 }
 
 interface StoreReport {
@@ -35,6 +37,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
     description:
       "Show dual-layer memory status, entries, refresh, log, undo, or confirm a pending write",
     handler: async (args, ctx) => {
+      options.ensureConfig?.();
       const parts = args.trim() === "" ? [] : args.trim().split(/\s+/);
       const action = parts[0] ?? "status";
       if (action === "status" && parts.length <= 1) {

@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-12T20:23:34.842Z",
+  "last_updated": "2026-12-12T21:21:41.338Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -33,6 +33,22 @@
       "relevance": "medium",
       "observed_at": "2026-12-12T16:43:46.716Z",
       "source_context": "pi-dual-mem Phase 1 spec — 工具 UI 决策",
+      "created": "2026-12-12",
+      "updated": "2026-12-12"
+    },
+    "sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section",
+      "tags": [
+        "pi-dual-mem",
+        "injection",
+        "system-prompt"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section",
+      "relevance": "medium",
+      "observed_at": "2026-12-12T21:21:41.333Z",
+      "source_context": "回答用户关于 pi-dual-mem 规范注入位置的追问",
       "created": "2026-12-12",
       "updated": "2026-12-12"
     },

@@ -30,9 +30,14 @@ export interface ChangeRecord {
 export type ChangeInput = Omit<ChangeRecord, "id" | "timestamp">;
 
 export class ChangeLog {
-  readonly filePath: string;
+  filePath: string;
 
   constructor(dataDir: string) {
+    this.filePath = join(dataDir, "changes.jsonl");
+  }
+
+  /** Re-point the log after settings are resolved or refreshed. */
+  configure(dataDir: string): void {
     this.filePath = join(dataDir, "changes.jsonl");
   }
 

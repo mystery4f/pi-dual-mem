@@ -47,7 +47,7 @@
 | 11 | `projectKey` 与 `projectAliases` 覆盖推导键 | `src/project-key.ts`、`src/project-store.ts` |
 | 13 | 旁车日期文件与 `/memory show` 的“记录 / 更新” | `src/dates.ts`、`src/store.ts`、`src/commands/memory.ts` |
 
-验收：`npm run verify` 12 files / 88 tests passed。
+验收：`npm run verify` 13 files / 90 tests passed。
 
 ## v2 必须提供
 

@@ -33,6 +33,8 @@ export interface ReadToolDetails {
 export interface ReadToolOptions {
   readonly globalStore: MemoryStore;
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
+  /** Resolve deferred settings before the first action. */
+  readonly ensureConfig?: () => void;
 }
 
 const ReadParameters = Type.Object({
@@ -117,6 +119,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       details: ReadToolDetails;
       isError?: boolean;
     }> {
+      options.ensureConfig?.();
       const requested = params.scope ?? "both";
       const summaries: ReadStoreSummary[] = [];
       if (requested === "global" || requested === "both") {

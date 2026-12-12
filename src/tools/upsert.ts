@@ -34,7 +34,9 @@ export interface UpsertToolOptions {
   readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
   /** Called after a successful write so the status bar can refresh. */
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
-  readonly writePolicy?: WritePolicyConfig;
+  readonly writePolicy?: WritePolicyConfig | (() => WritePolicyConfig);
+  /** Resolve deferred settings before the first action. */
+  readonly ensureConfig?: () => void;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
 }
@@ -168,6 +170,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
     ): Promise<UpsertResult> {
+      options.ensureConfig?.();
       const store =
         params.scope === "global" ? options.globalStore : await options.resolveProjectStore?.(ctx);
       if (store === undefined) {
@@ -190,7 +193,9 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         };
       }
 
-      const policy = options.writePolicy?.[params.scope] ?? "auto";
+      const policyConfig =
+        typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy;
+      const policy = policyConfig?.[params.scope] ?? "auto";
       if (policy === "off") {
         return failureResult(
           params.scope,

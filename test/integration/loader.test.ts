@@ -1,0 +1,66 @@
+/**
+ * The real pi extension loader runs factories with throwing action stubs.
+ * These tests guard that the factory only registers and that settings are
+ * resolved later, from a bound runtime.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { discoverAndLoadExtensions } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it } from "vitest";
+import piDualMemExtension from "../../src/index.js";
+import { MEMORY_GUIDANCE } from "../../src/injection.js";
+import {
+  createBeforeAgentStartEvent,
+  createFakeContext,
+  createFakePi,
+} from "../support/fake-pi.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+describe("pi extension loading", () => {
+  it("loads the real entry through pi's loader with an empty error list", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-loader-"));
+    roots.push(root);
+    const entry = fileURLToPath(new URL("../../src/index.ts", import.meta.url));
+
+    const result = await discoverAndLoadExtensions([entry], root, join(root, "agent"));
+
+    expect(result.errors).toEqual([]);
+    expect(result.extensions).toHaveLength(1);
+    const extension = result.extensions[0];
+    expect(extension?.tools.has("dual_mem_upsert")).toBe(true);
+    expect(extension?.tools.has("dual_mem_move")).toBe(true);
+    expect(extension?.handlers.get("before_agent_start")?.length).toBeGreaterThan(0);
+  });
+
+  it("does not touch action methods while the factory runs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-strict-"));
+    roots.push(root);
+    const fake = createFakePi(
+      { "pi-dual-mem": { dataDir: join(root, "data") } },
+      { strictFactory: true },
+    );
+
+    expect(() => piDualMemExtension(fake.api)).not.toThrow();
+    expect(fake.tools.has("dual_mem_upsert")).toBe(true);
+    expect(fake.commands.has("memory")).toBe(true);
+
+    fake.markReady();
+    const ctx = createFakeContext({ cwd: root, sessionId: "strict-factory-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, ctx);
+
+    expect(event.systemPromptOptions.sections.memory_guidance).toBe(MEMORY_GUIDANCE);
+    expect(event.systemPromptOptions.sections.global_memory).toBe("");
+  });
+});

@@ -83,11 +83,11 @@ export interface StoreOptions {
 }
 
 export class MemoryStore {
-  readonly filePath: string;
-  readonly charLimit: number;
-  readonly backupPath: string;
-  readonly datesPath: string;
-  private readonly dateStore: EntryDateStore;
+  filePath: string;
+  charLimit: number;
+  backupPath: string;
+  datesPath: string;
+  private dateStore: EntryDateStore;
 
   constructor(options: StoreOptions) {
     this.filePath = options.filePath;
@@ -95,6 +95,15 @@ export class MemoryStore {
     this.backupPath = `${options.filePath}.bak`;
     this.datesPath = `${options.filePath}.dates.json`;
     this.dateStore = new EntryDateStore(options.filePath);
+  }
+
+  /** Re-point this store when settings are resolved after extension loading. */
+  configure(filePath: string, charLimit: number): void {
+    this.filePath = filePath;
+    this.charLimit = charLimit;
+    this.backupPath = `${filePath}.bak`;
+    this.datesPath = `${filePath}.dates.json`;
+    this.dateStore = new EntryDateStore(filePath);
   }
 
   async read(): Promise<MemoryReadState> {
