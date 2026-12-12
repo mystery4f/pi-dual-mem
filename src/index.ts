@@ -63,6 +63,18 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     await refreshStatus(ctx).catch(() => {});
   });
 
+  pi.on("session_compact", async (_event, ctx) => {
+    await snapshots.refresh(ctx);
+    await refreshStatus(ctx).catch(() => {});
+  });
+
+  pi.on("session_tree", async (_event, ctx) => {
+    // Navigating the tree can switch branches; the next turn must select the
+    // snapshot stored on the new branch instead of reusing the cache.
+    snapshots.reset();
+    await refreshStatus(ctx).catch(() => {});
+  });
+
   pi.registerTool(
     createUpsertTool({
       globalStore,

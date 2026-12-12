@@ -21,6 +21,7 @@ export interface MemorySnapshot extends SnapshotContent {
 
 export class SnapshotService {
   private current: MemorySnapshot | undefined;
+  private activeSessionId: string | undefined;
 
   constructor(
     private readonly pi: ExtensionAPI,
@@ -29,6 +30,7 @@ export class SnapshotService {
 
   reset(): void {
     this.current = undefined;
+    this.activeSessionId = undefined;
   }
 
   getCurrent(): MemorySnapshot | undefined {
@@ -37,10 +39,15 @@ export class SnapshotService {
 
   async ensure(ctx: ExtensionContext): Promise<MemorySnapshot> {
     const sessionId = ctx.sessionManager.getSessionId();
-    if (this.current?.sessionId === sessionId) return this.current;
-    const existing = findLatestSnapshot(ctx.sessionManager.getBranch(), sessionId);
-    if (existing) {
+    if (this.current !== undefined && this.activeSessionId === sessionId) return this.current;
+    const branch = ctx.sessionManager.getBranch();
+    // A fork copies the parent branch into a new session file, so the latest
+    // branch snapshot may belong to the parent session. Branch scope is the
+    // validation: snapshots from unrelated sessions are never in this tree.
+    const existing = findLatestSnapshot(branch, sessionId) ?? findLatestSnapshot(branch);
+    if (existing !== undefined) {
       this.current = existing;
+      this.activeSessionId = sessionId;
       return existing;
     }
     return this.refresh(ctx);
@@ -48,27 +55,29 @@ export class SnapshotService {
 
   async refresh(ctx: ExtensionContext): Promise<MemorySnapshot> {
     const content = await this.capture(ctx);
+    const sessionId = ctx.sessionManager.getSessionId();
     const snapshot: MemorySnapshot = {
-      sessionId: ctx.sessionManager.getSessionId(),
+      sessionId,
       createdAt: new Date().toISOString(),
       ...content,
     };
     this.pi.appendEntry(SNAPSHOT_CUSTOM_TYPE, snapshot);
     this.current = snapshot;
+    this.activeSessionId = sessionId;
     return snapshot;
   }
 }
 
 export function findLatestSnapshot(
   entries: readonly SessionEntry[],
-  sessionId: string,
+  sessionId?: string,
 ): MemorySnapshot | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index];
     if (entry?.type !== "custom" || entry.customType !== SNAPSHOT_CUSTOM_TYPE) continue;
     const data = entry.data;
     if (!isSnapshot(data)) continue;
-    if (data.sessionId !== sessionId) continue;
+    if (sessionId !== undefined && data.sessionId !== sessionId) continue;
     return data;
   }
   return undefined;

@@ -26,12 +26,17 @@ interface StoreReport {
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
   pi.registerCommand("memory", {
-    description: "Show dual-layer memory status or entries",
+    description: "Show dual-layer memory status, entries, or refresh the snapshot",
     handler: async (args, ctx) => {
       const parts = args.trim() === "" ? [] : args.trim().split(/\s+/);
       const action = parts[0] ?? "status";
       if (action === "status" && parts.length <= 1) {
         await showStatus(ctx, options);
+        return;
+      }
+      if (action === "refresh" && parts.length <= 1) {
+        await options.snapshots.refresh(ctx);
+        ctx.ui.notify("Memory snapshot refreshed; it takes effect in the next turn.", "info");
         return;
       }
       if (action === "show" && parts.length <= 2) {
@@ -43,7 +48,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showEntries(ctx, options, target);
         return;
       }
-      ctx.ui.notify("Usage: /memory status | /memory show [global|project]", "info");
+      ctx.ui.notify(
+        "Usage: /memory status | /memory show [global|project] | /memory refresh",
+        "info",
+      );
     },
   });
 }
