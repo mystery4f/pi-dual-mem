@@ -4,9 +4,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { appendFile, mkdtemp, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
@@ -136,5 +138,49 @@ describe("status bar", () => {
     expect(status).toBeDefined();
     expect(status).toContain("G ");
     expect(status).toContain("P ");
+  });
+});
+
+describe("legacy import script", () => {
+  it("runs on a copied source, reports problems and skips duplicates on a second run", async () => {
+    const { root } = await setup();
+    const amasterDir = join(root, "legacy-amaster");
+    const yandyDir = join(root, "legacy-yandy");
+    const targetDir = join(root, "legacy-target");
+    await mkdir(amasterDir, { recursive: true });
+    await writeFile(
+      join(amasterDir, "MEMORY.md"),
+      `old global fact\n§\nsecond old fact\n§\n${"x".repeat(501)}`,
+      "utf8",
+    );
+    await writeFile(join(amasterDir, "USER.md"), "user prefers tea\n", "utf8");
+    const projectDir = join(yandyDir, "git", "github.com__owner__repo");
+    await mkdir(projectDir, { recursive: true });
+    await writeFile(join(projectDir, "MEMORY.md"), "- [Uses vitest](uses-vitest.md)\n", "utf8");
+    await writeFile(
+      join(projectDir, "uses-vitest.md"),
+      "---\nname: Uses vitest\ndescription: Uses vitest in this repo\ntype: project\n---\n\nUses vitest in this repo\n",
+      "utf8",
+    );
+    const scriptPath = fileURLToPath(new URL("../../scripts/import-legacy.mjs", import.meta.url));
+    const runImport = (extra: string[] = []): string =>
+      execFileSync(
+        process.execPath,
+        [scriptPath, "--amaster", amasterDir, "--yandy", yandyDir, "--to", targetDir, ...extra],
+        { cwd: root, encoding: "utf8" },
+      );
+
+    const dryRun = runImport();
+    expect(dryRun).toContain("Mode: DRY RUN");
+    expect(dryRun).toContain("Unclassified entries: 3");
+    expect(dryRun).toContain("Over limit entries: 1");
+    expect(dryRun).toContain("Would import: 4");
+
+    expect(runImport(["--write"])).toContain("Imported: 4");
+    const globalFile = join(targetDir, "global", "MEMORY.md");
+    const afterFirstRun = await readFile(globalFile, "utf8");
+    expect(afterFirstRun).toContain("- [architecture] old global fact");
+    expect(runImport(["--write"])).toContain("Duplicates skipped: 4");
+    expect(await readFile(globalFile, "utf8")).toBe(afterFirstRun);
   });
 });

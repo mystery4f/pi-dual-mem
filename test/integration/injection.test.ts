@@ -94,3 +94,35 @@ describe("global memory injection", () => {
     );
   });
 });
+
+describe("legacy memory plugin detection", () => {
+  it("warns when an old memory tool is still active", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-legacy-"));
+    roots.push(root);
+    const fake = createFakePi(
+      { "pi-dual-mem": { dataDir: join(root, "data") } },
+      { activeTools: ["dual_mem_upsert", "memory", "memory_read"] },
+    );
+    piDualMemExtension(fake.api);
+    const ctx = createFakeContext({ sessionId: "session-legacy" });
+    await fake.emit("session_start", {}, ctx);
+
+    const warnings = ctx.testUi.notifications.filter(
+      (item) => item.type === "warning" && item.message.includes("Legacy memory tools"),
+    );
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.message).toContain("memory, memory_read");
+    expect(warnings[0]?.message).toContain("/tools");
+    expect(warnings[0]?.message).toContain("settings.json");
+    expect(warnings[0]?.message).toContain("restart pi");
+  });
+
+  it("stays quiet when only pi-dual-mem tools are active", async () => {
+    const { fake } = await setup();
+    const ctx = createFakeContext({ sessionId: "session-clean" });
+    await fake.emit("session_start", {}, ctx);
+    expect(
+      ctx.testUi.notifications.filter((item) => item.message.includes("Legacy memory tools")),
+    ).toHaveLength(0);
+  });
+});

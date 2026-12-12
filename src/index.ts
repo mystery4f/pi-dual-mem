@@ -14,6 +14,7 @@ import type {
 import { registerMemoryCommand } from "./commands/memory.js";
 import { loadConfig } from "./config.js";
 import { MEMORY_GUIDANCE, renderMemorySection } from "./injection.js";
+import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { ProjectStoreResolver } from "./project-store.js";
 import { SnapshotService } from "./snapshot.js";
 import { MemoryStore } from "./store.js";
@@ -48,6 +49,10 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
 
   pi.on("session_start", async (_event, ctx) => {
     for (const warning of config.warnings) ctx.ui.notify(`[pi-dual-mem] ${warning}`, "warning");
+    const legacyTools = findLegacyMemoryTools(pi.getActiveTools());
+    if (legacyTools.length > 0) {
+      ctx.ui.notify(`[pi-dual-mem] ${legacyMemoryWarning(legacyTools)}`, "warning");
+    }
     snapshots.reset();
     projectResolver.clear();
     await refreshStatus(ctx).catch(() => {});

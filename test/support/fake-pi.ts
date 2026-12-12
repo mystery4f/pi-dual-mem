@@ -19,7 +19,15 @@ export interface FakePi {
   emit(event: string, payload: unknown, ctx?: ExtensionContext): Promise<unknown[]>;
 }
 
-export function createFakePi(settings: Record<string, unknown> = {}): FakePi {
+export interface FakePiOptions {
+  activeTools?: string[];
+}
+
+export function createFakePi(
+  settings: Record<string, unknown> = {},
+  options: FakePiOptions = {},
+): FakePi {
+  const activeTools = [...(options.activeTools ?? [])];
   const tools = new Map<string, ToolDefinition>();
   const commands = new Map<string, unknown>();
   const entries: CapturedEntry[] = [];
@@ -43,6 +51,9 @@ export function createFakePi(settings: Record<string, unknown> = {}): FakePi {
     },
     getSettings() {
       return settings;
+    },
+    getActiveTools() {
+      return [...activeTools];
     },
   } as unknown as ExtensionAPI;
 
