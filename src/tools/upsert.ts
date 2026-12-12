@@ -216,7 +216,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           return failureResult(
             params.scope,
             params.category,
-            "The global write policy is confirm, but the pending queue is unavailable. Nothing was written.",
+            "The write policy is confirm, but the pending queue is unavailable. Nothing was written.",
             undefined,
             undefined,
             undefined,

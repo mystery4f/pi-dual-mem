@@ -20,6 +20,7 @@ export interface MemoryCommandOptions {
   readonly snapshots: SnapshotService;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
+  readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
 }
 
 interface StoreReport {
@@ -212,6 +213,7 @@ async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions)
     },
     ctx,
   );
+  if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
   ctx.ui.notify(outcome.message, outcome.ok ? "info" : "warning");
 }
 

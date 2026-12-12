@@ -69,4 +69,21 @@ describe("resolveProjectKey", () => {
       }),
     ).toBe("manual");
   });
+
+  it("returns the manual key even when it is also an alias key", () => {
+    expect(
+      resolveProjectKey("github.com/acme/repo", {
+        projectKey: "shared",
+        aliases: { shared: "other" },
+      }),
+    ).toBe("shared");
+  });
+
+  it("does not chain aliases", () => {
+    expect(
+      resolveProjectKey("a", {
+        aliases: { a: "b", b: "c" },
+      }),
+    ).toBe("b");
+  });
 });

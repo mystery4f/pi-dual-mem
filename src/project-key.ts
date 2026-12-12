@@ -42,13 +42,11 @@ export interface ProjectKeyOptions {
 
 /**
  * Apply manual project-key overrides and aliases to a derived key. A manual
- * key wins over a derived-key alias; aliases are applied once to the result.
+ * key wins and is returned as-is; otherwise the derived key is aliased once.
  */
 export function resolveProjectKey(derivedKey: string, options: ProjectKeyOptions = {}): string {
-  let key = options.projectKey ?? options.aliases?.[derivedKey] ?? derivedKey;
-  const alias = options.aliases?.[key];
-  if (alias !== undefined && alias !== key) key = alias;
-  return key;
+  if (options.projectKey !== undefined) return options.projectKey;
+  return options.aliases?.[derivedKey] ?? derivedKey;
 }
 
 export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdentity> {

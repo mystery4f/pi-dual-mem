@@ -124,6 +124,7 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     snapshots,
     changeLog,
     pendingWrites,
+    onChanged: refreshStatus,
   });
 }
 
