@@ -6,9 +6,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "./config.js";
 import { MEMORY_GUIDANCE, renderMemorySection } from "./injection.js";
+import { ProjectStoreResolver } from "./project-store.js";
 import { SnapshotService } from "./snapshot.js";
 import { MemoryStore } from "./store.js";
 import { createUpsertTool } from "./tools/upsert.js";
@@ -21,14 +22,17 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     filePath: join(config.dataDir, "global", "MEMORY.md"),
     charLimit: config.globalCharLimit,
   });
+  const projectResolver = new ProjectStoreResolver(config.dataDir, config.projectCharLimit);
 
-  const snapshots = new SnapshotService(pi, async () => {
+  const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
     const global = await readSection(globalStore, "global_memory");
-    return { global, project: "" };
+    const project = await readProjectSection(projectResolver, ctx);
+    return { global, project };
   });
 
   pi.on("session_start", () => {
     snapshots.reset();
+    projectResolver.clear();
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
@@ -41,7 +45,24 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     };
   });
 
-  pi.registerTool(createUpsertTool({ globalStore }));
+  pi.registerTool(
+    createUpsertTool({
+      globalStore,
+      resolveProjectStore: async (ctx) => (await projectResolver.resolve(ctx.cwd)).store,
+    }),
+  );
+}
+
+async function readProjectSection(
+  resolver: ProjectStoreResolver,
+  ctx: ExtensionContext,
+): Promise<string> {
+  try {
+    const resolved = await resolver.resolve(ctx.cwd);
+    return await readSection(resolved.store, "project_memory");
+  } catch {
+    return "";
+  }
 }
 
 async function readSection(

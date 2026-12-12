@@ -24,7 +24,7 @@ export class SnapshotService {
 
   constructor(
     private readonly pi: ExtensionAPI,
-    private readonly capture: () => Promise<SnapshotContent>,
+    private readonly capture: (ctx: ExtensionContext) => Promise<SnapshotContent>,
   ) {}
 
   reset(): void {
@@ -43,7 +43,7 @@ export class SnapshotService {
   }
 
   async refresh(ctx: ExtensionContext): Promise<MemorySnapshot> {
-    const content = await this.capture();
+    const content = await this.capture(ctx);
     const snapshot: MemorySnapshot = {
       sessionId: ctx.sessionManager.getSessionId(),
       createdAt: new Date().toISOString(),

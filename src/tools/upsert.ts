@@ -25,8 +25,8 @@ export interface UpsertToolDetails {
 
 export interface UpsertToolOptions {
   readonly globalStore: MemoryStore;
-  /** Absent until project memory exists in the current build. */
-  readonly projectStore?: MemoryStore;
+  /** Resolve the project store for the call context's cwd. */
+  readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
 }
 
 const UpsertParameters = Type.Object({
@@ -66,26 +66,27 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
       params: { scope: MemoryScope; category: string; content: string; replaces?: string },
       _signal: AbortSignal | undefined,
       _onUpdate: unknown,
-      _ctx: ExtensionToolContext,
+      ctx: ExtensionToolContext,
     ): Promise<{
       content: Array<{ type: "text"; text: string }>;
       details: UpsertToolDetails;
       isError?: boolean;
     }> {
-      const store = params.scope === "global" ? options.globalStore : options.projectStore;
+      const store =
+        params.scope === "global" ? options.globalStore : await options.resolveProjectStore?.(ctx);
       if (store === undefined) {
         return {
           content: [
             {
               type: "text",
-              text: "Project memory is not available yet; only scope 'global' is supported.",
+              text: "Project memory is unavailable for this directory; the memory file was not changed.",
             },
           ],
           details: {
             ok: false,
             scope: params.scope,
             category: params.category,
-            message: "Project memory is not available yet.",
+            message: "Project memory is unavailable for this directory.",
           },
           isError: true,
         };

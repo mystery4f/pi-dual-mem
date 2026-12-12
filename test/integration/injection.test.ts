@@ -71,17 +71,26 @@ describe("global memory injection", () => {
     ).toHaveLength(1);
   });
 
-  it("does not claim project memory before that slice exists", async () => {
-    const { fake } = await setup();
+  it("saves project memory for the current directory", async () => {
+    const { fake, root } = await setup();
     const tool = fake.tools.get("dual_mem_upsert");
     const result = await tool?.execute(
       "call-2",
       { scope: "project", category: "architecture", content: "uses vitest" },
       undefined,
       undefined,
-      createFakeContext({ sessionId: "session-e" }),
+      createFakeContext({ cwd: root, sessionId: "session-e" }),
     );
-    expect(result?.isError).toBe(true);
-    expect((result?.content[0] as { text?: string } | undefined)?.text).toContain("not available");
+    expect(result?.isError).toBeFalsy();
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-f" }),
+    );
+    expect(event.systemPromptOptions.sections.project_memory).toContain(
+      "- [architecture] uses vitest",
+    );
   });
 });

@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { encodeProjectKey, normalizeRemoteUrl } from "../../src/project-key.js";
+
+describe("normalizeRemoteUrl", () => {
+  it("normalizes https, http, ssh, git and scp remotes", () => {
+    expect(normalizeRemoteUrl("https://github.com/acme/repo.git")).toBe("github.com/acme/repo");
+    expect(normalizeRemoteUrl("http://GitHub.com/acme/repo")).toBe("github.com/acme/repo");
+    expect(normalizeRemoteUrl("ssh://git@github.com/acme/repo.git")).toBe("github.com/acme/repo");
+    expect(normalizeRemoteUrl("ssh://git@github.com:2222/acme/repo.git")).toBe(
+      "github.com:2222/acme/repo",
+    );
+    expect(normalizeRemoteUrl("git://github.com/acme/repo.git")).toBe("github.com/acme/repo");
+    expect(normalizeRemoteUrl("git@github.com:acme/repo.git")).toBe("github.com/acme/repo");
+  });
+
+  it("strips credentials and trailing slashes", () => {
+    expect(normalizeRemoteUrl("https://user:secret@example.com/acme/repo.git/")).toBe(
+      "example.com/acme/repo",
+    );
+  });
+
+  it("rejects local paths and file URLs", () => {
+    expect(normalizeRemoteUrl("/home/me/repo")).toBeUndefined();
+    expect(normalizeRemoteUrl("C:\\work\\repo")).toBeUndefined();
+    expect(normalizeRemoteUrl("file:///C:/work/repo")).toBeUndefined();
+    expect(normalizeRemoteUrl("../repo")).toBeUndefined();
+  });
+});
+
+describe("encodeProjectKey", () => {
+  it("turns separators into double underscores", () => {
+    expect(encodeProjectKey("github.com/acme/repo")).toBe("github.com__acme__repo");
+    expect(encodeProjectKey("local/C:/work/repo")).toBe("local__C___work__repo");
+  });
+
+  it("cleans Windows reserved characters, trailing dots and spaces", () => {
+    expect(encodeProjectKey("local/C:/a<b>c|d?e*f", "win32")).toBe("local__C___a_b_c_d_e_f");
+    expect(encodeProjectKey("repo. ", "win32")).toBe("repo");
+    expect(encodeProjectKey("CON", "win32")).toBe("_CON");
+    expect(encodeProjectKey("lpt1.txt", "win32")).toBe("_lpt1.txt");
+    expect(encodeProjectKey("normal", "win32")).toBe("normal");
+  });
+
+  it("truncates names over 200 bytes and appends a stable hash", () => {
+    const key = `github.com/${"a".repeat(300)}`;
+    const encoded = encodeProjectKey(key);
+    expect(Buffer.byteLength(encoded, "utf8")).toBeLessThanOrEqual(200);
+    expect(encoded).toMatch(/-[0-9a-f]{8}$/);
+    expect(encodeProjectKey(key)).toBe(encoded);
+  });
+});
