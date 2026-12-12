@@ -1,0 +1,16 @@
+# Wiki Index
+
+> Auto-generated from meta/registry.json. Do not edit manually.
+
+## Sources
+
+- [[sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定]] — Observation: pi-dual-mem 工具卡片与第三个读取工具已定 *(created: 2026-12-12)*
+- [[sources/obs-2026-12-12-v2-自动收集记忆已列为必做]] — Observation: v2 自动收集记忆已列为必做 *(created: 2026-12-12)*
+
+## Synthesiss
+
+- [[syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口]] — pi-dual-mem 勘察：现有记忆插件与宿主接口 *(created: 2026-12-12)*
+- [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
+
+---
+*Last updated: 2026-12-12T18:31:23.436Z* | *Total pages: 4*

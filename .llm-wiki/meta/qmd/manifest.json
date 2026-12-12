@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+  "entries": {
+    "documents/evidence/sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定",
+      "contentHash": "57005cf1e3036b6f49cc542157c524f34dc92d70e531fb9b374d0019d1c525f9",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-12-v2-自动收集记忆已列为必做.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-12-v2-自动收集记忆已列为必做.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-12-v2-自动收集记忆已列为必做",
+      "contentHash": "689056e5a6abf470710709aba4de05f546989ad1a00c5af9b43163372733f441",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/canonical/syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口",
+      "contentHash": "9b26d904a1b517f2d5e3a4f05dd0e30dff02bc8ac44a96932bc570a7a0e42c0d",
+      "role": "canonical",
+      "type": "synthesis"
+    },
+    "documents/canonical/syntheses/pi-dual-mem-评审-v1-处理清单共识版.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/syntheses/pi-dual-mem-评审-v1-处理清单共识版.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "syntheses/pi-dual-mem-评审-v1-处理清单共识版",
+      "contentHash": "27160c743a178f605419128d1b598bdaff0c55b7a9b421bcf1c3c7702eed0b43",
+      "role": "canonical",
+      "type": "synthesis"
+    }
+  }
+}

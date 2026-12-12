@@ -1,0 +1,19 @@
+# Activity Log
+
+> Auto-generated from meta/events.jsonl. Do not edit manually.
+
+## [2026-12-12T15:48:37.989Z] bootstrap
+- topic: "pi-dual-mem 双层记忆插件", mode: "personal"
+
+## [2026-12-12T15:57:56.405Z] ensure_page
+- page_type: "synthesis", title: "pi-dual-mem 勘察：现有记忆插件与宿主接口", path: "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口"
+
+## [2026-12-12T16:43:46.720Z] observe
+- slug: "obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定", title: "pi-dual-mem 工具卡片与第三个读取工具已定", relevance: "medium"
+
+## [2026-12-12T17:17:29.875Z] observe
+- slug: "obs-2026-12-12-v2-自动收集记忆已列为必做", title: "v2 自动收集记忆已列为必做", relevance: "medium"
+
+## [2026-12-12T18:31:23.434Z] ensure_page
+- page_type: "synthesis", title: "pi-dual-mem 评审 v1 处理清单（共识版）", path: "syntheses/pi-dual-mem-评审-v1-处理清单共识版"
+
