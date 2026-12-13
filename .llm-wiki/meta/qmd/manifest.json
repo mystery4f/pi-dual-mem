@@ -50,6 +50,14 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013",
+      "contentHash": "6caec0dd6b8364fffbc575ae3c6e5f274125a7ac20abc0ede2d952d706ece840",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",

@@ -5,6 +5,7 @@
   "sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败": [],
   "sources/obs-2026-12-12-v2-自动收集记忆已列为必做": [],
   "sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配": [],
+  "sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013": [],
   "sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012": [],
   "sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化": [],
   "sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条": [],

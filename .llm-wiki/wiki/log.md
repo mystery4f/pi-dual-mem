@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013","title":"pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013）"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012","title":"pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012）"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范","title":"pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配","title":"pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配"}

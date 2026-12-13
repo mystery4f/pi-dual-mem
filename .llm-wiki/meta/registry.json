@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T11:06:35.678Z",
+  "last_updated": "2026-12-13T11:48:14.646Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -100,6 +100,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T10:44:50.669Z",
       "source_context": "处理待办 #11：冻结提示词追加的幂等加固",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013）",
+      "tags": [
+        "pi-dual-mem",
+        "memory",
+        "global-store",
+        "adr"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013",
+      "relevance": "high",
+      "observed_at": "2026-12-13T11:48:14.634Z",
+      "source_context": "pi-dual-mem 全局记忆写入标准（ADR-0013）与全局库清理",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

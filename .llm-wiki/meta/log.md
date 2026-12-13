@@ -74,3 +74,6 @@
 ## [2026-12-13T11:06:35.670Z] observe
 - slug: "obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012", title: "pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012）", relevance: "high"
 
+## [2026-12-13T11:48:14.636Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013", title: "pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013）", relevance: "high"
+
