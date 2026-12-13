@@ -14,7 +14,12 @@ import type {
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, loadConfig } from "./config.js";
-import { memorySections, renderMemorySection, renderSectionsForPrompt } from "./injection.js";
+import {
+  memorySections,
+  renderMemorySection,
+  renderSectionsForPrompt,
+  sectionsMissingFrom,
+} from "./injection.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
 import { ProjectStoreResolver } from "./project-store.js";
@@ -107,7 +112,10 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     // not rendered. Append our sections to the frozen text and freeze it again.
     const frozen = event.systemPromptOptions.forceSystemPrompt;
     if (typeof frozen !== "string") return;
-    const rendered = renderSectionsForPrompt(sections);
+    // Append only what the frozen text lacks, so a second copy of this extension or an
+    // earlier handler that already rendered these sections does not duplicate them.
+    const rendered = renderSectionsForPrompt(sectionsMissingFrom(frozen, sections));
+    if (rendered === "") return;
     return {
       systemPrompt: frozen === "" ? rendered : `${frozen}\n\n${rendered}`,
     };

@@ -28,6 +28,7 @@ export interface MemorySections {
 }
 
 const MEMORY_SECTION_ORDER = ["global_memory", "project_memory", "memory_guidance"] as const;
+type MemorySectionName = (typeof MEMORY_SECTION_ORDER)[number];
 
 /** The three sections a snapshot injects, before any host-specific rendering. */
 export function memorySections(snapshot: {
@@ -47,10 +48,33 @@ export function memorySections(snapshot: {
  */
 export function renderSectionsForPrompt(sections: MemorySections): string {
   return MEMORY_SECTION_ORDER.flatMap((name) => {
-    const content = sections[name];
-    if (content.trim() === "") return [];
-    return [`<${name}>\n${content}\n</${name}>`];
+    const block = renderSection(name, sections[name]);
+    if (block === undefined) return [];
+    return [block];
   }).join("\n\n");
+}
+
+/**
+ * The sections whose complete rendered block is not already in `prompt`. The match is
+ * against the whole block, never the bare tag: prompt prose may name `<memory_guidance>`
+ * without carrying the section.
+ */
+export function sectionsMissingFrom(prompt: string, sections: MemorySections): MemorySections {
+  const lacking = (name: MemorySectionName): boolean => {
+    const block = renderSection(name, sections[name]);
+    return block !== undefined && !prompt.includes(block);
+  };
+  return {
+    global_memory: lacking("global_memory") ? sections.global_memory : "",
+    project_memory: lacking("project_memory") ? sections.project_memory : "",
+    memory_guidance: lacking("memory_guidance") ? sections.memory_guidance : "",
+  };
+}
+
+/** One section the way pi wraps it, or undefined when its content is blank. */
+function renderSection(name: MemorySectionName, content: string): string | undefined {
+  if (content.trim() === "") return undefined;
+  return `<${name}>\n${content}\n</${name}>`;
 }
 
 export function renderMemorySection(entries: readonly MemoryEntry[]): string {

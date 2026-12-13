@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,5 +98,63 @@ describe("frozen system prompt", () => {
     expect(event.systemPromptOptions.sections.global_memory).toBe("");
     expect(event.systemPromptOptions.sections.project_memory).toBe("");
     expect(event.systemPromptOptions.sections.memory_guidance).toBe(MEMORY_GUIDANCE);
+  });
+
+  it("does not append a section the frozen prompt already contains in full", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-refrozen-"));
+    roots.push(root);
+    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    // The same extension loaded twice, or an earlier handler that rendered the section.
+    const already = `FROZEN\n\n<memory_guidance>\n${MEMORY_GUIDANCE}\n</memory_guidance>`;
+    fake.api.on("before_agent_start", (() => ({ systemPrompt: already })) as never);
+    piDualMemExtension(fake.api);
+    fake.markReady();
+    const ctx = createFakeContext({ cwd: root, sessionId: "refrozen-session" });
+    const event = createBeforeAgentStartEvent();
+
+    const results = await fake.emit("before_agent_start", event, ctx);
+
+    expect(results.at(-1)).toBeUndefined();
+    expect(event.systemPromptOptions.forceSystemPrompt).toBe(already);
+  });
+
+  it("appends only the sections the frozen prompt lacks", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-partly-frozen-"));
+    roots.push(root);
+    await mkdir(join(root, "data", "global"), { recursive: true });
+    await writeFile(join(root, "data", "global", "MEMORY.md"), "- [preference] numbered options\n");
+    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    const frozen = "FROZEN\n\n<global_memory>\n- [preference] numbered options\n</global_memory>";
+    fake.api.on("before_agent_start", (() => ({ systemPrompt: frozen })) as never);
+    piDualMemExtension(fake.api);
+    fake.markReady();
+    const ctx = createFakeContext({ cwd: root, sessionId: "partly-frozen-session" });
+    const event = createBeforeAgentStartEvent();
+
+    const results = await fake.emit("before_agent_start", event, ctx);
+
+    const last = results.at(-1) as { systemPrompt?: string } | undefined;
+    expect(last?.systemPrompt).toBe(
+      `${frozen}\n\n<memory_guidance>\n${MEMORY_GUIDANCE}\n</memory_guidance>`,
+    );
+  });
+
+  it("still appends a section the frozen prompt only names in prose", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-tag-mention-"));
+    roots.push(root);
+    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    const frozen = "FROZEN: the <memory_guidance> section is described in AGENTS.md.";
+    fake.api.on("before_agent_start", (() => ({ systemPrompt: frozen })) as never);
+    piDualMemExtension(fake.api);
+    fake.markReady();
+    const ctx = createFakeContext({ cwd: root, sessionId: "tag-mention-session" });
+    const event = createBeforeAgentStartEvent();
+
+    const results = await fake.emit("before_agent_start", event, ctx);
+
+    const last = results.at(-1) as { systemPrompt?: string } | undefined;
+    expect(last?.systemPrompt).toBe(
+      `${frozen}\n\n<memory_guidance>\n${MEMORY_GUIDANCE}\n</memory_guidance>`,
+    );
   });
 });

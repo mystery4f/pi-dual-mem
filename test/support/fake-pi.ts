@@ -155,6 +155,10 @@ export function createBeforeAgentStartEvent() {
     messageType: "user" as const,
     prompt: "hello",
     systemPrompt: "BASE",
-    systemPromptOptions: { sections: {} as Record<string, string> },
+    // Mirrors pi: once a handler returns a systemPrompt it is frozen and sections are not rendered.
+    systemPromptOptions: {
+      sections: {} as Record<string, string>,
+      forceSystemPrompt: undefined as string | undefined,
+    },
   };
 }
