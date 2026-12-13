@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T14:37:47.573Z",
+  "last_updated": "2026-12-13T14:42:26.276Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -191,6 +191,22 @@
       "relevance": "high",
       "observed_at": "2026-12-13T11:48:14.634Z",
       "source_context": "pi-dual-mem 全局记忆写入标准（ADR-0013）与全局库清理",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）",
+      "tags": [
+        "pi-dual-mem",
+        "decision",
+        "memory"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T14:42:26.263Z",
+      "source_context": "pi-dual-mem v1.1 收尾后的待定项清零",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

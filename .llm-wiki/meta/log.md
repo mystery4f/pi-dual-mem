@@ -122,3 +122,6 @@
 ## [2026-12-13T14:37:47.561Z] observe
 - slug: "obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动", title: "旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动", relevance: "medium"
 
+## [2026-12-13T14:42:26.265Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定", title: "pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）", relevance: "medium"
+

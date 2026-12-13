@@ -21,6 +21,7 @@
 - [[sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败]] — Observation: 实现会话上下文触顶导致规则注入修法交接失败 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效]] — Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n]] — Observation: git push 报 TLS unexpected eof：根因是全局 gitconfig 的 http.proxy，NO_PROXY='*' 直连绕过 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定]] — Observation: pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定） *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012]] — Observation: pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012） *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化]] — Observation: pi-dual-mem 工具卡片中文字符串排查与英文化 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona]] — Observation: pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona *(created: 2026-12-13)*
@@ -48,4 +49,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T14:37:47.573Z* | *Total pages: 39*
+*Last updated: 2026-12-13T14:42:26.276Z* | *Total pages: 40*
