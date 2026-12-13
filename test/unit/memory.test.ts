@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { neutralizeClosingTags, renderMemorySection } from "../../src/injection.js";
+import {
+  memorySections,
+  neutralizeClosingTags,
+  renderMemorySection,
+  renderSectionsForPrompt,
+} from "../../src/injection.js";
 import {
   formatEntry,
   MEMORY_CATEGORIES,
@@ -56,5 +61,24 @@ describe("renderMemorySection", () => {
 
   it("renders an empty section as an empty string", () => {
     expect(renderMemorySection([])).toBe("");
+  });
+});
+
+describe("renderSectionsForPrompt", () => {
+  it("renders sections in pi's tag format and joins them with blank lines", () => {
+    const sections = memorySections({ global: "g", project: "p" });
+    const rendered = renderSectionsForPrompt(sections);
+    expect(rendered.startsWith("<global_memory>\ng\n</global_memory>\n\n")).toBe(true);
+    expect(rendered).toContain("<project_memory>\np\n</project_memory>");
+    expect(rendered.endsWith("<memory_guidance>\n")).toBe(false);
+    expect(rendered.endsWith("</memory_guidance>")).toBe(true);
+    expect(rendered.match(/<memory_guidance>/g)).toHaveLength(1);
+  });
+
+  it("skips empty sections while keeping order", () => {
+    const rendered = renderSectionsForPrompt(memorySections({ global: "", project: "p" }));
+    expect(rendered.startsWith("<project_memory>")).toBe(true);
+    expect(rendered).not.toContain("<global_memory>");
+    expect(rendered).toContain("</project_memory>\n\n<memory_guidance>");
   });
 });

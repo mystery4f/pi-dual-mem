@@ -21,6 +21,38 @@ export const MEMORY_GUIDANCE = [
 
 const CLOSING_TAG_PATTERN = /<\s*\/\s*(global_memory|project_memory)\s*>/gi;
 
+export interface MemorySections {
+  readonly global_memory: string;
+  readonly project_memory: string;
+  readonly memory_guidance: string;
+}
+
+const MEMORY_SECTION_ORDER = ["global_memory", "project_memory", "memory_guidance"] as const;
+
+/** The three sections a snapshot injects, before any host-specific rendering. */
+export function memorySections(snapshot: {
+  readonly global: string;
+  readonly project: string;
+}): MemorySections {
+  return {
+    global_memory: snapshot.global,
+    project_memory: snapshot.project,
+    memory_guidance: MEMORY_GUIDANCE,
+  };
+}
+
+/**
+ * Render sections exactly as pi does for a forced prompt: `<name>` followed by
+ * the content and a closing tag, empty sections omitted, separated by blank lines.
+ */
+export function renderSectionsForPrompt(sections: MemorySections): string {
+  return MEMORY_SECTION_ORDER.flatMap((name) => {
+    const content = sections[name];
+    if (content.trim() === "") return [];
+    return [`<${name}>\n${content}\n</${name}>`];
+  }).join("\n\n");
+}
+
 export function renderMemorySection(entries: readonly MemoryEntry[]): string {
   const sorted = sortEntriesForInjection(entries);
   return sorted

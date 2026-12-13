@@ -85,13 +85,25 @@ export function createFakePi(
       const list = handlers.get(event) ?? [];
       const results: unknown[] = [];
       for (const handler of list) {
-        results.push(await handler(payload as never, ctx as never));
+        const result = await handler(payload as never, ctx as never);
+        applyFrozenPrompt(payload, result);
+        results.push(result);
       }
       return results;
     },
   };
 }
 
+/** Mirror pi's runner: a returned systemPrompt becomes forceSystemPrompt. */
+function applyFrozenPrompt(payload: unknown, result: unknown): void {
+  if (typeof result !== "object" || result === null || !("systemPrompt" in result)) return;
+  const systemPrompt = (result as { systemPrompt?: unknown }).systemPrompt;
+  if (typeof systemPrompt !== "string") return;
+  if (typeof payload !== "object" || payload === null) return;
+  const options = (payload as { systemPromptOptions?: { forceSystemPrompt?: string } })
+    .systemPromptOptions;
+  if (options !== undefined) options.forceSystemPrompt = systemPrompt;
+}
 export interface FakeUi {
   readonly notifications: Array<{ message: string; type?: "info" | "warning" | "error" }>;
   readonly statuses: Map<string, string | undefined>;

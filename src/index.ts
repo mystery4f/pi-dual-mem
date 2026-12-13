@@ -14,7 +14,7 @@ import type {
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, loadConfig } from "./config.js";
-import { MEMORY_GUIDANCE, renderMemorySection } from "./injection.js";
+import { memorySections, renderMemorySection, renderSectionsForPrompt } from "./injection.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
 import { ProjectStoreResolver } from "./project-store.js";
@@ -93,17 +93,24 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     projectResolver.clear();
     await refreshStatus(ctx).catch(() => {});
   });
-
   pi.on("before_agent_start", async (event, ctx) => {
     ensureConfig();
     const snapshot = await snapshots.ensure(ctx);
+    const sections = memorySections(snapshot);
     event.systemPromptOptions.sections = {
       ...event.systemPromptOptions.sections,
-      global_memory: snapshot.global,
-      project_memory: snapshot.project,
-      memory_guidance: MEMORY_GUIDANCE,
+      ...sections,
     };
     await refreshStatus(ctx).catch(() => {});
+    // A handler that ran before this extension may have returned { systemPrompt };
+    // pi then freezes that text in forceSystemPrompt and later section changes are
+    // not rendered. Append our sections to the frozen text and freeze it again.
+    const frozen = event.systemPromptOptions.forceSystemPrompt;
+    if (typeof frozen !== "string") return;
+    const rendered = renderSectionsForPrompt(sections);
+    return {
+      systemPrompt: frozen === "" ? rendered : `${frozen}\n\n${rendered}`,
+    };
   });
 
   pi.on("session_compact", async (_event, ctx) => {

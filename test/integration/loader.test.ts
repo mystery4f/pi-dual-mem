@@ -64,3 +64,39 @@ describe("pi extension loading", () => {
     expect(event.systemPromptOptions.sections.global_memory).toBe("");
   });
 });
+
+describe("frozen system prompt", () => {
+  it("appends memory sections when an earlier handler froze the prompt", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-frozen-"));
+    roots.push(root);
+    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    fake.api.on("before_agent_start", (() => ({ systemPrompt: "FROZEN" })) as never);
+    piDualMemExtension(fake.api);
+    fake.markReady();
+    const ctx = createFakeContext({ cwd: root, sessionId: "frozen-session" });
+    const event = createBeforeAgentStartEvent();
+
+    const results = await fake.emit("before_agent_start", event, ctx);
+    const last = results.at(-1) as { systemPrompt?: string } | undefined;
+    expect(last?.systemPrompt?.startsWith("FROZEN\n\n")).toBe(true);
+    expect(last?.systemPrompt).toContain("<memory_guidance>");
+    expect(last?.systemPrompt?.endsWith("</memory_guidance>")).toBe(true);
+    expect(last?.systemPrompt?.match(/<memory_guidance>/g)).toHaveLength(1);
+  });
+
+  it("keeps the sections path when no earlier handler froze the prompt", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-unfrozen-"));
+    roots.push(root);
+    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    piDualMemExtension(fake.api);
+    fake.markReady();
+    const ctx = createFakeContext({ cwd: root, sessionId: "unfrozen-session" });
+    const event = createBeforeAgentStartEvent();
+
+    const results = await fake.emit("before_agent_start", event, ctx);
+    expect(results[0]).toBeUndefined();
+    expect(event.systemPromptOptions.sections.global_memory).toBe("");
+    expect(event.systemPromptOptions.sections.project_memory).toBe("");
+    expect(event.systemPromptOptions.sections.memory_guidance).toBe(MEMORY_GUIDANCE);
+  });
+});
