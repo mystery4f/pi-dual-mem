@@ -63,7 +63,7 @@ export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdenti
   }
 
   const remotes = await readRemotes(root);
-  for (const remote of remotes) {
+  for (const remote of await orderRemotes(root, remotes)) {
     const normalized = normalizeRemoteUrl(remote.url);
     if (normalized === undefined) continue;
     return {
@@ -98,6 +98,33 @@ async function readRemotes(root: string): Promise<RemoteEntry[]> {
     );
   } catch {
     return [];
+  }
+}
+
+/**
+ * Prefer `origin`, then the remote the checked-out branch tracks, then name
+ * order: a clone with a fork and an upstream must not take the fork merely
+ * because its name sorts first.
+ */
+async function orderRemotes(root: string, remotes: readonly RemoteEntry[]): Promise<RemoteEntry[]> {
+  if (remotes.length < 2) return [...remotes];
+  const tracked = await trackedRemoteName(root);
+  const rank = (remote: RemoteEntry): number =>
+    remote.name === "origin" ? 0 : remote.name === tracked ? 1 : 2;
+  return [...remotes].sort((left, right) => rank(left) - rank(right));
+}
+
+async function trackedRemoteName(root: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["-C", root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+      { windowsHide: true },
+    );
+    const name = stdout.trim().split("/")[0];
+    return name === undefined || name === "" ? undefined : name;
+  } catch {
+    return undefined;
   }
 }
 

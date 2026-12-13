@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   encodeProjectKey,
@@ -8,6 +10,20 @@ import {
   resolveProjectIdentity,
   resolveProjectKey,
 } from "../../src/project-key.js";
+
+const exec = promisify(execFile);
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const { stdout } = await exec("git", ["-C", cwd, ...args], { windowsHide: true });
+  return stdout;
+}
+
+async function initRepo(remotes: Array<[string, string]>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+  await git(dir, "init", "-q");
+  for (const [name, url] of remotes) await git(dir, "remote", "add", name, url);
+  return dir;
+}
 
 describe("normalizeRemoteUrl", () => {
   it("normalizes https, http, ssh, git and scp remotes", () => {
@@ -108,6 +124,62 @@ describe("resolveProjectIdentity", () => {
       expect(identity.key).not.toContain("//");
     } finally {
       await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("prefers origin over a remote whose name sorts earlier", async () => {
+    const repo = await initRepo([
+      ["fork", "https://github.com/me/project.git"],
+      ["origin", "https://github.com/acme/project.git"],
+    ]);
+    try {
+      const identity = await resolveProjectIdentity(repo);
+      expect(identity.key).toBe("github.com/acme/project");
+      expect(identity.remoteName).toBe("origin");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("prefers the tracked branch's remote when there is no origin", async () => {
+    const repo = await initRepo([
+      ["alpha", "https://gitlab.com/alpha/project.git"],
+      ["zeta", "https://gitlab.com/zeta/project.git"],
+    ]);
+    try {
+      await git(
+        repo,
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+      );
+      const branch = (await git(repo, "rev-parse", "--abbrev-ref", "HEAD")).trim();
+      await git(repo, "update-ref", "refs/remotes/zeta/main", "HEAD");
+      await git(repo, "config", `branch.${branch}.remote`, "zeta");
+      await git(repo, "config", `branch.${branch}.merge`, "refs/heads/main");
+      const identity = await resolveProjectIdentity(repo);
+      expect(identity.key).toBe("gitlab.com/zeta/project");
+      expect(identity.remoteName).toBe("zeta");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to name order when there is no origin and no tracked remote", async () => {
+    const repo = await initRepo([
+      ["zeta", "https://gitlab.com/zeta/project.git"],
+      ["alpha", "https://gitlab.com/alpha/project.git"],
+    ]);
+    try {
+      const identity = await resolveProjectIdentity(repo);
+      expect(identity.key).toBe("gitlab.com/alpha/project");
+    } finally {
+      await rm(repo, { recursive: true, force: true });
     }
   });
 });

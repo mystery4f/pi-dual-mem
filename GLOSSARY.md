@@ -34,7 +34,7 @@ _避免_: 层级、level、target。
 
 ## 项目键（project key）
 
-项目的稳定身份。优先取第一个可用的 git remote，归一化为 `host/path`；没有可用 remote 时取项目根的绝对路径，前缀 `local/`。项目键编码成单级目录名后落在磁盘上。
+项目的稳定身份。优先取 `origin`，其次当前分支跟踪的 remote，最后按名字排序取第一个可用的 git remote，归一化为 `host/path`；没有可用 remote 时取项目根的绝对路径，前缀 `local/`。项目键编码成单级目录名后落在磁盘上。
 
 _避免_: 项目名、仓库名、project id。
 
