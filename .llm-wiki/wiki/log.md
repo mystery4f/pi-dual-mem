@@ -2,6 +2,10 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消","title":"旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关","title":"pi-dual-mem v2 自动收集范围草稿：候选复用待确认队列，规则收集零调用，模型收集默认关"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失","title":"pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n","title":"git push 报 TLS unexpected eof：根因是全局 gitconfig 的 http.proxy，NO_PROXY='*' 直连绕过"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013","title":"pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013）"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012","title":"pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012）"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范","title":"pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范"}

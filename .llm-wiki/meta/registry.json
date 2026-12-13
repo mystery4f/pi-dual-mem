@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T11:48:14.646Z",
+  "last_updated": "2026-12-13T12:20:51.267Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -87,6 +87,23 @@
       "created": "2026-12-12",
       "updated": "2026-12-12"
     },
+    "sources/obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n": {
+      "type": "source",
+      "title": "Observation: git push 报 TLS unexpected eof：根因是全局 gitconfig 的 http.proxy，NO_PROXY='*' 直连绕过",
+      "tags": [
+        "git",
+        "proxy",
+        "network",
+        "pi-dual-mem"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T12:20:51.255Z",
+      "source_context": "推送 pi-dual-mem 的两个本地提交并确认 CI（todo #15）",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
     "sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配": {
       "type": "source",
       "title": "Observation: pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配",
@@ -100,6 +117,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T10:44:50.669Z",
       "source_context": "处理待办 #11：冻结提示词追加的幂等加固",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem v2 自动收集范围草稿：候选复用待确认队列，规则收集零调用，模型收集默认关",
+      "tags": [
+        "pi-dual-mem",
+        "v2",
+        "auto-collection",
+        "design"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T12:20:51.258Z",
+      "source_context": "处理 todo #1「v2 自动收集记忆」的范围草稿",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
@@ -295,6 +329,22 @@
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
+    "sources/obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失": {
+      "type": "source",
+      "title": "Observation: pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失",
+      "tags": [
+        "pi-skillbutler",
+        "frozen-system-prompt",
+        "pi-dual-mem"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T12:20:51.257Z",
+      "source_context": "处理 todo #13「冻结提示词的受害扩展」",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
     "sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位": {
       "type": "source",
       "title": "Observation: 冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位",
@@ -343,6 +393,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T07:03:52.747Z",
       "source_context": "迁移旧全局记忆到 pi-dual-mem",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消": {
+      "type": "source",
+      "title": "Observation: 旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪",
+      "tags": [
+        "memory-stores",
+        "skills",
+        "pi-dual-mem",
+        "llm-wiki"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T12:20:51.258Z",
+      "source_context": "处理 todo #14 与 #16（旧记忆插件残留、wiki 搜索索引被跟踪）",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
