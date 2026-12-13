@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T15:38:11.678Z",
+  "last_updated": "2026-12-13T16:35:32.638Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -489,6 +489,25 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T14:14:27.237Z",
       "source_context": "retro-full 收尾：把问卷里同意的项落地",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试": {
+      "type": "source",
+      "title": "Observation: undo 对 move 记录跨工作区：目标库路径与逐条尝试",
+      "tags": [
+        "pi-dual-mem",
+        "undo",
+        "move",
+        "storePath",
+        "bug",
+        "fix"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试",
+      "relevance": "high",
+      "observed_at": "2026-12-13T16:35:32.623Z",
+      "source_context": "pi-dual-mem：undo 对 move 记录的跨工作区残留",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

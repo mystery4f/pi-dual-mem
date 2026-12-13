@@ -43,6 +43,7 @@
 - [[sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收]] — Observation: pi-pretty-task 冻结提示词修法 c0c13af 已线路验收 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失]] — Observation: pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入]] — Observation: retro 落地：探针转正、提交前钩子、记忆规则改由插件注入 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试]] — Observation: undo 对 move 记录跨工作区：目标库路径与逐条尝试 *(created: 2026-12-13)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
 
@@ -53,4 +54,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T15:38:11.678Z* | *Total pages: 44*
+*Last updated: 2026-12-13T16:35:32.638Z* | *Total pages: 45*

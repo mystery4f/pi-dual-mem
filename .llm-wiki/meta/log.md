@@ -137,3 +137,6 @@
 ## [2026-12-13T15:38:11.660Z] observe
 - slug: "obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md", title: "多仓库同项目的计划已落 docs/plan-multi-repo-projects.md", relevance: "medium"
 
+## [2026-12-13T16:35:32.624Z] observe
+- slug: "obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试", title: "undo 对 move 记录跨工作区：目标库路径与逐条尝试", relevance: "high"
+
