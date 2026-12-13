@@ -39,3 +39,4 @@
 {"slug":"obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现","title":"pi-dual-mem v2：用户决定只记录问题、收尾会话不实现","relevance":"high","timestamp":"2026-12-13T14:37:47.560Z","kind":"observe"}
 {"slug":"obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动","title":"旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动","relevance":"medium","timestamp":"2026-12-13T14:37:47.561Z","kind":"observe"}
 {"slug":"obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定","title":"pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）","relevance":"medium","timestamp":"2026-12-13T14:42:26.265Z","kind":"observe"}
+{"slug":"obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复","title":"documenting.md 不加规则句：规则与记忆不重复","relevance":"medium","timestamp":"2026-12-13T14:56:50.180Z","kind":"observe"}

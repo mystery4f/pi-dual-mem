@@ -10,6 +10,7 @@
 - [Observation: pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section](obs-2026-12-12-pi-dual-mem-%E6%B3%A8%E5%85%A5%E4%BD%8D%E7%BD%AE-index-ts-before-agent-start-%E6%8C%82%E4%B8%89%E6%AE%B5-section.md)
 - [Observation: pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败](obs-2026-12-12-pi-dual-mem-%E8%A7%84%E5%88%99%E6%9C%AA%E6%B3%A8%E5%85%A5%E6%A0%B9%E5%9B%A0-factory-%E9%98%B6%E6%AE%B5%E8%B0%83-getsettings-%E5%AF%BC%E8%87%B4%E6%89%A9%E5%B1%95%E5%8A%A0%E8%BD%BD%E5%A4%B1%E8%B4%A5.md)
 - [Observation: v2 自动收集记忆已列为必做](obs-2026-12-12-v2-%E8%87%AA%E5%8A%A8%E6%94%B6%E9%9B%86%E8%AE%B0%E5%BF%86%E5%B7%B2%E5%88%97%E4%B8%BA%E5%BF%85%E5%81%9A.md)
+- [Observation: documenting.md 不加规则句：规则与记忆不重复](obs-2026-12-13-documenting-md-%E4%B8%8D%E5%8A%A0%E8%A7%84%E5%88%99%E5%8F%A5-%E8%A7%84%E5%88%99%E4%B8%8E%E8%AE%B0%E5%BF%86%E4%B8%8D%E9%87%8D%E5%A4%8D.md)
 - [Observation: git push 报 TLS unexpected eof：根因是全局 gitconfig 的 http.proxy，NO_PROXY='*' 直连绕过](obs-2026-12-13-git-push-%E6%8A%A5-tls-unexpected-eof-%E6%A0%B9%E5%9B%A0%E6%98%AF%E5%85%A8%E5%B1%80-gitconfig-%E7%9A%84-http-proxy-n.md)
 - [Observation: pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配](obs-2026-12-13-pi-dual-mem-adr-0011-%E5%86%BB%E7%BB%93%E6%8F%90%E7%A4%BA%E8%AF%8D%E5%8F%AA%E8%A1%A5%E7%BC%BA%E5%A4%B1%E6%AE%B5-%E6%8C%89%E5%AE%8C%E6%95%B4%E6%AE%B5%E5%8C%B9%E9%85%8D.md)
 - [Observation: pi-dual-mem v2：用户决定只记录问题、收尾会话不实现](obs-2026-12-13-pi-dual-mem-v2-%E7%94%A8%E6%88%B7%E5%86%B3%E5%AE%9A%E5%8F%AA%E8%AE%B0%E5%BD%95%E9%97%AE%E9%A2%98-%E6%94%B6%E5%B0%BE%E4%BC%9A%E8%AF%9D%E4%B8%8D%E5%AE%9E%E7%8E%B0.md)

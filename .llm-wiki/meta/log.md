@@ -125,3 +125,6 @@
 ## [2026-12-13T14:42:26.265Z] observe
 - slug: "obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定", title: "pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）", relevance: "medium"
 
+## [2026-12-13T14:56:50.180Z] observe
+- slug: "obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复", title: "documenting.md 不加规则句：规则与记忆不重复", relevance: "medium"
+

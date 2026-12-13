@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T14:42:26.276Z",
+  "last_updated": "2026-12-13T14:56:50.195Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -110,6 +110,24 @@
       "source_context": "pi-dual-mem roadmap — v2 自动收集",
       "created": "2026-12-12",
       "updated": "2026-12-12"
+    },
+    "sources/obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复": {
+      "type": "source",
+      "title": "Observation: documenting.md 不加规则句：规则与记忆不重复",
+      "tags": [
+        "prompt",
+        "documenting.md",
+        "dual-mem",
+        "memory-routing",
+        "decision"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T14:56:50.178Z",
+      "source_context": "pi-dual-mem session handoff 接手：回答 documenting.md 是否仍分离规则/记忆/wiki",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
     },
     "sources/obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n": {
       "type": "source",
