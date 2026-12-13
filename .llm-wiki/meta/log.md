@@ -47,3 +47,27 @@
 ## [2026-12-13T06:29:14.256Z] observe
 - slug: "obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收", title: "pi-pretty-task 冻结提示词修法 c0c13af 已线路验收", relevance: "medium"
 
+## [2026-12-13T07:03:52.747Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化", title: "pi-dual-mem 工具卡片中文字符串排查与英文化", relevance: "medium"
+
+## [2026-12-13T07:03:52.748Z] observe
+- slug: "obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因", title: "旧全局记忆精选迁移：44 条迁 30 条及未迁原因", relevance: "medium"
+
+## [2026-12-13T07:22:29.492Z] observe
+- slug: "obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价", title: "pi-pretty-task 790fac9 线路验收通过，两种冻结提示词读法等价", relevance: "medium"
+
+## [2026-12-13T09:37:40.535Z] observe
+- slug: "obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由", title: "pi-pretty-task 24bb93d 线路通过，pi-dual-mem 冻结追加暂不加幂等守卫及理由", relevance: "medium"
+
+## [2026-12-13T09:54:37.700Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条", title: "pi-dual-mem 旧项目记忆迁移第一块：36 条旧笔记提炼为 21 条", relevance: "medium"
+
+## [2026-12-13T10:21:17.297Z] observe
+- slug: "obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位", title: "冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位", relevance: "high"
+
+## [2026-12-13T10:44:50.671Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配", title: "pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配", relevance: "medium"
+
+## [2026-12-13T10:44:50.672Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范", title: "pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范", relevance: "medium"
+

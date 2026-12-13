@@ -2,6 +2,14 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范","title":"pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配","title":"pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位","title":"冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条","title":"pi-dual-mem 旧项目记忆迁移第一块：36 条旧笔记提炼为 21 条"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由","title":"pi-pretty-task 24bb93d 线路通过，pi-dual-mem 冻结追加暂不加幂等守卫及理由"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价","title":"pi-pretty-task 790fac9 线路验收通过，两种冻结提示词读法等价"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因","title":"旧全局记忆精选迁移：44 条迁 30 条及未迁原因"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化","title":"pi-dual-mem 工具卡片中文字符串排查与英文化"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收","title":"pi-pretty-task 冻结提示词修法 c0c13af 已线路验收"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法","title":"pi-plugin-tools 技能补上系统提示词的两套注入做法"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效","title":"真实会话重载后模型可见 memory_guidance：74f133e 生效"}

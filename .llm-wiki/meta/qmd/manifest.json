@@ -42,6 +42,38 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配",
+      "contentHash": "609fa492090f87f39363541bccd8880afd59c75cbf1fece19e10722f4ed2485a",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化",
+      "contentHash": "21be034b1d8e46ec4634f5eccc14f12f4d24987ce3f943922ad81936eb0a96b7",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条",
+      "contentHash": "4837e88c453246f41ecf2ef7f6da7c7e64a6e35786f14c834c41cafac656258a",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范",
+      "contentHash": "8289a980316dc6cf4ee325dfa069096a473c15d53511e571ad9ed97d3864ed7d",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
@@ -66,6 +98,22 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由",
+      "contentHash": "68c3edb846fb1b172e4eaa6620b4f768c8a96ad6e0d13e1cca8119c837807f96",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价",
+      "contentHash": "2bfdd0d4fddd44fabfc9aeffe5eceac9d75cc364d141536832c84b8cc00d1b96",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
@@ -74,11 +122,27 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位",
+      "contentHash": "c00493c4c546573da48d4c5cce639e7e652eb0bcb21ac7cb12a1b1055eb374b8",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败",
       "contentHash": "78ffe5e29cc83e2ee248de0721c04309c859bf5c69dd3c6aee62972cc3e7be2c",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因",
+      "contentHash": "92017fb25479519fc3853137ca06eaf87da4dd2a01f08097f34d7abe1983199a",
       "role": "evidence",
       "type": "source"
     },
@@ -94,7 +158,7 @@
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段",
-      "contentHash": "20e3b6823ed898c6544dcc3a361ad8c091f32ee3d5f0f53a81642f7fedaec08a",
+      "contentHash": "c9253d754810a51f39c21c8d4a878671d345ae90b73d8c06f90b48ad0e77dc91",
       "role": "evidence",
       "type": "source"
     },
