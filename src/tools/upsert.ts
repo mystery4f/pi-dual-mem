@@ -57,7 +57,7 @@ type UpsertResult = {
 const UpsertParameters = Type.Object({
   scope: Type.Union([Type.Literal("global"), Type.Literal("project")], {
     description:
-      "Memory scope: 'global' for personal development preferences and standards shared across all repositories; 'project' for architecture, conventions, and business context specific to the current repository.",
+      "Memory scope: 'global' only for personal preferences and standards that hold in every project on every machine; 'project' for architecture, conventions, and business context specific to the current repository.",
   }),
   category: Type.Union(
     MEMORY_CATEGORIES.map((category) => Type.Literal(category)),

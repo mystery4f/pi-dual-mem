@@ -52,6 +52,12 @@ describe("global memory injection", () => {
       "Long-term memory rules:",
     );
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain("dual_mem_move");
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
+      "Never save a log entry",
+    );
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
+      "every project, on every machine",
+    );
   });
 
   it("keeps both memory sections empty when the library is empty", async () => {
