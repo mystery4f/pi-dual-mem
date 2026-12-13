@@ -20,6 +20,7 @@
 - [[sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化]] — Observation: pi-dual-mem 工具卡片中文字符串排查与英文化 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona]] — Observation: pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables]] — Observation: pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆]] — Observation: pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条]] — Observation: pi-dual-mem 旧项目记忆迁移第一块：36 条旧笔记提炼为 21 条 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013]] — Observation: pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013） *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范]] — Observation: pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范 *(created: 2026-12-13)*
@@ -37,4 +38,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T12:20:51.267Z* | *Total pages: 28*
+*Last updated: 2026-12-13T13:12:08.317Z* | *Total pages: 29*

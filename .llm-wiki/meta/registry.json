@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T12:20:51.267Z",
+  "last_updated": "2026-12-13T13:12:08.317Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -187,6 +187,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T07:03:52.745Z",
       "source_context": "pi-dual-mem 工具卡片与命令输出改英文",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆",
+      "tags": [
+        "pi-dual-mem",
+        "memory-migration",
+        "legacy-import",
+        "project-key"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆",
+      "relevance": "high",
+      "observed_at": "2026-12-13T13:12:08.303Z",
+      "source_context": "旧项目记忆迁移收尾",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
