@@ -79,6 +79,22 @@ async function upsertProject(
   expect(result?.isError).not.toBe(true);
 }
 
+async function moveGlobalToProject(
+  fake: ReturnType<typeof createFakePi>,
+  ctx: ReturnType<typeof createFakeContext>,
+  query: string,
+): Promise<void> {
+  const move = fake.tools.get("dual_mem_move");
+  const result = await move?.execute(
+    `move-${query}`,
+    { from: "global", to: "project", query },
+    undefined,
+    undefined,
+    ctx,
+  );
+  expect(result?.isError).not.toBe(true);
+}
+
 describe("undo across workspaces", () => {
   it("undoes this workspace's latest change, not another repository's", async () => {
     const { dataDir, fake, ctxA, ctxB } = await setup();
@@ -109,5 +125,45 @@ describe("undo across workspaces", () => {
 
     const message = await runCommand(fake, ctxB, "undo");
     expect(message).toContain("Undid upsert on global");
+  });
+
+  it("ignores a move that brought a global entry into another repository", async () => {
+    const { dataDir, fake, ctxA, ctxB } = await setup();
+
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "call-global",
+      { scope: "global", category: "preference", content: "shared global fact" },
+      undefined,
+      undefined,
+      ctxA,
+    );
+    await moveGlobalToProject(fake, ctxA, "shared global fact");
+
+    const message = await runCommand(fake, ctxB, "undo");
+    expect(message).toContain("No change is available to undo in this workspace");
+
+    const files = await projectFiles(dataDir);
+    expect(files.join("\n")).toContain("shared global fact");
+  });
+
+  it("undoes a move this workspace made", async () => {
+    const { dataDir, fake, ctxA } = await setup();
+
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "call-global",
+      { scope: "global", category: "preference", content: "moves back" },
+      undefined,
+      undefined,
+      ctxA,
+    );
+    await moveGlobalToProject(fake, ctxA, "moves back");
+
+    const message = await runCommand(fake, ctxA, "undo");
+    expect(message).toContain("Undid move on global");
+
+    const globalText = await readFile(join(dataDir, "global", "MEMORY.md"), "utf8");
+    expect(globalText).toContain("moves back");
   });
 });

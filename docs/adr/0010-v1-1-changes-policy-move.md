@@ -34,3 +34,4 @@ v1 只有单份 `.bak`，误改后没有历史可查，也无法撤销；`auto` 
 ## 修订
 
 - 2026-12-13：改动记录补 `storePath` 与 move 的 `targetStorePath`。多个工作区的项目写入共用一个 `changes.jsonl`，旧记录只有 `scope`，`/dual-mem undo` 会把别的仓库的写入当成自己的：要么报“没有这条内容”卡住本工作区的撤销，要么在内容恰好相同时改错库。撤销现在跳过 `storePath` 与当前库路径不符的记录；没有该字段的旧记录保持可撤销。
+- 2026-12-14：move 记录还按 `targetStorePath` 判归属，全局→项目的搬移只在存放该条目的那个仓库里算可撤销；撤销按记录从新到旧逐条尝试，遇到 `E_NO_MATCH`（条目已被搬走或手删）继续看更早的记录，全部落空才回“No change is available to undo in this workspace”，其他错误照旧直接报出。

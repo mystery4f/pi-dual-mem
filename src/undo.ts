@@ -8,7 +8,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog, ChangeRecord } from "./changes.js";
 import { isMemoryCategory, type MemoryScope } from "./memory.js";
 import { moveEntry } from "./move.js";
-import type { MemoryStore } from "./store.js";
+import type { MemoryFailureCode, MemoryStore } from "./store.js";
 
 export interface UndoStores {
   readonly globalStore: MemoryStore;
@@ -18,6 +18,7 @@ export interface UndoStores {
 export interface UndoOutcome {
   readonly ok: boolean;
   readonly message: string;
+  readonly code?: MemoryFailureCode;
 }
 
 export async function undoLastChange(
@@ -34,25 +35,36 @@ export async function undoLastChange(
   const projectStore = await resolveStore("project", stores, ctx);
   const storePathFor = (scope: MemoryScope): string | undefined =>
     scope === "global" ? stores.globalStore.filePath : projectStore?.filePath;
-  const target = [...records]
+  const candidates = [...records]
     .reverse()
-    .find(
+    .filter(
       (record) =>
         record.operation !== "undo" &&
         !undone.has(record.id) &&
         belongsToThisWorkspace(record, storePathFor),
     );
-  if (target === undefined) {
+  let target: ChangeRecord | undefined;
+  let applied: UndoOutcome | undefined;
+  let sourceStore: MemoryStore | undefined;
+  for (const candidate of candidates) {
+    const candidateStore = candidate.scope === "global" ? stores.globalStore : projectStore;
+    if (candidateStore === undefined) {
+      return { ok: false, message: `Project memory is unavailable for ${candidate.scope}.` };
+    }
+    const attempt = await reverse(changeLog, candidate, candidateStore, stores, ctx);
+    if (attempt.ok) {
+      target = candidate;
+      applied = attempt;
+      sourceStore = candidateStore;
+      break;
+    }
+    // The entry this record touched is no longer where the record expects it,
+    // for example after a move; keep looking at older records.
+    if (attempt.code !== "E_NO_MATCH") return attempt;
+  }
+  if (target === undefined || applied === undefined || sourceStore === undefined) {
     return { ok: false, message: "No change is available to undo in this workspace." };
   }
-
-  const sourceStore = target.scope === "global" ? stores.globalStore : projectStore;
-  if (sourceStore === undefined) {
-    return { ok: false, message: `Project memory is unavailable for ${target.scope}.` };
-  }
-
-  const applied = await reverse(changeLog, target, sourceStore, stores, ctx);
-  if (!applied.ok) return applied;
 
   await changeLog.append({
     scope: target.scope,
@@ -85,7 +97,7 @@ async function reverse(
       const result = await sourceStore.delete(target.newContent);
       return result.ok
         ? { ok: true, message: "The added entry was removed." }
-        : { ok: false, message: result.message };
+        : { ok: false, message: result.message, code: result.code };
     }
     if (target.oldCategory === null || !isMemoryCategory(target.oldCategory)) {
       return { ok: false, message: "The old entry has no valid category." };
@@ -97,7 +109,7 @@ async function reverse(
     });
     return result.ok
       ? { ok: true, message: "The previous entry was restored." }
-      : { ok: false, message: result.message };
+      : { ok: false, message: result.message, code: result.code };
   }
 
   if (target.operation === "delete") {
@@ -112,7 +124,7 @@ async function reverse(
     });
     return result.ok
       ? { ok: true, message: "The deleted entry was restored." }
-      : { ok: false, message: result.message };
+      : { ok: false, message: result.message, code: result.code };
   }
 
   if (target.operation === "move") {
@@ -126,7 +138,7 @@ async function reverse(
     const result = await moveEntry(targetStore, sourceStore, target.newContent);
     return result.ok
       ? { ok: true, message: `The entry was moved back to ${target.scope}.` }
-      : { ok: false, message: result.message };
+      : { ok: false, message: result.message, code: result.code };
   }
 
   // This branch is unreachable for records accepted by ChangeLog, but keeping
@@ -150,12 +162,16 @@ async function resolveStore(
 
 /**
  * A record without a store path predates workspace identity and stays eligible;
- * a record carrying one matches only the memory file it was written to.
+ * a record carrying one matches only the memory file it was written to. A move
+ * also names its destination: a global-to-project move belongs to the
+ * repository that holds the entry, not to every repository.
  */
 function belongsToThisWorkspace(
   record: ChangeRecord,
   storePathFor: (scope: MemoryScope) => string | undefined,
 ): boolean {
   if (record.storePath === undefined) return true;
-  return record.storePath === storePathFor(record.scope);
+  if (record.storePath !== storePathFor(record.scope)) return false;
+  if (record.targetScope === undefined || record.targetStorePath === undefined) return true;
+  return record.targetStorePath === storePathFor(record.targetScope);
 }
