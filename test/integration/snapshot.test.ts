@@ -1,7 +1,7 @@
 /**
  * Snapshot lifecycle: a session freezes its first memory block, resume and
  * fork reuse the persisted block, compaction refreshes from disk, and
- * `/memory refresh` appends a new snapshot.
+ * `/dual-mem refresh` appends a new snapshot.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -45,7 +45,7 @@ function snapshotEntry(data: unknown) {
 }
 
 function injected(event: ReturnType<typeof createBeforeAgentStartEvent>): string {
-  return event.systemPromptOptions.sections.global_memory ?? "";
+  return event.systemPromptOptions.sections["dual-mem-global"] ?? "";
 }
 
 async function save(
@@ -154,14 +154,14 @@ describe("snapshot lifecycle", () => {
     expect(injected(next)).toContain("second");
   });
 
-  it("appends a new snapshot from /memory refresh", async () => {
+  it("appends a new snapshot from /dual-mem refresh", async () => {
     const { root, fake } = await setup();
     const ctx = createFakeContext({ cwd: root, sessionId: "session-a" });
     await save(fake, ctx, "first");
     await fake.emit("before_agent_start", createBeforeAgentStartEvent(), ctx);
     await save(fake, ctx, "second");
 
-    const command = fake.commands.get("memory") as {
+    const command = fake.commands.get("dual-mem") as {
       handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
     };
     await command.handler("refresh", ctx as unknown as ExtensionCommandContext);

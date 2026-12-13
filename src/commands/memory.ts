@@ -1,5 +1,5 @@
 /**
- * `/memory` command: status, show, refresh, log, undo and confirm. Status is
+ * `/dual-mem` command: status, show, refresh, log, undo and confirm. Status is
  * the human-facing view of both stores; show prints entries with their sidecar
  * timestamps; the write commands expose the append-only change history.
  *
@@ -33,7 +33,7 @@ interface StoreReport {
 }
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
-  pi.registerCommand("memory", {
+  pi.registerCommand("dual-mem", {
     description:
       "Show dual-layer memory status, entries, refresh, log, undo, or confirm a pending write",
     handler: async (args, ctx) => {
@@ -52,7 +52,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       if (action === "show" && parts.length <= 2) {
         const target = parts[1] ?? "both";
         if (target !== "global" && target !== "project" && target !== "both") {
-          ctx.ui.notify("Usage: /memory show [global|project]", "info");
+          ctx.ui.notify("Usage: /dual-mem show [global|project]", "info");
           return;
         }
         await showEntries(ctx, options, target);
@@ -71,7 +71,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /memory status | /memory show [global|project] | /memory refresh | /memory log [n] | /memory undo | /memory confirm <id>",
+        "Usage: /dual-mem status | /dual-mem show [global|project] | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
         "info",
       );
     },
@@ -186,7 +186,7 @@ async function showLog(
   }
   const limit = rawLimit === undefined ? 10 : Number(rawLimit);
   if (!Number.isInteger(limit) || limit <= 0) {
-    ctx.ui.notify("Usage: /memory log [positive integer]", "info");
+    ctx.ui.notify("Usage: /dual-mem log [positive integer]", "info");
     return;
   }
   const records = await options.changeLog.recent(limit);

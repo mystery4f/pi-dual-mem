@@ -8,12 +8,12 @@ v1 只有单份 `.bak`，误改后没有历史可查，也无法撤销；`auto` 
 
 - 增加追加式 `changes.jsonl`，放在 `dataDir` 根目录；每条记录包含 `id`、`timestamp`、`scope`、`operation`、`oldContent`、`newContent`，并根据操作补充 `oldCategory`、`newCategory`、`targetScope`、`undoneId`。日志只追加，不重写、不截断。
 - `dual_mem_upsert`、`dual_mem_delete`、`dual_mem_move` 成功后各追加一条记录；记录失败不回滚已经落盘的记忆写入。
-- `/memory log [n]` 读取最近 `n` 条（默认 10）并按新到旧显示；`/memory undo` 反向执行最近一条未被撤销的写入，成功后追加一条 `operation: "undo"` 记录，而不是删除旧记录。已经出现在 `undoneId` 中的记录不再参与撤销。
-- 写入策略按作用域配置为 `auto`、`confirm`、`off`，默认 `auto`。`off` 直接拒绝写入；`confirm` 不落盘，返回待确认 id，用户执行 `/memory confirm <id>` 才真正写入。
+- `/dual-mem log [n]` 读取最近 `n` 条（默认 10）并按新到旧显示；`/dual-mem undo` 反向执行最近一条未被撤销的写入，成功后追加一条 `operation: "undo"` 记录，而不是删除旧记录。已经出现在 `undoneId` 中的记录不再参与撤销。
+- 写入策略按作用域配置为 `auto`、`confirm`、`off`，默认 `auto`。`off` 直接拒绝写入；`confirm` 不落盘，返回待确认 id，用户执行 `/dual-mem confirm <id>` 才真正写入。
 - 待确认写入只保存在当前进程内，重启或换会话即失效；不把待确认内容写进磁盘，避免出现“看不见的草稿”。
 - 新增独立动词 `dual_mem_move`，参数为 `from`、`to`、`query`；源库必须唯一命中，目标库已有完全相同条目时拒绝；先写目标库，目标成功后再删源条目，源删除失败时回滚目标写入。
 - 配置增加 `projectKey` 与 `projectAliases`：手动键优先于别名，别名把推导键映射到同一项目库；只做一次映射，避免链式解析。
-- 条目日期存放在同目录 `MEMORY.md.dates.json`，键为分类加内容；日期不计入 `globalCharLimit` / `projectCharLimit`，`/memory show` 有日期时显示“记录 / 更新”，没有日期显示“未知”。
+- 条目日期存放在同目录 `MEMORY.md.dates.json`，键为分类加内容；日期不计入 `globalCharLimit` / `projectCharLimit`，`/dual-mem show` 有日期时显示“记录 / 更新”，没有日期显示“未知”。
 
 ## 被否决的选项
 

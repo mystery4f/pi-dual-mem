@@ -31,7 +31,7 @@ Settings live under the `pi-dual-mem` object in pi's `settings.json`:
 | --- | --- | --- |
 | `globalCharLimit` | `8000` | Total character limit for the global `MEMORY.md`; writes over the limit are rejected |
 | `projectCharLimit` | `12000` | Character limit for one project's `MEMORY.md`; writes over the limit are rejected |
-| `writePolicy` | `{ "global": "auto", "project": "auto" }` | Per-scope write policy: `auto` writes immediately, `confirm` returns a pending id until `/memory confirm <id>`, `off` rejects writes |
+| `writePolicy` | `{ "global": "auto", "project": "auto" }` | Per-scope write policy: `auto` writes immediately, `confirm` returns a pending id until `/dual-mem confirm <id>`, `off` rejects writes |
 | `projectKey` | derived from git | Manual project key override; applies to the current settings scope |
 | `projectAliases` | `{}` | Maps a derived project key to another key, so several remotes can share one store |
 | `dataDir` | `<agentDir>/dual-mem` | Root directory for both stores; `~` expands to the user's home and `~/x` is `x` under home |
@@ -52,19 +52,19 @@ Different clones of the same remote share one project store; repositories with t
 
 ## Troubleshooting order
 
-- Start with `/memory status`: it shows both store paths, entry counts, character usage and percentages, backup paths, invalid lines, and how many entries the current session snapshot is behind disk.
-- Inspect recent writes with `/memory log [n]`; undo the latest one with `/memory undo`. The append-only log is `changes.jsonl` under `dataDir`, and an undo appends its own record instead of deleting history.
-- Entry timestamps live in `MEMORY.md.dates.json` next to each store; `/memory show` prints the recorded and updated timestamps, and shows an unknown marker for an entry written by hand without a sidecar record. The sidecar does not count toward the character limits.
+- Start with `/dual-mem status`: it shows both store paths, entry counts, character usage and percentages, backup paths, invalid lines, and how many entries the current session snapshot is behind disk.
+- Inspect recent writes with `/dual-mem log [n]`; undo the latest one with `/dual-mem undo`. The append-only log is `changes.jsonl` under `dataDir`, and an undo appends its own record instead of deleting history.
+- Entry timestamps live in `MEMORY.md.dates.json` next to each store; `/dual-mem show` prints the recorded and updated timestamps, and shows an unknown marker for an entry written by hand without a sidecar record. The sidecar does not count toward the character limits.
 - A `confirm` write is only pending in the current process; after a restart its id no longer exists and the write must be issued again.
 - For a machine-readable full listing, run `node scripts/list-memories.mjs` in the plugin repository: it needs no build and prints every store's path, entry count and every description.
 - File not found: check `dataDir` and the two default paths above; for a project file also check that the current directory's git remote matches the one used when the entry was written.
-- Written entry not visible to the model: the current session uses a frozen snapshot, so this is expected; open a new session or compact, or run `/memory refresh` to refresh immediately. `dual_mem_read` can always read new entries from disk.
-- Write rejected for capacity: `/memory status` shows current usage and limits; the plugin never auto-deletes or summarizes, so the user decides which entry to remove. The previous file is backed up at `MEMORY.md.bak`.
+- Written entry not visible to the model: the current session uses a frozen snapshot, so this is expected; open a new session or compact, or run `/dual-mem refresh` to refresh immediately. `dual_mem_read` can always read new entries from disk.
+- Write rejected for capacity: `/dual-mem status` shows current usage and limits; the plugin never auto-deletes or summarizes, so the user decides which entry to remove. The previous file is backed up at `MEMORY.md.bak`.
 - Load failure: the error message includes `E_MEMORY_UNAVAILABLE` and the file path. Check directory write permission and that the file is UTF-8 without BOM; convert UTF-16 files first. `.bak` holds the content from before the last successful write.
 
 ## Manually fixing one entry
 
 - Open the relevant `MEMORY.md` in an editor and find the `- [category] content` line to change.
 - Replace the whole line with a new `- [category] content`; keep the category valid and the body on one line of at most 500 characters.
-- After saving, run `/memory show` or `node scripts/list-memories.mjs` to confirm. New content enters the system prompt at the next session, compaction, or `/memory refresh`; `dual_mem_read` can read it immediately.
+- After saving, run `/dual-mem show` or `node scripts/list-memories.mjs` to confirm. New content enters the system prompt at the next session, compaction, or `/dual-mem refresh`; `dual_mem_read` can read it immediately.
 - Do not delete `MEMORY.md.bak`; it is the recovery point if the next write fails.

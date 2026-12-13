@@ -44,20 +44,22 @@ describe("global memory injection", () => {
 
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-b" }));
-    expect(event.systemPromptOptions.sections.global_memory).toContain(
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain(
       "- [preference] 以后都用 pnpm",
     );
-    expect(event.systemPromptOptions.sections.project_memory).toBe("");
-    expect(event.systemPromptOptions.sections.memory_guidance).toContain("Long-term memory rules:");
-    expect(event.systemPromptOptions.sections.memory_guidance).toContain("dual_mem_move");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
+      "Long-term memory rules:",
+    );
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain("dual_mem_move");
   });
 
   it("keeps both memory sections empty when the library is empty", async () => {
     const { fake } = await setup();
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-c" }));
-    expect(event.systemPromptOptions.sections.global_memory).toBe("");
-    expect(event.systemPromptOptions.sections.project_memory).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
   });
 
   it("writes one snapshot entry per session, not per turn", async () => {
@@ -90,7 +92,7 @@ describe("global memory injection", () => {
       event,
       createFakeContext({ cwd: root, sessionId: "session-f" }),
     );
-    expect(event.systemPromptOptions.sections.project_memory).toContain(
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
       "- [architecture] uses vitest",
     );
   });
@@ -129,10 +131,10 @@ describe("global memory injection", () => {
 
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
-    expect(event.systemPromptOptions.sections.global_memory).toBe(
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe(
       "- [preference] global one\n- [gotcha] global two",
     );
-    expect(event.systemPromptOptions.sections.project_memory).toBe(
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe(
       "- [architecture] project one\n- [convention] project two",
     );
   });

@@ -52,7 +52,7 @@ describe("pi extension loading", () => {
 
     expect(() => piDualMemExtension(fake.api)).not.toThrow();
     expect(fake.tools.has("dual_mem_upsert")).toBe(true);
-    expect(fake.commands.has("memory")).toBe(true);
+    expect(fake.commands.has("dual-mem")).toBe(true);
 
     fake.markReady();
     const ctx = createFakeContext({ cwd: root, sessionId: "strict-factory-session" });
@@ -60,8 +60,8 @@ describe("pi extension loading", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
 
-    expect(event.systemPromptOptions.sections.memory_guidance).toBe(MEMORY_GUIDANCE);
-    expect(event.systemPromptOptions.sections.global_memory).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toBe(MEMORY_GUIDANCE);
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("");
   });
 });
 
@@ -79,9 +79,9 @@ describe("frozen system prompt", () => {
     const results = await fake.emit("before_agent_start", event, ctx);
     const last = results.at(-1) as { systemPrompt?: string } | undefined;
     expect(last?.systemPrompt?.startsWith("FROZEN\n\n")).toBe(true);
-    expect(last?.systemPrompt).toContain("<memory_guidance>");
-    expect(last?.systemPrompt?.endsWith("</memory_guidance>")).toBe(true);
-    expect(last?.systemPrompt?.match(/<memory_guidance>/g)).toHaveLength(1);
+    expect(last?.systemPrompt).toContain("<dual-mem-guidance>");
+    expect(last?.systemPrompt?.endsWith("</dual-mem-guidance>")).toBe(true);
+    expect(last?.systemPrompt?.match(/<dual-mem-guidance>/g)).toHaveLength(1);
   });
 
   it("keeps the sections path when no earlier handler froze the prompt", async () => {
@@ -95,9 +95,9 @@ describe("frozen system prompt", () => {
 
     const results = await fake.emit("before_agent_start", event, ctx);
     expect(results[0]).toBeUndefined();
-    expect(event.systemPromptOptions.sections.global_memory).toBe("");
-    expect(event.systemPromptOptions.sections.project_memory).toBe("");
-    expect(event.systemPromptOptions.sections.memory_guidance).toBe(MEMORY_GUIDANCE);
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toBe(MEMORY_GUIDANCE);
   });
 
   it("does not append a section the frozen prompt already contains in full", async () => {
@@ -105,7 +105,7 @@ describe("frozen system prompt", () => {
     roots.push(root);
     const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
     // The same extension loaded twice, or an earlier handler that rendered the section.
-    const already = `FROZEN\n\n<memory_guidance>\n${MEMORY_GUIDANCE}\n</memory_guidance>`;
+    const already = `FROZEN\n\n<dual-mem-guidance>\n${MEMORY_GUIDANCE}\n</dual-mem-guidance>`;
     fake.api.on("before_agent_start", (() => ({ systemPrompt: already })) as never);
     piDualMemExtension(fake.api);
     fake.markReady();
@@ -124,7 +124,8 @@ describe("frozen system prompt", () => {
     await mkdir(join(root, "data", "global"), { recursive: true });
     await writeFile(join(root, "data", "global", "MEMORY.md"), "- [preference] numbered options\n");
     const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
-    const frozen = "FROZEN\n\n<global_memory>\n- [preference] numbered options\n</global_memory>";
+    const frozen =
+      "FROZEN\n\n<dual-mem-global>\n- [preference] numbered options\n</dual-mem-global>";
     fake.api.on("before_agent_start", (() => ({ systemPrompt: frozen })) as never);
     piDualMemExtension(fake.api);
     fake.markReady();
@@ -135,7 +136,7 @@ describe("frozen system prompt", () => {
 
     const last = results.at(-1) as { systemPrompt?: string } | undefined;
     expect(last?.systemPrompt).toBe(
-      `${frozen}\n\n<memory_guidance>\n${MEMORY_GUIDANCE}\n</memory_guidance>`,
+      `${frozen}\n\n<dual-mem-guidance>\n${MEMORY_GUIDANCE}\n</dual-mem-guidance>`,
     );
   });
 
@@ -143,7 +144,7 @@ describe("frozen system prompt", () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-tag-mention-"));
     roots.push(root);
     const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
-    const frozen = "FROZEN: the <memory_guidance> section is described in AGENTS.md.";
+    const frozen = "FROZEN: the <dual-mem-guidance> section is described in AGENTS.md.";
     fake.api.on("before_agent_start", (() => ({ systemPrompt: frozen })) as never);
     piDualMemExtension(fake.api);
     fake.markReady();
@@ -154,7 +155,7 @@ describe("frozen system prompt", () => {
 
     const last = results.at(-1) as { systemPrompt?: string } | undefined;
     expect(last?.systemPrompt).toBe(
-      `${frozen}\n\n<memory_guidance>\n${MEMORY_GUIDANCE}\n</memory_guidance>`,
+      `${frozen}\n\n<dual-mem-guidance>\n${MEMORY_GUIDANCE}\n</dual-mem-guidance>`,
     );
   });
 });

@@ -190,7 +190,7 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
             "The write policy is confirm, but the pending queue is unavailable. Nothing was moved.",
           );
         }
-        const message = `Pending confirmation ${pending.id}: move ${params.from}→${params.to}. Confirm with /memory confirm ${pending.id}.`;
+        const message = `Pending confirmation ${pending.id}: move ${params.from}→${params.to}. Confirm with /dual-mem confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
           details: {

@@ -97,7 +97,7 @@ describe("companion skill", () => {
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, secondCtx);
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, secondCtx);
-    expect(event.systemPromptOptions.sections.global_memory).toContain("written by hand");
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain("written by hand");
   });
 });
 

@@ -1,6 +1,6 @@
 /**
  * In-session queue for writes held by a `confirm` policy. A pending write
- * carries the exact operation closure, so `/memory confirm <id>` applies the
+ * carries the exact operation closure, so `/dual-mem confirm <id>` applies the
  * same validation, capacity check and change logging as an immediate write.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>

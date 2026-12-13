@@ -81,7 +81,7 @@ describe("project memory isolation", () => {
       event,
       createFakeContext({ cwd: second, sessionId: "s2" }),
     );
-    expect(event.systemPromptOptions.sections.project_memory).toContain(
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
       "- [architecture] uses vitest",
     );
   });
@@ -95,7 +95,7 @@ describe("project memory isolation", () => {
     await saveProject(fake, one, "secret of repo one");
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ cwd: two, sessionId: "s2" }));
-    expect(event.systemPromptOptions.sections.project_memory).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
   });
 
   it("chooses the same remote regardless of remote insertion order", async () => {
@@ -117,7 +117,9 @@ describe("project memory isolation", () => {
       event,
       createFakeContext({ cwd: second, sessionId: "s2" }),
     );
-    expect(event.systemPromptOptions.sections.project_memory).toContain("canonical project memory");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
+      "canonical project memory",
+    );
   });
 
   it("uses the absolute path for a non-git directory across restarts", async () => {
@@ -134,6 +136,8 @@ describe("project memory isolation", () => {
       event,
       createFakeContext({ cwd: project, sessionId: "restarted" }),
     );
-    expect(event.systemPromptOptions.sections.project_memory).toContain("plain project memory");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
+      "plain project memory",
+    );
   });
 });

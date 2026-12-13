@@ -4,9 +4,9 @@
 
 | # | 最终结论 | 落实位置 |
 |---|---|---|
-| 1 | 容量拒绝只返回候选，由用户决定删改；模型不得自行删除 | ADR-0007、工具契约、插件注入的 memory_guidance |
+| 1 | 容量拒绝只返回候选，由用户决定删改；模型不得自行删除 | ADR-0007、工具契约、插件注入的 dual-mem-guidance |
 | 2 | v1 每次写入前保留单份 `.bak`；完整改动日志与 `undo` 排 v1.1 | ADR-0009、scope-v1 暂缓表 |
-| 3 | 加 `/memory refresh` 追加快照；写盘后卡片与返回值提示生效时机 | ADR-0004、scope-v1 |
+| 3 | 加 `/dual-mem refresh` 追加快照；写盘后卡片与返回值提示生效时机 | ADR-0004、scope-v1 |
 | 4 | 条目原样进 section，只中和 section 闭合标签，不全量转义尖括号 | ADR-0003 |
 | 5 | 新增第六类 `decision`，用于阶段决策与决策指针 | ADR-0002、GLOSSARY、tools-v1 |
 | 6 | 接受八项边界，逐项写进 ADR/验收线 | ADR-0002/0003/0004/0006/0007/0009、scope-v1 |
@@ -33,7 +33,7 @@
 
 ## v1.1 暂缓
 
-完整改动日志 + `/memory undo`、写入策略 `auto` / `confirm` / `off`、跨库搬移动词、手动 `projectKey` 与别名、条目日期显示。
+完整改动日志 + `/dual-mem undo`、写入策略 `auto` / `confirm` / `off`、跨库搬移动词、手动 `projectKey` 与别名、条目日期显示。
 
 ## v1.1 落实（2026-12-13）
 
@@ -41,11 +41,11 @@
 
 | # | 落实 | 位置 |
 |---|---|---|
-| 2 / 8 | 追加式 `changes.jsonl`、`/memory log`、`/memory undo` | `src/changes.ts`、`src/undo.ts`、`src/commands/memory.ts` |
+| 2 / 8 | 追加式 `changes.jsonl`、`/dual-mem log`、`/dual-mem undo` | `src/changes.ts`、`src/undo.ts`、`src/commands/memory.ts` |
 | 9 | `writePolicy.global` / `writePolicy.project` 取 `auto` / `confirm` / `off`；`confirm` 用进程内待确认 id | `src/config.ts`、`src/pending.ts`、`src/tools/*.ts` |
 | 10 | 新工具 `dual_mem_move`，先写目标后删源，失败回滚目标 | `src/move.ts`、`src/tools/move.ts` |
 | 11 | `projectKey` 与 `projectAliases` 覆盖推导键 | `src/project-key.ts`、`src/project-store.ts` |
-| 13 | 旁车日期文件与 `/memory show` 的“记录 / 更新” | `src/dates.ts`、`src/store.ts`、`src/commands/memory.ts` |
+| 13 | 旁车日期文件与 `/dual-mem show` 的“记录 / 更新” | `src/dates.ts`、`src/store.ts`、`src/commands/memory.ts` |
 
 验收：`npm run verify` 13 files / 90 tests passed。
 

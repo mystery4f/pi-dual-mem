@@ -11,7 +11,7 @@
 - 同一会话的普通轮次、resume、fork 都复用它；`session_tree` 选择当前分支上属于本会话的快照。
 - `session_compact` 后重新读取两个存储并生成新快照。
 - `dual_mem_*` 工具的写入只改变磁盘与工具返回值，不改变当前会话的系统提示；工具返回与卡片必须提示“下个新会话或压缩后生效”。
-- `/memory refresh` 通过追加一条新快照实现，后续 resume/fork 按 `session_tree` 取最新一条；`/memory status` 显示快照落后磁盘的条数。
+- `/dual-mem refresh` 通过追加一条新快照实现，后续 resume/fork 按 `session_tree` 取最新一条；`/dual-mem status` 显示快照落后磁盘的条数。
 
 ## 被否决的选项
 

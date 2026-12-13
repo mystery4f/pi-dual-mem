@@ -1,5 +1,5 @@
 /**
- * `/memory status` and `/memory show` need to surface paths, usage, backups,
+ * `/dual-mem status` and `/dual-mem show` need to surface paths, usage, backups,
  * invalid lines and snapshot lag without breaking when a store is empty.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -40,14 +40,14 @@ async function runCommand(
   ctx: ReturnType<typeof createFakeContext>,
   args: string,
 ): Promise<string> {
-  const command = fake.commands.get("memory") as {
+  const command = fake.commands.get("dual-mem") as {
     handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
   };
   await command.handler(args, ctx as unknown as ExtensionCommandContext);
   return ctx.testUi.notifications.at(-1)?.message ?? "";
 }
 
-describe("/memory status", () => {
+describe("/dual-mem status", () => {
   it("prints both stores, usage, backup paths, invalid lines and snapshot lag", async () => {
     const { dataDir, fake, ctx } = await setup();
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -88,7 +88,7 @@ describe("/memory status", () => {
   });
 });
 
-describe("/memory show", () => {
+describe("/dual-mem show", () => {
   it("shows global entries only when asked for global", async () => {
     const { fake, ctx } = await setup();
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -116,7 +116,7 @@ describe("/memory show", () => {
   it("prints usage for an unknown target", async () => {
     const { fake, ctx } = await setup();
     const message = await runCommand(fake, ctx, "show everything");
-    expect(message).toContain("Usage: /memory show [global|project]");
+    expect(message).toContain("Usage: /dual-mem show [global|project]");
   });
 });
 describe("status bar", () => {

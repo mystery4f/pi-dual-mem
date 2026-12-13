@@ -53,10 +53,10 @@ describe("sortEntriesForInjection", () => {
 
 describe("renderMemorySection", () => {
   it("neutralizes only section closing tags", () => {
-    expect(neutralizeClosingTags("List<T> and 2>&1 and </global_memory>")).toBe(
-      "List<T> and 2>&1 and &lt;/global_memory&gt;",
+    expect(neutralizeClosingTags("List<T> and 2>&1 and </dual-mem-global>")).toBe(
+      "List<T> and 2>&1 and &lt;/dual-mem-global&gt;",
     );
-    expect(neutralizeClosingTags("a </project_memory> b")).toBe("a &lt;/project_memory&gt; b");
+    expect(neutralizeClosingTags("a </dual-mem-project> b")).toBe("a &lt;/dual-mem-project&gt; b");
   });
 
   it("renders an empty section as an empty string", () => {
@@ -68,17 +68,17 @@ describe("renderSectionsForPrompt", () => {
   it("renders sections in pi's tag format and joins them with blank lines", () => {
     const sections = memorySections({ global: "g", project: "p" });
     const rendered = renderSectionsForPrompt(sections);
-    expect(rendered.startsWith("<global_memory>\ng\n</global_memory>\n\n")).toBe(true);
-    expect(rendered).toContain("<project_memory>\np\n</project_memory>");
-    expect(rendered.endsWith("<memory_guidance>\n")).toBe(false);
-    expect(rendered.endsWith("</memory_guidance>")).toBe(true);
-    expect(rendered.match(/<memory_guidance>/g)).toHaveLength(1);
+    expect(rendered.startsWith("<dual-mem-global>\ng\n</dual-mem-global>\n\n")).toBe(true);
+    expect(rendered).toContain("<dual-mem-project>\np\n</dual-mem-project>");
+    expect(rendered.endsWith("<dual-mem-guidance>\n")).toBe(false);
+    expect(rendered.endsWith("</dual-mem-guidance>")).toBe(true);
+    expect(rendered.match(/<dual-mem-guidance>/g)).toHaveLength(1);
   });
 
   it("skips empty sections while keeping order", () => {
     const rendered = renderSectionsForPrompt(memorySections({ global: "", project: "p" }));
-    expect(rendered.startsWith("<project_memory>")).toBe(true);
-    expect(rendered).not.toContain("<global_memory>");
-    expect(rendered).toContain("</project_memory>\n\n<memory_guidance>");
+    expect(rendered.startsWith("<dual-mem-project>")).toBe(true);
+    expect(rendered).not.toContain("<dual-mem-global>");
+    expect(rendered).toContain("</dual-mem-project>\n\n<dual-mem-guidance>");
   });
 });

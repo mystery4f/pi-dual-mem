@@ -165,7 +165,7 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
             "The write policy is confirm, but the pending queue is unavailable. Nothing was deleted.",
           );
         }
-        const message = `Pending confirmation ${pending.id}: delete from ${params.scope} memory. Confirm with /memory confirm ${pending.id}.`;
+        const message = `Pending confirmation ${pending.id}: delete from ${params.scope} memory. Confirm with /dual-mem confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
           details: { ok: true, scope: params.scope, message, pendingId: pending.id },

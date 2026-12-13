@@ -8,6 +8,13 @@ A pi extension for dual-layer long-term memory: a global store shared across pro
 - Chinese reaches the code only as test data: a fixture that proves non-ASCII content round-trips. Quote user data as written and never translate it.
 - Before handing over a change, run `npm run check:english`: it fails on any CJK text or full-width punctuation under `src`, `skills` and `scripts`, and `npm test` runs it too.
 
+## Naming
+
+- Every name the plugin registers with the host carries the plugin name: one namespace per plugin, and no bare generic name.
+- Tools are `dual_mem_` + verb + object, written with underscores (`dual_mem_upsert`).
+- Everything else is written with hyphens: prompt sections `dual-mem-global`, `dual-mem-project`, `dual-mem-guidance`; the slash command `/dual-mem` with the subcommands `status`, `show`, `refresh`, `log`, `undo` and `confirm`.
+- Before adding a name, list what the plugin already registers: tools, prompt sections, commands, settings keys, status keys and session entry types.
+
 ## Agent skills
 
 ### Issue tracker

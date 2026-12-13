@@ -210,6 +210,6 @@ function renderSummary(summary: ReadStoreSummary): string {
           .map((entry) => formatEntry(entry))
           .join("\n");
   const invalid =
-    summary.invalid > 0 ? `\nInvalid lines: ${summary.invalid} (run /memory status)` : "";
+    summary.invalid > 0 ? `\nInvalid lines: ${summary.invalid} (run /dual-mem status)` : "";
   return `${header}\n${body}${invalid}`;
 }

@@ -1,6 +1,6 @@
 /**
  * Append-only change history for memory writes. Each successful tool write
- * appends one JSON line; `/memory undo` reads the latest un-undone line and
+ * appends one JSON line; `/dual-mem undo` reads the latest un-undone line and
  * appends an undo record rather than editing history.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>

@@ -14,7 +14,7 @@
 | 没有容量规则 | 可能无限增长 | 按作用域字符上限，超限拒绝写入（ADR-0007） |
 | 没有项目身份 | 不同仓库会串记忆 | 项目键按 git remote 归一化（ADR-0005） |
 | 没有注入与快照 | 记忆无法进入系统提示、会话缓存不稳定 | 固定 section + 会话冻结快照（ADR-0003/0004） |
-| 没有人工查看 | 用户无法直接看文件 | `/memory status`、`/memory show` + 伴生技能 |
+| 没有人工查看 | 用户无法直接看文件 | `/dual-mem status`、`/dual-mem show` + 伴生技能 |
 | 没有跨库搬移 | 只能先写目标再删源，失败会留下重复或缺失 | 增加 `dual_mem_move`，先写目标、成功后再删源，失败回滚目标（ADR-0010） |
 ## `dual_mem_upsert`
 
@@ -131,16 +131,16 @@
 ```
 ## 写入行为
 
-- 写入前把当前 `MEMORY.md` 复制为同目录 `MEMORY.md.bak`；复制失败则不写。`/memory status` 显示备份路径。
+- 写入前把当前 `MEMORY.md` 复制为同目录 `MEMORY.md.bak`；复制失败则不写。`/dual-mem status` 显示备份路径。
 - 每个 `MEMORY.md` 使用同目录 `.lock`，采用 `proper-lockfile` 语义：等待 2 秒，超过 10 秒视为残留锁；超时返回“另一个会话正在写，稍后重试”，文件不变。
 - 数据目录或文件不可读时，四个工具都返回 `E_MEMORY_UNAVAILABLE`，附路径与修复提示，不写盘；注入侧按空库处理。
 - 文件读写一律 UTF-8 无 BOM、LF；读入接受 CRLF 并归一化，拒绝 UTF-16 并提示转 UTF-8。
 - `content` 折叠为单行，最多 500 字符；成功写入或删除后，工具返回与卡片注明“下个新会话或压缩后生效”。
 - `replaces` 与 `query` 去首尾空白后为空直接拒绝；匹配区分大小写，只匹配正文；候选返回序号加完整条目，序号只给人看，重试仍用子串。
 
-- v1.1 写入策略：`writePolicy.global` / `writePolicy.project` 取 `auto` / `confirm` / `off`，默认 `auto`；`off` 拒绝写入，`confirm` 返回待确认 id 且不落盘，`/memory confirm <id>` 才执行。
-- 每次成功 upsert / delete / move 追加一条 `changes.jsonl`；`/memory log [n]` 读取最近记录，`/memory undo` 反向执行最近一条未被撤销的写入并追加 `undo` 记录。
-- 条目日期存放在同目录 `MEMORY.md.dates.json`，不计入字符上限；`/memory show` 有日期时显示“记录 / 更新”，旧条目显示“未知”。
+- v1.1 写入策略：`writePolicy.global` / `writePolicy.project` 取 `auto` / `confirm` / `off`，默认 `auto`；`off` 拒绝写入，`confirm` 返回待确认 id 且不落盘，`/dual-mem confirm <id>` 才执行。
+- 每次成功 upsert / delete / move 追加一条 `changes.jsonl`；`/dual-mem log [n]` 读取最近记录，`/dual-mem undo` 反向执行最近一条未被撤销的写入并追加 `undo` 记录。
+- 条目日期存放在同目录 `MEMORY.md.dates.json`，不计入字符上限；`/dual-mem show` 有日期时显示“记录 / 更新”，旧条目显示“未知”。
 
 ## 卡片展示
 

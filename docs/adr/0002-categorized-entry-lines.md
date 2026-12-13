@@ -8,7 +8,7 @@ v1 需要把记忆全文注入系统提示，数据量小，用户还要能直�
 
 - 每个作用域一个 `MEMORY.md`，每条记忆是 Markdown 列表中的一行：`- [category] content`。
 - `category` 只允许六个值；`content` 是一行文本，写入时把换行折叠为空格，单条最多 500 字符，超限返回拆分提示。
-- 空行忽略；不符合格式的非空行不参与注入，由 `/memory status` 报出行号与原因，插件不崩溃。
+- 空行忽略；不符合格式的非空行不参与注入，由 `/dual-mem status` 报出行号与原因，插件不崩溃。
 - 注入时按固定分类顺序分组：`preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`。
 - 替换与删除按唯一子串定位；匹配前去首尾空白，空串直接拒绝，区分大小写，只匹配正文不匹配分类；命中零条或多条时拒绝并返回带序号的完整候选列表，文件不变。
 - 容量按整个 `MEMORY.md` 的 `String.length` 计算。

@@ -52,7 +52,7 @@ _避免_: 注入缓存、prompt cache、快照缓存。
 
 ## 注入（injection）
 
-把记忆快照放进系统提示的固定 section：`global_memory`、`project_memory`。指导文本放在 `memory_guidance`。注入只改 `systemPromptOptions.sections`，不整体替换系统提示。
+把记忆快照放进系统提示的固定 section：`dual-mem-global`、`dual-mem-project`。指导文本放在 `dual-mem-guidance`。注入只改 `systemPromptOptions.sections`，不整体替换系统提示。
 
 _避免_: 拼提示、prompt 拼接、塞上下文。
 
@@ -76,13 +76,13 @@ _避免_: 工具 UI、面板、悬浮层、原始 JSON 参数块。
 
 ## 改动日志（change log）
 
-`dataDir` 根目录下只追加的 `changes.jsonl`，逐条记录成功写入的 scope、操作、旧内容与新内容；`/memory undo` 通过它反向执行，但不会删除或改写已有记录（ADR-0010）。
+`dataDir` 根目录下只追加的 `changes.jsonl`，逐条记录成功写入的 scope、操作、旧内容与新内容；`/dual-mem undo` 通过它反向执行，但不会删除或改写已有记录（ADR-0010）。
 
 _避免_: 历史文件、audit log、操作记录。
 
 ## 写入策略（write policy）
 
-按作用域控制写入是否立即落盘的配置，取 `auto`、`confirm`、`off`；`confirm` 产生只在本进程有效的待确认 id，`/memory confirm <id>` 才真正写入（ADR-0010）。
+按作用域控制写入是否立即落盘的配置，取 `auto`、`confirm`、`off`；`confirm` 产生只在本进程有效的待确认 id，`/dual-mem confirm <id>` 才真正写入（ADR-0010）。
 
 _避免_: 写入模式、审批开关、write mode。
 

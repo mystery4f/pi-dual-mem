@@ -1,7 +1,7 @@
 /**
  * pi-dual-mem: a global memory store shared across projects and a project
  * memory store isolated to the current repository. This entry registers the
- * prompt sections, the snapshot lifecycle, the memory tools and `/memory`.
+ * prompt sections, the snapshot lifecycle, the memory tools and `/dual-mem`.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -194,7 +194,7 @@ async function readSection(store: MemoryStore): Promise<string> {
     const state = await store.read();
     return renderMemorySection(state.entries);
   } catch {
-    // Injection treats an unreadable store as empty; /memory status reports
+    // Injection treats an unreadable store as empty; /dual-mem status reports
     // the failure separately instead of breaking every turn.
     return "";
   }

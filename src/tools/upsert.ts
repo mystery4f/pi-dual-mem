@@ -229,7 +229,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             params.replaces,
           );
         }
-        const message = `Pending confirmation ${pending.id}: ${params.scope} memory (${params.category}). Confirm with /memory confirm ${pending.id}.`;
+        const message = `Pending confirmation ${pending.id}: ${params.scope} memory (${params.category}). Confirm with /dual-mem confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
           details: {

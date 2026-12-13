@@ -197,7 +197,7 @@ describe("dual_mem_upsert capacity", () => {
 });
 
 describe("write policies", () => {
-  it("defers a global write until /memory confirm", async () => {
+  it("defers a global write until /dual-mem confirm", async () => {
     const { root, dataDir, fake } = await setup({ writePolicy: { global: "confirm" } });
     const ctx = createFakeContext({ cwd: root });
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -215,7 +215,7 @@ describe("write policies", () => {
     expect(details.pendingId).toMatch(/^pending-\d+$/);
     await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
 
-    const command = fake.commands.get("memory") as {
+    const command = fake.commands.get("dual-mem") as {
       handler(args: string, ctx: unknown): Promise<void>;
     };
     await command.handler(`confirm ${details.pendingId ?? ""}`, ctx);
