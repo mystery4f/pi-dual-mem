@@ -37,6 +37,11 @@ _避免_: 层级、level、target。
 项目的稳定身份。优先取第一个可用的 git remote，归一化为 `host/path`；没有可用 remote 时取项目根的绝对路径，前缀 `local/`。项目键编码成单级目录名后落在磁盘上。
 
 _避免_: 项目名、仓库名、project id。
+## 项目分组（project group）
+
+计划中的概念：若干个仓库共享同一份项目记忆时，它们组成一个项目分组。分组如何声明、与项目键的关系、旧分库如何迁移都尚未决定，见 `docs/plan-multi-repo-projects.md`；现状下用同一个手写 `projectKey` 让多个仓库落到同一库。
+
+_避免_: 多仓库项目、共享项目、workspace、monorepo（那只是分组的一种形态）。
 
 ## 记忆存储（memory store）
 
