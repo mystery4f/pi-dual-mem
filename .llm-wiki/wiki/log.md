@@ -1,5 +1,12 @@
 # Wiki Update Log
 
+## 2026-12-13
+
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段","title":"规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败","title":"实现会话上下文触顶导致规则注入修法交接失败"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona","title":"pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables","title":"pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem"}
+
 ## 2026-12-12
 
 - **observe**: {"relevance":"high","slug":"obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败","title":"pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败"}

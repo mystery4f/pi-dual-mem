@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-12T21:53:43.065Z",
+  "last_updated": "2026-12-13T05:54:55.730Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -86,6 +86,77 @@
       "source_context": "pi-dual-mem roadmap — v2 自动收集",
       "created": "2026-12-12",
       "updated": "2026-12-12"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona",
+      "tags": [
+        "pi-dual-mem",
+        "injection",
+        "root-cause",
+        "before_agent_start",
+        "skill-gate"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona",
+      "relevance": "high",
+      "observed_at": "2026-12-13T05:38:59.733Z",
+      "source_context": "定位 pi-dual-mem 规则注入不到模型的根因 2",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem",
+      "tags": [
+        "pi-dual-mem",
+        "billion-context",
+        "cache-guardian",
+        "system-prompt",
+        "debugging"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables",
+      "relevance": "high",
+      "observed_at": "2026-12-13T05:18:26.503Z",
+      "source_context": "排查规则注入到不了模型，上下文将满时落盘",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败": {
+      "type": "source",
+      "title": "Observation: 实现会话上下文触顶导致规则注入修法交接失败",
+      "tags": [
+        "pi-dual-mem",
+        "intercom",
+        "handoff",
+        "context-limit"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T05:43:33.666Z",
+      "source_context": "验收 pi-dual-mem 记忆规则注入修复（根因 2）的交接结果",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段": {
+      "type": "source",
+      "title": "Observation: 规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段",
+      "tags": [
+        "pi-dual-mem",
+        "system-prompt",
+        "acceptance",
+        "skill-gate",
+        "pretty-task"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段",
+      "relevance": "high",
+      "observed_at": "2026-12-13T05:54:55.717Z",
+      "source_context": "验收 pi-dual-mem 记忆规则注入修复（根因 2，冻结提示词）",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
     },
     "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口": {
       "type": "synthesis",

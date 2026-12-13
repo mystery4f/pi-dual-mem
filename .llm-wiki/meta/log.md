@@ -26,3 +26,15 @@
 ## [2026-12-12T21:53:43.062Z] observe
 - slug: "obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败", title: "pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败", relevance: "high"
 
+## [2026-12-13T05:18:26.508Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables", title: "pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem", relevance: "high"
+
+## [2026-12-13T05:38:59.735Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona", title: "pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona", relevance: "high"
+
+## [2026-12-13T05:43:33.668Z] observe
+- slug: "obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败", title: "实现会话上下文触顶导致规则注入修法交接失败", relevance: "medium"
+
+## [2026-12-13T05:54:55.719Z] observe
+- slug: "obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段", title: "规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段", relevance: "high"
+
