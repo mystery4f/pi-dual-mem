@@ -10,9 +10,14 @@
  *   @amaster.ai/pi-memory  MEMORY.md / USER.md, entries separated by §
  *   @yandy0725/pi-memory   <root>/git|local/<project>/*.md with YAML frontmatter
  *
+ * --projects-only leaves the global store alone. --show <project> prints one
+ * legacy project store in full. A legacy project is stored under the
+ * directory the extension itself resolves for that project; the report names
+ * that directory next to every project, and test/integration/legacy-import.test.ts
+ * keeps this script's encoder equal to encodeProjectKey in src/project-key.ts.
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   copyFile,
   mkdir,
@@ -56,6 +61,8 @@ function usage() {
     "  --to <dir>                  pi-dual-mem data directory (default: from pi-dual-mem config)",
     "  --amaster-category <name>   category for old MEMORY.md entries (default: architecture)",
     "  --write                     apply the imports (default: dry run)",
+    "  --projects-only             import project stores only; the global store is left alone",
+    "  --show <project>            print every entry of one legacy project store, then exit",
     "  --help                      show this help",
     "",
     `Categories: ${[...VALID_CATEGORIES].join(", ")}`,
@@ -66,6 +73,8 @@ function parseArgs(argv) {
   const options = {
     write: false,
     help: false,
+    projectsOnly: false,
+    show: undefined,
     amasterDir: undefined,
     yandyDir: undefined,
     dataDir: undefined,
@@ -75,6 +84,10 @@ function parseArgs(argv) {
     const argument = argv[index];
     if (argument === "--write") {
       options.write = true;
+      continue;
+    }
+    if (argument === "--projects-only") {
+      options.projectsOnly = true;
       continue;
     }
     if (argument === "--help" || argument === "-h") {
@@ -90,6 +103,7 @@ function parseArgs(argv) {
     else if (flag === "yandy") options.yandyDir = value;
     else if (flag === "to") options.dataDir = value;
     else if (flag === "amaster-category") options.amasterCategory = value;
+    else if (flag === "show") options.show = value;
     else throw new Error(`Unknown option: --${flag}`);
   }
   if (!VALID_CATEGORIES.has(options.amasterCategory)) {
@@ -281,7 +295,9 @@ async function collectAmaster(dir, category) {
 
 async function findYandyProjects(root) {
   if (!(await isDirectory(root))) return [];
-  if (await isFile(join(root, "MEMORY.md"))) return [{ name: basename(root), dir: root }];
+  if (await isFile(join(root, "MEMORY.md"))) {
+    return [{ name: basename(root), dir: root, kind: undefined }];
+  }
   const projects = [];
   for (const kind of ["git", "local"]) {
     const kindDir = join(root, kind);
@@ -290,7 +306,7 @@ async function findYandyProjects(root) {
       if (!child.isDirectory()) continue;
       const projectDir = join(kindDir, child.name);
       if (await isFile(join(projectDir, "MEMORY.md"))) {
-        projects.push({ name: child.name, dir: projectDir });
+        projects.push({ name: child.name, dir: projectDir, kind });
       }
     }
   }
@@ -300,10 +316,89 @@ async function findYandyProjects(root) {
     if (!child.isDirectory()) continue;
     const projectDir = join(root, child.name);
     if (await isFile(join(projectDir, "MEMORY.md"))) {
-      projects.push({ name: child.name, dir: projectDir });
+      projects.push({ name: child.name, dir: projectDir, kind: undefined });
     }
   }
   return projects.sort((left, right) => left.name.localeCompare(right.name));
+}
+
+/** Legacy names join the key's segments with `__` and escape unsafe characters as `_xx`. */
+const LEGACY_ESCAPE = /_([0-9a-f]{2})/g;
+/** Legacy stores cut a name over 120 bytes down to 100 bytes plus `__` and an 8-digit hash. */
+const LEGACY_TRUNCATED = /__[0-9a-f]{8}$/;
+
+/**
+ * Where the extension keeps this legacy project's store. A legacy directory
+ * name is the project key with separators doubled and unsafe characters
+ * escaped, so the key is restored and encoded the way src/project-key.ts does
+ * it. A name the key cannot be restored from yields a warning and no directory.
+ */
+function legacyProjectTarget(project) {
+  if (project.kind === undefined) {
+    return {
+      dirName: project.name,
+      warning: `Cannot tell whether ${project.name} is a git or a local project; it is stored under its legacy name`,
+    };
+  }
+  if (LEGACY_TRUNCATED.test(project.name) && Buffer.byteLength(project.name, "utf8") > 100) {
+    return {
+      warning: `Cannot restore the project key of the truncated legacy name ${project.name}; migrate it from a pi session in that project`,
+    };
+  }
+  const keyPath = project.name
+    .split("__")
+    .map((segment) =>
+      segment.replace(LEGACY_ESCAPE, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16))),
+    )
+    .join("/");
+  return { dirName: encodeProjectKey(project.kind === "local" ? `local/${keyPath}` : keyPath) };
+}
+
+/** Mirrors encodeProjectKey in src/project-key.ts; the integration test keeps them equal. */
+function encodeProjectKey(key, platform = process.platform) {
+  let encoded = key.replace(/[\\/]/g, "__");
+  encoded = Array.from(encoded, (char) =>
+    char.charCodeAt(0) < 32 || '<>:"|?*'.includes(char) ? "_" : char,
+  ).join("");
+  encoded = encoded.replace(/[. ]+$/g, "");
+  if (platform === "win32" && /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(encoded)) {
+    encoded = `_${encoded}`;
+  }
+  if (encoded === "") encoded = "_";
+  if (Buffer.byteLength(encoded, "utf8") > 200) {
+    encoded = `${truncateUtf8(encoded, 191)}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
+  }
+  return encoded;
+}
+
+function truncateUtf8(value, maxBytes) {
+  let bytes = 0;
+  let result = "";
+  for (const char of value) {
+    const charBytes = Buffer.byteLength(char, "utf8");
+    if (bytes + charBytes > maxBytes) break;
+    result += char;
+    bytes += charBytes;
+  }
+  return result;
+}
+
+/** Print every entry of one legacy project store in full, for reading. */
+async function showProject(project) {
+  console.log(`# ${project.name} (${project.dir})`);
+  for (const child of await readdir(project.dir, { withFileTypes: true })) {
+    if (!child.isFile() || !child.name.endsWith(".md") || child.name === "MEMORY.md") continue;
+    const text = await readTextFile(join(project.dir, child.name));
+    if (text === null) continue;
+    const { meta, body } = parseFrontmatter(text);
+    console.log("");
+    console.log(`## ${child.name}`);
+    console.log(
+      `type=${meta.type ?? "?"} created=${meta.created ?? "?"} modified=${meta.modified ?? "?"}`,
+    );
+    if (meta.description) console.log(`description: ${meta.description}`);
+    console.log(body);
+  }
 }
 
 async function collectYandy(root) {
@@ -315,6 +410,11 @@ async function collectYandy(root) {
   }
   const projects = await findYandyProjects(root);
   for (const project of projects) {
+    const target = legacyProjectTarget(project);
+    if (target.warning !== undefined) report.errors.push(target.warning);
+    const record = { name: project.name, dir: project.dir, count: 0, dirName: target.dirName };
+    report.projects.push(record);
+    if (target.dirName === undefined) continue;
     let count = 0;
     for (const child of await readdir(project.dir, { withFileTypes: true })) {
       if (!child.isFile() || !child.name.endsWith(".md") || child.name === "MEMORY.md") continue;
@@ -336,14 +436,14 @@ async function collectYandy(root) {
           source: "yandy",
           sourceLabel: `yandy:${project.name}/${child.name}`,
           scope: "project",
-          project: project.name,
+          project: target.dirName,
           category: YANDY_TYPE_CATEGORIES.get(type),
           content,
           unclassified: !YANDY_TYPE_CATEGORIES.has(type),
         }),
       );
     }
-    report.projects.push({ name: project.name, dir: project.dir, count });
+    record.count = count;
   }
   return { entries, report };
 }
@@ -498,13 +598,17 @@ function printReport({ entries, amasterReport, yandyReport }, result, options, d
   console.log(`Destination: ${destination}`);
   console.log("");
   console.log("Sources:");
-  console.log(`  Amaster: ${amasterReport.dir}`);
+  console.log(
+    `  Amaster: ${amasterReport.skipped ? "skipped (--projects-only)" : amasterReport.dir}`,
+  );
   for (const file of amasterReport.files) {
     console.log(`    ${file.fileName}: ${file.missing ? "missing" : `${file.count} entries`}`);
   }
   console.log(`  Yandy: ${yandyReport.dir}`);
   for (const project of yandyReport.projects) {
-    console.log(`    ${project.name}: ${project.count} entries`);
+    console.log(
+      `    ${project.name}: ${project.count} entries${project.dirName === undefined ? "" : ` -> projects/${project.dirName}`}`,
+    );
   }
   console.log("");
   console.log(`Entries found: ${entries.length}`);
@@ -550,8 +654,18 @@ async function main() {
   const destination = await resolveDestination(options);
   const amasterDir = resolve(expandHome(options.amasterDir ?? join(agentDir(), "memories")));
   const yandyDir = resolve(expandHome(options.yandyDir ?? defaultYandyDir()));
-  const amaster = await collectAmaster(amasterDir, options.amasterCategory);
+  const amaster = options.projectsOnly
+    ? { entries: [], report: { dir: amasterDir, files: [], errors: [], skipped: true } }
+    : await collectAmaster(amasterDir, options.amasterCategory);
   const yandy = await collectYandy(yandyDir);
+  if (options.show !== undefined) {
+    const project = yandy.report.projects.find((item) => item.name === options.show);
+    if (project === undefined) {
+      throw new Error(`No legacy project named "${options.show}" under ${yandyDir}`);
+    }
+    await showProject(project);
+    return;
+  }
   const entries = [...amaster.entries, ...yandy.entries];
   const { globalLimit, projectLimit } = await readLimits();
   const result = await planImports(entries, destination, globalLimit, projectLimit, options.write);

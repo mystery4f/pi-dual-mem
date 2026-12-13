@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { encodeProjectKey } from "../../src/project-key.js";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const scriptPath = join(repoRoot, "scripts", "import-legacy.mjs");
@@ -106,5 +107,43 @@ describe("legacy import script", () => {
     const second = await run(amasterDir, yandyDir, dataDir, ["--write"]);
     expect(second).toContain("Duplicates");
     expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toBe(before);
+  });
+
+  it("stores legacy projects where the plugin looks, and can run for projects only", async () => {
+    const root = await tempRoot("pi-dual-mem-import-local-");
+    const amasterDir = join(root, "amaster");
+    const yandyDir = join(root, "yandy");
+    const dataDir = join(root, "data");
+    const projects = [
+      { legacyName: "home__kim__notes", key: "local/home/kim/notes" },
+      { legacyName: "C_3a__Users__kim__notes", key: "local/C:/Users/kim/notes" },
+    ];
+    await writeFileWithParents(join(amasterDir, "MEMORY.md"), "old global fact\n");
+    for (const { legacyName } of projects) {
+      const projectDir = join(yandyDir, "local", legacyName);
+      await writeFileWithParents(join(projectDir, "MEMORY.md"), "- [Border](border.md) — Border\n");
+      await writeFileWithParents(
+        join(projectDir, "border.md"),
+        "---\nname: Border\ndescription: The border is blue\ntype: feedback\n---\n\nThe border is blue\n",
+      );
+    }
+
+    const shown = await run(amasterDir, yandyDir, dataDir, [
+      "--projects-only",
+      "--show",
+      "home__kim__notes",
+    ]);
+    expect(shown).toContain("The border is blue");
+    expect(shown).not.toContain("C_3a__Users__kim__notes");
+
+    const output = await run(amasterDir, yandyDir, dataDir, ["--projects-only", "--write"]);
+    expect(output).toContain("Amaster: skipped (--projects-only)");
+    expect(output).toContain(`projects/${encodeProjectKey("local/home/kim/notes")}`);
+    expect(await exists(join(dataDir, "global", "MEMORY.md"))).toBe(false);
+    for (const { key } of projects) {
+      expect(
+        await readFile(join(dataDir, "projects", encodeProjectKey(key), "MEMORY.md"), "utf8"),
+      ).toContain("- [preference] The border is blue");
+    }
   });
 });

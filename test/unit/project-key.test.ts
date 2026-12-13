@@ -1,5 +1,13 @@
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { encodeProjectKey, normalizeRemoteUrl, resolveProjectKey } from "../../src/project-key.js";
+import {
+  encodeProjectKey,
+  normalizeRemoteUrl,
+  resolveProjectIdentity,
+  resolveProjectKey,
+} from "../../src/project-key.js";
 
 describe("normalizeRemoteUrl", () => {
   it("normalizes https, http, ssh, git and scp remotes", () => {
@@ -31,6 +39,7 @@ describe("encodeProjectKey", () => {
   it("turns separators into double underscores", () => {
     expect(encodeProjectKey("github.com/acme/repo")).toBe("github.com__acme__repo");
     expect(encodeProjectKey("local/C:/work/repo")).toBe("local__C___work__repo");
+    expect(encodeProjectKey("local/home/me/repo")).toBe("local__home__me__repo");
   });
 
   it("cleans Windows reserved characters, trailing dots and spaces", () => {
@@ -85,5 +94,20 @@ describe("resolveProjectKey", () => {
         aliases: { a: "b", b: "c" },
       }),
     ).toBe("b");
+  });
+});
+
+describe("resolveProjectIdentity", () => {
+  it("gives a directory outside any repository a local key without a doubled separator", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      const identity = await resolveProjectIdentity(dir);
+      const absolute = (await realpath(dir)).replace(/\\/g, "/").replace(/^\/+/, "");
+      expect(identity.source).toBe("local");
+      expect(identity.key).toBe(`local/${absolute}`);
+      expect(identity.key).not.toContain("//");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -25,3 +25,7 @@
 - 修改或删除 remote 会改变项目键，旧目录需要手动迁移或保留。
 - 本地非 git 项目的键带绝对路径，跨机器不共享；这是有意的隔离。
 - Windows 的目录名规则必须单测，不能只在 POSIX 上验证。
+
+## 修订
+
+- 2026-12-13：POSIX 上本地键不再带双斜杠。`local/` 之后接绝对路径去掉开头分隔符的部分：`local/home/me/proj`；Windows 仍是 `local/C:/work/repo`。旧写法 `local//home/me/proj` 编码出的目录名（`local____home__…`）只出现在修复前的 POSIX 机器上，把目录改名为 `local__home__…` 即可。`scripts/import-legacy.mjs` 按同一规则把旧插件的 `local/<目录名>` 还原成项目键，再求目标目录。

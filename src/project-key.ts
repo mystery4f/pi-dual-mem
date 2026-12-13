@@ -59,7 +59,7 @@ export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdenti
     if (root === "") throw new Error("empty git root");
   } catch {
     const absolute = await realpath(cwd).catch(() => resolve(cwd));
-    return { key: `local/${toPosixPath(absolute)}`, root: absolute, source: "local" };
+    return { key: localKey(absolute), root: absolute, source: "local" };
   }
 
   const remotes = await readRemotes(root);
@@ -74,7 +74,7 @@ export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdenti
       remoteUrl: remote.url,
     };
   }
-  return { key: `local/${toPosixPath(root)}`, root, source: "local" };
+  return { key: localKey(root), root, source: "local" };
 }
 
 async function readRemotes(root: string): Promise<RemoteEntry[]> {
@@ -190,6 +190,14 @@ function truncateUtf8(value: string, maxBytes: number): string {
 
 function shortHash(value: string): string {
   return createHash("sha256").update(value).digest("hex").slice(0, 8);
+}
+
+/**
+ * `local/` followed by the absolute path without its leading separator, so
+ * POSIX and Windows keys share one shape: `local/home/me/proj`, `local/C:/work/repo`.
+ */
+function localKey(root: string): string {
+  return `local/${toPosixPath(root).replace(/^[\\/]+/, "")}`;
 }
 
 function toPosixPath(path: string): string {
