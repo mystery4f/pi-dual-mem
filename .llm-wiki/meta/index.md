@@ -29,6 +29,7 @@
 - [[sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables]] — Observation: pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆]] — Observation: pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条]] — Observation: pi-dual-mem 旧项目记忆迁移第一块：36 条旧笔记提炼为 21 条 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork]] — Observation: pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013]] — Observation: pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013） *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范]] — Observation: pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配]] — Observation: pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配 *(created: 2026-12-13)*
@@ -50,4 +51,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T14:56:50.195Z* | *Total pages: 41*
+*Last updated: 2026-12-13T15:17:06.642Z* | *Total pages: 42*

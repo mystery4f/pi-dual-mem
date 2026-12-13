@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork","title":"pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复","title":"documenting.md 不加规则句：规则与记忆不重复"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定","title":"pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动","title":"旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动"}

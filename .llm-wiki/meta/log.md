@@ -128,3 +128,6 @@
 ## [2026-12-13T14:56:50.180Z] observe
 - slug: "obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复", title: "documenting.md 不加规则句：规则与记忆不重复", relevance: "medium"
 
+## [2026-12-13T15:17:06.626Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork", title: "pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork", relevance: "high"
+

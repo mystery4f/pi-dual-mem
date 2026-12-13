@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T14:56:50.195Z",
+  "last_updated": "2026-12-13T15:17:06.642Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -192,6 +192,25 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T12:20:51.258Z",
       "source_context": "处理 todo #1「v2 自动收集记忆」的范围草稿",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork",
+      "tags": [
+        "pi-dual-mem",
+        "bug",
+        "fix",
+        "undo",
+        "changes.jsonl",
+        "project-key"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork",
+      "relevance": "high",
+      "observed_at": "2026-12-13T15:17:06.624Z",
+      "source_context": "pi-dual-mem 诊断与修复：undo 跨工作区串号、项目键 fork 优先",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
