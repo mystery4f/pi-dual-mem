@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting, migrate legacy memory, import-legacy."
+description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting, migrate legacy memory, import-legacy, memory section missing from the model's prompt, probe-wire, probe-load."
 metadata:
   author: mystery4f
-  version: "1.2"
+  version: "1.3"
 created: 2026-12-12T23:57
-updated: 2026-12-13T20:59
+updated: 2026-12-13T22:20
 ---
 
 # pi-dual-mem maintenance
@@ -72,6 +72,7 @@ The retired memory plugins kept one project store per repository. A machine that
 - Written entry not visible to the model: the current session uses a frozen snapshot, so this is expected; open a new session or compact, or run `/dual-mem refresh` to refresh immediately. `dual_mem_read` can always read new entries from disk.
 - Write rejected for capacity: `/dual-mem status` shows current usage and limits; the plugin never auto-deletes or summarizes, so the user decides which entry to remove. The previous file is backed up at `MEMORY.md.bak`.
 - Load failure: the error message includes `E_MEMORY_UNAVAILABLE` and the file path. Check directory write permission and that the file is UTF-8 without BOM; convert UTF-16 files first. `.bak` holds the content from before the last successful write.
+- Rules or entries missing from the model's prompt while `/dual-mem status` looks healthy: prove it on the wire instead of reading code. `npm run probe:load` loads this package through pi's real loader and exits non-zero when the extension was dropped; the unit tests run against a fake pi and cannot see that. `npm run probe:wire -- <label> <package name>...` loads the named installed packages in `settings.json` order, sends two prompts to a local stub instead of a model, and prints the top-level tags of each request (bodies saved under `.tmp/wire/`). An extension earlier in the package order that returns `{ systemPrompt }` makes pi drop every section written after it, and only this probe shows it. `npm run probe:scan -- <session.jsonl> [last]` lists what a recorded session actually carried.
 
 ## Manually fixing one entry
 

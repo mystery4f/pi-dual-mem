@@ -1,0 +1,39 @@
+#!/bin/sh
+# Runs the repository gates before a commit lands.
+#
+# The reason this exists: a gate protects only what someone remembers to run. In one day a
+# memory section failed to reach the model while the suite against the fake pi stayed green,
+# and the only probes that could see it lived in a scratch directory. `npm run verify` takes
+# about five seconds, so the check costs nothing at commit time.
+#
+# Installed by `git config core.hooksPath .githooks` (package.json `prepare`).
+
+set -e
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+if [ ! -x "node_modules/.bin/vitest" ]; then
+  echo "pre-commit: node_modules is missing; run npm ci first. Skipping the gates." >&2
+  exit 0
+fi
+
+if ! npm run verify --silent; then
+  echo "" >&2
+  echo "pre-commit: verify failed, so the commit was not created." >&2
+  echo "Run \`npm run lint:fix\` for the safe fixes, or fix the rest by hand." >&2
+  exit 1
+fi
+
+# A file that was never added is invisible to every gate: the working tree passes and the
+# commit alone is broken. A staged change under the shipped roots therefore refuses to land
+# while untracked files sit beside it. Scratch work belongs in .tmp/, which git ignores.
+untracked="$(git ls-files --others --exclude-standard -- src test skills scripts)"
+if [ -n "$untracked" ] && ! git diff --cached --quiet -- src test skills scripts; then
+  echo "" >&2
+  echo "pre-commit: untracked files beside the staged change:" >&2
+  echo "$untracked" | sed 's/^/  /' >&2
+  echo "Add them (git add <file>), move scratch work to .tmp/, or commit them apart." >&2
+  echo "pre-commit: the commit was not created." >&2
+  exit 1
+fi

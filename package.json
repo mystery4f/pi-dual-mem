@@ -35,7 +35,11 @@
     "test": "vitest run --passWithNoTests",
     "test:unit": "vitest run --project unit --passWithNoTests",
     "test:integration": "vitest run --project integration --passWithNoTests",
-    "verify": "npm run check && npm run lint && npm run check:english && npm run test"
+    "verify": "npm run check && npm run lint && npm run check:english && npm run test",
+    "probe:load": "node scripts/probe-load.mjs",
+    "probe:wire": "node scripts/probe-wire.mjs",
+    "probe:scan": "node scripts/scan-system.mjs",
+    "prepare": "git config core.hooksPath .githooks"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.9.0",
