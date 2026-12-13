@@ -231,6 +231,8 @@ async function performMove(
           oldCategory: result.value.entry.category,
           newCategory: result.value.entry.category,
           targetScope: params.to,
+          storePath: sourceStore.filePath,
+          targetStorePath: targetStore.filePath,
         });
       } catch {
         logNote = " The change log could not be written.";

@@ -15,7 +15,7 @@ v1 之后的增量范围。v1 的功能与验收见 `docs/scope-v1.md`；本文�
 | --- | --- |
 | 改动日志 | 每次成功 upsert / delete / move 追加一条 `changes.jsonl`，字段见 ADR-0010；只追加，不重写 |
 | `/dual-mem log [n]` | 默认最近 10 条，新到旧显示；`n` 必须是正整数 |
-| `/dual-mem undo` | 撤销最近一条未被撤销的写入；成功后再追加一条 `undo` 记录；没有可撤销记录时明确提示 |
+| `/dual-mem undo` | 撤销最近一条未被撤销、且属于当前工作区的写入（记录带写到的 `MEMORY.md` 路径，路径不符的记录跳过）；成功后再追加一条 `undo` 记录；没有可撤销记录时明确提示 |
 | 写入策略 | `writePolicy.global` / `writePolicy.project` 取 `auto` / `confirm` / `off`，默认 `auto`；`off` 拒绝写入，`confirm` 返回待确认 id 且不落盘 |
 | `/dual-mem confirm <id>` | 执行当前进程内的待确认写入；id 不存在或进程已重启时提示未知 id |
 | 跨库搬移 | 新工具 `dual_mem_move`，参数 `from` / `to` / `query`；先写目标库，再删源条目，源删除失败时回滚目标 |

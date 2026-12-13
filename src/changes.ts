@@ -25,6 +25,10 @@ export interface ChangeRecord {
   readonly targetScope?: MemoryScope;
   /** Original change id when operation is "undo". */
   readonly undoneId?: string;
+  /** The memory file this change was written to; absent on records made before it existed. */
+  readonly storePath?: string;
+  /** The second memory file when operation is "move". */
+  readonly targetStorePath?: string;
 }
 
 export type ChangeInput = Omit<ChangeRecord, "id" | "timestamp">;
@@ -93,7 +97,9 @@ function isChangeRecord(value: unknown): value is ChangeRecord {
     (record.oldContent === null || typeof record.oldContent === "string") &&
     (record.newContent === null || typeof record.newContent === "string") &&
     (record.oldCategory === null || typeof record.oldCategory === "string") &&
-    (record.newCategory === null || typeof record.newCategory === "string")
+    (record.newCategory === null || typeof record.newCategory === "string") &&
+    (record.storePath === undefined || typeof record.storePath === "string") &&
+    (record.targetStorePath === undefined || typeof record.targetStorePath === "string")
   );
 }
 

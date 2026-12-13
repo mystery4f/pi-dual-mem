@@ -6,9 +6,9 @@ v1 只有单份 `.bak`，误改后没有历史可查，也无法撤销；`auto` 
 
 ## 决定
 
-- 增加追加式 `changes.jsonl`，放在 `dataDir` 根目录；每条记录包含 `id`、`timestamp`、`scope`、`operation`、`oldContent`、`newContent`，并根据操作补充 `oldCategory`、`newCategory`、`targetScope`、`undoneId`。日志只追加，不重写、不截断。
+- 增加追加式 `changes.jsonl`，放在 `dataDir` 根目录；每条记录包含 `id`、`timestamp`、`scope`、`operation`、`oldContent`、`newContent`、`storePath`（写到哪个 `MEMORY.md`），并根据操作补充 `oldCategory`、`newCategory`、`targetScope`、`targetStorePath`、`undoneId`。日志只追加，不重写、不截断。
 - `dual_mem_upsert`、`dual_mem_delete`、`dual_mem_move` 成功后各追加一条记录；记录失败不回滚已经落盘的记忆写入。
-- `/dual-mem log [n]` 读取最近 `n` 条（默认 10）并按新到旧显示；`/dual-mem undo` 反向执行最近一条未被撤销的写入，成功后追加一条 `operation: "undo"` 记录，而不是删除旧记录。已经出现在 `undoneId` 中的记录不再参与撤销。
+- `/dual-mem log [n]` 读取最近 `n` 条（默认 10）并按新到旧显示；`/dual-mem undo` 反向执行最近一条未被撤销、且 `storePath` 等于当前工作区库路径的写入（没有 `storePath` 的旧记录照旧参与），成功后追加一条 `operation: "undo"` 记录，而不是删除旧记录。已经出现在 `undoneId` 中的记录不再参与撤销。
 - 写入策略按作用域配置为 `auto`、`confirm`、`off`，默认 `auto`。`off` 直接拒绝写入；`confirm` 不落盘，返回待确认 id，用户执行 `/dual-mem confirm <id>` 才真正写入。
 - 待确认写入只保存在当前进程内，重启或换会话即失效；不把待确认内容写进磁盘，避免出现“看不见的草稿”。
 - 新增独立动词 `dual_mem_move`，参数为 `from`、`to`、`query`；源库必须唯一命中，目标库已有完全相同条目时拒绝；先写目标库，目标成功后再删源条目，源删除失败时回滚目标写入。
@@ -30,3 +30,7 @@ v1 只有单份 `.bak`，误改后没有历史可查，也无法撤销；`auto` 
 - `confirm` 的待确认 id 只在本进程有效，重启后需要重新发起写入。
 - `.bak` 仍只保留最近一次写入；需要更早版本时查 `changes.jsonl`。
 - 旁车日期文件与 `MEMORY.md` 分开维护，用户手改 `MEMORY.md` 后旧日期可能变成“未知”。
+
+## 修订
+
+- 2026-12-13：改动记录补 `storePath` 与 move 的 `targetStorePath`。多个工作区的项目写入共用一个 `changes.jsonl`，旧记录只有 `scope`，`/dual-mem undo` 会把别的仓库的写入当成自己的：要么报“没有这条内容”卡住本工作区的撤销，要么在内容恰好相同时改错库。撤销现在跳过 `storePath` 与当前库路径不符的记录；没有该字段的旧记录保持可撤销。

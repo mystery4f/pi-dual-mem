@@ -204,6 +204,7 @@ async function performDelete(
           newContent: null,
           oldCategory: result.value.deleted.category,
           newCategory: null,
+          storePath: store.filePath,
         });
       } catch {
         logNote = " The change log could not be written.";

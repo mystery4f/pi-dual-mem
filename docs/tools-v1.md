@@ -139,7 +139,7 @@
 - `replaces` 与 `query` 去首尾空白后为空直接拒绝；匹配区分大小写，只匹配正文；候选返回序号加完整条目，序号只给人看，重试仍用子串。
 
 - v1.1 写入策略：`writePolicy.global` / `writePolicy.project` 取 `auto` / `confirm` / `off`，默认 `auto`；`off` 拒绝写入，`confirm` 返回待确认 id 且不落盘，`/dual-mem confirm <id>` 才执行。
-- 每次成功 upsert / delete / move 追加一条 `changes.jsonl`；`/dual-mem log [n]` 读取最近记录，`/dual-mem undo` 反向执行最近一条未被撤销的写入并追加 `undo` 记录。
+- 每次成功 upsert / delete / move 追加一条 `changes.jsonl`，记录带 `storePath`（写到哪个 `MEMORY.md`）；`/dual-mem log [n]` 读取最近记录，`/dual-mem undo` 反向执行最近一条未被撤销、且属于当前工作区的写入并追加 `undo` 记录。
 - 条目日期存放在同目录 `MEMORY.md.dates.json`，不计入字符上限；`/dual-mem show` 有日期时显示“记录 / 更新”，旧条目显示“未知”。
 
 ## 卡片展示

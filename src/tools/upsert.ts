@@ -284,6 +284,7 @@ async function performUpsert(
           newContent: result.value.entry.content,
           oldCategory: result.value.previous?.category ?? null,
           newCategory: result.value.entry.category,
+          storePath: store.filePath,
         });
       } catch {
         logNote = " The change log could not be written.";

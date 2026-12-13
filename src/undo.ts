@@ -31,12 +31,22 @@ export async function undoLastChange(
       .filter((record) => record.operation === "undo" && record.undoneId !== undefined)
       .map((record) => record.undoneId as string),
   );
+  const projectStore = await resolveStore("project", stores, ctx);
+  const storePathFor = (scope: MemoryScope): string | undefined =>
+    scope === "global" ? stores.globalStore.filePath : projectStore?.filePath;
   const target = [...records]
     .reverse()
-    .find((record) => record.operation !== "undo" && !undone.has(record.id));
-  if (target === undefined) return { ok: false, message: "No change is available to undo." };
+    .find(
+      (record) =>
+        record.operation !== "undo" &&
+        !undone.has(record.id) &&
+        belongsToThisWorkspace(record, storePathFor),
+    );
+  if (target === undefined) {
+    return { ok: false, message: "No change is available to undo in this workspace." };
+  }
 
-  const sourceStore = await resolveStore(target.scope, stores, ctx);
+  const sourceStore = target.scope === "global" ? stores.globalStore : projectStore;
   if (sourceStore === undefined) {
     return { ok: false, message: `Project memory is unavailable for ${target.scope}.` };
   }
@@ -52,6 +62,8 @@ export async function undoLastChange(
     oldCategory: target.newCategory,
     newCategory: target.oldCategory,
     ...(target.targetScope === undefined ? {} : { targetScope: target.targetScope }),
+    storePath: sourceStore.filePath,
+    ...(target.targetStorePath === undefined ? {} : { targetStorePath: target.storePath }),
     undoneId: target.id,
   });
   return {
@@ -134,4 +146,16 @@ async function resolveStore(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * A record without a store path predates workspace identity and stays eligible;
+ * a record carrying one matches only the memory file it was written to.
+ */
+function belongsToThisWorkspace(
+  record: ChangeRecord,
+  storePathFor: (scope: MemoryScope) => string | undefined,
+): boolean {
+  if (record.storePath === undefined) return true;
+  return record.storePath === storePathFor(record.scope);
 }
