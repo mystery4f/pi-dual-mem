@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting."
+description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting, migrate legacy memory, import-legacy."
 metadata:
   author: mystery4f
-  version: "1.1"
+  version: "1.2"
 created: 2026-12-12T23:57
-updated: 2026-12-13T05:04
+updated: 2026-12-13T20:59
 ---
 
 # pi-dual-mem maintenance
@@ -43,12 +43,23 @@ Invalid values never crash the plugin: at startup it warns about each invalid ke
 A project key comes from the current repository's git remotes. The plugin sorts remotes by name and takes the first usable URL:
 
 - A URL is normalized to `host[:port]/path`, dropping credentials and a trailing `.git`, for example `github.com/owner/repo`.
-- With no usable remote, the key is `local/<absolute path of the current directory>`; local-path remotes do not participate in naming.
+- With no usable remote, the key is `local/` plus the absolute path of the current directory without its leading separator, for example `local/home/me/proj` or `local/C:/work/repo`; local-path remotes do not participate in naming.
 - The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
 
 A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key. The manual key wins when both apply, and an alias is applied once.
 
 Different clones of the same remote share one project store; repositories with the same name but different remotes never mix.
+
+## Migrating legacy project memory
+
+The retired memory plugins kept one project store per repository. A machine that still has one migrates those project stores once. The global store is not migrated again per machine: it holds only facts that are true everywhere.
+
+- Inventory without writing: `node scripts/import-legacy.mjs --projects-only`, run in the plugin repository. The report names every legacy project and the `projects/<directory>` the plugin reads for it. A git project lands under the key of the remote its clone has today; when that differs from the legacy name, confirm the key from a pi session in that clone with `/dual-mem status`.
+- Read one project in full: `node scripts/import-legacy.mjs --projects-only --show <legacy name>` prints every entry's type, description and body.
+- Decide entry by entry. Keep what is still true and useful in that repository: its architecture, decisions with their reason, conventions, gotchas and workflows. Drop logs — what happened on a date, commit ids, bugs a later version fixed, the state of one machine at one moment — and anything the repository's `AGENTS.md`, its ADRs or a skill already states. Check a path, a command or a setting against the checkout before keeping it.
+- Write what you kept with `dual_mem_upsert` from a pi session started in that project directory, one entry per call: at most 500 characters and one of the six categories. The plugin resolves the key itself, so nothing lands in a directory it never reads.
+- `--projects-only --write` imports every entry that fits unchanged, with the category mapped from the legacy type (`user` and `feedback` → `preference`, `project` and `reference` → `architecture`, unknown types are listed and skipped). Use it only when the raw entries are good enough.
+- Leave the legacy directory in place until the new store has been read back with `/dual-mem show project` or `node scripts/list-memories.mjs`; the scripts never write to it.
 
 ## Troubleshooting order
 
