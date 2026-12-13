@@ -61,6 +61,7 @@
     "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段",
     "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
   ],
+  "sources/obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md": [],
   "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败": [
     "sources/intercom-check-target-context-first"
   ],

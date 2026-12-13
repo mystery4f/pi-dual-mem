@@ -134,3 +134,6 @@
 ## [2026-12-13T15:34:53.412Z] observe
 - slug: "obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录", title: "issue #12 的 origin 优先修复已回退，改为待记录", relevance: "high"
 
+## [2026-12-13T15:38:11.660Z] observe
+- slug: "obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md", title: "多仓库同项目的计划已落 docs/plan-multi-repo-projects.md", relevance: "medium"
+

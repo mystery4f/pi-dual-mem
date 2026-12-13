@@ -13,6 +13,7 @@
 - [[sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件]] — Observation: pi-dual-mem v1 已安装并禁用旧记忆插件 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-v2-自动收集记忆已列为必做]] — Observation: v2 自动收集记忆已列为必做 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位]] — Observation: 冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md]] — Observation: 多仓库同项目的计划已落 docs/plan-multi-repo-projects.md *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段]] — Observation: 规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消]] — Observation: 旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查]] — Observation: 旧记忆库删除与 sudo 密码暴露面核查 *(created: 2026-12-13)*
@@ -52,4 +53,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T15:34:53.428Z* | *Total pages: 43*
+*Last updated: 2026-12-13T15:38:11.678Z* | *Total pages: 44*

@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T15:34:53.428Z",
+  "last_updated": "2026-12-13T15:38:11.678Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -507,6 +507,24 @@
       "relevance": "high",
       "observed_at": "2026-12-13T10:21:17.294Z",
       "source_context": "处理待办 #3（挪 packages 顺序）前的核查",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md": {
+      "type": "source",
+      "title": "Observation: 多仓库同项目的计划已落 docs/plan-multi-repo-projects.md",
+      "tags": [
+        "pi-dual-mem",
+        "plan",
+        "project-group",
+        "issue-12",
+        "docs"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T15:38:11.658Z",
+      "source_context": "pi-dual-mem：记录多仓库同项目分组的计划",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
