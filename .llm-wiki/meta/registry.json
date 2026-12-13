@@ -1,7 +1,31 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T13:21:11.115Z",
+  "last_updated": "2026-12-13T14:14:27.250Z",
   "pages": {
+    "sources/agent-shell-multiline-via-script-file": {
+      "type": "source",
+      "title": "多行命令走脚本文件而不是套 bash -c",
+      "status": "insight",
+      "slug": "agent-shell-multiline-via-script-file",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/intercom-check-target-context-first": {
+      "type": "source",
+      "title": "发 intercom 前先看目标会话的上下文占用",
+      "status": "insight",
+      "slug": "intercom-check-target-context-first",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/legacy-memory-migration-curate": {
+      "type": "source",
+      "title": "旧记忆迁移靠逐库提炼而不是脚本导入",
+      "status": "insight",
+      "slug": "legacy-memory-migration-curate",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
       "title": "Observation: pi-dual-mem v1 已安装并禁用旧记忆插件",
@@ -362,6 +386,24 @@
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
+    "sources/obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入": {
+      "type": "source",
+      "title": "Observation: retro 落地：探针转正、提交前钩子、记忆规则改由插件注入",
+      "tags": [
+        "retro",
+        "probes",
+        "pre-commit",
+        "documenting",
+        "frozen-prompt"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T14:14:27.237Z",
+      "source_context": "retro-full 收尾：把问卷里同意的项落地",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
     "sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位": {
       "type": "source",
       "title": "Observation: 冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位",
@@ -482,6 +524,22 @@
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
+    "sources/pi-frozen-prompt-append-missing-sections": {
+      "type": "source",
+      "title": "pi 冻结提示词下追加段的做法与等价读法",
+      "status": "insight",
+      "slug": "pi-frozen-prompt-append-missing-sections",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/prompt-injection-verify-on-the-wire": {
+      "type": "source",
+      "title": "提示词注入类改动只认线路证据",
+      "status": "insight",
+      "slug": "prompt-injection-verify-on-the-wire",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
     "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口": {
       "type": "synthesis",
       "title": "pi-dual-mem 勘察：现有记忆插件与宿主接口",
@@ -493,6 +551,12 @@
       "title": "pi-dual-mem 评审 v1 处理清单（共识版）",
       "created": "2026-12-12",
       "updated": "2026-12-12"
+    },
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测": {
+      "type": "synthesis",
+      "title": "pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
     }
   }
 }

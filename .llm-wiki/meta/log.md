@@ -95,3 +95,24 @@
 ## [2026-12-13T13:21:11.104Z] observe
 - slug: "obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查", title: "旧记忆库删除与 sudo 密码暴露面核查", relevance: "high"
 
+## [2026-12-13T14:13:38.265Z] ensure_page
+- page_type: "synthesis", title: "pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测", path: "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+
+## [2026-12-13T14:13:38.270Z] retro
+- slug: "prompt-injection-verify-on-the-wire", title: "提示词注入类改动只认线路证据", category: "uncategorized"
+
+## [2026-12-13T14:13:38.272Z] retro
+- slug: "pi-frozen-prompt-append-missing-sections", title: "pi 冻结提示词下追加段的做法与等价读法", category: "uncategorized"
+
+## [2026-12-13T14:13:38.275Z] retro
+- slug: "legacy-memory-migration-curate", title: "旧记忆迁移靠逐库提炼而不是脚本导入", category: "uncategorized"
+
+## [2026-12-13T14:13:38.277Z] retro
+- slug: "agent-shell-multiline-via-script-file", title: "多行命令走脚本文件而不是套 bash -c", category: "uncategorized"
+
+## [2026-12-13T14:13:38.279Z] retro
+- slug: "intercom-check-target-context-first", title: "发 intercom 前先看目标会话的上下文占用", category: "uncategorized"
+
+## [2026-12-13T14:14:27.238Z] observe
+- slug: "obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入", title: "retro 落地：探针转正、提交前钩子、记忆规则改由插件注入", relevance: "medium"
+

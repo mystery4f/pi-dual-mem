@@ -2,6 +2,13 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入","title":"retro 落地：探针转正、提交前钩子、记忆规则改由插件注入"}
+- **retro**: {"category":"uncategorized","slug":"intercom-check-target-context-first","title":"发 intercom 前先看目标会话的上下文占用"}
+- **retro**: {"category":"uncategorized","slug":"agent-shell-multiline-via-script-file","title":"多行命令走脚本文件而不是套 bash -c"}
+- **retro**: {"category":"uncategorized","slug":"legacy-memory-migration-curate","title":"旧记忆迁移靠逐库提炼而不是脚本导入"}
+- **retro**: {"category":"uncategorized","slug":"pi-frozen-prompt-append-missing-sections","title":"pi 冻结提示词下追加段的做法与等价读法"}
+- **retro**: {"category":"uncategorized","slug":"prompt-injection-verify-on-the-wire","title":"提示词注入类改动只认线路证据"}
+- **ensure\_page**: {"page_type":"synthesis","path":"syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测","title":"pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查","title":"旧记忆库删除与 sudo 密码暴露面核查"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆","title":"pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消","title":"旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪"}

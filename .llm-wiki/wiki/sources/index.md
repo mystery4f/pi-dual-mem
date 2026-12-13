@@ -2,6 +2,9 @@
 
 ## Concepts
 
+- [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
+- [发 intercom 前先看目标会话的上下文占用](intercom-check-target-context-first.md)
+- [旧记忆迁移靠逐库提炼而不是脚本导入](legacy-memory-migration-curate.md)
 - [Observation: pi-dual-mem v1 已安装并禁用旧记忆插件](obs-2026-12-12-pi-dual-mem-v1-%E5%B7%B2%E5%AE%89%E8%A3%85%E5%B9%B6%E7%A6%81%E7%94%A8%E6%97%A7%E8%AE%B0%E5%BF%86%E6%8F%92%E4%BB%B6.md)
 - [Observation: pi-dual-mem 工具卡片与第三个读取工具已定](obs-2026-12-12-pi-dual-mem-%E5%B7%A5%E5%85%B7%E5%8D%A1%E7%89%87%E4%B8%8E%E7%AC%AC%E4%B8%89%E4%B8%AA%E8%AF%BB%E5%8F%96%E5%B7%A5%E5%85%B7%E5%B7%B2%E5%AE%9A.md)
 - [Observation: pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section](obs-2026-12-12-pi-dual-mem-%E6%B3%A8%E5%85%A5%E4%BD%8D%E7%BD%AE-index-ts-before-agent-start-%E6%8C%82%E4%B8%89%E6%AE%B5-section.md)
@@ -23,6 +26,7 @@
 - [Observation: pi-pretty-task 790fac9 线路验收通过，两种冻结提示词读法等价](obs-2026-12-13-pi-pretty-task-790fac9-%E7%BA%BF%E8%B7%AF%E9%AA%8C%E6%94%B6%E9%80%9A%E8%BF%87-%E4%B8%A4%E7%A7%8D%E5%86%BB%E7%BB%93%E6%8F%90%E7%A4%BA%E8%AF%8D%E8%AF%BB%E6%B3%95%E7%AD%89%E4%BB%B7.md)
 - [Observation: pi-pretty-task 冻结提示词修法 c0c13af 已线路验收](obs-2026-12-13-pi-pretty-task-%E5%86%BB%E7%BB%93%E6%8F%90%E7%A4%BA%E8%AF%8D%E4%BF%AE%E6%B3%95-c0c13af-%E5%B7%B2%E7%BA%BF%E8%B7%AF%E9%AA%8C%E6%94%B6.md)
 - [Observation: pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失](obs-2026-12-13-pi-skillbutler-%E8%A6%86%E7%9B%96%E5%B1%82%E5%9C%A8%E5%86%BB%E7%BB%93%E6%8F%90%E7%A4%BA%E8%AF%8D%E4%B8%8B%E4%B8%8D%E7%94%9F%E6%95%88-%E4%BD%86%E6%9C%AC%E6%9C%BA%E6%B2%A1%E6%9C%89%E5%81%8F%E5%A5%BD%E6%96%87%E4%BB%B6-%E4%BB%8A%E5%A4%A9%E6%97%A0%E6%8D%9F%E5%A4%B1.md)
+- [Observation: retro 落地：探针转正、提交前钩子、记忆规则改由插件注入](obs-2026-12-13-retro-%E8%90%BD%E5%9C%B0-%E6%8E%A2%E9%92%88%E8%BD%AC%E6%AD%A3-%E6%8F%90%E4%BA%A4%E5%89%8D%E9%92%A9%E5%AD%90-%E8%AE%B0%E5%BF%86%E8%A7%84%E5%88%99%E6%94%B9%E7%94%B1%E6%8F%92%E4%BB%B6%E6%B3%A8%E5%85%A5.md)
 - [Observation: 冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位](obs-2026-12-13-%E5%86%BB%E7%BB%93%E7%B3%BB%E7%BB%9F%E6%8F%90%E7%A4%BA%E8%AF%8D%E7%9A%84%E6%89%A9%E5%B1%95%E8%87%B3%E5%B0%91-12-%E4%B8%AA-%E6%9C%80%E6%97%A9%E6%98%AF-pi-extensions-%E7%AC%AC-6-%E4%BD%8D.md)
 - [Observation: 实现会话上下文触顶导致规则注入修法交接失败](obs-2026-12-13-%E5%AE%9E%E7%8E%B0%E4%BC%9A%E8%AF%9D%E4%B8%8A%E4%B8%8B%E6%96%87%E8%A7%A6%E9%A1%B6%E5%AF%BC%E8%87%B4%E8%A7%84%E5%88%99%E6%B3%A8%E5%85%A5%E4%BF%AE%E6%B3%95%E4%BA%A4%E6%8E%A5%E5%A4%B1%E8%B4%A5.md)
 - [Observation: 旧全局记忆精选迁移：44 条迁 30 条及未迁原因](obs-2026-12-13-%E6%97%A7%E5%85%A8%E5%B1%80%E8%AE%B0%E5%BF%86%E7%B2%BE%E9%80%89%E8%BF%81%E7%A7%BB-44-%E6%9D%A1%E8%BF%81-30-%E6%9D%A1%E5%8F%8A%E6%9C%AA%E8%BF%81%E5%8E%9F%E5%9B%A0.md)
@@ -30,3 +34,5 @@
 - [Observation: 旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪](obs-2026-12-13-%E6%97%A7%E8%AE%B0%E5%BF%86%E6%AE%8B%E7%95%99%E6%B8%85%E7%90%86-pi-memory-stores-%E6%94%B9%E4%B8%BA%E8%B7%AF%E7%94%B1%E9%A1%B5-%E8%A7%84%E5%88%99%E9%93%BE%E4%B8%A4%E4%B8%AA%E6%8A%80%E8%83%BD%E5%9B%9B%E8%A1%8C%E6%94%B9%E6%8C%87-dual-mem-qmd-%E7%B4%A2%E5%BC%95%E5%8F%96%E6%B6%88.md)
 - [Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效](obs-2026-12-13-%E7%9C%9F%E5%AE%9E%E4%BC%9A%E8%AF%9D%E9%87%8D%E8%BD%BD%E5%90%8E%E6%A8%A1%E5%9E%8B%E5%8F%AF%E8%A7%81-memory-guidance-74f133e-%E7%94%9F%E6%95%88.md)
 - [Observation: 规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段](obs-2026-12-13-%E8%A7%84%E5%88%99%E6%B3%A8%E5%85%A5%E4%BF%AE%E5%A4%8D-74f133e-%E9%AA%8C%E6%94%B6%E9%80%9A%E8%BF%87-%E5%86%BB%E7%BB%93%E6%8F%90%E7%A4%BA%E8%AF%8D%E5%90%8E%E8%BF%BD%E5%8A%A0%E8%AE%B0%E5%BF%86%E4%B8%89%E6%AE%B5.md)
+- [pi 冻结提示词下追加段的做法与等价读法](pi-frozen-prompt-append-missing-sections.md)
+- [提示词注入类改动只认线路证据](prompt-injection-verify-on-the-wire.md)

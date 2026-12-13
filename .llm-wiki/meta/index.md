@@ -4,6 +4,9 @@
 
 ## Sources
 
+- [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
+- [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
+- [[sources/legacy-memory-migration-curate]] — 旧记忆迁移靠逐库提炼而不是脚本导入 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定]] — Observation: pi-dual-mem 工具卡片与第三个读取工具已定 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败]] — Observation: pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section]] — Observation: pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section *(created: 2026-12-12)*
@@ -32,11 +35,15 @@
 - [[sources/obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价]] — Observation: pi-pretty-task 790fac9 线路验收通过，两种冻结提示词读法等价 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收]] — Observation: pi-pretty-task 冻结提示词修法 c0c13af 已线路验收 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失]] — Observation: pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入]] — Observation: retro 落地：探针转正、提交前钩子、记忆规则改由插件注入 *(created: 2026-12-13)*
+- [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
+- [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
 
 ## Synthesiss
 
+- [[syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测]] — pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测 *(created: 2026-12-13)*
 - [[syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口]] — pi-dual-mem 勘察：现有记忆插件与宿主接口 *(created: 2026-12-12)*
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T13:21:11.115Z* | *Total pages: 30*
+*Last updated: 2026-12-13T14:14:27.250Z* | *Total pages: 37*
