@@ -17,7 +17,7 @@
 | 全局记忆 | `global/MEMORY.md`，一行一条分类条目；默认 8,000 字符，可配 |
 | 项目记忆 | `projects/<项目键>/MEMORY.md`，按仓库隔离；默认 12,000 字符，可配 |
 | 条目格式 | 每个 `MEMORY.md` 一行一条：`- [category] content`；category 为 preference / architecture / decision / convention / gotcha / workflow；单条最多 500 字符；注入按此顺序分组（ADR-0002） |
-| 项目键 | git remote 优先取 `origin`，其次当前分支跟踪的 remote，最后按名字排序取第一个可用项，归一化为 `host[:port]/path`；无可用 remote 时 `local/<绝对路径>`；编码成单级安全目录名（ADR-0005） |
+| 项目键 | git remote 按名字排序后取第一个可用项，归一化为 `host[:port]/path`；无可用 remote 时 `local/<绝对路径>`；编码成单级安全目录名（ADR-0005） |
 | 记忆工具 | 三个 `dual_mem_` 前缀工具：`dual_mem_upsert`（scope/category/content/可选 replaces）、`dual_mem_delete`（scope/query）、`dual_mem_read`（可选 scope）；模型侧描述全英文（ADR-0006） |
 | 工具调用卡片 | 三个工具都用 `renderCall`/`renderResult` 画卡片：首行工具名 + `scope` 徽标 + `category` 徽标（delete 显示“按关键词匹配”，read 省略 scope 时显示 `both`），正文摘要，展开显示完整内容与用量；容量拒绝等错误在默认状态显示“未保存”；不显示默认 JSON 参数块（ADR-0008） |
 | 写入语义 | `replaces` / `query` 去首尾空白后按唯一子串定位，空串直接拒绝，区分大小写，只匹配正文；歧义或未命中返回带序号的完整候选列表且不改文件；无 `replaces` 的 upsert 为追加，完全重复内容不写盘 |
