@@ -31,10 +31,11 @@
     "lint:fix": "biome check --fix .",
     "format": "biome format --write .",
     "import:legacy": "node scripts/import-legacy.mjs",
+    "check:english": "node scripts/check-english.mjs",
     "test": "vitest run --passWithNoTests",
     "test:unit": "vitest run --project unit --passWithNoTests",
     "test:integration": "vitest run --project integration --passWithNoTests",
-    "verify": "npm run check && npm run lint && npm run test"
+    "verify": "npm run check && npm run lint && npm run check:english && npm run test"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "^1.9.0",

@@ -6,7 +6,7 @@ A pi extension for dual-layer long-term memory: a global store shared across pro
 
 - Write every string a reader can see in English: code, comments, tool names and descriptions, tool results, tool card labels and status text, command output, notifications, error messages, skill files, scripts, issues, PRs and release notes. A reader is not assumed to know Chinese.
 - Chinese reaches the code only as test data: a fixture that proves non-ASCII content round-trips. Quote user data as written and never translate it.
-- Before handing over a change, run `grep -rnP '[\x{3000}-\x{303f}\x{4e00}-\x{9fff}\x{ff00}-\x{ffef}]' src skills scripts` and expect no output.
+- Before handing over a change, run `npm run check:english`: it fails on any CJK text or full-width punctuation under `src`, `skills` and `scripts`, and `npm test` runs it too.
 
 ## Agent skills
 
