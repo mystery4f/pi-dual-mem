@@ -6,7 +6,7 @@
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件",
-      "contentHash": "7ed5bdbf1be84327d175283f47443048eb444394034f27e073fdc039c23b003d",
+      "contentHash": "605fd6569ac78b40cf8179b71ed05d147548fab44616ae84d335989118d09b6b",
       "role": "evidence",
       "type": "source"
     },
@@ -50,6 +50,14 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012",
+      "contentHash": "57b4e99629cb5c370a0d3d9037923b88a22f5a7e6ffc7552afd23d49779c2810",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
@@ -86,7 +94,7 @@
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables",
-      "contentHash": "27a396f9cbe8de12eace0ad22e16a5501cf3cd60df04c92abf56d827102af9c7",
+      "contentHash": "3fb3703e2779c720920bf682206bc97327574a3d95a8719f0c4f22a1893a4e97",
       "role": "evidence",
       "type": "source"
     },
@@ -118,7 +126,7 @@
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收",
-      "contentHash": "131fe30b1aa47d8522ff9683863620a49c01e6edab391d07a5bfd7a0630ca08f",
+      "contentHash": "6fe7723a1ab9ba5184fb39b4d45c293939ecc8f39d3db13073c46e5e5fb1b351",
       "role": "evidence",
       "type": "source"
     },

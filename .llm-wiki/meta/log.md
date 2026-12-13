@@ -71,3 +71,6 @@
 ## [2026-12-13T10:44:50.672Z] observe
 - slug: "obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范", title: "pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范", relevance: "medium"
 
+## [2026-12-13T11:06:35.670Z] observe
+- slug: "obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012", title: "pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012）", relevance: "high"
+

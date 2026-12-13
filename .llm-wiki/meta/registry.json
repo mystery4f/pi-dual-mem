@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T10:44:50.680Z",
+  "last_updated": "2026-12-13T11:06:35.678Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -100,6 +100,24 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T10:44:50.669Z",
       "source_context": "处理待办 #11：冻结提示词追加的幂等加固",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012）",
+      "tags": [
+        "pi-dual-mem",
+        "naming",
+        "adr",
+        "sections",
+        "command"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012",
+      "relevance": "high",
+      "observed_at": "2026-12-13T11:06:35.668Z",
+      "source_context": "pi-dual-mem 对外名字加前缀（ADR-0012）",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
