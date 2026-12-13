@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T05:57:54.878Z",
+  "last_updated": "2026-12-13T06:22:15.317Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -120,6 +120,22 @@
       "relevance": "high",
       "observed_at": "2026-12-13T05:18:26.503Z",
       "source_context": "排查规则注入到不了模型，上下文将满时落盘",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法": {
+      "type": "source",
+      "title": "Observation: pi-plugin-tools 技能补上系统提示词的两套注入做法",
+      "tags": [
+        "pi-plugin",
+        "skill",
+        "system-prompt"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T06:22:15.309Z",
+      "source_context": "把冻结系统提示词的教训写进 pi-plugin 技能链",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

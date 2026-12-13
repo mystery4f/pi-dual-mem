@@ -7,13 +7,13 @@
     "generate": "hf:tobil/qmd-query-expansion-1.7B-gguf/qmd-query-expansion-1.7B-q4_k_m.gguf",
     "rerank": "hf:ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF/qwen3-reranker-0.6b-q8_0.gguf"
   },
-  "manifestHash": "1d1f7810d27fe01cb479cbbede0528d121333816cdc840ca19b6226a0c5afb6a",
-  "indexedAt": "2026-12-13T05:57:55.549Z",
+  "manifestHash": "cd1c447591f548dc4d688ed9fa0ecc834eb7d530830ea2d355b697b25c68b365",
+  "indexedAt": "2026-12-13T06:22:16.179Z",
   "status": {
-    "totalDocuments": 12,
+    "totalDocuments": 13,
     "canonicalDocuments": 2,
-    "evidenceDocuments": 10,
-    "needsEmbedding": 12,
+    "evidenceDocuments": 11,
+    "needsEmbedding": 13,
     "hasVectorIndex": false
   }
 }

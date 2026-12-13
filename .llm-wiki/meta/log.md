@@ -41,3 +41,6 @@
 ## [2026-12-13T05:57:54.873Z] observe
 - slug: "obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效", title: "真实会话重载后模型可见 memory_guidance：74f133e 生效", relevance: "medium"
 
+## [2026-12-13T06:22:15.311Z] observe
+- slug: "obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法", title: "pi-plugin-tools 技能补上系统提示词的两套注入做法", relevance: "medium"
+
