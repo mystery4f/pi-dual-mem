@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T06:22:15.317Z",
+  "last_updated": "2026-12-13T06:29:14.263Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -136,6 +136,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T06:22:15.309Z",
       "source_context": "把冻结系统提示词的教训写进 pi-plugin 技能链",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收": {
+      "type": "source",
+      "title": "Observation: pi-pretty-task 冻结提示词修法 c0c13af 已线路验收",
+      "tags": [
+        "pi-pretty-task",
+        "frozen-prompt",
+        "wire-probe",
+        "intercom"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T06:29:14.255Z",
+      "source_context": "验收另一会话通过 intercom 交付的 pi-pretty-task 修法",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

@@ -66,6 +66,14 @@
       "role": "evidence",
       "type": "source"
     },
+    "documents/evidence/sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收",
+      "contentHash": "131fe30b1aa47d8522ff9683863620a49c01e6edab391d07a5bfd7a0630ca08f",
+      "role": "evidence",
+      "type": "source"
+    },
     "documents/evidence/sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败.md": {
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",

@@ -44,3 +44,6 @@
 ## [2026-12-13T06:22:15.311Z] observe
 - slug: "obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法", title: "pi-plugin-tools 技能补上系统提示词的两套注入做法", relevance: "medium"
 
+## [2026-12-13T06:29:14.256Z] observe
+- slug: "obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收", title: "pi-pretty-task 冻结提示词修法 c0c13af 已线路验收", relevance: "medium"
+

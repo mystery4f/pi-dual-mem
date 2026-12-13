@@ -9,6 +9,7 @@
   ],
   "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables": [],
   "sources/obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法": [],
+  "sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收": [],
   "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败": [],
   "sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效": [],
   "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段": [

@@ -15,6 +15,7 @@
 - [[sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona]] — Observation: pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables]] — Observation: pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法]] — Observation: pi-plugin-tools 技能补上系统提示词的两套注入做法 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收]] — Observation: pi-pretty-task 冻结提示词修法 c0c13af 已线路验收 *(created: 2026-12-13)*
 
 ## Synthesiss
 
@@ -22,4 +23,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T06:22:15.317Z* | *Total pages: 13*
+*Last updated: 2026-12-13T06:29:14.263Z* | *Total pages: 14*
