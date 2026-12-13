@@ -131,3 +131,6 @@
 ## [2026-12-13T15:17:06.626Z] observe
 - slug: "obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork", title: "pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork", relevance: "high"
 
+## [2026-12-13T15:34:53.412Z] observe
+- slug: "obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录", title: "issue #12 的 origin 优先修复已回退，改为待记录", relevance: "high"
+

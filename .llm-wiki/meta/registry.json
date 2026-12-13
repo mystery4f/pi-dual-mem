@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T15:17:06.642Z",
+  "last_updated": "2026-12-13T15:34:53.428Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -143,6 +143,25 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T12:20:51.255Z",
       "source_context": "推送 pi-dual-mem 的两个本地提交并确认 CI（todo #15）",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录": {
+      "type": "source",
+      "title": "Observation: issue #12 的 origin 优先修复已回退，改为待记录",
+      "tags": [
+        "pi-dual-mem",
+        "issue-12",
+        "revert",
+        "project-key",
+        "multi-repo",
+        "decision"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录",
+      "relevance": "high",
+      "observed_at": "2026-12-13T15:34:53.410Z",
+      "source_context": "pi-dual-mem：用户叫停 issue #12 的修复，改为记录待办",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

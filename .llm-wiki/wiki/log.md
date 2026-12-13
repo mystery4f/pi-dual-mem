@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录","title":"issue #12 的 origin 优先修复已回退，改为待记录"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork","title":"pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复","title":"documenting.md 不加规则句：规则与记忆不重复"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定","title":"pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）"}
