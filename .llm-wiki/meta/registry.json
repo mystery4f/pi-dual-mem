@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T05:54:55.730Z",
+  "last_updated": "2026-12-13T05:57:54.878Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -137,6 +137,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T05:43:33.666Z",
       "source_context": "验收 pi-dual-mem 记忆规则注入修复（根因 2）的交接结果",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效": {
+      "type": "source",
+      "title": "Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效",
+      "tags": [
+        "pi-dual-mem",
+        "system-prompt",
+        "live-check",
+        "reload"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效",
+      "relevance": "medium",
+      "observed_at": "2026-12-13T05:57:54.871Z",
+      "source_context": "重载后确认记忆规则在真实会话里到达模型",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

@@ -11,6 +11,7 @@
 - [[sources/obs-2026-12-12-v2-自动收集记忆已列为必做]] — Observation: v2 自动收集记忆已列为必做 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段]] — Observation: 规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败]] — Observation: 实现会话上下文触顶导致规则注入修法交接失败 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效]] — Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona]] — Observation: pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables]] — Observation: pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem *(created: 2026-12-13)*
 
@@ -20,4 +21,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T05:54:55.730Z* | *Total pages: 11*
+*Last updated: 2026-12-13T05:57:54.878Z* | *Total pages: 12*

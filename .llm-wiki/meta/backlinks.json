@@ -4,10 +4,15 @@
   "sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section": [],
   "sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败": [],
   "sources/obs-2026-12-12-v2-自动收集记忆已列为必做": [],
-  "sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona": [],
+  "sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona": [
+    "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables"
+  ],
   "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables": [],
   "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败": [],
-  "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段": [],
+  "sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效": [],
+  "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段": [
+    "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables"
+  ],
   "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口": [],
   "syntheses/pi-dual-mem-评审-v1-处理清单共识版": []
 }

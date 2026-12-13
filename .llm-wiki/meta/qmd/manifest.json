@@ -54,7 +54,7 @@
       "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables.md",
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables",
-      "contentHash": "0eb2c41b44826dc7a0ef28dc077761938375a402658e6aaa19f0735bc7e919df",
+      "contentHash": "27a396f9cbe8de12eace0ad22e16a5501cf3cd60df04c92abf56d827102af9c7",
       "role": "evidence",
       "type": "source"
     },
@@ -63,6 +63,14 @@
       "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
       "pageId": "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败",
       "contentHash": "78ffe5e29cc83e2ee248de0721c04309c859bf5c69dd3c6aee62972cc3e7be2c",
+      "role": "evidence",
+      "type": "source"
+    },
+    "documents/evidence/sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效.md": {
+      "sourcePath": "/home/shui4/.pi/agent/git/github.com/mystery4f/pi-dual-mem/.llm-wiki/wiki/sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效.md",
+      "vaultId": "7e5c6db6-fbca-4b8a-9148-2ee6b35d4254",
+      "pageId": "sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效",
+      "contentHash": "ce9f3d57d3db11522655b904eaceeccfb398b30fa89015b247176ad128e4b58f",
       "role": "evidence",
       "type": "source"
     },

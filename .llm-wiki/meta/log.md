@@ -38,3 +38,6 @@
 ## [2026-12-13T05:54:55.719Z] observe
 - slug: "obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段", title: "规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段", relevance: "high"
 
+## [2026-12-13T05:57:54.873Z] observe
+- slug: "obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效", title: "真实会话重载后模型可见 memory_guidance：74f133e 生效", relevance: "medium"
+
