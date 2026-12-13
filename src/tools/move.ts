@@ -83,9 +83,9 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
             params.from === undefined || params.to === undefined
               ? undefined
               : `${params.from}→${params.to}`,
-          matchLabel: "搬移",
+          matchLabel: "Move",
           summary: [`“${params.query ?? ""}”`],
-          expandedDetails: [`查询：${params.query ?? ""}`],
+          expandedDetails: [`Query: ${params.query ?? ""}`],
           expanded: context.expanded,
         },
         theme as Theme,
@@ -98,7 +98,7 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
           {
             toolName: "dual_mem_move",
             status: "error",
-            statusText: "未搬移",
+            statusText: "Not moved",
             summary: ["No result details."],
             expanded: renderOptions.expanded,
           },
@@ -107,19 +107,21 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
       }
       const failed = details.ok === false || result.isError === true;
       const pending = details.pendingId !== undefined;
-      const statusText = failed ? "未搬移" : pending ? "待确认" : "已搬移";
+      const statusText = failed ? "Not moved" : pending ? "Awaiting confirmation" : "Moved";
       const expandedDetails: string[] = [];
       if (failed) {
-        expandedDetails.push(`原因：${details.message}`);
+        expandedDetails.push(`Reason: ${details.message}`);
       } else if (details.content !== undefined) {
-        expandedDetails.push(`完整内容：${details.content}`);
+        expandedDetails.push(`Content: ${details.content}`);
       }
       if (details.sourceUsage !== undefined && details.sourceCharLimit !== undefined) {
-        expandedDetails.push(`源库：${formatUsage(details.sourceUsage, details.sourceCharLimit)}`);
+        expandedDetails.push(
+          `Source store: ${formatUsage(details.sourceUsage, details.sourceCharLimit)}`,
+        );
       }
       if (details.targetUsage !== undefined && details.targetCharLimit !== undefined) {
         expandedDetails.push(
-          `目标库：${formatUsage(details.targetUsage, details.targetCharLimit)}`,
+          `Target store: ${formatUsage(details.targetUsage, details.targetCharLimit)}`,
         );
       }
       return new MemoryCard(
@@ -127,7 +129,7 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
           toolName: "dual_mem_move",
           scope: `${details.from}→${details.to}`,
           category: details.category,
-          matchLabel: "搬移",
+          matchLabel: "Move",
           status: failed ? "error" : pending ? "pending" : "success",
           statusText,
           summary: failed || pending ? [details.message] : [firstLine(details.content ?? "")],

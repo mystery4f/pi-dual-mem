@@ -69,9 +69,9 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         {
           toolName: "dual_mem_delete",
           scope: params.scope,
-          matchLabel: "按关键词匹配",
+          matchLabel: "Keyword match",
           summary: [`“${params.query ?? ""}”`],
-          expandedDetails: [`完整查询：${params.query ?? ""}`],
+          expandedDetails: [`Query: ${params.query ?? ""}`],
           expanded: context.expanded,
         },
         theme,
@@ -83,9 +83,9 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         return new MemoryCard(
           {
             toolName: "dual_mem_delete",
-            matchLabel: "按关键词匹配",
+            matchLabel: "Keyword match",
             status: "error",
-            statusText: "未保存",
+            statusText: "Not deleted",
             summary: ["No result details."],
             expanded: renderOptions.expanded,
           },
@@ -96,21 +96,21 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
       const pending = details.pendingId !== undefined;
       const expandedDetails: string[] = [];
       if (failed) {
-        expandedDetails.push(`原因：${details.message}`);
+        expandedDetails.push(`Reason: ${details.message}`);
       } else if (details.deleted !== undefined) {
-        expandedDetails.push(`完整内容：${details.deleted.content}`);
+        expandedDetails.push(`Content: ${details.deleted.content}`);
       }
       if (details.usage !== undefined && details.charLimit !== undefined) {
-        expandedDetails.push(`用量：${formatUsage(details.usage, details.charLimit)}`);
+        expandedDetails.push(`Usage: ${formatUsage(details.usage, details.charLimit)}`);
       }
       return new MemoryCard(
         {
           toolName: "dual_mem_delete",
           scope: details.scope,
-          matchLabel: "按关键词匹配",
+          matchLabel: "Keyword match",
           category: details.deleted?.category,
           status: failed ? "error" : pending ? "pending" : "success",
-          statusText: failed ? "未保存" : pending ? "待确认" : "已删除",
+          statusText: failed ? "Not deleted" : pending ? "Awaiting confirmation" : "Deleted",
           summary:
             failed || pending ? [details.message] : [firstLine(details.deleted?.content ?? "")],
           candidates: failed ? details.candidates : undefined,

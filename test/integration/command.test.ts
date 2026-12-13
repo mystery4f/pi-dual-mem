@@ -199,9 +199,9 @@ describe("changes, undo and dates", () => {
     await appendFile(join(dataDir, "global", "MEMORY.md"), "- [gotcha] legacy line\n", "utf8");
 
     const show = await runCommand(fake, ctx, "show global");
-    expect(show).toContain("记录 ");
-    expect(show).toContain("更新 ");
-    expect(show).toContain("记录 未知");
+    expect(show).toContain("created ");
+    expect(show).toContain("updated ");
+    expect(show).toContain("created unknown");
 
     const log = await runCommand(fake, ctx, "log 5");
     expect(log).toContain("upsert");

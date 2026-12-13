@@ -93,7 +93,7 @@ describe("dual_mem tool cards", () => {
     const call = text(renderCall(deleteTool, { scope: "project", query: "report API 202" }, 80));
     expect(call).toContain("dual_mem_delete");
     expect(call).toContain("[project]");
-    expect(call).toContain("按关键词匹配");
+    expect(call).toContain("Keyword match");
 
     const result = text(
       renderResult(
@@ -112,13 +112,14 @@ describe("dual_mem tool cards", () => {
     );
     expect(result).toContain("[gotcha]");
     expect(result).toContain("The report API returns 202.");
-    expect(result).toContain("已删除");
+    expect(result).toContain("Deleted");
   });
 
   it("shows both when read omits scope and lists entry counts in the summary", () => {
     const call = text(renderCall(readTool, {}, 80));
     expect(call).toContain("dual_mem_read");
     expect(call).toContain("[both]");
+    expect(call).toContain("Read long-term memory");
 
     const result = text(
       renderResult(
@@ -153,8 +154,9 @@ describe("dual_mem tool cards", () => {
         true,
       ),
     );
-    expect(result).toContain("global · 2 条");
-    expect(result).toContain("project · 0 条");
+    expect(result).toContain("global · 2 entries");
+    expect(result).toContain("Read");
+    expect(result).toContain("project · 0 entries");
     expect(result).toContain("[preference] use pnpm");
     expect(result).toContain("[gotcha] API 202");
   });
@@ -200,7 +202,7 @@ describe("dual_mem tool cards", () => {
         80,
       ),
     );
-    expect(output).toContain("未保存");
+    expect(output).toContain("Not saved");
     expect(output).toContain("Candidates:");
     expect(output).toContain("use pnpm in CI");
     expect(output).toContain("use pnpm always");
@@ -235,7 +237,7 @@ describe("dual_mem tool cards", () => {
     );
     expect(result).toContain("project→global");
     expect(result).toContain("[preference]");
-    expect(result).toContain("已搬移");
+    expect(result).toContain("Moved");
   });
 
   it("shows unsaved for a capacity rejection in the default compact state and expands the reason", () => {
@@ -248,12 +250,12 @@ describe("dual_mem tool cards", () => {
       candidates: ["1. - [preference] existing entry"],
     };
     const compact = text(renderResult(upsertTool, details, 80, false));
-    expect(compact).toContain("未保存");
+    expect(compact).toContain("Not saved");
     expect(compact).toContain("Candidates:");
     expect(compact).toContain("existing entry");
 
     const expanded = text(renderResult(upsertTool, details, 80, true));
-    expect(expanded).toContain("原因：");
+    expect(expanded).toContain("Reason:");
     expect(expanded).toContain("9,000");
   });
 

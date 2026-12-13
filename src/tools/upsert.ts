@@ -101,8 +101,8 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           category: params.category,
           summary: [firstLine(params.content ?? "")],
           expandedDetails: [
-            `完整内容：${params.content ?? "(empty)"}`,
-            ...(params.replaces ? [`替换：${params.replaces}`] : []),
+            `Content: ${params.content ?? "(empty)"}`,
+            ...(params.replaces ? [`Replaces: ${params.replaces}`] : []),
           ],
           expanded: context.expanded,
         },
@@ -116,7 +116,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           {
             toolName: "dual_mem_upsert",
             status: "error",
-            statusText: "未保存",
+            statusText: "Not saved",
             summary: ["No result details."],
             expanded: renderOptions.expanded,
           },
@@ -125,14 +125,14 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
       }
       const failed = details.ok === false || result.isError === true;
       const statusText = failed
-        ? "未保存"
+        ? "Not saved"
         : details.pendingId !== undefined
-          ? "待确认"
+          ? "Awaiting confirmation"
           : details.action === "unchanged"
-            ? "无需更改"
+            ? "No change"
             : details.action === "replaced"
-              ? "已更新"
-              : "已保存";
+              ? "Updated"
+              : "Saved";
       const summary = failed
         ? [details.message]
         : details.pendingId !== undefined
@@ -140,13 +140,13 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           : [firstLine(details.content ?? "")];
       const expandedDetails: string[] = [];
       if (failed) {
-        expandedDetails.push(`原因：${details.message}`);
+        expandedDetails.push(`Reason: ${details.message}`);
       } else {
-        expandedDetails.push(`完整内容：${details.content ?? "(empty)"}`);
-        if (details.replaces !== undefined) expandedDetails.push(`替换：${details.replaces}`);
+        expandedDetails.push(`Content: ${details.content ?? "(empty)"}`);
+        if (details.replaces !== undefined) expandedDetails.push(`Replaces: ${details.replaces}`);
       }
       if (details.usage !== undefined && details.charLimit !== undefined) {
-        expandedDetails.push(`用量：${formatUsage(details.usage, details.charLimit)}`);
+        expandedDetails.push(`Usage: ${formatUsage(details.usage, details.charLimit)}`);
       }
       return new MemoryCard(
         {

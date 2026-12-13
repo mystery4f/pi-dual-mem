@@ -252,9 +252,9 @@ async function readStoreReport(
 
 function formatEntries(entries: readonly MemoryEntry[]): string[] {
   return sortEntriesForInjection(entries).map((entry) => {
-    const created = formatDate(entry.createdAt) ?? "未知";
-    const updated = formatDate(entry.updatedAt) ?? "未知";
-    return `${formatEntry(entry)}  · 记录 ${created} · 更新 ${updated}`;
+    const created = formatDate(entry.createdAt) ?? "unknown";
+    const updated = formatDate(entry.updatedAt) ?? "unknown";
+    return `${formatEntry(entry)}  · created ${created} · updated ${updated}`;
   });
 }
 

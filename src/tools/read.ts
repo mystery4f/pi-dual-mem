@@ -60,7 +60,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
         {
           toolName: "dual_mem_read",
           scope: params.scope ?? "both",
-          summary: ["读取长期记忆"],
+          summary: ["Read long-term memory"],
           expanded: context.expanded,
         },
         theme,
@@ -73,7 +73,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           {
             toolName: "dual_mem_read",
             status: "error",
-            statusText: "读取失败",
+            statusText: "Read failed",
             summary: ["No result details."],
             expanded: renderOptions.expanded,
           },
@@ -83,24 +83,24 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       const failed = details.ok === false || result.isError === true;
       const summary = details.stores.map((store) => {
         const label = store.scope === "global" ? "global" : "project";
-        if (store.error !== undefined) return `${label} · 不可用：${store.error}`;
-        return `${label} · ${store.entries.length} 条 · ${formatUsage(store.usage, store.charLimit)}`;
+        if (store.error !== undefined) return `${label} · unavailable: ${store.error}`;
+        return `${label} · ${store.entries.length} entries · ${formatUsage(store.usage, store.charLimit)}`;
       });
       const expandedDetails = details.stores.flatMap((store) => {
         const label = store.scope === "global" ? "Global memory" : "Project memory";
-        if (store.error !== undefined) return [`${label}：不可用（${store.error}）`];
+        if (store.error !== undefined) return [`${label}: unavailable (${store.error})`];
         const entries =
           store.entries.length === 0
             ? ["(empty)"]
             : sortEntriesForInjection(store.entries).map((entry) => formatEntry(entry));
-        return [`${label}（${store.path}）`, ...entries];
+        return [`${label} (${store.path})`, ...entries];
       });
       return new MemoryCard(
         {
           toolName: "dual_mem_read",
           scope: details.scope,
           status: failed ? "error" : "success",
-          statusText: failed ? "读取失败" : "已读取",
+          statusText: failed ? "Read failed" : "Read",
           summary,
           expandedDetails,
           expanded: renderOptions.expanded,

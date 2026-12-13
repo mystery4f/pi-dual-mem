@@ -19,7 +19,7 @@ export interface MemoryCardOptions {
   readonly toolName: string;
   readonly scope?: string;
   readonly category?: string;
-  /** Extra label used by delete calls: "按关键词匹配". */
+  /** Extra label used by delete calls: "Keyword match". */
   readonly matchLabel?: string;
   readonly status?: MemoryCardStatus;
   readonly statusText?: string;
