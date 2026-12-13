@@ -26,6 +26,12 @@ _避免_: 用户记忆、user memory、通用库。
 
 _避免_: 工作区记忆、workspace memory、仓库库。
 
+## 记忆明细（memory detail）
+
+项目记忆条目引用的本地 Markdown 文件，放在项目记忆目录的 `notes/` 下；条目只留一条可独立阅读的概述，过程、命令、日志与长清单放在该文件；条目末尾用相对路径 `notes/<slug>.md` 引用。明细文件不参与记忆容量计算，也不进入双库注入。
+
+_避免_: 笔记、附件、note、memory annex。
+
 ## 作用域（scope）
 
 记忆条目所属的层级，只有两个值：`global` 与 `project`。`project` 永远指当前项目，不指任意其他项目。

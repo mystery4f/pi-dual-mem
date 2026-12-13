@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, edit memory manually, memory troubleshooting, migrate legacy memory, import-legacy, memory section missing from the model's prompt, probe-wire, probe-load."
+description: "Inspect and maintain pi-dual-mem's two-layer long-term memory files — triggers: pi-dual-mem, where are memories stored, MEMORY.md, project memory details, notes, edit memory manually, memory troubleshooting, migrate legacy memory, import-legacy, memory section missing from the model's prompt, probe-wire, probe-load."
 metadata:
   author: mystery4f
-  version: "1.3"
+  version: "1.4"
 created: 2026-12-12T23:57
-updated: 2026-12-13T22:20
+updated: 2026-12-14T02:02
 ---
 
 # pi-dual-mem maintenance
@@ -22,6 +22,20 @@ The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`
 | Project memory | `~/.pi/agent/dual-mem/projects/<project-key>/MEMORY.md` |
 
 Each line is one entry: `- [category] content`. `category` must be one of `preference`, `architecture`, `decision`, `convention`, `gotcha`, `workflow`; one entry body is at most 500 characters and cannot contain a line break. Injection groups entries in that category order; invalid lines never enter the system prompt but stay in the file.
+
+## Project memory details
+
+Project memory entries are summaries. Keep each entry to the overview: what is true, where it lives, or what to do next.
+
+Write a note when the memory has supporting detail worth keeping — commands, logs, tables, long lists, step-by-step procedures, or a diagnosis trail. A simple fact stays in the entry; do not create a note just to shorten an entry that fits, and do not create one for every memory. The 500-character limit is a storage limit, not a trigger for creating a note.
+
+Resolve the project memory directory from the `Project memory (<path>)` header of `dual_mem_read`. The note path is `<project memory dir>/notes/<slug>.md`. In `MEMORY.md`, end the entry with the relative path `notes/<slug>.md`; never use an absolute path, a home directory, or a `[[...]]` link.
+
+Use lowercase kebab-case ASCII for `<slug>`. One note per entry. If one entry needs several notes, create `notes/<slug>-index.md` and link that.
+
+The note is plain Markdown: one `#` title, then the detail. UTF-8, LF, no frontmatter. Write it in the same language as the memory entry. Do not store secrets, tokens, credentials, private URLs, or customer data.
+
+The plugin does not parse, back up, or lock notes. Deleting a memory entry keeps its note. A missing note is reported; do not rewrite the entry or create a replacement silently. Notes live in the project memory directory; they are local files, not committed or synced, and they are not injected or counted toward the 12,000-character project limit.
 
 ## Settings
 

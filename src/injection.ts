@@ -17,6 +17,7 @@ export const MEMORY_GUIDANCE = [
   "- To move a fact between scopes, use dual_mem_move instead of upserting into the target and deleting the source.",
   "- If a write returns a pending id, tell the user it is waiting for /dual-mem confirm <id>; if the scope policy is off, report that writes are disabled.",
   '- Do not repeatedly tell the user "according to my memory"; use the remembered fact naturally.',
+  "Project memory entries are summaries. When a memory has supporting detail worth keeping (commands, logs, tables, long lists, steps), write it to `notes/<slug>.md` next to `MEMORY.md` and end the entry with the relative path `notes/<slug>.md`. A simple memory stays as the entry alone; do not create a note just to shorten an entry that fits, and do not create one for every memory. Use one note per entry. Get the directory from the `Project memory (<path>)` header of `dual_mem_read`; never put an absolute path in the entry.",
 ].join("\n");
 
 /** The two sections that carry entries; a closing tag inside an entry must not end the block. */

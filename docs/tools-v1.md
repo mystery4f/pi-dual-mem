@@ -112,6 +112,7 @@
 ## `dual_mem_read`
 
 只读查询。`scope` 省略时返回两个作用域；结果按 `preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow` 分组，并带当前用量与上限。
+结果头部的 `Project memory (<path>)` 给出 `MEMORY.md` 的绝对路径；项目记忆明细的 `notes/` 用它定位。
 
 ```json
 {

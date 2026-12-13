@@ -64,8 +64,9 @@
 | Windows 与 POSIX 以外的项目键规则 | 出现第三个平台或用户报告的路径不一致案例 |
 | 多个仓库共享同一个项目库（项目分组） | 用户确认分组声明方式与已有分库的迁移策略；多 remote 取哪个一并在此定（issue #12，计划见 `docs/plan-multi-repo-projects.md`） |
 | 条目日期显示 | v1.1；改动日志自带写入时间，届时在 `/dual-mem show` 显示 |
+| 项目记忆明细 notes | v1.2；条目是概述，明细可选，写在项目记忆目录的 `notes/`，条目末尾相对路径，不加工具（ADR-0014） |
 
-> v1.1 已实现本表最后五个暂缓项：完整改动日志与 `/dual-mem undo`、写入策略 `auto` / `confirm` / `off`、跨库搬移 `dual_mem_move`、手动 `projectKey` 与别名、条目日期显示。验收见 `docs/scope-v1.1.md`。
+> v1.1 已实现本表中的五个暂缓项：完整改动日志与 `/dual-mem undo`、写入策略 `auto` / `confirm` / `off`、跨库搬移 `dual_mem_move`、手动 `projectKey` 与别名、条目日期显示。验收见 `docs/scope-v1.1.md`。
 
 ## 验收线
 
