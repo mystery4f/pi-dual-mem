@@ -12,6 +12,7 @@
 - [[sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位]] — Observation: 冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段]] — Observation: 规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消]] — Observation: 旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查]] — Observation: 旧记忆库删除与 sudo 密码暴露面核查 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因]] — Observation: 旧全局记忆精选迁移：44 条迁 30 条及未迁原因 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败]] — Observation: 实现会话上下文触顶导致规则注入修法交接失败 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效]] — Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效 *(created: 2026-12-13)*
@@ -38,4 +39,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T13:12:08.317Z* | *Total pages: 29*
+*Last updated: 2026-12-13T13:21:11.115Z* | *Total pages: 30*

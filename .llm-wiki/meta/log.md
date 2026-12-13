@@ -92,3 +92,6 @@
 ## [2026-12-13T13:12:08.305Z] observe
 - slug: "obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆", title: "pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆", relevance: "high"
 
+## [2026-12-13T13:21:11.104Z] observe
+- slug: "obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查", title: "旧记忆库删除与 sudo 密码暴露面核查", relevance: "high"
+

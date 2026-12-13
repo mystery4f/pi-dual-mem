@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T13:12:08.317Z",
+  "last_updated": "2026-12-13T13:21:11.115Z",
   "pages": {
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -410,6 +410,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-13T07:03:52.747Z",
       "source_context": "迁移旧全局记忆到 pi-dual-mem",
+      "created": "2026-12-13",
+      "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查": {
+      "type": "source",
+      "title": "Observation: 旧记忆库删除与 sudo 密码暴露面核查",
+      "tags": [
+        "pi-dual-mem",
+        "security",
+        "legacy-memory",
+        "sessions"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查",
+      "relevance": "high",
+      "observed_at": "2026-12-13T13:21:11.102Z",
+      "source_context": "删除退役插件的旧记忆目录",
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },

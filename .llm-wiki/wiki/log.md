@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查","title":"旧记忆库删除与 sudo 密码暴露面核查"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆","title":"pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消","title":"旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关","title":"pi-dual-mem v2 自动收集范围草稿：候选复用待确认队列，规则收集零调用，模型收集默认关"}
