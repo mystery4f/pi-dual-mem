@@ -2,6 +2,8 @@
 
 ## 2026-12-13
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动","title":"旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现","title":"pi-dual-mem v2：用户决定只记录问题、收尾会话不实现"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入","title":"retro 落地：探针转正、提交前钩子、记忆规则改由插件注入"}
 - **retro**: {"category":"uncategorized","slug":"intercom-check-target-context-first","title":"发 intercom 前先看目标会话的上下文占用"}
 - **retro**: {"category":"uncategorized","slug":"agent-shell-multiline-via-script-file","title":"多行命令走脚本文件而不是套 bash -c"}

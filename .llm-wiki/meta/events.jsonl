@@ -36,3 +36,5 @@
 {"slug":"agent-shell-multiline-via-script-file","title":"多行命令走脚本文件而不是套 bash -c","category":"uncategorized","timestamp":"2026-12-13T14:13:38.277Z","kind":"retro"}
 {"slug":"intercom-check-target-context-first","title":"发 intercom 前先看目标会话的上下文占用","category":"uncategorized","timestamp":"2026-12-13T14:13:38.279Z","kind":"retro"}
 {"slug":"obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入","title":"retro 落地：探针转正、提交前钩子、记忆规则改由插件注入","relevance":"medium","timestamp":"2026-12-13T14:14:27.238Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现","title":"pi-dual-mem v2：用户决定只记录问题、收尾会话不实现","relevance":"high","timestamp":"2026-12-13T14:37:47.560Z","kind":"observe"}
+{"slug":"obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动","title":"旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动","relevance":"medium","timestamp":"2026-12-13T14:37:47.561Z","kind":"observe"}

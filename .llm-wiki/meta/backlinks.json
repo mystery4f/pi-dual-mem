@@ -17,6 +17,7 @@
     "sources/pi-frozen-prompt-append-missing-sections",
     "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
   ],
+  "sources/obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现": [],
   "sources/obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关": [],
   "sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013": [
     "sources/legacy-memory-migration-curate"
@@ -59,6 +60,7 @@
   "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败": [
     "sources/intercom-check-target-context-first"
   ],
+  "sources/obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动": [],
   "sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因": [],
   "sources/obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查": [],
   "sources/obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消": [],

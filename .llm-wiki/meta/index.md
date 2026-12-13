@@ -17,6 +17,7 @@
 - [[sources/obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消]] — Observation: 旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查]] — Observation: 旧记忆库删除与 sudo 密码暴露面核查 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因]] — Observation: 旧全局记忆精选迁移：44 条迁 30 条及未迁原因 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动]] — Observation: 旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败]] — Observation: 实现会话上下文触顶导致规则注入修法交接失败 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效]] — Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n]] — Observation: git push 报 TLS unexpected eof：根因是全局 gitconfig 的 http.proxy，NO_PROXY='*' 直连绕过 *(created: 2026-12-13)*
@@ -29,6 +30,7 @@
 - [[sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013]] — Observation: pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013） *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范]] — Observation: pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配]] — Observation: pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现]] — Observation: pi-dual-mem v2：用户决定只记录问题、收尾会话不实现 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关]] — Observation: pi-dual-mem v2 自动收集范围草稿：候选复用待确认队列，规则收集零调用，模型收集默认关 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法]] — Observation: pi-plugin-tools 技能补上系统提示词的两套注入做法 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由]] — Observation: pi-pretty-task 24bb93d 线路通过，pi-dual-mem 冻结追加暂不加幂等守卫及理由 *(created: 2026-12-13)*
@@ -46,4 +48,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-13T14:14:27.250Z* | *Total pages: 37*
+*Last updated: 2026-12-13T14:37:47.573Z* | *Total pages: 39*
