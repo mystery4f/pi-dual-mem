@@ -56,7 +56,7 @@ async function save(
   const tool = fake.tools.get("dual_mem_upsert");
   await tool?.execute(
     `save-${content}`,
-    { scope: "global", category: "preference", content },
+    { scope: "global", category: "preference", name: content, content },
     undefined,
     undefined,
     ctx,

@@ -54,15 +54,22 @@ async function setup(dataRoot: string) {
   return { fake, dataDir };
 }
 
-async function saveProject(fake: ReturnType<typeof createFakePi>, cwd: string, content: string) {
+async function saveProject(
+  fake: ReturnType<typeof createFakePi>,
+  cwd: string,
+  name: string,
+  content: string,
+) {
   const tool = fake.tools.get("dual_mem_upsert");
-  return tool?.execute(
+  const result = await tool?.execute(
     "call-1",
-    { scope: "project", category: "architecture", content },
+    { category: "architecture", name, content },
     undefined,
     undefined,
     createFakeContext({ cwd }),
   );
+  if (result?.isError === true) throw new Error(`upsert failed: ${JSON.stringify(result.details)}`);
+  return result;
 }
 
 function domainsSection(event: ReturnType<typeof createBeforeAgentStartEvent>): string {
@@ -78,21 +85,8 @@ describe("project memory isolation", () => {
     ]);
     const { fake, dataDir } = await setup(root);
 
-    const result = await saveProject(fake, first, "uses vitest");
+    const result = await saveProject(fake, first, "uses-vitest", "uses vitest");
     expect(result?.isError).toBeFalsy();
-
-    // The tool layer still writes legacy projects/<key>/MEMORY.md; the first
-    // injection migrates it into domains/self/<key>/entries (slice 3 moves
-    // this write into the tool itself).
-    const legacyFile = join(dataDir, "projects", "github.com__acme__shared", "MEMORY.md");
-    expect(await readFile(legacyFile, "utf8")).toContain("uses vitest");
-    const migrationEvent = createBeforeAgentStartEvent();
-    await fake.emit(
-      "before_agent_start",
-      migrationEvent,
-      createFakeContext({ cwd: first, sessionId: "s1" }),
-    );
-    expect(domainsSection(migrationEvent)).toContain("uses vitest");
 
     const selfDirs = await readdir(join(dataDir, "domains", "self"));
     expect(selfDirs).toHaveLength(1);
@@ -117,7 +111,7 @@ describe("project memory isolation", () => {
     const two = await makeRepo(root, "two/app", [["origin", "https://github.com/team/two.git"]]);
     const { fake } = await setup(root);
 
-    await saveProject(fake, one, "secret of repo one");
+    await saveProject(fake, one, "secret", "secret of repo one");
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ cwd: two, sessionId: "s2" }));
     expect(domainsSection(event)).not.toContain("secret of repo one");
@@ -135,7 +129,7 @@ describe("project memory isolation", () => {
     ]);
     const { fake } = await setup(root);
 
-    await saveProject(fake, first, "canonical project memory");
+    await saveProject(fake, first, "canonical", "canonical project memory");
     const event = createBeforeAgentStartEvent();
     await fake.emit(
       "before_agent_start",
@@ -150,7 +144,7 @@ describe("project memory isolation", () => {
     const project = join(root, "plain-project");
     await mkdir(project, { recursive: true });
     const first = await setup(root);
-    await saveProject(first.fake, project, "plain project memory");
+    await saveProject(first.fake, project, "plain", "plain project memory");
 
     const second = await setup(root);
     const event = createBeforeAgentStartEvent();

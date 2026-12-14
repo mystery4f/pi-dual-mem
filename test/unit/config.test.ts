@@ -49,16 +49,18 @@ describe("loadConfig", () => {
 
   it("defaults to automatic writes and no project overrides", () => {
     const config = loadConfig({});
-    expect(config.writePolicy).toEqual({ global: "auto", project: "auto" });
+    expect(config.writePolicy).toEqual({ global: "auto", domain: "auto", project: "auto" });
     expect(config.projectKey).toBeUndefined();
     expect(config.projectAliases).toEqual({});
+    expect(config.defaultDomains).toEqual([]);
+    expect(config.activeDomains).toEqual([]);
   });
 
   it("reads write policies and warns per invalid scope", () => {
     const config = loadConfig({
       "pi-dual-mem": { writePolicy: { global: "confirm", project: "sometimes" } },
     });
-    expect(config.writePolicy).toEqual({ global: "confirm", project: "auto" });
+    expect(config.writePolicy).toEqual({ global: "confirm", domain: "auto", project: "auto" });
     expect(config.warnings.some((warning) => warning.includes("writePolicy.project"))).toBe(true);
   });
 

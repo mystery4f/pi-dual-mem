@@ -6,29 +6,23 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { basename, join } from "node:path";
-import type {
-  ExtensionAPI,
-  ExtensionContext,
-  ExtensionToolContext,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, loadConfig } from "./config.js";
 import { DomainLayout } from "./domain-store.js";
+import { DomainStores } from "./domain-stores.js";
 import {
   type DomainBlock,
   memorySections,
   renderDomainsSection,
   renderEntryIndexLines,
-  renderMemorySection,
   renderSectionsForPrompt,
   sectionsMissingFrom,
 } from "./injection.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
-import { ProjectStoreResolver } from "./project-store.js";
 import { SnapshotService } from "./snapshot.js";
-import { MemoryStore } from "./store.js";
 import { createDeleteTool } from "./tools/delete.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
@@ -42,41 +36,40 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   let config: DualMemConfig = loadConfig({});
   let configLoaded = false;
 
-  const globalStore = new MemoryStore({
-    filePath: join(config.dataDir, "global", "MEMORY.md"),
-    charLimit: config.indexCharLimit,
-  });
   const changeLog = new ChangeLog(config.dataDir);
   const pendingWrites = new PendingWrites();
-  const projectResolver = new ProjectStoreResolver(config.dataDir, config.indexCharLimit, {
-    projectKey: config.projectKey,
-    aliases: config.projectAliases,
-  });
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
     keyOptions: { projectKey: config.projectKey, aliases: config.projectAliases },
-    activeDomains: config.defaultDomains,
+    activeDomains: config.activeDomains,
     definedDomains: config.domainDefinitions,
+  });
+  const domainStores = new DomainStores({
+    layout: domainLayout,
+    globalEntriesDir: join(config.dataDir, "global", "entries"),
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
   });
 
   const applyConfig = (next: DualMemConfig): void => {
     config = next;
     configLoaded = true;
-    globalStore.configure(join(next.dataDir, "global", "MEMORY.md"), next.indexCharLimit);
     changeLog.configure(next.dataDir);
-    projectResolver.configure(next.dataDir, next.indexCharLimit, {
-      projectKey: next.projectKey,
-      aliases: next.projectAliases,
-    });
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
       descriptionLimit: next.descriptionCharLimit,
       keyOptions: { projectKey: next.projectKey, aliases: next.projectAliases },
-      activeDomains: next.defaultDomains,
+      activeDomains: next.activeDomains,
       definedDomains: next.domainDefinitions,
+    });
+    domainStores.configure({
+      layout: domainLayout,
+      globalEntriesDir: join(next.dataDir, "global", "entries"),
+      bodyLimit: next.entryBodyCharLimit,
+      descriptionLimit: next.descriptionCharLimit,
     });
   };
   const ensureConfig = (): DualMemConfig => {
@@ -88,20 +81,16 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     return config;
   };
 
-  const resolveProjectStore = async (ctx: ExtensionToolContext) => {
-    ensureConfig();
-    return (await projectResolver.resolve(ctx.cwd)).store;
-  };
   const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
     ensureConfig();
-    const global = await readSection(globalStore);
+    const global = await readGlobalSection(domainStores, ctx);
     const domains = await readDomainsSection(domainLayout, ctx);
     return { global, domains };
   });
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     ensureConfig();
-    const status = await buildStatus(globalStore, projectResolver, ctx);
+    const status = await buildStatus(domainStores, ctx);
     ctx.ui.setStatus(STATUS_KEY, status);
   };
 
@@ -115,8 +104,8 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
       ctx.ui.notify(`[pi-dual-mem] ${legacyMemoryWarning(legacyTools)}`, "warning");
     }
     snapshots.reset();
-    projectResolver.clear();
     domainLayout.clear();
+    domainStores.clear();
     await refreshStatus(ctx).catch(() => {});
   });
   pi.on("before_agent_start", async (event, ctx) => {
@@ -164,32 +153,28 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   };
   pi.registerTool(
     createUpsertTool({
-      globalStore,
-      resolveProjectStore,
+      domainStores,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
   );
   pi.registerTool(
     createDeleteTool({
-      globalStore,
-      resolveProjectStore,
+      domainStores,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
   );
   pi.registerTool(
     createMoveTool({
-      globalStore,
-      resolveProjectStore,
+      domainStores,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
   );
-  pi.registerTool(createReadTool({ globalStore, resolveProjectStore, ensureConfig }));
+  pi.registerTool(createReadTool({ domainStores, ensureConfig }));
   registerMemoryCommand(pi, {
-    globalStore,
-    projectResolver,
+    domainStores,
     snapshots,
     changeLog,
     pendingWrites,
@@ -234,10 +219,15 @@ async function readDomainsSection(layout: DomainLayout, ctx: ExtensionContext): 
   }
 }
 
-async function readSection(store: MemoryStore): Promise<string> {
+async function readGlobalSection(
+  domainStores: DomainStores,
+  ctx: ExtensionContext,
+): Promise<string> {
   try {
-    const state = await store.read();
-    return renderMemorySection(state.entries);
+    const resolved = await domainStores.resolve(ctx, "global");
+    if (!resolved.ok) return "";
+    const state = await resolved.value.store.read();
+    return renderEntryIndexLines(state.entries).join("\n");
   } catch {
     // Injection treats an unreadable store as empty; /dual-mem status reports
     // the failure separately instead of breaking every turn.
@@ -245,28 +235,17 @@ async function readSection(store: MemoryStore): Promise<string> {
   }
 }
 
-async function buildStatus(
-  globalStore: MemoryStore,
-  resolver: ProjectStoreResolver,
-  ctx: ExtensionContext,
-): Promise<string> {
-  const [global, project] = await Promise.all([
-    storePercentage(globalStore),
-    resolver
-      .resolve(ctx.cwd)
-      .then((resolved) => storePercentage(resolved.store))
-      .catch(() => "unavailable"),
-  ]);
-  if (global === "unavailable" && project === "unavailable") return "memory unavailable";
-  return `mem G ${global} · P ${project}`;
-}
-
-async function storePercentage(store: MemoryStore): Promise<string> {
+async function buildStatus(domainStores: DomainStores, ctx: ExtensionContext): Promise<string> {
   try {
-    const state = await store.read();
-    if (state.charLimit === 0) return "0%";
-    return `${Math.round((state.usage / state.charLimit) * 1000) / 10}%`;
+    const libraries = await domainStores.resolveAll(ctx);
+    const counts = await Promise.all(
+      libraries.map(async (library) => (await library.store.read()).entries.length),
+    );
+    const global = counts[0] ?? 0;
+    const self = counts[1] ?? 0;
+    const shared = counts.slice(2).reduce((sum, count) => sum + count, 0);
+    return shared > 0 ? `mem G ${global} · S ${self} · D ${shared}` : `mem G ${global} · S ${self}`;
   } catch {
-    return "unavailable";
+    return "memory unavailable";
   }
 }

@@ -1,12 +1,13 @@
 /**
- * Renderer contract tests for the four `dual_mem_` tool cards.
+ * Renderer contract tests for the four `dual_mem_` tool cards. v3 cards show
+ * the memory location badge: `global`, `self`, or a shared domain name.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import type { MemoryStore } from "../../src/store.js";
+import type { DomainStores } from "../../src/domain-stores.js";
 import { createDeleteTool } from "../../src/tools/delete.js";
 import { createMoveTool } from "../../src/tools/move.js";
 import { createReadTool } from "../../src/tools/read.js";
@@ -16,12 +17,12 @@ const theme = {
   fg: (_color: string, text: string) => text,
 } as unknown as Theme;
 
-const store = {} as MemoryStore;
+const domainStores = {} as DomainStores;
 
-const upsertTool = createUpsertTool({ globalStore: store });
-const deleteTool = createDeleteTool({ globalStore: store });
-const readTool = createReadTool({ globalStore: store });
-const moveTool = createMoveTool({ globalStore: store });
+const upsertTool = createUpsertTool({ domainStores });
+const deleteTool = createDeleteTool({ domainStores });
+const readTool = createReadTool({ domainStores });
+const moveTool = createMoveTool({ domainStores });
 
 function renderCall(
   tool: ToolDefinition,
@@ -70,13 +71,14 @@ describe("dual_mem tool cards", () => {
     for (const tool of [upsertTool, deleteTool, readTool, moveTool])
       expect(tool.renderShell).toBe("self");
   });
-  it("renders the upsert title with scope and category badges", () => {
+  it("renders the upsert title with location and category badges", () => {
     const output = text(
       renderCall(
         upsertTool,
         {
           scope: "global",
           category: "preference",
+          name: "use pnpm",
           content: "Use pnpm for all package operations.",
         },
         80,
@@ -85,26 +87,55 @@ describe("dual_mem tool cards", () => {
     expect(output).toContain("dual_mem_upsert");
     expect(output).toContain("[global]");
     expect(output).toContain("[preference]");
-    expect(output).toContain("Use pnpm for all package operations.");
+    expect(output).toContain("use pnpm");
     expect(output).not.toContain('"scope"');
   });
 
-  it("renders delete as keyword matching and adds the deleted category on success", () => {
-    const call = text(renderCall(deleteTool, { scope: "project", query: "report API 202" }, 80));
+  it("shows domain:self when the domain is omitted or self, and the shared name when given", () => {
+    const omitted = text(
+      renderCall(
+        upsertTool,
+        { category: "architecture", name: "rtk lint", content: "two steps" },
+        80,
+      ),
+    );
+    expect(omitted).toContain("[self]");
+
+    const shared = text(
+      renderCall(
+        upsertTool,
+        {
+          scope: "domain",
+          domain: "pi-plugin",
+          category: "convention",
+          name: "prefix names",
+          content: "Prefix external names with the plugin name.",
+        },
+        80,
+      ),
+    );
+    expect(shared).toContain("[pi-plugin]");
+    expect(shared).not.toContain("[self]");
+  });
+
+  it("renders delete with the location badge and adds the deleted category on success", () => {
+    const call = text(renderCall(deleteTool, { domain: "pi-plugin", name: "report API 202" }, 80));
     expect(call).toContain("dual_mem_delete");
-    expect(call).toContain("[project]");
-    expect(call).toContain("Keyword match");
+    expect(call).toContain("[pi-plugin]");
+    expect(call).toContain("Name match");
 
     const result = text(
       renderResult(
         deleteTool,
         {
           ok: true,
-          scope: "global",
+          location: "global",
           message: "Deleted",
-          deleted: { category: "gotcha", content: "The report API returns 202." },
-          usage: 44,
-          charLimit: 8_000,
+          deleted: {
+            name: "report API 202",
+            category: "gotcha",
+            body: "The report API returns 202.",
+          },
         },
         80,
         true,
@@ -115,37 +146,52 @@ describe("dual_mem tool cards", () => {
     expect(result).toContain("Deleted");
   });
 
-  it("shows both when read omits scope and lists entry counts in the summary", () => {
+  it("shows all libraries when read omits scope and lists entry counts in the summary", () => {
     const call = text(renderCall(readTool, {}, 80));
     expect(call).toContain("dual_mem_read");
-    expect(call).toContain("[both]");
-    expect(call).toContain("Read long-term memory");
+    expect(call).toContain("[all]");
 
     const result = text(
       renderResult(
         readTool,
         {
           ok: true,
-          scope: "both",
           message: "",
-          stores: [
+          libraries: [
             {
-              scope: "global",
-              path: "/data/global/MEMORY.md",
+              location: "global",
+              path: "/data/global/entries",
               entries: [
-                { category: "preference", content: "use pnpm", line: 1 },
-                { category: "gotcha", content: "API 202", line: 2 },
+                {
+                  name: "use pnpm",
+                  type: "preference",
+                  body: "use pnpm",
+                  description: "use pnpm",
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                },
+                {
+                  name: "API 202",
+                  type: "gotcha",
+                  body: "API 202",
+                  description: "API 202",
+                  createdAt: "2026-01-01T00:00:00.000Z",
+                },
               ],
-              usage: 1_204,
-              charLimit: 8_000,
+              indexUsage: 40,
               invalid: 0,
             },
             {
-              scope: "project",
-              path: "/data/project/MEMORY.md",
+              location: "self",
+              path: "/data/domains/self/local/entries",
               entries: [],
-              usage: 0,
-              charLimit: 12_000,
+              indexUsage: 0,
+              invalid: 0,
+            },
+            {
+              location: "pi-plugin",
+              path: "/data/domains/shared/pi-plugin/entries",
+              entries: [],
+              indexUsage: 0,
               invalid: 0,
             },
           ],
@@ -156,7 +202,8 @@ describe("dual_mem tool cards", () => {
     );
     expect(result).toContain("global · 2 entries");
     expect(result).toContain("Read");
-    expect(result).toContain("project · 0 entries");
+    expect(result).toContain("self · 0 entries");
+    expect(result).toContain("pi-plugin · 0 entries");
     expect(result).toContain("[preference] use pnpm");
     expect(result).toContain("[gotcha] API 202");
   });
@@ -173,11 +220,7 @@ describe("dual_mem tool cards", () => {
         { scope: "global", category: "workflow", content: "x".repeat(500) },
         width,
       );
-      const deleteCall = renderCall(
-        deleteTool,
-        { scope: "project", query: "x".repeat(300) },
-        width,
-      );
+      const deleteCall = renderCall(deleteTool, { scope: "domain", query: "x".repeat(300) }, width);
       const readCall = renderCall(readTool, {}, width);
       for (const lines of [empty, long, deleteCall, readCall]) {
         expectFits(lines, width);
@@ -194,10 +237,11 @@ describe("dual_mem tool cards", () => {
         upsertTool,
         {
           ok: false,
-          scope: "global",
+          location: "global",
           category: "gotcha",
-          message: 'No entry contains "pnpm". The file is unchanged.',
-          candidates: ["1. - [gotcha] use pnpm in CI", "2. - [preference] use pnpm always"],
+          name: "pnpm",
+          message: 'No entry matches "pnpm". The library is unchanged.',
+          candidates: ["1. use pnpm in CI", "2. use pnpm always"],
         },
         80,
       ),
@@ -208,12 +252,10 @@ describe("dual_mem tool cards", () => {
     expect(output).toContain("use pnpm always");
   });
 
-  it("renders move with both scopes and the moved category", () => {
-    const call = text(
-      renderCall(moveTool, { from: "project", to: "global", query: "use pnpm" }, 80),
-    );
+  it("renders move with both locations and the moved category", () => {
+    const call = text(renderCall(moveTool, { from: "self", to: "global", name: "use pnpm" }, 80));
     expect(call).toContain("dual_mem_move");
-    expect(call).toContain("project→global");
+    expect(call).toContain("self→global");
     expect(call).toContain("use pnpm");
 
     const result = text(
@@ -221,33 +263,31 @@ describe("dual_mem tool cards", () => {
         moveTool,
         {
           ok: true,
-          from: "project",
+          from: "pi-plugin",
           to: "global",
           message: "Moved",
+          name: "prefix names",
           category: "preference",
           content: "use pnpm",
-          sourceUsage: 1,
-          sourceCharLimit: 12_000,
-          targetUsage: 2,
-          targetCharLimit: 8_000,
         },
         80,
         true,
       ),
     );
-    expect(result).toContain("project→global");
+    expect(result).toContain("pi-plugin→global");
     expect(result).toContain("[preference]");
     expect(result).toContain("Moved");
   });
 
-  it("shows unsaved for a capacity rejection in the default compact state and expands the reason", () => {
+  it("shows unsaved for a rejected write in the default compact state and expands the reason", () => {
     const details = {
       ok: false,
-      scope: "global",
+      location: "global",
       category: "preference",
+      name: "too long",
       message:
-        "Memory not saved: this entry would use 9,000 characters, over the 8,000-character limit (currently 7,900). The memory file is unchanged.",
-      candidates: ["1. - [preference] existing entry"],
+        "The body is 4,001 characters, over the 4,000-character limit. The library is unchanged.",
+      candidates: ["1. existing entry"],
     };
     const compact = text(renderResult(upsertTool, details, 80, false));
     expect(compact).toContain("Not saved");
@@ -256,7 +296,7 @@ describe("dual_mem tool cards", () => {
 
     const expanded = text(renderResult(upsertTool, details, 80, true));
     expect(expanded).toContain("Reason:");
-    expect(expanded).toContain("9,000");
+    expect(expanded).toContain("4,001");
   });
 
   it("fits every card variant at 80 and 120 columns", () => {
@@ -266,7 +306,13 @@ describe("dual_mem tool cards", () => {
         width,
         lines: renderCall(
           upsertTool,
-          { scope: "global", category: "preference", content: "Use pnpm.", replaces: "npm" },
+          {
+            scope: "domain",
+            domain: "pi-plugin",
+            category: "preference",
+            name: "Use pnpm.",
+            content: "Use pnpm.",
+          },
           width,
           true,
         ),
@@ -277,13 +323,13 @@ describe("dual_mem tool cards", () => {
           upsertTool,
           {
             ok: true,
-            scope: "project",
+            location: "self",
             category: "architecture",
+            name: "Uses vitest",
             action: "added",
             message: "Saved",
             content: "Uses vitest.",
             usage: 123,
-            charLimit: 12_000,
           },
           width,
           true,
@@ -295,9 +341,9 @@ describe("dual_mem tool cards", () => {
           deleteTool,
           {
             ok: false,
-            scope: "global",
+            location: "global",
             message: "Ambiguous query.",
-            candidates: ["1. - [gotcha] a", "2. - [convention] b"],
+            candidates: ["1. a", "2. b"],
           },
           width,
           false,
@@ -309,15 +355,13 @@ describe("dual_mem tool cards", () => {
           readTool,
           {
             ok: false,
-            scope: "both",
             message: "unavailable",
-            stores: [
+            libraries: [
               {
-                scope: "global",
-                path: "/data/global/MEMORY.md",
+                location: "global",
+                path: "/data/global/entries",
                 entries: [],
-                usage: 0,
-                charLimit: 8_000,
+                indexUsage: 0,
                 invalid: 0,
                 error: "cannot read",
               },

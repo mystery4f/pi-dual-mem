@@ -16,7 +16,8 @@ export const MEMORY_CATEGORIES = [
 ] as const;
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
 
-export type MemoryScope = "global" | "project";
+/** Change-log scope: "domain" marks a v3 domain write ("project" is legacy). */
+export type MemoryScope = "global" | "domain" | "project";
 
 export interface MemoryEntry {
   readonly category: MemoryCategory;
@@ -78,20 +79,6 @@ export function parseMemory(raw: string): ParsedMemory {
   });
 
   return { text, entries, invalid };
-}
-
-export function formatEntry(entry: Pick<MemoryEntry, "category" | "content">): string {
-  return `- [${entry.category}] ${entry.content}`;
-}
-
-/** Entries in the fixed category order, keeping file order within one category. */
-export function sortEntriesForInjection(entries: readonly MemoryEntry[]): MemoryEntry[] {
-  const order = new Map(MEMORY_CATEGORIES.map((category, index) => [category, index]));
-  return [...entries].sort((left, right) => {
-    const leftOrder = order.get(left.category) ?? MEMORY_CATEGORIES.length;
-    const rightOrder = order.get(right.category) ?? MEMORY_CATEGORIES.length;
-    return leftOrder - rightOrder || left.line - right.line;
-  });
 }
 
 /** Fold any newline inside one entry into a single space; entries are single-line facts. */

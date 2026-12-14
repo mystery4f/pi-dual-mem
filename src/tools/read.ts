@@ -1,47 +1,67 @@
 /**
- * `dual_mem_read`: read one or both memory stores. The text result is grouped
- * by the fixed category order and carries the current usage, so the model can
- * decide whether to update an existing entry instead of adding a duplicate.
+ * `dual_mem_read`: read memory. With no scope it returns the global library
+ * plus every active domain (same text as the injection, plus paths and usage);
+ * with a name it finds one entry across the libraries and returns its full
+ * body. Exact name matches win; a unique substring match is the fallback.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import type { ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionContext,
+  ExtensionToolContext,
+  Theme,
+  ToolDefinition,
+} from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { formatEntry, type MemoryEntry, sortEntriesForInjection } from "../memory.js";
-import { type MemoryStore, MemoryUnavailableError } from "../store.js";
+import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import type { EntryRecord } from "../entry-file.js";
+import { indexLine } from "../entry-file.js";
+import type { EntryStore } from "../entry-store.js";
 import { formatUsage, MemoryCard } from "../ui/memory-card.js";
 
-export type MemoryScope = "global" | "project";
-
-export interface ReadStoreSummary {
-  readonly scope: MemoryScope;
+export interface ReadLibrarySummary {
+  readonly location: MemoryLocation;
   readonly path: string;
-  readonly entries: MemoryEntry[];
-  readonly usage: number;
-  readonly charLimit: number;
+  readonly entries: EntryRecord[];
   readonly invalid: number;
+  readonly indexUsage: number;
   readonly error?: string;
 }
 
 export interface ReadToolDetails {
   readonly ok: boolean;
-  readonly scope: MemoryScope | "both";
-  readonly stores: ReadStoreSummary[];
+  readonly libraries: ReadLibrarySummary[];
   readonly message: string;
+  readonly found?: { location: MemoryLocation; entry: EntryRecord };
 }
 
 export interface ReadToolOptions {
-  readonly globalStore: MemoryStore;
-  readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
+  readonly domainStores: DomainStores;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => void;
 }
 
+type ReadParams = {
+  scope?: "global" | "domain";
+  domain?: string;
+  name?: string;
+};
+
+const DOMAIN_DESCRIPTION =
+  'Which domain to read. Omit or pass "self" for the current project\'s own domain; pass a shared domain name for that domain. Omit scope entirely to read global plus every active domain.';
+
 const ReadParameters = Type.Object({
   scope: Type.Optional(
-    Type.Union([Type.Literal("global"), Type.Literal("project")], {
+    Type.Union([Type.Literal("global"), Type.Literal("domain")], {
       description:
-        "Which store to read. Omit to read both global and project stores for the current repository.",
+        'Omit to read the global library and every active domain at once (the recommended first call). "global" reads only the global library; "domain" reads the domain named by the domain parameter.',
+    }),
+  ),
+  domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),
+  name: Type.Optional(
+    Type.String({
+      description:
+        "An entry name or distinctive substring. When given, the tool searches the selected libraries and returns the full body of the single match.",
     }),
   ),
 });
@@ -51,19 +71,26 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
     name: "dual_mem_read",
     label: "Read memory",
     description:
-      "Read long-term memory entries. Use this before saving or updating a related fact, to avoid duplicates and to route the fact to the correct scope.",
+      "Read long-term memory entries. With no arguments this returns the injected index (global plus every active domain) with paths and usage. Pass a name to fetch one entry's full body; use it before saving or updating a related fact to avoid duplicates.",
     parameters: ReadParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
-      const params = args as { scope?: MemoryScope };
+      const params = args as ReadParams;
+      const scope =
+        params.scope === undefined && params.name === undefined
+          ? "all"
+          : params.scope === "global"
+            ? "global"
+            : params.domain?.trim() || "self";
       return new MemoryCard(
         {
           toolName: "dual_mem_read",
-          scope: params.scope ?? "both",
-          summary: ["Read long-term memory"],
+          scope,
+          summary: [params.name !== undefined ? `“${params.name}”` : "Read memory index"],
+          expandedDetails: params.name !== undefined ? [`Name: ${params.name}`] : [],
           expanded: context.expanded,
         },
-        theme,
+        theme as Theme,
       );
     },
     renderResult(result, renderOptions, theme) {
@@ -81,24 +108,44 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
         );
       }
       const failed = details.ok === false || result.isError === true;
-      const summary = details.stores.map((store) => {
-        const label = store.scope === "global" ? "global" : "project";
-        if (store.error !== undefined) return `${label} · unavailable: ${store.error}`;
-        return `${label} · ${store.entries.length} entries · ${formatUsage(store.usage, store.charLimit)}`;
+      if (details.found !== undefined) {
+        const entry = details.found.entry;
+        return new MemoryCard(
+          {
+            toolName: "dual_mem_read",
+            scope: details.found.location,
+            category: entry.type,
+            status: failed ? "error" : "success",
+            statusText: failed ? "Read failed" : "Found",
+            summary: [entry.name],
+            expandedDetails: [
+              `Library: ${details.found.location}`,
+              entry.description !== undefined ? `Description: ${entry.description}` : "",
+              `Body: ${entry.body}`,
+            ].filter((line) => line !== ""),
+            expanded: renderOptions.expanded,
+          },
+          theme,
+        );
+      }
+      const summary = details.libraries.map((library) => {
+        if (library.error !== undefined)
+          return `${library.location} · unavailable: ${library.error}`;
+        return `${library.location} · ${library.entries.length} entries · ${formatUsage(library.indexUsage, Number.NaN)}`;
       });
-      const expandedDetails = details.stores.flatMap((store) => {
-        const label = store.scope === "global" ? "Global memory" : "Project memory";
-        if (store.error !== undefined) return [`${label}: unavailable (${store.error})`];
-        const entries =
-          store.entries.length === 0
+      const expandedDetails = details.libraries.flatMap((library) => {
+        if (library.error !== undefined)
+          return [`${library.location}: unavailable (${library.error})`];
+        const lines =
+          library.entries.length === 0
             ? ["(empty)"]
-            : sortEntriesForInjection(store.entries).map((entry) => formatEntry(entry));
-        return [`${label} (${store.path})`, ...entries];
+            : library.entries.map((entry) => indexLine(entry));
+        return [`${library.location} (${library.path})`, ...lines];
       });
       return new MemoryCard(
         {
           toolName: "dual_mem_read",
-          scope: details.scope,
+          scope: "all",
           status: failed ? "error" : "success",
           statusText: failed ? "Read failed" : "Read",
           summary,
@@ -110,7 +157,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
     },
     async execute(
       _toolCallId: string,
-      params: { scope?: MemoryScope },
+      params: ReadParams,
       _signal: AbortSignal | undefined,
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
@@ -120,96 +167,170 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       isError?: boolean;
     }> {
       options.ensureConfig?.();
-      const requested = params.scope ?? "both";
-      const summaries: ReadStoreSummary[] = [];
-      if (requested === "global" || requested === "both") {
-        summaries.push(await readStore("global", options.globalStore));
-      }
-      if (requested === "project" || requested === "both") {
-        const projectStore = await resolveProject(options, ctx);
-        if (projectStore === undefined) {
-          summaries.push({
-            scope: "project",
-            path: "",
-            entries: [],
-            usage: 0,
-            charLimit: 0,
-            invalid: 0,
-            error: "Project memory is unavailable for this directory.",
-          });
-        } else {
-          summaries.push(await readStore("project", projectStore));
-        }
+      const libraries = await selectLibraries(options.domainStores, ctx, params);
+      if ("error" in libraries) {
+        return {
+          content: [{ type: "text", text: libraries.error }],
+          details: { ok: false, libraries: [], message: libraries.error },
+          isError: true,
+        };
       }
 
-      const sections = summaries.map(renderSummary);
+      if (params.name !== undefined) {
+        return readByName(libraries, params.name);
+      }
+      const summaries: ReadLibrarySummary[] = [];
+      for (const { location, store } of libraries) {
+        summaries.push(await readLibrary(location, store));
+      }
+      const sections = summaries.map(renderLibrary);
       const message = sections.join("\n\n");
-      const hasUsableStore = summaries.some((summary) => summary.error === undefined);
+      const hasUsableLibrary = summaries.some((library) => library.error === undefined);
       return {
         content: [{ type: "text", text: message }],
-        details: {
-          ok: hasUsableStore,
-          scope: requested,
-          stores: summaries,
-          message,
-        },
-        ...(hasUsableStore ? {} : { isError: true }),
+        details: { ok: hasUsableLibrary, libraries: summaries, message },
+        ...(hasUsableLibrary ? {} : { isError: true }),
       };
     },
   };
 }
 
-async function resolveProject(
-  options: ReadToolOptions,
-  ctx: ExtensionToolContext,
-): Promise<MemoryStore | undefined> {
-  try {
-    return await options.resolveProjectStore?.(ctx);
-  } catch {
-    return undefined;
+async function selectLibraries(
+  domainStores: DomainStores,
+  ctx: ExtensionContext,
+  params: ReadParams,
+): Promise<Array<{ location: MemoryLocation; store: EntryStore }> | { error: string }> {
+  if (params.scope === undefined) {
+    return domainStores.resolveAll(ctx);
   }
+  const location: MemoryLocation =
+    params.scope === "global" ? "global" : params.domain?.trim() || "self";
+  const resolved = await domainStores.resolve(ctx, location);
+  if (!resolved.ok) return { error: resolved.message };
+  return [{ location, store: resolved.value.store }];
 }
 
-async function readStore(scope: MemoryScope, store: MemoryStore): Promise<ReadStoreSummary> {
+async function readByName(
+  libraries: Array<{ location: MemoryLocation; store: EntryStore }>,
+  needle: string,
+): Promise<{
+  content: Array<{ type: "text"; text: string }>;
+  details: ReadToolDetails;
+  isError?: boolean;
+}> {
+  const query = needle.trim();
+  if (query === "") {
+    const message = "Pass the entry name, or a substring to match it by.";
+    return {
+      content: [{ type: "text", text: message }],
+      details: { ok: false, libraries: [], message },
+      isError: true,
+    };
+  }
+  const exact: { location: MemoryLocation; entry: EntryRecord & { file: string } }[] = [];
+  const partial: { location: MemoryLocation; entry: EntryRecord & { file: string } }[] = [];
+  const errors: string[] = [];
+  for (const { location, store } of libraries) {
+    try {
+      const state = await store.read();
+      for (const entry of state.entries) {
+        const withFile = entry as EntryRecord & { file: string };
+        if (entry.name === query) exact.push({ location, entry: withFile });
+        else if (entry.name.includes(query) || entry.body.includes(query))
+          partial.push({ location, entry: withFile });
+      }
+    } catch (error) {
+      errors.push(`${location}: ${String(error)}`);
+    }
+  }
+  const matches = exact.length > 0 ? exact : partial;
+  if (matches.length === 0) {
+    const message =
+      errors.length > 0
+        ? `No entry matches "${query}". Library errors: ${errors.join("; ")}`
+        : `No entry matches "${query}".`;
+    return {
+      content: [{ type: "text", text: message }],
+      details: { ok: false, libraries: [], message },
+      isError: true,
+    };
+  }
+  if (matches.length > 1) {
+    const list = matches.map(
+      (match, index) => `${index + 1}. [${match.location}] ${indexLine(match.entry)}`,
+    );
+    const message = `"${query}" matches ${matches.length} entries. Use the exact entry name.\n${list.join("\n")}`;
+    return {
+      content: [{ type: "text", text: message }],
+      details: { ok: false, libraries: [], message },
+      isError: true,
+    };
+  }
+  const match = matches[0];
+  if (match === undefined) {
+    const message = "No entry matches the query.";
+    return {
+      content: [{ type: "text", text: message }],
+      details: { ok: false, libraries: [], message },
+      isError: true,
+    };
+  }
+  const body = [
+    `Found in ${match.location} (${match.entry.file}).`,
+    indexLine(match.entry),
+    "",
+    match.entry.body,
+  ].join("\n");
+  return {
+    content: [{ type: "text", text: body }],
+    details: {
+      ok: true,
+      libraries: [],
+      message: body,
+      found: { location: match.location, entry: match.entry },
+    },
+  };
+}
+
+async function readLibrary(
+  location: MemoryLocation,
+  store: EntryStore,
+): Promise<ReadLibrarySummary> {
   try {
     const state = await store.read();
     return {
-      scope,
+      location,
       path: state.path,
       entries: state.entries,
-      usage: state.usage,
-      charLimit: state.charLimit,
       invalid: state.invalid.length,
+      indexUsage: state.indexUsage,
     };
   } catch (error) {
     return {
-      scope,
-      path: store.filePath,
+      location,
+      path: store.dir,
       entries: [],
-      usage: 0,
-      charLimit: store.charLimit,
       invalid: 0,
-      error:
-        error instanceof MemoryUnavailableError
-          ? error.message
-          : `Cannot read ${store.filePath}: ${String(error)}`,
+      indexUsage: 0,
+      error: `Cannot read ${store.dir}: ${String(error)}`,
     };
   }
 }
 
-function renderSummary(summary: ReadStoreSummary): string {
-  const label = summary.scope === "global" ? "Global memory" : "Project memory";
-  if (summary.error !== undefined) return `${label}: unavailable (${summary.error})`;
-  const percentage =
-    summary.charLimit === 0 ? 0 : Math.round((summary.usage / summary.charLimit) * 1000) / 10;
-  const header = `${label} (${summary.path}) — ${summary.entries.length} entries, ${summary.usage}/${summary.charLimit} characters (${percentage}%)`;
+function renderLibrary(library: ReadLibrarySummary): string {
+  const label =
+    library.location === "global"
+      ? "Global memory"
+      : library.location === "self"
+        ? "This project (self domain)"
+        : `Domain ${library.location}`;
+  if (library.error !== undefined) return `${label}: unavailable (${library.error})`;
+  const header = `${label} (${library.path}) — ${library.entries.length} entries, index ${library.indexUsage} characters`;
   const body =
-    summary.entries.length === 0
+    library.entries.length === 0
       ? "(empty)"
-      : sortEntriesForInjection(summary.entries)
-          .map((entry) => formatEntry(entry))
-          .join("\n");
+      : library.entries.map((entry) => indexLine(entry)).join("\n");
   const invalid =
-    summary.invalid > 0 ? `\nInvalid lines: ${summary.invalid} (run /dual-mem status)` : "";
+    library.invalid > 0 ? `\nInvalid entry files: ${library.invalid} (run /dual-mem status)` : "";
   return `${header}\n${body}${invalid}`;
 }

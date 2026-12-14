@@ -1,7 +1,8 @@
 /**
- * `dual_mem_move`: move one uniquely matched entry between the project and
- * global stores. This is a separate verb from upsert so a failed move can
- * leave both files untouched instead of teaching the model a two-step dance.
+ * `dual_mem_move`: move one uniquely matched entry between any two memory
+ * libraries (global, the self domain, or shared domains). This is a separate
+ * verb from upsert so a failed move can leave both libraries untouched instead
+ * of teaching the model a two-step dance.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -9,30 +10,26 @@ import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-work
 import { Type } from "typebox";
 import type { ChangeLog } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
-import type { MemoryScope } from "../memory.js";
-import { moveEntry } from "../move.js";
+import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import { moveEntryBetween } from "../entry-move.js";
 import type { PendingWrites } from "../pending.js";
-import { MemoryLockTimeoutError, type MemoryStore, MemoryUnavailableError } from "../store.js";
-import { firstLine, formatUsage, MemoryCard } from "../ui/memory-card.js";
+import { policyScopeFor, writePolicyFor } from "../policy.js";
+import { firstLine, MemoryCard } from "../ui/memory-card.js";
 
 export interface MoveToolDetails {
   readonly ok: boolean;
-  readonly from: MemoryScope;
-  readonly to: MemoryScope;
+  readonly from: MemoryLocation;
+  readonly to: MemoryLocation;
   readonly message: string;
+  readonly name?: string;
   readonly category?: string;
   readonly content?: string;
-  readonly sourceUsage?: number;
-  readonly sourceCharLimit?: number;
-  readonly targetUsage?: number;
-  readonly targetCharLimit?: number;
   readonly candidates?: string[];
   readonly pendingId?: string;
 }
 
 export interface MoveToolOptions {
-  readonly globalStore: MemoryStore;
-  readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
+  readonly domainStores: DomainStores;
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
   readonly writePolicy?: WritePolicyConfig | (() => WritePolicyConfig);
   /** Resolve deferred settings before the first action. */
@@ -41,7 +38,7 @@ export interface MoveToolOptions {
   readonly changeLog?: ChangeLog;
 }
 
-type MoveParams = { from: MemoryScope; to: MemoryScope; query: string };
+type MoveParams = { from: MemoryLocation; to: MemoryLocation; name?: string; query?: string };
 
 type MoveResult = {
   content: Array<{ type: "text"; text: string }>;
@@ -49,17 +46,23 @@ type MoveResult = {
   isError?: boolean;
 };
 
+const LOCATION_DESCRIPTION =
+  'Source library: "global", "self" (the current project\'s own domain), or a shared domain name such as "pi-plugin". See the dual-mem-domains section in the system prompt.';
+
 const MoveParameters = Type.Object({
-  from: Type.Union([Type.Literal("global"), Type.Literal("project")], {
-    description: "Source memory scope.",
+  from: Type.String({ description: LOCATION_DESCRIPTION }),
+  to: Type.String({
+    description: `Destination library; must differ from from. ${LOCATION_DESCRIPTION}`,
   }),
-  to: Type.Union([Type.Literal("global"), Type.Literal("project")], {
-    description: "Destination memory scope; must differ from from.",
-  }),
-  query: Type.String({
-    description:
-      "A distinctive substring of the entry to move. The match must be unique in the source store.",
-  }),
+  name: Type.Optional(
+    Type.String({ description: "The exact entry name to move. Preferred over query." }),
+  ),
+  query: Type.Optional(
+    Type.String({
+      description:
+        "A distinctive substring of the entry name or body, used when the exact name is not known. Must match exactly one entry in the source library.",
+    }),
+  ),
 });
 
 export function createMoveTool(options: MoveToolOptions): ToolDefinition {
@@ -67,25 +70,21 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
     name: "dual_mem_move",
     label: "Move memory",
     description:
-      "Move one uniquely matched memory entry from the project scope to the global scope or the reverse. The source and target files are unchanged when the query is ambiguous, missing, or the target is over capacity.",
+      "Move one uniquely matched memory entry between the global library and any memory domain (the current project's own domain or a shared domain), or between two domains. Both libraries are unchanged when the match is missing, ambiguous, or the target rejects the write.",
     parameters: MoveParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
-      const params = args as {
-        from?: MemoryScope;
-        to?: MemoryScope;
-        query?: string;
-      };
+      const params = args as MoveParams;
       return new MemoryCard(
         {
           toolName: "dual_mem_move",
-          scope:
-            params.from === undefined || params.to === undefined
-              ? undefined
-              : `${params.from}→${params.to}`,
+          scope: cardScope(params),
           matchLabel: "Move",
-          summary: [`“${params.query ?? ""}”`],
-          expandedDetails: [`Query: ${params.query ?? ""}`],
+          summary: [`“${params.name ?? params.query ?? ""}”`],
+          expandedDetails: [
+            ...(params.name !== undefined ? [`Name: ${params.name}`] : []),
+            ...(params.query !== undefined ? [`Query: ${params.query}`] : []),
+          ],
           expanded: context.expanded,
         },
         theme as Theme,
@@ -114,25 +113,18 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
       } else if (details.content !== undefined) {
         expandedDetails.push(`Content: ${details.content}`);
       }
-      if (details.sourceUsage !== undefined && details.sourceCharLimit !== undefined) {
-        expandedDetails.push(
-          `Source store: ${formatUsage(details.sourceUsage, details.sourceCharLimit)}`,
-        );
-      }
-      if (details.targetUsage !== undefined && details.targetCharLimit !== undefined) {
-        expandedDetails.push(
-          `Target store: ${formatUsage(details.targetUsage, details.targetCharLimit)}`,
-        );
-      }
       return new MemoryCard(
         {
           toolName: "dual_mem_move",
-          scope: `${details.from}→${details.to}`,
+          scope: `${describeLocation(details.from)}→${describeLocation(details.to)}`,
           category: details.category,
           matchLabel: "Move",
           status: failed ? "error" : pending ? "pending" : "success",
           statusText,
-          summary: failed || pending ? [details.message] : [firstLine(details.content ?? "")],
+          summary:
+            failed || pending
+              ? [details.message]
+              : [details.name ?? firstLine(details.content ?? "")],
           candidates: failed ? details.candidates : undefined,
           expandedDetails,
           expanded: renderOptions.expanded,
@@ -148,55 +140,79 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
       ctx: ExtensionToolContext,
     ): Promise<MoveResult> {
       options.ensureConfig?.();
-      if (params.from === params.to) {
-        return failure(params, "The source and destination scopes must differ. Nothing was moved.");
+      const from = normalizeLocation(params.from);
+      const to = normalizeLocation(params.to);
+      if (from === to) {
+        return failure(
+          params,
+          from,
+          to,
+          "The source and destination libraries must differ. Nothing was moved.",
+        );
       }
-      let sourceStore: MemoryStore | undefined;
-      let targetStore: MemoryStore | undefined;
-      try {
-        sourceStore =
-          params.from === "global" ? options.globalStore : await options.resolveProjectStore?.(ctx);
-        targetStore =
-          params.to === "global" ? options.globalStore : await options.resolveProjectStore?.(ctx);
-      } catch (error) {
-        return failure(params, `Cannot resolve project memory: ${String(error)}`);
+      const needle = (params.name ?? params.query ?? "").trim();
+      if (needle === "") {
+        return failure(
+          params,
+          from,
+          to,
+          "Pass the entry name, or a query substring to match it by.",
+        );
       }
-      if (sourceStore === undefined || targetStore === undefined) {
-        return failure(params, "Project memory is unavailable for this directory.");
+      const resolvedFrom = await options.domainStores.resolve(ctx, from);
+      if (!resolvedFrom.ok) {
+        return failure(params, from, to, resolvedFrom.message, resolvedFrom.candidates);
+      }
+      const resolvedTo = await options.domainStores.resolve(ctx, to);
+      if (!resolvedTo.ok) {
+        return failure(params, from, to, resolvedTo.message, resolvedTo.candidates);
       }
 
       const policyConfig =
         typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy;
-      const policies = [policyConfig?.[params.from] ?? "auto", policyConfig?.[params.to] ?? "auto"];
+      const policies = [writePolicyFor(policyConfig, from), writePolicyFor(policyConfig, to)];
       if (policies.includes("off")) {
         return failure(
           params,
-          "Memory writes are disabled for one of the scopes (writePolicy=off). Nothing was moved.",
+          from,
+          to,
+          "Memory writes are disabled for one of the libraries (writePolicy=off). Nothing was moved.",
         );
       }
 
       const perform = (): Promise<MoveResult> =>
-        performMove(sourceStore, targetStore, params, options, ctx);
+        performMove(
+          resolvedFrom.value.store,
+          resolvedTo.value.store,
+          from,
+          to,
+          needle,
+          params.name !== undefined,
+          options,
+          ctx,
+        );
       if (policies.includes("confirm")) {
         const pending = options.pendingWrites?.add({
-          scope: params.from,
+          scope: policyScopeFor(from),
           operation: "move",
-          description: `move ${params.from}→${params.to}: ${firstLine(params.query, 80)}`,
+          description: `move ${describeLocation(from)}→${describeLocation(to)}: ${firstLine(needle, 80)}`,
           execute: perform,
         });
         if (pending === undefined) {
           return failure(
             params,
+            from,
+            to,
             "The write policy is confirm, but the pending queue is unavailable. Nothing was moved.",
           );
         }
-        const message = `Pending confirmation ${pending.id}: move ${params.from}→${params.to}. Confirm with /dual-mem confirm ${pending.id}.`;
+        const message = `Pending confirmation ${pending.id}: move ${describeLocation(from)}→${describeLocation(to)}. Confirm with /dual-mem confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
           details: {
             ok: true,
-            from: params.from,
-            to: params.to,
+            from,
+            to,
             message,
             pendingId: pending.id,
           },
@@ -208,63 +224,108 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
   };
 }
 
+function normalizeLocation(value: string | undefined): MemoryLocation {
+  const trimmed = value?.trim() ?? "";
+  return trimmed === "" || trimmed === "self" ? "self" : (trimmed as MemoryLocation);
+}
+
+function cardScope(params: MoveParams): string {
+  return `${normalizeLocation(params.from)}→${normalizeLocation(params.to)}`;
+}
+
+function describeLocation(location: MemoryLocation): string {
+  return location === "global" ? "global" : location === "self" ? "self" : location;
+}
+
 async function performMove(
-  sourceStore: MemoryStore,
-  targetStore: MemoryStore,
-  params: MoveParams,
+  sourceStore: import("../entry-store.js").EntryStore,
+  targetStore: import("../entry-store.js").EntryStore,
+  from: MemoryLocation,
+  to: MemoryLocation,
+  needle: string,
+  byName: boolean,
   options: MoveToolOptions,
   ctx: ExtensionToolContext,
 ): Promise<MoveResult> {
   try {
-    const result = await moveEntry(sourceStore, targetStore, params.query);
+    const result = await moveEntryBetween(sourceStore, targetStore, needle);
     if (!result.ok) {
-      return failure(params, result.message, result.candidates);
+      return failure(
+        params0(from, to, needle, byName),
+        from,
+        to,
+        result.message,
+        result.candidates,
+      );
     }
     let logNote = "";
     if (options.changeLog !== undefined) {
       try {
         await options.changeLog.append({
-          scope: params.from,
+          scope: "domain",
+          ...(from === "global"
+            ? { scope: "global" as const }
+            : from === "self"
+              ? {}
+              : { domain: from }),
           operation: "move",
-          oldContent: result.value.entry.content,
-          newContent: result.value.entry.content,
-          oldCategory: result.value.entry.category,
-          newCategory: result.value.entry.category,
-          targetScope: params.to,
-          storePath: sourceStore.filePath,
-          targetStorePath: targetStore.filePath,
+          oldContent: result.value.entry.body,
+          newContent: result.value.entry.body,
+          oldCategory: result.value.entry.type,
+          newCategory: result.value.entry.type,
+          ...(to === "global"
+            ? { targetScope: "global" as const }
+            : { targetScope: "domain" as const, targetDomain: to }),
+          name: result.value.entry.name,
+          oldDescription: result.value.entry.description ?? null,
+          newDescription: result.value.entry.description ?? null,
+          storePath: sourceStore.dir,
+          targetStorePath: targetStore.dir,
         });
       } catch {
         logNote = " The change log could not be written.";
       }
     }
-    const message = `Moved ${params.from} → ${params.to} memory (${result.value.entry.category}): ${result.value.entry.content}${logNote}`;
+    const message = `Moved ${describeLocation(from)} → ${describeLocation(to)}: ${result.value.entry.name} (${result.value.entry.type}). This change takes effect in a new session or after compaction.${logNote}`;
     await options.onChanged?.(ctx).catch(() => {});
     return {
       content: [{ type: "text", text: message }],
       details: {
         ok: true,
-        from: params.from,
-        to: params.to,
+        from,
+        to,
         message,
-        category: result.value.entry.category,
-        content: result.value.entry.content,
-        sourceUsage: result.value.sourceUsage,
-        sourceCharLimit: result.value.sourceCharLimit,
-        targetUsage: result.value.targetUsage,
-        targetCharLimit: result.value.targetCharLimit,
+        name: result.value.entry.name,
+        category: result.value.entry.type,
+        content: result.value.entry.body,
       },
     };
   } catch (error) {
-    const message =
-      error instanceof MemoryUnavailableError || error instanceof MemoryLockTimeoutError
-        ? error.message
-        : `Unexpected error while moving memory: ${String(error)}`;
-    return failure(params, message);
+    return failure(
+      params0(from, to, needle, byName),
+      from,
+      to,
+      `Unexpected error while moving memory: ${String(error)}`,
+    );
   }
 }
 
-function failure(params: MoveParams, message: string, candidates?: readonly string[]): MoveResult {
+function params0(
+  from: MemoryLocation,
+  to: MemoryLocation,
+  needle: string,
+  byName: boolean,
+): MoveParams {
+  return byName ? { from, to, name: needle } : { from, to, query: needle };
+}
+
+function failure(
+  _params: MoveParams,
+  from: MemoryLocation,
+  to: MemoryLocation,
+  message: string,
+  candidates?: readonly string[],
+): MoveResult {
   const body =
     candidates && candidates.length > 0
       ? `${message}\nCandidates:\n${candidates.join("\n")}`
@@ -273,8 +334,8 @@ function failure(params: MoveParams, message: string, candidates?: readonly stri
     content: [{ type: "text", text: body }],
     details: {
       ok: false,
-      from: params.from,
-      to: params.to,
+      from,
+      to,
       message,
       candidates: candidates ? [...candidates] : undefined,
     },

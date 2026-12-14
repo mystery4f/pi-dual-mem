@@ -1,7 +1,9 @@
 /**
- * `dual_mem_upsert`: save a new entry or replace an existing one in place.
- * Errors are returned as `isError` results with the full candidate list, so the
- * model can retry with a more distinctive phrase without touching the file.
+ * `dual_mem_upsert`: save a new entry or replace an existing one, addressed by
+ * name. `domain` picks the library: omitted or "self" writes the current
+ * project's own domain, a shared domain name writes that domain, "global"
+ * writes the global library. Errors are returned as `isError` results with the
+ * full candidate list, so the model can retry without touching the files.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -9,29 +11,29 @@ import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-work
 import { Type } from "typebox";
 import type { ChangeLog } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
-import { MEMORY_CATEGORIES, type MemoryCategory, type MemoryScope } from "../memory.js";
+import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import type { EntryStore } from "../entry-store.js";
+import { resolveLocation } from "../location.js";
+import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import type { PendingWrites } from "../pending.js";
-import { MemoryLockTimeoutError, type MemoryStore, MemoryUnavailableError } from "../store.js";
-import { firstLine, formatUsage, MemoryCard } from "../ui/memory-card.js";
+import { policyScopeFor, writePolicyFor } from "../policy.js";
+import { firstLine, MemoryCard } from "../ui/memory-card.js";
 
 export interface UpsertToolDetails {
   readonly ok: boolean;
-  readonly scope: MemoryScope;
+  readonly location: MemoryLocation;
   readonly category: string;
+  readonly name?: string;
   readonly action?: "added" | "replaced" | "unchanged";
   readonly message: string;
   readonly content?: string;
-  readonly replaces?: string;
-  readonly usage?: number;
-  readonly charLimit?: number;
   readonly candidates?: string[];
   readonly pendingId?: string;
+  readonly usage?: number;
 }
 
 export interface UpsertToolOptions {
-  readonly globalStore: MemoryStore;
-  /** Resolve the project store for the call context's cwd. */
-  readonly resolveProjectStore?: (ctx: ExtensionToolContext) => Promise<MemoryStore | undefined>;
+  readonly domainStores: DomainStores;
   /** Called after a successful write so the status bar can refresh. */
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
   readonly writePolicy?: WritePolicyConfig | (() => WritePolicyConfig);
@@ -42,10 +44,12 @@ export interface UpsertToolOptions {
 }
 
 type UpsertParams = {
-  scope: MemoryScope;
+  scope?: "global" | "domain";
+  domain?: string;
   category: string;
+  name: string;
   content: string;
-  replaces?: string;
+  description?: string;
 };
 
 type UpsertResult = {
@@ -54,11 +58,17 @@ type UpsertResult = {
   isError?: boolean;
 };
 
+const DOMAIN_DESCRIPTION =
+  'Memory domain to write to. Omit or pass "self" for the current project\'s own domain (always available); pass a shared domain name such as "pi-plugin" to write that domain. See the dual-mem-domains section in the system prompt for the declared domains and what belongs in each.';
+
 const UpsertParameters = Type.Object({
-  scope: Type.Union([Type.Literal("global"), Type.Literal("project")], {
-    description:
-      "Memory scope: 'global' only for personal preferences and standards that hold in every project on every machine; 'project' for architecture, conventions, and business context specific to the current repository.",
-  }),
+  scope: Type.Optional(
+    Type.Union([Type.Literal("global"), Type.Literal("domain")], {
+      description:
+        '"global" only for personal preferences and standards that hold in every project on every machine; "domain" (default) for domain memory — the current project\'s own domain or a shared domain picked by the domain parameter.',
+    }),
+  ),
+  domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),
   category: Type.Union(
     MEMORY_CATEGORIES.map((category) => Type.Literal(category)),
     {
@@ -66,15 +76,21 @@ const UpsertParameters = Type.Object({
         "Memory category: preference (personal preference), architecture (stack and architecture), decision (stage decisions and decision pointers), convention (code style and conventions), gotcha (bugs and pitfalls), workflow (build, deploy, or test commands).",
     },
   ),
-  content: Type.String({
-    maxLength: 500,
+  name: Type.String({
+    maxLength: 120,
     description:
-      "A distilled, atomic memory. Keep it concise and factual; no transient conversation filler.",
+      'A short, unique name for the entry; it locates the entry file and appears in the injected index line, e.g. "rtk lint runs in two steps".',
   }),
-  replaces: Type.Optional(
+  content: Type.String({
+    maxLength: 4000,
+    description:
+      "The entry body: a distilled, atomic fact worth carrying across sessions, up to 4,000 characters. No transient conversation filler.",
+  }),
+  description: Type.Optional(
     Type.String({
+      maxLength: 200,
       description:
-        "Optional. If this memory replaces or corrects an existing entry, provide a distinctive keyword or phrase from the old entry. Leading/trailing whitespace is ignored; matching is case-sensitive and matches content only.",
+        "Optional one-line description shown in the injected index after the name; defaults to the first sentence of the body.",
     }),
   ),
 });
@@ -84,25 +100,26 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     name: "dual_mem_upsert",
     label: "Save memory",
     description:
-      "Save or update a long-term memory. Call this when you find a valuable personal coding preference (global) or a current codebase's architecture, decisions, conventions, gotchas, or workflows (project).",
+      "Save or update a long-term memory entry. Call this when you find a valuable personal coding preference (global) or a durable fact about the current project or a declared shared domain (domain). Writes are addressed by a short name, not by substring.",
     parameters: UpsertParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
       const params = args as {
-        scope?: MemoryScope;
+        scope?: "global" | "domain";
+        domain?: string;
         category?: string;
+        name?: string;
         content?: string;
-        replaces?: string;
       };
       return new MemoryCard(
         {
           toolName: "dual_mem_upsert",
-          scope: params.scope,
+          scope: cardScope(params),
           category: params.category,
-          summary: [firstLine(params.content ?? "")],
+          summary: [params.name ?? firstLine(params.content ?? "")],
           expandedDetails: [
             `Content: ${params.content ?? "(empty)"}`,
-            ...(params.replaces ? [`Replaces: ${params.replaces}`] : []),
+            ...(params.domain && params.domain !== "self" ? [`Domain: ${params.domain}`] : []),
           ],
           expanded: context.expanded,
         },
@@ -137,21 +154,20 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         ? [details.message]
         : details.pendingId !== undefined
           ? [details.message]
-          : [firstLine(details.content ?? "")];
+          : [details.name ?? ""];
       const expandedDetails: string[] = [];
       if (failed) {
         expandedDetails.push(`Reason: ${details.message}`);
       } else {
         expandedDetails.push(`Content: ${details.content ?? "(empty)"}`);
-        if (details.replaces !== undefined) expandedDetails.push(`Replaces: ${details.replaces}`);
       }
-      if (details.usage !== undefined && details.charLimit !== undefined) {
-        expandedDetails.push(`Usage: ${formatUsage(details.usage, details.charLimit)}`);
+      if (details.usage !== undefined) {
+        expandedDetails.push(`Index usage: ${details.usage} characters`);
       }
       return new MemoryCard(
         {
           toolName: "dual_mem_upsert",
-          scope: details.scope,
+          scope: details.location,
           category: details.category,
           status: failed ? "error" : details.pendingId !== undefined ? "pending" : "success",
           statusText,
@@ -171,74 +187,68 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
       ctx: ExtensionToolContext,
     ): Promise<UpsertResult> {
       options.ensureConfig?.();
-      const store =
-        params.scope === "global" ? options.globalStore : await options.resolveProjectStore?.(ctx);
-      if (store === undefined) {
+      const location = resolveLocation(params);
+      const resolved = await options.domainStores.resolve(ctx, location);
+      if (!resolved.ok) {
         return {
-          content: [
-            {
-              type: "text",
-              text: "Project memory is unavailable for this directory; the memory file was not changed.",
-            },
-          ],
+          content: [{ type: "text", text: resolved.message }],
           details: {
             ok: false,
-            scope: params.scope,
+            location,
             category: params.category,
-            message: "Project memory is unavailable for this directory.",
+            name: params.name,
+            message: resolved.message,
+            candidates: resolved.candidates,
             content: params.content,
-            replaces: params.replaces,
           },
           isError: true,
         };
       }
 
-      const policyConfig =
-        typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy;
-      const policy = policyConfig?.[params.scope] ?? "auto";
+      const policy = writePolicyFor(
+        typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy,
+        location,
+      );
       if (policy === "off") {
         return failureResult(
-          params.scope,
+          location,
           params.category,
-          `Memory writes are disabled for ${params.scope} scope (writePolicy=off). The memory file was unchanged.`,
+          `Memory writes are disabled for this library (writePolicy=off). The memory was unchanged.`,
           undefined,
-          undefined,
-          undefined,
+          params.name,
           params.content,
-          params.replaces,
         );
       }
 
-      const perform = (): Promise<UpsertResult> => performUpsert(store, params, options, ctx);
+      const perform = (): Promise<UpsertResult> =>
+        performUpsert(resolved.value.store, location, params, options, ctx);
       if (policy === "confirm") {
         const pending = options.pendingWrites?.add({
-          scope: params.scope,
+          scope: policyScopeFor(location),
           operation: "upsert",
-          description: `upsert ${params.category}: ${firstLine(params.content)}`,
+          description: `upsert ${params.category}: ${params.name}`,
           execute: perform,
         });
         if (pending === undefined) {
           return failureResult(
-            params.scope,
+            location,
             params.category,
             "The write policy is confirm, but the pending queue is unavailable. Nothing was written.",
             undefined,
-            undefined,
-            undefined,
+            params.name,
             params.content,
-            params.replaces,
           );
         }
-        const message = `Pending confirmation ${pending.id}: ${params.scope} memory (${params.category}). Confirm with /dual-mem confirm ${pending.id}.`;
+        const message = `Pending confirmation ${pending.id}: ${describeLocation(location)} memory (${params.category}). Confirm with /dual-mem confirm ${pending.id}.`;
         return {
           content: [{ type: "text", text: message }],
           details: {
             ok: true,
-            scope: params.scope,
+            location,
             category: params.category,
+            name: params.name,
             message,
             content: params.content,
-            replaces: params.replaces,
             pendingId: pending.id,
           },
         };
@@ -249,8 +259,21 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
   };
 }
 
+function cardScope(params: { scope?: "global" | "domain"; domain?: string }): MemoryLocation {
+  return resolveLocation(params);
+}
+
+function describeLocation(location: MemoryLocation): string {
+  return location === "global"
+    ? "global"
+    : location === "self"
+      ? "domain self"
+      : `domain ${location}`;
+}
+
 async function performUpsert(
-  store: MemoryStore,
+  store: EntryStore,
+  location: MemoryLocation,
   params: UpsertParams,
   options: UpsertToolOptions,
   ctx: ExtensionToolContext,
@@ -258,33 +281,36 @@ async function performUpsert(
   const category = params.category as MemoryCategory;
   try {
     const result = await store.upsert({
-      category,
-      content: params.content,
-      replaces: params.replaces,
+      name: params.name,
+      description: params.description,
+      type: category,
+      body: params.content,
     });
     if (!result.ok) {
       return failureResult(
-        params.scope,
+        location,
         params.category,
         result.message,
         result.candidates,
-        result.usage,
-        result.charLimit,
+        params.name,
         params.content,
-        params.replaces,
       );
     }
     let logNote = "";
     if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
       try {
         await options.changeLog.append({
-          scope: params.scope,
+          scope: "domain",
+          ...(location === "self" ? {} : { domain: location }),
           operation: "upsert",
-          oldContent: result.value.previous?.content ?? null,
-          newContent: result.value.entry.content,
-          oldCategory: result.value.previous?.category ?? null,
-          newCategory: result.value.entry.category,
-          storePath: store.filePath,
+          oldContent: result.value.previous?.body ?? null,
+          newContent: result.value.entry.body,
+          oldCategory: result.value.previous?.type ?? null,
+          newCategory: result.value.entry.type,
+          name: result.value.entry.name,
+          oldDescription: result.value.previous?.description ?? null,
+          newDescription: result.value.entry.description ?? null,
+          storePath: store.dir,
         });
       } catch {
         logNote = " The change log could not be written.";
@@ -294,36 +320,32 @@ async function performUpsert(
       result.value.action === "unchanged"
         ? "Already saved; no changes written."
         : "This change takes effect in a new session or after compaction.";
-    const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${params.scope} memory (${params.category}). ${result.value.usage} / ${result.value.charLimit} characters. ${suffix}${logNote}`;
+    const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${describeLocation(location)} (${params.category}). Index usage ${result.value.indexUsage} characters. ${suffix}${logNote}`;
     await options.onChanged?.(ctx).catch(() => {});
     return {
       content: [{ type: "text", text: message }],
       details: {
         ok: true,
-        scope: params.scope,
+        location,
         category: params.category,
+        name: result.value.entry.name,
         action: result.value.action,
         message,
-        content: params.content,
-        replaces: params.replaces,
-        usage: result.value.usage,
-        charLimit: result.value.charLimit,
+        content: result.value.entry.body,
+        usage: result.value.indexUsage,
       },
     };
   } catch (error) {
-    const message =
-      error instanceof MemoryUnavailableError || error instanceof MemoryLockTimeoutError
-        ? error.message
-        : `Unexpected error while saving memory: ${String(error)}`;
+    const message = `Unexpected error while saving memory: ${String(error)}`;
     return {
       content: [{ type: "text", text: message }],
       details: {
         ok: false,
-        scope: params.scope,
+        location,
         category: params.category,
+        name: params.name,
         message,
         content: params.content,
-        replaces: params.replaces,
       },
       isError: true,
     };
@@ -331,14 +353,12 @@ async function performUpsert(
 }
 
 function failureResult(
-  scope: MemoryScope,
+  location: MemoryLocation,
   category: string,
   message: string,
   candidates: readonly string[] | undefined,
-  usage: number | undefined,
-  charLimit: number | undefined,
-  content: string,
-  replaces: string | undefined,
+  name: string | undefined,
+  content: string | undefined,
 ): UpsertResult {
   const body =
     candidates && candidates.length > 0
@@ -348,13 +368,11 @@ function failureResult(
     content: [{ type: "text", text: body }],
     details: {
       ok: false,
-      scope,
+      location,
       category,
+      name,
       message,
       content,
-      replaces,
-      usage,
-      charLimit,
       candidates: candidates ? [...candidates] : undefined,
     },
     isError: true,

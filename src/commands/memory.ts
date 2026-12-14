@@ -1,22 +1,22 @@
 /**
  * `/dual-mem` command: status, show, refresh, log, undo and confirm. Status is
- * the human-facing view of both stores; show prints entries with their sidecar
- * timestamps; the write commands expose the append-only change history.
+ * the human-facing view of every memory library; show prints one library's
+ * entries with their sidecar timestamps; the write commands expose the
+ * append-only change history.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
-import { formatEntry, type MemoryEntry, sortEntriesForInjection } from "../memory.js";
+import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import { type EntryRecord, indexLine } from "../entry-file.js";
+import type { EntryStore } from "../entry-store.js";
 import type { PendingWrites } from "../pending.js";
-import type { ProjectStoreResolver } from "../project-store.js";
 import type { SnapshotService } from "../snapshot.js";
-import type { MemoryReadState, MemoryStore } from "../store.js";
 import { undoLastChange } from "../undo.js";
 
 export interface MemoryCommandOptions {
-  readonly globalStore: MemoryStore;
-  readonly projectResolver: ProjectStoreResolver;
+  readonly domainStores: DomainStores;
   readonly snapshots: SnapshotService;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
@@ -25,17 +25,20 @@ export interface MemoryCommandOptions {
   readonly ensureConfig?: () => void;
 }
 
-interface StoreReport {
-  readonly label: "Global memory" | "Project memory";
-  readonly store: MemoryStore;
-  readonly state?: MemoryReadState;
+interface LibraryReport {
+  readonly location: MemoryLocation;
+  readonly label: string;
+  readonly store: EntryStore;
+  readonly entries: readonly EntryRecord[];
+  readonly indexUsage: number;
+  readonly invalid: number;
   readonly error?: string;
 }
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
   pi.registerCommand("dual-mem", {
     description:
-      "Show dual-layer memory status, entries, refresh, log, undo, or confirm a pending write",
+      "Show domain memory status, entries, refresh, log, undo, or confirm a pending write",
     handler: async (args, ctx) => {
       options.ensureConfig?.();
       const parts = args.trim() === "" ? [] : args.trim().split(/\s+/);
@@ -50,11 +53,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       if (action === "show" && parts.length <= 2) {
-        const target = parts[1] ?? "both";
-        if (target !== "global" && target !== "project" && target !== "both") {
-          ctx.ui.notify("Usage: /dual-mem show [global|project]", "info");
-          return;
-        }
+        const target = parts[1] ?? "all";
         await showEntries(ctx, options, target);
         return;
       }
@@ -71,7 +70,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status | /dual-mem show [global|project] | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
+        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
         "info",
       );
     },
@@ -82,21 +81,8 @@ async function showStatus(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
 ): Promise<void> {
-  const reports: StoreReport[] = [await readStoreReport("Global memory", options.globalStore)];
-  try {
-    const resolved = await options.projectResolver.resolve(ctx.cwd);
-    reports.push(await readStoreReport("Project memory", resolved.store));
-  } catch (error) {
-    reports.push({
-      label: "Project memory",
-      store: options.globalStore,
-      error: `Cannot resolve project path: ${String(error)}`,
-    });
-  }
-
+  const reports = await readLibraryReports(ctx, options);
   const snapshot = await options.snapshots.ensure(ctx);
-  const snapshotGlobal = countSnapshotEntries(snapshot.global);
-  const snapshotProject = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
   const lines: string[] = ["pi-dual-mem status", ""];
   for (const report of reports) {
     lines.push(report.label);
@@ -104,73 +90,52 @@ async function showStatus(
       lines.push(`  unavailable: ${report.error}`);
       continue;
     }
-    const state = report.state;
-    if (state === undefined) continue;
-    const percentage =
-      state.charLimit === 0 ? 0 : Math.round((state.usage / state.charLimit) * 1000) / 10;
-    lines.push(`  file: ${state.path}`);
-    lines.push(`  entries: ${state.entries.length}`);
-    lines.push(`  usage: ${state.usage}/${state.charLimit} characters (${percentage}%)`);
-    lines.push(`  backup: ${state.backupPath}`);
-    if (state.invalid.length > 0) {
-      lines.push(`  invalid lines: ${state.invalid.length}`);
-      for (const invalid of state.invalid) {
-        lines.push(`    line ${invalid.line}: ${invalid.reason} — ${invalid.text}`);
-      }
+    lines.push(`  dir: ${report.store.dir}`);
+    lines.push(`  entries: ${report.entries.length}`);
+    lines.push(`  index: ${report.indexUsage} characters`);
+    if (report.invalid > 0) {
+      lines.push(`  invalid files: ${report.invalid}`);
     }
   }
-
-  const globalState = reports[0]?.state;
-  const projectState = reports[1]?.state;
-  if (globalState !== undefined) {
-    lines.push(
-      `snapshot: global ${snapshotGlobal} entries (${Math.max(0, globalState.entries.length - snapshotGlobal)} behind disk)`,
-    );
-  }
-  if (projectState !== undefined) {
-    lines.push(
-      `snapshot: project ${snapshotProject} entries (${Math.max(0, projectState.entries.length - snapshotProject)} behind disk)`,
-    );
-  }
+  const snapshotGlobal = countSnapshotEntries(snapshot.global);
+  const snapshotDomains = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
+  const globalCount = reports[0]?.entries.length ?? 0;
+  const domainCount = reports.slice(1).reduce((sum, report) => sum + report.entries.length, 0);
+  lines.push(
+    `snapshot: global ${snapshotGlobal} (${Math.max(0, globalCount - snapshotGlobal)} behind disk), domains ${snapshotDomains} (${Math.max(0, domainCount - snapshotDomains)} behind disk)`,
+  );
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
 async function showEntries(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
-  target: "global" | "project" | "both",
+  target: string,
 ): Promise<void> {
-  const reports: StoreReport[] = [];
-  if (target === "global" || target === "both") {
-    reports.push(await readStoreReport("Global memory", options.globalStore));
+  const reports = await readLibraryReports(ctx, options);
+  const selected =
+    target === "all"
+      ? reports
+      : reports.filter((report) =>
+          target === "global" ? report.location === "global" : report.location === target,
+        );
+  if (selected.length === 0) {
+    ctx.ui.notify(`Unknown library "${target}". Use all, global, self, or a domain name.`, "info");
+    return;
   }
-  if (target === "project" || target === "both") {
-    try {
-      const resolved = await options.projectResolver.resolve(ctx.cwd);
-      reports.push(await readStoreReport("Project memory", resolved.store));
-    } catch (error) {
-      reports.push({
-        label: "Project memory",
-        store: options.globalStore,
-        error: `Cannot resolve project path: ${String(error)}`,
-      });
-    }
-  }
-
   const lines: string[] = [];
-  for (const report of reports) {
+  for (const report of selected) {
     if (lines.length > 0) lines.push("");
-    lines.push(`${report.label} (${report.state?.path ?? "unavailable"})`);
+    lines.push(`${report.label} (${report.store.dir})`);
     if (report.error !== undefined) {
       lines.push(`unavailable: ${report.error}`);
       continue;
     }
-    const entries = report.state?.entries ?? [];
-    if (entries.length === 0) {
+    if (report.entries.length === 0) {
       lines.push("(empty)");
       continue;
     }
-    lines.push(...formatEntries(entries));
+    lines.push(...report.entries.map(formatEntryLine));
   }
   ctx.ui.notify(lines.join("\n"), "info");
 }
@@ -204,16 +169,7 @@ async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions)
   }
   const outcome = await undoLastChange(
     options.changeLog,
-    {
-      globalStore: options.globalStore,
-      resolveProjectStore: async (commandCtx) => {
-        try {
-          return (await options.projectResolver.resolve(commandCtx.cwd)).store;
-        } catch {
-          return undefined;
-        }
-      },
-    },
+    { domainStores: options.domainStores },
     ctx,
   );
   if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
@@ -239,38 +195,78 @@ async function confirm(
   ctx.ui.notify(text, result.isError === true ? "error" : "info");
 }
 
-async function readStoreReport(
-  label: StoreReport["label"],
-  store: MemoryStore,
-): Promise<StoreReport> {
+async function readLibraryReports(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<LibraryReport[]> {
+  let resolved: Awaited<ReturnType<DomainStores["resolveAll"]>>;
   try {
-    return { label, store, state: await store.read() };
+    resolved = await options.domainStores.resolveAll(ctx);
   } catch (error) {
-    return { label, store, error: String(error) };
+    return [
+      {
+        location: "global",
+        label: "Global memory",
+        store: { dir: "" } as EntryStore,
+        entries: [],
+        indexUsage: 0,
+        invalid: 0,
+        error: String(error),
+      },
+    ];
   }
+  const reports: LibraryReport[] = [];
+  for (const library of resolved) {
+    const label = describeLibrary(library.location);
+    try {
+      const state = await library.store.read();
+      reports.push({
+        location: library.location,
+        label,
+        store: library.store,
+        entries: state.entries,
+        indexUsage: state.indexUsage,
+        invalid: state.invalid.length,
+      });
+    } catch (error) {
+      reports.push({
+        location: library.location,
+        label,
+        store: library.store,
+        entries: [],
+        indexUsage: 0,
+        invalid: 0,
+        error: String(error),
+      });
+    }
+  }
+  return reports;
 }
 
-function formatEntries(entries: readonly MemoryEntry[]): string[] {
-  return sortEntriesForInjection(entries).map((entry) => {
-    const created = formatDate(entry.createdAt) ?? "unknown";
-    const updated = formatDate(entry.updatedAt) ?? "unknown";
-    return `${formatEntry(entry)}  · created ${created} · updated ${updated}`;
-  });
+function describeLibrary(location: MemoryLocation): string {
+  if (location === "global") return "Global memory";
+  if (location === "self") return "This project (self domain)";
+  return `Domain ${location}`;
+}
+
+function formatEntryLine(entry: EntryRecord): string {
+  const created = formatDate(entry.createdAt) ?? "unknown";
+  const updated = formatDate(entry.modifiedAt) ?? created;
+  return `${indexLine(entry)}  · created ${created} · updated ${updated}`;
 }
 
 function formatChange(record: ChangeRecord): string {
-  const scope =
-    record.operation === "move" && record.targetScope !== undefined
-      ? `${record.scope}→${record.targetScope}`
-      : record.scope;
-  const oldText = record.oldContent ?? "(none)";
-  const newText = record.newContent ?? "(deleted)";
+  const from = record.scope === "global" ? "global" : (record.domain ?? "self");
+  const to =
+    record.targetScope === undefined
+      ? undefined
+      : record.targetScope === "global"
+        ? "global"
+        : (record.targetDomain ?? "self");
+  const scope = to === undefined ? from : `${from}→${to}`;
+  const name = record.name === undefined ? "" : ` ${record.name}`;
   const undo = record.undoneId === undefined ? "" : ` (undo of ${record.undoneId})`;
-  return `${formatDate(record.timestamp) ?? record.timestamp} ${scope} ${record.operation}${undo}\n  ${shorten(oldText)} → ${shorten(newText)}`;
-}
-
-function shorten(text: string): string {
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+  return `${formatDate(record.timestamp) ?? record.timestamp} ${scope} ${record.operation}${name}${undo}`;
 }
 
 function formatDate(value: string | undefined): string | undefined {

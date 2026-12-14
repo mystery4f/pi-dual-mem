@@ -88,12 +88,14 @@ describe("companion skill", () => {
     const dataDir = join(root, "data");
     const fake = createFakePi({ "pi-dual-mem": { dataDir } });
     piDualMemExtension(fake.api);
-    const globalFile = join(dataDir, "global", "MEMORY.md");
     const firstCtx = createFakeContext({ cwd: root, sessionId: "first-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, firstCtx);
     await fake.emit("before_agent_start", createBeforeAgentStartEvent(), firstCtx);
 
-    await writeMemory(globalFile, "- [preference] written by hand\n");
+    await writeMemory(
+      join(dataDir, "global", "entries", "by-hand.md"),
+      "---\nname: by hand\ntype: preference\ncreated: 2026-12-14T10:00:00.000Z\n---\n\nwritten by hand\n",
+    );
 
     const secondCtx = createFakeContext({ cwd: root, sessionId: "second-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, secondCtx);

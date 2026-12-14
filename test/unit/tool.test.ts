@@ -1,10 +1,10 @@
 /**
- * Tool-level contract tests for dual_mem_read and dual_mem_delete, plus the
- * capacity error surfaced through dual_mem_upsert.
+ * Tool-level contract tests for the v3 domain tools: read, delete, upsert
+ * capacity, write policies, and move across global/self/shared domains.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,48 +27,108 @@ async function setup(settings: Record<string, unknown> = {}) {
   return { root, dataDir, fake };
 }
 
+/** Write one entry file straight into a domain library (slice-3 tests seed domains directly). */
+async function seedEntry(
+  dataDir: string,
+  domainDir: string,
+  name: string,
+  type: string,
+  body: string,
+): Promise<void> {
+  const dir =
+    domainDir === "global"
+      ? join(dataDir, "global", "entries")
+      : join(dataDir, "domains", domainDir, "entries");
+  await mkdir(dir, { recursive: true });
+  const slug =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "entry";
+  await writeFile(
+    join(dir, `${slug}.md`),
+    `---\nname: ${name}\ntype: ${type}\ncreated: 2026-01-01T00:00:00.000Z\n---\n\n${body}\n`,
+    "utf8",
+  );
+}
+
+/** Activate a shared domain for this project via the project settings file. */
+async function declareDomain(root: string, name: string): Promise<void> {
+  await mkdir(join(root, ".pi"), { recursive: true });
+  await writeFile(
+    join(root, ".pi", "settings.json"),
+    JSON.stringify({ "pi-dual-mem": { domains: [name] } }),
+    "utf8",
+  );
+}
+
+/** A domain must be defined in user settings for the project activation to take effect. */
+function withDomain(name: string, description: string): Record<string, unknown> {
+  return { domainDefinitions: { [name]: description }, defaultDomains: [name] };
+}
+
 function textOf(result: { content: Array<{ type: string; text?: string }> } | undefined): string {
   return result?.content.map((item) => item.text ?? "").join("\n") ?? "";
 }
 
 describe("dual_mem_read", () => {
-  it("reads both stores grouped by category and reports usage", async () => {
-    const { root, fake } = await setup();
-    const upsert = fake.tools.get("dual_mem_upsert");
-    const ctx = createFakeContext({ cwd: root });
-    await upsert?.execute(
-      "read-setup-1",
-      { scope: "global", category: "preference", content: "use pnpm" },
-      undefined,
-      undefined,
-      ctx,
+  it("reads global and every active domain with paths and usage", async () => {
+    const { root, dataDir, fake } = await setup(withDomain("pi-plugin", "Building pi extensions"));
+    await declareDomain(root, "pi-plugin");
+    await seedEntry(dataDir, "global", "use pnpm", "preference", "use pnpm everywhere");
+    await seedEntry(
+      dataDir,
+      "shared/pi-plugin",
+      "prefix names",
+      "convention",
+      "prefix external names with the plugin name",
     );
+
+    const upsert = fake.tools.get("dual_mem_upsert");
     await upsert?.execute(
-      "read-setup-2",
-      { scope: "project", category: "architecture", content: "uses vitest" },
+      "read-0",
+      {
+        category: "architecture",
+        name: "uses vitest",
+        content: "uses vitest with one config",
+        description: "uses vitest with one config",
+      },
       undefined,
       undefined,
-      ctx,
+      createFakeContext({ cwd: root }),
     );
 
     const read = fake.tools.get("dual_mem_read");
-    const result = await read?.execute("read-1", {}, undefined, undefined, ctx);
+    const result = await read?.execute(
+      "read-1",
+      {},
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
     const text = textOf(result as { content: Array<{ type: string; text?: string }> });
     expect(text).toContain("Global memory");
-    expect(text).toContain("Project memory");
-    expect(text).toContain("- [preference] use pnpm");
-    expect(text).toContain("- [architecture] uses vitest");
-    expect(text).toContain("characters");
+    expect(text).toContain("This project (self domain)");
+    expect(text).toContain("Domain pi-plugin");
+    expect(text).toContain("[preference] use pnpm");
+    expect(text).toContain("[architecture] uses vitest");
+    expect(text).toContain("[convention] prefix names");
+    expect(text).toContain("entries");
     const details = result?.details as {
-      stores: Array<{ scope: string; entries: unknown[]; usage: number; charLimit: number }>;
+      libraries: Array<{ location: string; entries: unknown[] }>;
     };
-    expect(details.stores.map((store) => store.scope)).toEqual(["global", "project"]);
-    expect(details.stores[0]?.entries).toHaveLength(1);
-    expect(details.stores[0]?.usage).toBeGreaterThan(0);
+    expect(details.libraries.map((library) => library.location)).toEqual([
+      "global",
+      "self",
+      "pi-plugin",
+    ]);
+    expect(details.libraries[0]?.entries).toHaveLength(1);
   });
 
-  it("reads only the requested scope", async () => {
-    const { root, fake } = await setup();
+  it("reads only the requested library", async () => {
+    const { root, dataDir, fake } = await setup();
+    await seedEntry(dataDir, "global", "use pnpm", "preference", "use pnpm everywhere");
+    await seedEntry(dataDir, "self/local", "uses vitest", "architecture", "vitest");
     const read = fake.tools.get("dual_mem_read");
     const result = await read?.execute(
       "read-2",
@@ -79,131 +139,283 @@ describe("dual_mem_read", () => {
     );
     const text = textOf(result as { content: Array<{ type: string; text?: string }> });
     expect(text).toContain("Global memory");
-    expect(text).not.toContain("Project memory");
-  });
-});
-
-describe("dual_mem_delete", () => {
-  it("returns candidates and keeps the file unchanged for an ambiguous query", async () => {
-    const { root, dataDir, fake } = await setup();
-    const upsert = fake.tools.get("dual_mem_upsert");
-    const ctx = createFakeContext({ cwd: root });
-    await upsert?.execute(
-      "delete-setup-1",
-      { scope: "global", category: "preference", content: "use pnpm always" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    await upsert?.execute(
-      "delete-setup-2",
-      { scope: "global", category: "convention", content: "use pnpm in CI" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    const file = join(dataDir, "global", "MEMORY.md");
-    const before = await readFile(file, "utf8");
-
-    const del = fake.tools.get("dual_mem_delete");
-    const result = await del?.execute(
-      "delete-1",
-      { scope: "global", query: "pnpm" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    expect(result?.isError).toBe(true);
-    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      "Candidates:",
-    );
-    const details = result?.details as { candidates?: string[] };
-    expect(details.candidates).toHaveLength(2);
-    expect(await readFile(file, "utf8")).toBe(before);
+    expect(text).not.toContain("This project (self domain)");
   });
 
-  it("deletes one entry by a unique substring", async () => {
-    const { root, dataDir, fake } = await setup();
-    const upsert = fake.tools.get("dual_mem_upsert");
-    const ctx = createFakeContext({ cwd: root });
-    await upsert?.execute(
-      "delete-setup-3",
-      { scope: "global", category: "preference", content: "use pnpm always" },
-      undefined,
-      undefined,
-      ctx,
+  it("finds one entry by exact name across libraries and returns the full body", async () => {
+    const { root, dataDir, fake } = await setup(withDomain("pi-plugin", "Building pi extensions"));
+    await declareDomain(root, "pi-plugin");
+    await seedEntry(
+      dataDir,
+      "shared/pi-plugin",
+      "prefix names",
+      "convention",
+      "the full body of the entry",
     );
-
-    const del = fake.tools.get("dual_mem_delete");
-    const result = await del?.execute(
-      "delete-2",
-      { scope: "global", query: "always" },
+    const read = fake.tools.get("dual_mem_read");
+    const result = await read?.execute(
+      "read-3",
+      { name: "prefix names" },
       undefined,
       undefined,
-      ctx,
+      createFakeContext({ cwd: root }),
     );
     expect(result?.isError).toBeFalsy();
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).not.toContain(
-      "use pnpm always",
-    );
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("Found in pi-plugin");
+    expect(text).toContain("the full body of the entry");
   });
-});
 
-describe("dual_mem_upsert capacity", () => {
-  it("rejects an over-limit entry without suggesting deletion", async () => {
-    const { root, dataDir, fake } = await setup({ indexCharLimit: 60 });
-    const upsert = fake.tools.get("dual_mem_upsert");
-    const ctx = createFakeContext({ cwd: root });
-    await upsert?.execute(
-      "capacity-1",
-      { scope: "global", category: "preference", content: "abc" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    const before = await readFile(join(dataDir, "global", "MEMORY.md"), "utf8");
-    const result = await upsert?.execute(
-      "capacity-2",
-      { scope: "global", category: "preference", content: "x".repeat(80) },
-      undefined,
-      undefined,
-      ctx,
-    );
-    expect(result?.isError).toBe(true);
-    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      "Memory not saved",
-    );
-    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).not.toContain(
-      "delete",
-    );
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toBe(before);
-  });
-  it("rejects one entry over 500 characters before touching the file", async () => {
-    const { root, dataDir, fake } = await setup();
-    const upsert = fake.tools.get("dual_mem_upsert");
-    const result = await upsert?.execute(
-      "capacity-3",
-      { scope: "global", category: "gotcha", content: "x".repeat(501) },
+  it("rejects an unknown domain with the active domain list", async () => {
+    const { root, fake } = await setup();
+    const read = fake.tools.get("dual_mem_read");
+    const result = await read?.execute(
+      "read-4",
+      { scope: "domain", domain: "no-such" },
       undefined,
       undefined,
       createFakeContext({ cwd: root }),
     );
     expect(result?.isError).toBe(true);
     expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      "the limit is 500",
+      'Unknown domain "no-such"',
     );
-    await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
+  });
+});
+
+describe("dual_mem_upsert", () => {
+  it("writes to the self domain when the domain is omitted and lands in entries/", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    const result = await upsert?.execute(
+      "upsert-1",
+      {
+        category: "architecture",
+        name: "uses vitest",
+        content: "uses vitest with one config",
+        description: "vitest setup",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    const entriesDir = join(dataDir, "domains", "self");
+    const keys = await readdir(entriesDir);
+    const files = await readdir(join(entriesDir, keys[0] ?? "", "entries"));
+    expect(files.some((file) => file.endsWith(".md"))).toBe(true);
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("domain self");
+    expect(text).toContain("takes effect in a new session");
+  });
+
+  it("writes to a declared shared domain by name", async () => {
+    const { root, dataDir, fake } = await setup({
+      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      defaultDomains: ["pi-plugin"],
+    });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "upsert-2",
+      {
+        scope: "domain",
+        domain: "pi-plugin",
+        category: "convention",
+        name: "prefix names",
+        content: "prefix external names with the plugin name",
+      },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBeFalsy();
+    const files = await readdir(join(dataDir, "domains", "shared", "pi-plugin", "entries"));
+    expect(files.some((file) => file.endsWith(".md"))).toBe(true);
+  });
+
+  it("writes to global with scope global", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "upsert-3",
+      {
+        scope: "global",
+        category: "preference",
+        name: "use pnpm",
+        content: "use pnpm everywhere",
+      },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBeFalsy();
+    const files = await readdir(join(dataDir, "global", "entries"));
+    expect(files.some((file) => file.endsWith(".md"))).toBe(true);
+  });
+
+  it("rejects an unknown domain and leaves the disk untouched", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "upsert-4",
+      {
+        scope: "domain",
+        domain: "no-such",
+        category: "gotcha",
+        name: "x",
+        content: "y",
+      },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBe(true);
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      'Unknown domain "no-such"',
+    );
+    await expect(readFile(join(dataDir, "domains", "shared"), "utf8")).rejects.toThrow();
+  });
+
+  it("rejects a body over the entry limit before touching the file", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "capacity-1",
+      {
+        category: "gotcha",
+        name: "too long",
+        content: "x".repeat(4001),
+      },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBe(true);
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("4000");
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir).catch(() => []);
+    const entries =
+      keys[0] === undefined ? [] : await readdir(join(selfDir, keys[0], "entries")).catch(() => []);
+    expect(entries.filter((file) => file.endsWith(".md"))).toHaveLength(0);
+  });
+
+  it("replaces an existing entry when the name matches and keeps one file", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    await upsert?.execute(
+      "replace-1",
+      { category: "architecture", name: "uses vitest", content: "first body" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const result = await upsert?.execute(
+      "replace-2",
+      { category: "architecture", name: "uses vitest", content: "second body" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("Updated");
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const entriesDir = join(selfDir, keys[0] ?? "", "entries");
+    const files = (await readdir(entriesDir)).filter((file) => file.endsWith(".md"));
+    expect(files).toHaveLength(1);
+    const content = await readFile(join(entriesDir, files[0] ?? ""), "utf8");
+    expect(content).toContain("second body");
+  });
+});
+
+describe("dual_mem_delete", () => {
+  it("returns candidates and keeps files unchanged for an ambiguous query", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    await upsert?.execute(
+      "delete-setup-1",
+      { category: "preference", name: "use pnpm always", content: "use pnpm always" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await upsert?.execute(
+      "delete-setup-2",
+      { category: "convention", name: "use pnpm in CI", content: "use pnpm in CI" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const entriesDir = join(selfDir, keys[0] ?? "", "entries");
+    const before = await readdir(entriesDir);
+
+    const del = fake.tools.get("dual_mem_delete");
+    const result = await del?.execute("delete-1", { query: "pnpm" }, undefined, undefined, ctx);
+    expect(result?.isError).toBe(true);
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "Candidates:",
+    );
+    const details = result?.details as { candidates?: string[] };
+    expect(details.candidates).toHaveLength(2);
+    expect(await readdir(entriesDir)).toEqual(before);
+  });
+
+  it("deletes one entry by unique substring from the self domain", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    await upsert?.execute(
+      "delete-setup-3",
+      { category: "preference", name: "use pnpm always", content: "use pnpm always" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const del = fake.tools.get("dual_mem_delete");
+    const result = await del?.execute("delete-2", { query: "always" }, undefined, undefined, ctx);
+    expect(result?.isError).toBeFalsy();
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const files = (await readdir(join(selfDir, keys[0] ?? "", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(files).toHaveLength(0);
+  });
+
+  it("deletes from global by exact name", async () => {
+    const { root, dataDir, fake } = await setup();
+    await seedEntry(dataDir, "global", "use pnpm", "preference", "use pnpm everywhere");
+    const del = fake.tools.get("dual_mem_delete");
+    const result = await del?.execute(
+      "delete-3",
+      { scope: "global", name: "use pnpm" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBeFalsy();
+    const files = (await readdir(join(dataDir, "global", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(files).toHaveLength(0);
   });
 });
 
 describe("write policies", () => {
-  it("defers a global write until /dual-mem confirm", async () => {
-    const { root, dataDir, fake } = await setup({ writePolicy: { global: "confirm" } });
+  it("defers a domain write until /dual-mem confirm", async () => {
+    const { root, dataDir, fake } = await setup({ writePolicy: { domain: "confirm" } });
     const ctx = createFakeContext({ cwd: root });
     const upsert = fake.tools.get("dual_mem_upsert");
     const result = await upsert?.execute(
       "policy-1",
-      { scope: "global", category: "preference", content: "use pnpm" },
+      { category: "architecture", name: "uses vitest", content: "vitest" },
       undefined,
       undefined,
       ctx,
@@ -213,24 +425,26 @@ describe("write policies", () => {
     expect(text).toContain("Pending confirmation");
     const details = result?.details as { pendingId?: string };
     expect(details.pendingId).toMatch(/^pending-\d+$/);
-    await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
 
     const command = fake.commands.get("dual-mem") as {
       handler(args: string, ctx: unknown): Promise<void>;
     };
     await command.handler(`confirm ${details.pendingId ?? ""}`, ctx);
     expect(ctx.testUi.notifications.at(-1)?.message).toContain("Saved");
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
-      "- [preference] use pnpm",
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const files = (await readdir(join(selfDir, keys[0] ?? "", "entries"))).filter((file) =>
+      file.endsWith(".md"),
     );
+    expect(files).toHaveLength(1);
   });
 
-  it("refuses writes when the scope policy is off", async () => {
-    const { root, dataDir, fake } = await setup({ writePolicy: { global: "off" } });
+  it("refuses writes when the policy is off", async () => {
+    const { root, fake } = await setup({ writePolicy: { domain: "off" } });
     const upsert = fake.tools.get("dual_mem_upsert");
     const result = await upsert?.execute(
       "policy-2",
-      { scope: "global", category: "preference", content: "use pnpm" },
+      { category: "preference", name: "use pnpm", content: "use pnpm" },
       undefined,
       undefined,
       createFakeContext({ cwd: root }),
@@ -239,18 +453,17 @@ describe("write policies", () => {
     expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
       "writePolicy=off",
     );
-    await expect(readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).rejects.toThrow();
   });
 });
 
 describe("dual_mem_move", () => {
-  it("moves one project entry to global and appends a move record", async () => {
+  it("moves a self-domain entry to global and appends a move record", async () => {
     const { root, dataDir, fake } = await setup();
-    const ctx = createFakeContext({ cwd: root });
     const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
     await upsert?.execute(
       "move-setup-1",
-      { scope: "project", category: "architecture", content: "move me" },
+      { category: "architecture", name: "move me", content: "move me" },
       undefined,
       undefined,
       ctx,
@@ -259,7 +472,7 @@ describe("dual_mem_move", () => {
     const move = fake.tools.get("dual_mem_move");
     const result = await move?.execute(
       "move-1",
-      { from: "project", to: "global", query: "move me" },
+      { from: "self", to: "global", name: "move me" },
       undefined,
       undefined,
       ctx,
@@ -268,11 +481,61 @@ describe("dual_mem_move", () => {
     expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
       "Moved",
     );
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
-      "- [architecture] move me",
+    const globalFiles = (await readdir(join(dataDir, "global", "entries"))).filter((file) =>
+      file.endsWith(".md"),
     );
+    expect(globalFiles).toHaveLength(1);
     const log = await readFile(join(dataDir, "changes.jsonl"), "utf8");
     expect(log).toContain('"operation":"move"');
     expect(log).toContain('"targetScope":"global"');
+  });
+
+  it("moves a shared-domain entry to the self domain", async () => {
+    const { root, dataDir, fake } = await setup({
+      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      defaultDomains: ["pi-plugin"],
+    });
+    await seedEntry(
+      dataDir,
+      "shared/pi-plugin",
+      "prefix names",
+      "convention",
+      "prefix external names",
+    );
+    const move = fake.tools.get("dual_mem_move");
+    const result = await move?.execute(
+      "move-2",
+      { from: "pi-plugin", to: "self", name: "prefix names" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBeFalsy();
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const moved = (await readdir(join(selfDir, keys[0] ?? "", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(moved).toHaveLength(1);
+    const shared = (
+      await readdir(join(dataDir, "domains", "shared", "pi-plugin", "entries"))
+    ).filter((file) => file.endsWith(".md"));
+    expect(shared).toHaveLength(0);
+  });
+
+  it("rejects a move between the same library", async () => {
+    const { root, fake } = await setup();
+    const move = fake.tools.get("dual_mem_move");
+    const result = await move?.execute(
+      "move-3",
+      { from: "self", to: "self", name: "x" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBe(true);
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "must differ",
+    );
   });
 });

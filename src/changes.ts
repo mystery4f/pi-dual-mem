@@ -15,19 +15,29 @@ export type ChangeOperation = "upsert" | "delete" | "move" | "undo";
 export interface ChangeRecord {
   readonly id: string;
   readonly timestamp: string;
+  /** "global" or "domain"; "project" marks a record written before v3. */
   readonly scope: MemoryScope;
+  /** The domain when scope is "domain": "self" is omitted, shared domains carry their name. */
+  readonly domain?: string;
   readonly operation: ChangeOperation;
   readonly oldContent: string | null;
   readonly newContent: string | null;
   readonly oldCategory: MemoryCategory | null;
   readonly newCategory: MemoryCategory | null;
+  /** The entry name the change touched; absent on records made before v3. */
+  readonly name?: string;
+  /** Entry description before and after the change; null when the entry was absent. */
+  readonly oldDescription?: string | null;
+  readonly newDescription?: string | null;
   /** Destination scope when operation is "move". */
   readonly targetScope?: MemoryScope;
+  /** Destination domain when operation is "move" and the target is a domain. */
+  readonly targetDomain?: string;
   /** Original change id when operation is "undo". */
   readonly undoneId?: string;
-  /** The memory file this change was written to; absent on records made before it existed. */
+  /** The entry directory this change was written to; absent on records made before it existed. */
   readonly storePath?: string;
-  /** The second memory file when operation is "move". */
+  /** The second entry directory when operation is "move". */
   readonly targetStorePath?: string;
 }
 
@@ -89,7 +99,8 @@ function isChangeRecord(value: unknown): value is ChangeRecord {
   return (
     typeof record.id === "string" &&
     typeof record.timestamp === "string" &&
-    (record.scope === "global" || record.scope === "project") &&
+    (record.scope === "global" || record.scope === "domain" || record.scope === "project") &&
+    (record.domain === undefined || typeof record.domain === "string") &&
     (record.operation === "upsert" ||
       record.operation === "delete" ||
       record.operation === "move" ||
@@ -98,6 +109,11 @@ function isChangeRecord(value: unknown): value is ChangeRecord {
     (record.newContent === null || typeof record.newContent === "string") &&
     (record.oldCategory === null || typeof record.oldCategory === "string") &&
     (record.newCategory === null || typeof record.newCategory === "string") &&
+    (record.targetScope === undefined ||
+      record.targetScope === "global" ||
+      record.targetScope === "domain" ||
+      record.targetScope === "project") &&
+    (record.targetDomain === undefined || typeof record.targetDomain === "string") &&
     (record.storePath === undefined || typeof record.storePath === "string") &&
     (record.targetStorePath === undefined || typeof record.targetStorePath === "string")
   );

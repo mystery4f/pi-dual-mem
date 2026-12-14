@@ -1,16 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  memorySections,
-  neutralizeClosingTags,
-  renderMemorySection,
-  renderSectionsForPrompt,
-} from "../../src/injection.js";
-import {
-  formatEntry,
-  MEMORY_CATEGORIES,
-  parseMemory,
-  sortEntriesForInjection,
-} from "../../src/memory.js";
+import { memorySections, renderSectionsForPrompt } from "../../src/injection.js";
+import { MEMORY_CATEGORIES, parseMemory } from "../../src/memory.js";
 
 describe("parseMemory", () => {
   it("parses all six categories", () => {
@@ -34,33 +24,6 @@ describe("parseMemory", () => {
     const parsed = parseMemory("- [unknown] x\nplain text\n- [preference] ok");
     expect(parsed.entries).toHaveLength(1);
     expect(parsed.invalid.map((line) => line.line)).toEqual([1, 2]);
-  });
-});
-
-describe("sortEntriesForInjection", () => {
-  it("sorts by fixed category order and keeps file order inside a category", () => {
-    const parsed = parseMemory(
-      ["- [workflow] w1", "- [preference] p1", "- [preference] p2", "- [decision] d1"].join("\n"),
-    );
-    expect(sortEntriesForInjection(parsed.entries).map(formatEntry)).toEqual([
-      "- [preference] p1",
-      "- [preference] p2",
-      "- [decision] d1",
-      "- [workflow] w1",
-    ]);
-  });
-});
-
-describe("renderMemorySection", () => {
-  it("neutralizes only section closing tags", () => {
-    expect(neutralizeClosingTags("List<T> and 2>&1 and </dual-mem-global>")).toBe(
-      "List<T> and 2>&1 and &lt;/dual-mem-global&gt;",
-    );
-    expect(neutralizeClosingTags("a </dual-mem-domains> b")).toBe("a &lt;/dual-mem-domains&gt; b");
-  });
-
-  it("renders an empty section as an empty string", () => {
-    expect(renderMemorySection([])).toBe("");
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * `/dual-mem undo` must reverse the latest change made in the current
- * workspace. A project write recorded from another repository shares the same
- * change log, so it must neither be picked nor block this workspace's undo.
+ * workspace. A self-domain write recorded from another repository shares the
+ * same change log, so it must neither be picked nor block this workspace's undo.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -52,26 +52,38 @@ async function runCommand(
   return ctx.testUi.notifications.at(-1)?.message ?? "";
 }
 
-async function projectFiles(dataDir: string): Promise<string[]> {
-  const projectsDir = join(dataDir, "projects");
-  const files: string[] = [];
-  for (const entry of await readdir(projectsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue;
-    const file = join(projectsDir, entry.name, "MEMORY.md");
-    files.push(await readFile(file, "utf8").catch(() => ""));
+/** Every entry body under `dir`, recursively; missing directories read as empty. */
+async function entryBodies(dir: string): Promise<string[]> {
+  const bodies: string[] = [];
+  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      bodies.push(...(await entryBodies(full)));
+      continue;
+    }
+    if (entry.name.endsWith(".md")) bodies.push(await readFile(full, "utf8").catch(() => ""));
   }
-  return files;
+  return bodies;
 }
 
-async function upsertProject(
+async function selfBodies(dataDir: string): Promise<string[]> {
+  return entryBodies(join(dataDir, "domains", "self"));
+}
+
+async function globalBodies(dataDir: string): Promise<string[]> {
+  return entryBodies(join(dataDir, "global", "entries"));
+}
+
+async function upsertSelf(
   fake: ReturnType<typeof createFakePi>,
   ctx: ReturnType<typeof createFakeContext>,
+  name: string,
   content: string,
 ): Promise<void> {
   const upsert = fake.tools.get("dual_mem_upsert");
   const result = await upsert?.execute(
-    `call-${content}`,
-    { scope: "project", category: "convention", content },
+    `call-${name}`,
+    { category: "convention", name, content },
     undefined,
     undefined,
     ctx,
@@ -79,15 +91,15 @@ async function upsertProject(
   expect(result?.isError).not.toBe(true);
 }
 
-async function moveGlobalToProject(
+async function moveGlobalToSelf(
   fake: ReturnType<typeof createFakePi>,
   ctx: ReturnType<typeof createFakeContext>,
-  query: string,
+  name: string,
 ): Promise<void> {
   const move = fake.tools.get("dual_mem_move");
   const result = await move?.execute(
-    `move-${query}`,
-    { from: "global", to: "project", query },
+    `move-${name}`,
+    { from: "global", to: "self", name },
     undefined,
     undefined,
     ctx,
@@ -99,25 +111,30 @@ describe("undo across workspaces", () => {
   it("undoes this workspace's latest change, not another repository's", async () => {
     const { dataDir, fake, ctxA, ctxB } = await setup();
 
-    await upsertProject(fake, ctxB, "this repo uses biome");
-    await upsertProject(fake, ctxA, "that repo uses eslint");
+    await upsertSelf(fake, ctxB, "repo b style", "this repo uses biome");
+    await upsertSelf(fake, ctxA, "repo a style", "that repo uses eslint");
 
     const message = await runCommand(fake, ctxB, "undo");
-    expect(message).toContain("Undid upsert on project");
+    expect(message).toContain("Undid upsert on domain");
 
-    const files = await projectFiles(dataDir);
+    const files = await selfBodies(dataDir);
     expect(files.some((text) => text.includes("that repo uses eslint"))).toBe(true);
     expect(files.join("\n")).not.toContain("this repo uses biome");
   });
 
-  it("keeps a global change undoable while project records point elsewhere", async () => {
+  it("keeps a global change undoable while self-domain records point elsewhere", async () => {
     const { fake, ctxA, ctxB } = await setup();
 
-    await upsertProject(fake, ctxA, "foreign project fact");
+    await upsertSelf(fake, ctxA, "foreign fact", "foreign project fact");
     const upsert = fake.tools.get("dual_mem_upsert");
     await upsert?.execute(
       "call-global",
-      { scope: "global", category: "preference", content: "prefer tables over prose" },
+      {
+        scope: "global",
+        category: "preference",
+        name: "tables",
+        content: "prefer tables over prose",
+      },
       undefined,
       undefined,
       ctxB,
@@ -133,17 +150,17 @@ describe("undo across workspaces", () => {
     const upsert = fake.tools.get("dual_mem_upsert");
     await upsert?.execute(
       "call-global",
-      { scope: "global", category: "preference", content: "shared global fact" },
+      { scope: "global", category: "preference", name: "shared", content: "shared global fact" },
       undefined,
       undefined,
       ctxA,
     );
-    await moveGlobalToProject(fake, ctxA, "shared global fact");
+    await moveGlobalToSelf(fake, ctxA, "shared");
 
     const message = await runCommand(fake, ctxB, "undo");
     expect(message).toContain("No change is available to undo in this workspace");
 
-    const files = await projectFiles(dataDir);
+    const files = await selfBodies(dataDir);
     expect(files.join("\n")).toContain("shared global fact");
   });
 
@@ -153,17 +170,17 @@ describe("undo across workspaces", () => {
     const upsert = fake.tools.get("dual_mem_upsert");
     await upsert?.execute(
       "call-global",
-      { scope: "global", category: "preference", content: "moves back" },
+      { scope: "global", category: "preference", name: "moves back", content: "moves back" },
       undefined,
       undefined,
       ctxA,
     );
-    await moveGlobalToProject(fake, ctxA, "moves back");
+    await moveGlobalToSelf(fake, ctxA, "moves back");
 
     const message = await runCommand(fake, ctxA, "undo");
     expect(message).toContain("Undid move on global");
 
-    const globalText = await readFile(join(dataDir, "global", "MEMORY.md"), "utf8");
+    const globalText = (await globalBodies(dataDir)).join("\n");
     expect(globalText).toContain("moves back");
   });
 });

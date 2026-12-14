@@ -203,3 +203,26 @@ describe("EntryStore.read", () => {
     expect(added.value.file).toContain("fact");
   });
 });
+
+describe("EntryStore concurrency", () => {
+  it("fails with a lock timeout when another session holds the lock", async () => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(`${dir}.lock`, "other-process\n", "utf8");
+    await expect(
+      store.upsert({ name: "locked", type: "gotcha", body: "cannot write" }),
+    ).rejects.toThrow(/Another session is writing/);
+    const state = await store.read();
+    expect(state.entries).toHaveLength(0);
+  });
+
+  it("serializes concurrent writes without losing entries", async () => {
+    const writes = Array.from({ length: 8 }, (_, index) =>
+      store.upsert({ name: `entry ${index}`, type: "gotcha", body: `body ${index}` }),
+    );
+    const results = await Promise.all(writes);
+    expect(results.every((result) => result.ok)).toBe(true);
+    const state = await store.read();
+    expect(state.entries).toHaveLength(8);
+    expect(state.invalid).toHaveLength(0);
+  });
+});

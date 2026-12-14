@@ -9,7 +9,6 @@
  */
 import { type EntryRecord, indexLine } from "./entry-file.js";
 import { sortEntryRecords } from "./entry-store.js";
-import { type MemoryEntry, sortEntriesForInjection } from "./memory.js";
 
 export const MEMORY_GUIDANCE = [
   "Long-term memory rules:",
@@ -91,18 +90,10 @@ export function renderDomainsSection(input: DomainsSectionInput): string {
   return parts.length === 1 && parts[0] === input.self.heading ? "" : parts.join("\n\n");
 }
 
+/** Index lines for entry records (entry-file stores) in injection order. */
 export function renderEntryIndexLines(entries: readonly EntryRecord[]): string[] {
   return sortEntryRecords(entries).map((entry) => neutralizeClosingTags(indexLine(entry)));
 }
-
-export function renderMemorySection(entries: readonly MemoryEntry[]): string {
-  const sorted = sortEntriesForInjection(entries);
-  return sorted
-    .map((entry) => neutralizeClosingTags(`- [${entry.category}] ${entry.content}`))
-    .join("\n");
-}
-
-/** Index lines for entry records (entry-file stores) in injection order. */
 
 /**
  * Render sections exactly as pi does for a forced prompt: `<name>` followed by

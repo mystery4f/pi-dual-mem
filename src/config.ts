@@ -32,7 +32,10 @@ export interface DualMemConfig {
   readonly projectKey: string | undefined;
   readonly projectAliases: Readonly<Record<string, string>>;
   readonly domainDefinitions: Readonly<Record<string, DomainDefinition>>;
+  /** Shared domains active everywhere; the project settings file can replace this list. */
   readonly defaultDomains: readonly string[];
+  /** The effective activation list after the project settings replaced defaultDomains. */
+  readonly activeDomains: readonly string[];
   /** Human-readable problems found while resolving settings; the defaults stay in force. */
   readonly warnings: readonly string[];
 }
@@ -76,6 +79,13 @@ export function loadConfig(settings: unknown): DualMemConfig {
   const projectAliases = resolveProjectAliases(values.projectAliases, warnings);
   const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
   const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
+  // pi merges global and project settings; a project-level "domains" array
+  // replaces the global defaultDomains wholesale (deepMerge keeps arrays intact).
+  const projectDomains =
+    values.domains === undefined
+      ? undefined
+      : resolveDomainList(values.domains, "domains", warnings);
+  const activeDomains = projectDomains ?? defaultDomains;
 
   return {
     indexCharLimit,
@@ -88,6 +98,7 @@ export function loadConfig(settings: unknown): DualMemConfig {
     projectAliases,
     domainDefinitions,
     defaultDomains,
+    activeDomains,
     warnings,
   };
 }
@@ -169,15 +180,19 @@ function resolvePositiveLimit(
   return fallback;
 }
 function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConfig {
-  const result: Record<MemoryScope, WritePolicy> = { global: "auto", project: "auto" };
+  const result: Record<MemoryScope, WritePolicy> = {
+    global: "auto",
+    domain: "auto",
+    project: "auto",
+  };
   if (value === undefined) return result;
   if (!isRecord(value)) {
     warnings.push(
-      `Invalid pi-dual-mem setting "writePolicy": expected an object with global/project values, got ${describe(value)}; using auto for both scopes.`,
+      `Invalid pi-dual-mem setting "writePolicy": expected an object with global/domain values, got ${describe(value)}; using auto for both.`,
     );
     return result;
   }
-  for (const scope of ["global", "project"] as const) {
+  for (const scope of ["global", "domain", "project"] as const) {
     const policy = value[scope];
     if (policy === undefined) continue;
     if (isWritePolicy(policy)) {

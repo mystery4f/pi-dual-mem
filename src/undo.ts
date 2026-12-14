@@ -1,24 +1,46 @@
 /**
- * Inverse of the append-only change log. Undo never rewrites history: a
- * successful undo appends its own "undo" record naming the change it reversed.
+ * `/dual-mem undo` reverses the latest change made in the current workspace by
+ * appending a compensating record. Records carry the entry directory they were
+ * written to, so a change made in another repository is neither picked nor
+ * allowed to block this workspace's undo.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog, ChangeRecord } from "./changes.js";
-import { isMemoryCategory, type MemoryScope } from "./memory.js";
-import { moveEntry } from "./move.js";
-import type { MemoryFailureCode, MemoryStore } from "./store.js";
-
-export interface UndoStores {
-  readonly globalStore: MemoryStore;
-  readonly resolveProjectStore: (ctx: ExtensionCommandContext) => Promise<MemoryStore | undefined>;
-}
+import type { DomainStores, MemoryLocation } from "./domain-stores.js";
+import { moveEntryBetween } from "./entry-move.js";
+import type { EntryStore } from "./entry-store.js";
+import { isMemoryCategory } from "./memory.js";
+import type { MemoryFailureCode } from "./store.js";
 
 export interface UndoOutcome {
   readonly ok: boolean;
   readonly message: string;
   readonly code?: MemoryFailureCode;
+}
+
+export interface UndoStores {
+  readonly domainStores: DomainStores;
+}
+
+/** The store location a change record names ("global", "self", or a shared domain). */
+export function recordLocation(record: {
+  readonly scope: string;
+  readonly domain?: string;
+  readonly targetScope?: string;
+  readonly targetDomain?: string;
+}): MemoryLocation {
+  if (record.scope === "global") return "global";
+  if (record.scope === "project") return "self";
+  return record.domain ?? "self";
+}
+
+function targetLocation(record: ChangeRecord): MemoryLocation | undefined {
+  if (record.targetScope === undefined) return undefined;
+  if (record.targetScope === "global") return "global";
+  if (record.targetScope === "project") return "self";
+  return record.targetDomain ?? "self";
 }
 
 export async function undoLastChange(
@@ -32,146 +54,144 @@ export async function undoLastChange(
       .filter((record) => record.operation === "undo" && record.undoneId !== undefined)
       .map((record) => record.undoneId as string),
   );
-  const projectStore = await resolveStore("project", stores, ctx);
-  const storePathFor = (scope: MemoryScope): string | undefined =>
-    scope === "global" ? stores.globalStore.filePath : projectStore?.filePath;
-  const candidates = [...records]
-    .reverse()
-    .filter(
-      (record) =>
-        record.operation !== "undo" &&
-        !undone.has(record.id) &&
-        belongsToThisWorkspace(record, storePathFor),
-    );
-  let target: ChangeRecord | undefined;
-  let applied: UndoOutcome | undefined;
-  let sourceStore: MemoryStore | undefined;
-  for (const candidate of candidates) {
-    const candidateStore = candidate.scope === "global" ? stores.globalStore : projectStore;
-    if (candidateStore === undefined) {
-      return { ok: false, message: `Project memory is unavailable for ${candidate.scope}.` };
-    }
-    const attempt = await reverse(changeLog, candidate, candidateStore, stores, ctx);
-    if (attempt.ok) {
-      target = candidate;
-      applied = attempt;
-      sourceStore = candidateStore;
-      break;
-    }
-    // The entry this record touched is no longer where the record expects it,
-    // for example after a move; keep looking at older records.
-    if (attempt.code !== "E_NO_MATCH") return attempt;
-  }
-  if (target === undefined || applied === undefined || sourceStore === undefined) {
-    return { ok: false, message: "No change is available to undo in this workspace." };
-  }
-
-  await changeLog.append({
-    scope: target.scope,
-    operation: "undo",
-    oldContent: target.newContent,
-    newContent: target.oldContent,
-    oldCategory: target.newCategory,
-    newCategory: target.oldCategory,
-    ...(target.targetScope === undefined ? {} : { targetScope: target.targetScope }),
-    storePath: sourceStore.filePath,
-    ...(target.targetStorePath === undefined ? {} : { targetStorePath: target.storePath }),
-    undoneId: target.id,
-  });
-  return {
-    ok: true,
-    message: `Undid ${target.operation} on ${target.scope}. ${applied.message}`,
+  const resolved = new Map<MemoryLocation, string>();
+  const storePathFor = async (location: MemoryLocation): Promise<string | undefined> => {
+    const cached = resolved.get(location);
+    if (cached !== undefined) return cached;
+    const lookup = await stores.domainStores.resolve(ctx, location);
+    if (!lookup.ok) return undefined;
+    resolved.set(location, lookup.value.store.dir);
+    return lookup.value.store.dir;
   };
+  const candidates: ChangeRecord[] = [];
+  for (const record of [...records].reverse()) {
+    if (record.operation === "undo" || undone.has(record.id)) continue;
+    if (!(await belongsToThisWorkspace(record, storePathFor))) continue;
+    candidates.push(record);
+  }
+  for (const candidate of candidates) {
+    const source = await stores.domainStores.resolve(ctx, recordLocation(candidate));
+    if (!source.ok) {
+      return { ok: false, message: source.message };
+    }
+    const attempt = await reverse(candidate, source.value.store, stores, ctx);
+    if (!attempt.ok) {
+      // The entry this record touched is no longer where the record expects it,
+      // for example after another move; keep looking at older records.
+      if (attempt.code !== "E_NO_MATCH") return attempt;
+      continue;
+    }
+    await changeLog.append({
+      scope: candidate.scope,
+      ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+      operation: "undo",
+      oldContent: candidate.newContent,
+      newContent: candidate.oldContent,
+      oldCategory: candidate.newCategory,
+      newCategory: candidate.oldCategory,
+      ...(candidate.name === undefined ? {} : { name: candidate.name }),
+      ...(candidate.targetScope === undefined ? {} : { targetScope: candidate.targetScope }),
+      ...(candidate.targetDomain === undefined ? {} : { targetDomain: candidate.targetDomain }),
+      storePath: source.value.store.dir,
+      ...(candidate.targetStorePath === undefined
+        ? {}
+        : { targetStorePath: candidate.targetStorePath }),
+      undoneId: candidate.id,
+    });
+    return {
+      ok: true,
+      message: `Undid ${candidate.operation} on ${describeLocation(recordLocation(candidate))}. ${attempt.message}`,
+    };
+  }
+  return { ok: false, message: "No change is available to undo in this workspace." };
 }
 
 async function reverse(
-  changeLog: ChangeLog,
-  target: ChangeRecord,
-  sourceStore: MemoryStore,
+  record: ChangeRecord,
+  sourceStore: EntryStore,
   stores: UndoStores,
   ctx: ExtensionCommandContext,
 ): Promise<UndoOutcome> {
-  if (target.operation === "upsert") {
-    if (target.oldContent === null) {
-      if (target.newContent === null) return { ok: false, message: "The change has no content." };
-      const result = await sourceStore.delete(target.newContent);
-      return result.ok
+  if (record.name === undefined) {
+    return { ok: false, message: "The record predates named entries.", code: "E_NO_MATCH" };
+  }
+  if (record.operation === "upsert") {
+    if (record.oldContent === null) {
+      const deleted = await sourceStore.delete(record.name);
+      return deleted.ok
         ? { ok: true, message: "The added entry was removed." }
-        : { ok: false, message: result.message, code: result.code };
+        : { ok: false, message: deleted.message, code: deleted.code };
     }
-    if (target.oldCategory === null || !isMemoryCategory(target.oldCategory)) {
+    if (record.oldCategory === null || !isMemoryCategory(record.oldCategory)) {
       return { ok: false, message: "The old entry has no valid category." };
     }
-    const result = await sourceStore.upsert({
-      category: target.oldCategory,
-      content: target.oldContent,
-      replaces: target.newContent ?? undefined,
+    const restored = await sourceStore.upsert({
+      name: record.name,
+      type: record.oldCategory,
+      body: record.oldContent,
+      ...(record.oldDescription === undefined || record.oldDescription === null
+        ? {}
+        : { description: record.oldDescription }),
     });
-    return result.ok
+    return restored.ok
       ? { ok: true, message: "The previous entry was restored." }
-      : { ok: false, message: result.message, code: result.code };
+      : { ok: false, message: restored.message, code: restored.code };
   }
 
-  if (target.operation === "delete") {
-    if (target.oldCategory === null || !isMemoryCategory(target.oldCategory)) {
+  if (record.operation === "delete") {
+    if (record.oldCategory === null || !isMemoryCategory(record.oldCategory)) {
       return { ok: false, message: "The deleted entry has no valid category." };
     }
-    if (target.oldContent === null)
+    if (record.oldContent === null) {
       return { ok: false, message: "The deleted entry has no content." };
-    const result = await sourceStore.upsert({
-      category: target.oldCategory,
-      content: target.oldContent,
+    }
+    const restored = await sourceStore.upsert({
+      name: record.name,
+      type: record.oldCategory,
+      body: record.oldContent,
+      ...(record.oldDescription === undefined || record.oldDescription === null
+        ? {}
+        : { description: record.oldDescription }),
     });
-    return result.ok
+    return restored.ok
       ? { ok: true, message: "The deleted entry was restored." }
-      : { ok: false, message: result.message, code: result.code };
+      : { ok: false, message: restored.message, code: restored.code };
   }
 
-  if (target.operation === "move") {
-    if (target.targetScope === undefined || target.newContent === null) {
-      return { ok: false, message: "The move record is incomplete." };
+  if (record.operation === "move") {
+    const target = targetLocation(record);
+    if (target === undefined) return { ok: false, message: "The move record is incomplete." };
+    const targetResolved = await stores.domainStores.resolve(ctx, target);
+    if (!targetResolved.ok) {
+      return { ok: false, message: targetResolved.message };
     }
-    const targetStore = await resolveStore(target.targetScope, stores, ctx);
-    if (targetStore === undefined) {
-      return { ok: false, message: `Project memory is unavailable for ${target.targetScope}.` };
-    }
-    const result = await moveEntry(targetStore, sourceStore, target.newContent);
-    return result.ok
-      ? { ok: true, message: `The entry was moved back to ${target.scope}.` }
-      : { ok: false, message: result.message, code: result.code };
+    const moved = await moveEntryBetween(targetResolved.value.store, sourceStore, record.name);
+    return moved.ok
+      ? {
+          ok: true,
+          message: `The entry was moved back to ${describeLocation(recordLocation(record))}.`,
+        }
+      : { ok: false, message: moved.message, code: moved.code };
   }
 
   // This branch is unreachable for records accepted by ChangeLog, but keeping
   // it explicit makes a hand-edited log fail closed.
-  void changeLog;
-  return { ok: false, message: `Cannot undo operation "${target.operation}".` };
+  return { ok: false, message: `Cannot undo operation "${record.operation}".` };
 }
 
-async function resolveStore(
-  scope: MemoryScope,
-  stores: UndoStores,
-  ctx: ExtensionCommandContext,
-): Promise<MemoryStore | undefined> {
-  if (scope === "global") return stores.globalStore;
-  try {
-    return await stores.resolveProjectStore(ctx);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * A record without a store path predates workspace identity and stays eligible;
- * a record carrying one matches only the memory file it was written to. A move
- * also names its destination: a global-to-project move belongs to the
- * repository that holds the entry, not to every repository.
- */
-function belongsToThisWorkspace(
+async function belongsToThisWorkspace(
   record: ChangeRecord,
-  storePathFor: (scope: MemoryScope) => string | undefined,
-): boolean {
-  if (record.storePath === undefined) return true;
-  if (record.storePath !== storePathFor(record.scope)) return false;
-  if (record.targetScope === undefined || record.targetStorePath === undefined) return true;
-  return record.targetStorePath === storePathFor(record.targetScope);
+  storePathFor: (location: MemoryLocation) => Promise<string | undefined>,
+): Promise<boolean> {
+  if (record.storePath === undefined) return false;
+  if (record.storePath !== (await storePathFor(recordLocation(record)))) return false;
+  const target = targetLocation(record);
+  if (target === undefined || record.targetStorePath === undefined) return true;
+  return record.targetStorePath === (await storePathFor(target));
+}
+
+function describeLocation(location: MemoryLocation): string {
+  if (location === "global") return "global";
+  if (location === "self") return "domain self";
+  return `domain ${location}`;
 }

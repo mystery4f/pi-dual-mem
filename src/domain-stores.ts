@@ -1,0 +1,114 @@
+/**
+ * Memory locations for tool calls: `global`, `self` (the current project's own
+ * domain), or the name of an active shared domain. The resolver turns a
+ * location into the `EntryStore` that owns its `entries/` directory, using the
+ * same DomainLayout the injection path uses, so tools and injection always see
+ * the same libraries.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { DomainLayout } from "./domain-store.js";
+import { type EntryStore, EntryStore as EntryStoreClass } from "./entry-store.js";
+import { failure, type MemoryResult } from "./store.js";
+
+/**
+ * A write target named the way tools name it: `global`, `self`, or a shared
+ * domain name. `self` is also the default when a tool omits the domain.
+ */
+export type MemoryLocation = "global" | "self" | (string & {});
+
+export interface DomainStoresOptions {
+  readonly layout: DomainLayout;
+  readonly globalEntriesDir: string;
+  readonly bodyLimit: number;
+  readonly descriptionLimit: number;
+}
+
+export interface ResolvedLocation {
+  readonly location: MemoryLocation;
+  readonly store: EntryStore;
+}
+
+export class DomainStores {
+  private layout: DomainLayout;
+  private globalDir: string;
+  private bodyLimit: number;
+  private descriptionLimit: number;
+  private globalCache: EntryStore | undefined;
+
+  constructor(options: DomainStoresOptions) {
+    this.layout = options.layout;
+    this.globalDir = options.globalEntriesDir;
+    this.bodyLimit = options.bodyLimit;
+    this.descriptionLimit = options.descriptionLimit;
+  }
+
+  configure(options: DomainStoresOptions): void {
+    this.layout = options.layout;
+    this.globalDir = options.globalEntriesDir;
+    this.bodyLimit = options.bodyLimit;
+    this.descriptionLimit = options.descriptionLimit;
+    this.globalCache = undefined;
+  }
+
+  clear(): void {
+    this.globalCache = undefined;
+  }
+
+  /**
+   * Resolve a location to its entry store. Unknown shared domains fail with
+   * the full declared-domain list so the model can retry with a valid name;
+   * the files are never touched on a miss.
+   */
+  async resolve(
+    ctx: ExtensionContext,
+    location: MemoryLocation,
+  ): Promise<MemoryResult<ResolvedLocation>> {
+    if (location === "global") {
+      return { ok: true, value: { location, store: this.globalStore() } };
+    }
+    const resolved = await this.layout.resolve(ctx.cwd);
+    if (location === "self") {
+      return { ok: true, value: { location, store: resolved.self } };
+    }
+    const shared = resolved.shared.find((candidate) => candidate.name === location);
+    if (shared === undefined) {
+      return {
+        ...failure(
+          "E_INVALID",
+          `Unknown domain "${location}". Active domains for this project: ${
+            resolved.shared.length > 0
+              ? resolved.shared.map((entry) => entry.name).join(", ")
+              : "(none)"
+          }. Omit the domain to write to this project's own domain (self).`,
+        ),
+      };
+    }
+    return { ok: true, value: { location, store: shared.store } };
+  }
+
+  /** Every library a read-with-no-scope call should list: global, self, then active shared domains. */
+  async resolveAll(ctx: ExtensionContext): Promise<ResolvedLocation[]> {
+    const resolved = await this.layout.resolve(ctx.cwd);
+    return [
+      { location: "global", store: this.globalStore() },
+      { location: "self", store: resolved.self },
+      ...resolved.shared.map((shared) => ({
+        location: shared.name as MemoryLocation,
+        store: shared.store,
+      })),
+    ];
+  }
+
+  private globalStore(): EntryStore {
+    if (this.globalCache === undefined) {
+      this.globalCache = new EntryStoreClass({
+        dir: this.globalDir,
+        bodyLimit: this.bodyLimit,
+        descriptionLimit: this.descriptionLimit,
+      });
+    }
+    return this.globalCache;
+  }
+}

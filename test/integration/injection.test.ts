@@ -72,20 +72,20 @@ describe("global memory injection", () => {
     expect(tool).toBeDefined();
     const result = await tool?.execute(
       "call-1",
-      { scope: "global", category: "preference", content: "以后都用 pnpm" },
+      { scope: "global", category: "preference", name: "pnpm", content: "以后都用 pnpm" },
       undefined,
       undefined,
       createFakeContext({ sessionId: "session-a" }),
     );
     expect(result?.isError).toBeFalsy();
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
-      "- [preference] 以后都用 pnpm",
-    );
+    const entryText = await readFile(join(dataDir, "global", "entries", "pnpm.md"), "utf8");
+    expect(entryText).toContain("name: pnpm");
+    expect(entryText).toContain("以后都用 pnpm");
 
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-b" }));
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain(
-      "- [preference] 以后都用 pnpm",
+      "- [preference] pnpm — 以后都用 pnpm",
     );
     expect(event.systemPromptOptions.sections["dual-mem-domains"]).toBe("");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
@@ -282,7 +282,7 @@ describe("domains section injection", () => {
     const ctx = createFakeContext({ cwd: root, sessionId: "session-both" });
     await tool?.execute(
       "both-1",
-      { scope: "global", category: "preference", content: "global one" },
+      { scope: "global", category: "preference", name: "global-one", content: "global one" },
       undefined,
       undefined,
       ctx,
@@ -297,7 +297,9 @@ describe("domains section injection", () => {
 
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
-    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("- [preference] global one");
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe(
+      "- [preference] global-one — global one",
+    );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).toContain("## this project");
     expect(domains).toContain("- [architecture] project one");
