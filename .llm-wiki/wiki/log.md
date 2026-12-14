@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-14
+
+- **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆","title":"pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆"}
+
 ## 2026-12-13
 
 - **observe**: {"relevance":"high","slug":"obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试","title":"undo 对 move 记录跨工作区：目标库路径与逐条尝试"}

@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-13T16:35:32.638Z",
+  "last_updated": "2026-12-14T03:40:57.565Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -664,6 +664,24 @@
       "source_context": "验收 pi-dual-mem 记忆规则注入修复（根因 2，冻结提示词）",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆",
+      "tags": [
+        "pi-dual-mem",
+        "domain-memory",
+        "adr",
+        "glossary",
+        "design"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆",
+      "relevance": "high",
+      "observed_at": "2026-12-14T03:40:57.550Z",
+      "source_context": "pi-dual-mem 设计 v3 领域记忆，grill-with-docs 盘问与定稿",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
     },
     "sources/pi-frozen-prompt-append-missing-sections": {
       "type": "source",

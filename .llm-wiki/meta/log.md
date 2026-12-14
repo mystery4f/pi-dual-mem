@@ -140,3 +140,6 @@
 ## [2026-12-13T16:35:32.624Z] observe
 - slug: "obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试", title: "undo 对 move 记录跨工作区：目标库路径与逐条尝试", relevance: "high"
 
+## [2026-12-14T03:40:57.553Z] observe
+- slug: "obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆", title: "pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆", relevance: "high"
+
