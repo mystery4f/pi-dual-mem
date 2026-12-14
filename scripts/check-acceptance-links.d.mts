@@ -1,0 +1,3 @@
+/** Types for `check-acceptance-links.mjs`, which Node runs untyped and the unit test imports. */
+export declare function scopedFiles(root: string): string[];
+export declare function findMissing(files: string[], exists?: (path: string) => boolean): string[];

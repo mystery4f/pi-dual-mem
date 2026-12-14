@@ -147,18 +147,18 @@
 |---|---|
 | 项目声明 `domains: ["pi-plugin", "git"]` 后，注入包含自身域、`pi-plugin`、`git` 三块；未声明项目只有自身域 | `test/integration/injection.test.ts` |
 | 自身域显示项目根目录名；共享域标题带定义里的说明 | `test/integration/injection.test.ts` |
-| 旧 `projects/<项目键>/MEMORY.md` 首次打开后出现 `domains/self/<项目键>/entries/*.md`，条数不变、每条正文含原行全文、原文件留 `.bak` | `test/integration/migration.test.ts` |
-| 新旧目录同时存在时用 `domains/self/`、给警告、旧目录不动 | `test/integration/migration.test.ts` |
+| 旧 `projects/<项目键>/MEMORY.md` 首次打开后出现 `domains/self/<项目键>/entries/*.md`，条数不变、每条正文含原行全文、原文件留 `.bak` | `test/unit/domain-store.test.ts` |
+| 新旧目录同时存在时用 `domains/self/`、给警告、旧目录不动 | `test/unit/domain-store.test.ts` |
 | `dual_mem_upsert` 省略 `domain` 写自身域；写 `domain: "pi-plugin"` 落共享域；未知域名拒绝并列出可选域，文件不变 | `test/unit/tool.test.ts` |
 | `dual_mem_read` 省略 scope 返回全局与全部激活域，每块带路径与用量 | `test/unit/tool.test.ts` |
-| `dual_mem_move` 支持 global / self / 共享域两两搬移；目标写失败源不动，删源失败回滚目标 | `test/integration/move.test.ts` |
-| 索引超 `indexCharLimit` 时注入按 modified 最旧截断并带标记；正文超 4,000 / 描述超 200 拒绝写入，文件不变 | `test/unit/store.test.ts` |
+| `dual_mem_move` 支持 global / self / 共享域两两搬移；目标写失败源不动，删源失败回滚目标 | `test/unit/tool.test.ts` |
+| 索引超 `indexCharLimit` 时写入被拒（收缩放行）；注入总额超 `injectionCharLimit` 时按 modified 最旧截断并带标记，全局与自身域永不丢；正文超 4,000 / 描述超 200 拒绝写入，文件不变 | `test/unit/entry-store.test.ts`、`test/unit/injection-budget.test.ts` |
 | 卡片首行显示 `global` / `domain:self` / `domain:<name>`，80/120 列不越界 | `test/integration/render.test.ts` |
 | `/dual-mem status` 列出全局与每个激活域的路径、条目、用量；未知域点名 | `test/integration/command.test.ts` |
 | `/dual-mem audit` 只打印编号与理由，不改任何文件 | `test/integration/command.test.ts` |
 | `dual_mem_create_domain` 写入定义，已存在 / 非法名 / 保留名拒绝且设置不变 | `test/unit/domain-tool.test.ts` |
 | `/dual-mem domain new` 与工具写出同一形状，写前有 `.bak` | `test/integration/command.test.ts` |
-| 项目未写 `domains` 键时用 `defaultDomains`；写了则整份替换 | `test/integration/config.test.ts` |
+| 项目未写 `domains` 键时用 `defaultDomains`；写了则整份替换 | `test/unit/config.test.ts` |
 | 注入行由条目文件现场派生：改 frontmatter 的 `description` 后下一会话索引行变化；手改正文不进索引 | `test/integration/injection.test.ts` |
 | 旧快照 `{ global, project }` resume 后正常注入为自身域；新快照为 `{ global, domains }` | `test/integration/snapshot.test.ts` |
 | 旧 `changes.jsonl` 的 `scope: "project"` 可撤销；新记录带 `domain` | `test/integration/undo-scope.test.ts` |
