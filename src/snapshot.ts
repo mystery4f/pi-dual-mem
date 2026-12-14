@@ -11,12 +11,15 @@ export const SNAPSHOT_CUSTOM_TYPE = "pi-dual-mem:snapshot";
 
 export interface SnapshotContent {
   readonly global: string;
-  readonly project: string;
+  /** The rendered `dual-mem-domains` text (self domain first, then shared). */
+  readonly domains: string;
 }
 
 export interface MemorySnapshot extends SnapshotContent {
   readonly sessionId: string;
   readonly createdAt: string;
+  /** Legacy snapshots only; a resumed old session reads this as self-domain text. */
+  readonly project?: string;
 }
 
 export class SnapshotService {
@@ -84,11 +87,15 @@ export function findLatestSnapshot(
 }
 
 function isSnapshot(value: unknown): value is MemorySnapshot {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    typeof (value as { sessionId?: unknown }).sessionId === "string" &&
-    typeof (value as { global?: unknown }).global === "string" &&
-    typeof (value as { project?: unknown }).project === "string"
-  );
+  if (typeof value !== "object" || value === null) return false;
+  const shape = value as {
+    sessionId?: unknown;
+    global?: unknown;
+    domains?: unknown;
+    project?: unknown;
+  };
+  if (typeof shape.sessionId !== "string" || typeof shape.global !== "string") return false;
+  // New snapshots carry `domains`; legacy ones carry `project` and are read
+  // as self-domain text by memorySections.
+  return typeof shape.domains === "string" || typeof shape.project === "string";
 }

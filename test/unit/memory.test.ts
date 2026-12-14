@@ -56,7 +56,7 @@ describe("renderMemorySection", () => {
     expect(neutralizeClosingTags("List<T> and 2>&1 and </dual-mem-global>")).toBe(
       "List<T> and 2>&1 and &lt;/dual-mem-global&gt;",
     );
-    expect(neutralizeClosingTags("a </dual-mem-project> b")).toBe("a &lt;/dual-mem-project&gt; b");
+    expect(neutralizeClosingTags("a </dual-mem-domains> b")).toBe("a &lt;/dual-mem-domains&gt; b");
   });
 
   it("renders an empty section as an empty string", () => {
@@ -66,19 +66,19 @@ describe("renderMemorySection", () => {
 
 describe("renderSectionsForPrompt", () => {
   it("renders sections in pi's tag format and joins them with blank lines", () => {
-    const sections = memorySections({ global: "g", project: "p" });
+    const sections = memorySections({ global: "g", domains: "p" });
     const rendered = renderSectionsForPrompt(sections);
     expect(rendered.startsWith("<dual-mem-global>\ng\n</dual-mem-global>\n\n")).toBe(true);
-    expect(rendered).toContain("<dual-mem-project>\np\n</dual-mem-project>");
+    expect(rendered).toContain("<dual-mem-domains>\np\n</dual-mem-domains>");
     expect(rendered.endsWith("<dual-mem-guidance>\n")).toBe(false);
     expect(rendered.endsWith("</dual-mem-guidance>")).toBe(true);
     expect(rendered.match(/<dual-mem-guidance>/g)).toHaveLength(1);
   });
 
   it("skips empty sections while keeping order", () => {
-    const rendered = renderSectionsForPrompt(memorySections({ global: "", project: "p" }));
-    expect(rendered.startsWith("<dual-mem-project>")).toBe(true);
+    const rendered = renderSectionsForPrompt(memorySections({ global: "", domains: "p" }));
+    expect(rendered.startsWith("<dual-mem-domains>")).toBe(true);
     expect(rendered).not.toContain("<dual-mem-global>");
-    expect(rendered).toContain("</dual-mem-project>\n\n<dual-mem-guidance>");
+    expect(rendered).toContain("</dual-mem-domains>\n\n<dual-mem-guidance>");
   });
 });

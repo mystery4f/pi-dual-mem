@@ -96,7 +96,7 @@ describe("frozen system prompt", () => {
     const results = await fake.emit("before_agent_start", event, ctx);
     expect(results[0]).toBeUndefined();
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("");
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-domains"]).toBe("");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toBe(MEMORY_GUIDANCE);
   });
 

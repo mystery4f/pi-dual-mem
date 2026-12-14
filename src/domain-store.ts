@@ -11,6 +11,7 @@
  */
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { DomainDefinition } from "./config.js";
 import { firstSentence, slugForName } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
 import { isMemoryCategory, normalizeLineEndings, parseMemory, stripBom } from "./memory.js";
@@ -31,7 +32,7 @@ export interface DomainLayoutOptions {
   /** Ordered shared-domain activation list; the self domain is always active. */
   readonly activeDomains: readonly string[];
   /** Defined shared domains, used to skip activation of unknown names. */
-  readonly definedDomains: Readonly<Record<string, unknown>>;
+  readonly definedDomains: Readonly<Record<string, DomainDefinition>>;
 }
 
 export interface ResolvedDomains {
@@ -74,6 +75,11 @@ export class DomainLayout {
       bodyLimit: this.options.bodyLimit,
       descriptionLimit: this.options.descriptionLimit,
     });
+  }
+
+  /** One domain definition by name, for injection descriptions and tools. */
+  definedDomain(name: string): DomainDefinition | undefined {
+    return this.options.definedDomains[name];
   }
 
   private async resolveUncached(cwd: string): Promise<ResolvedDomains> {

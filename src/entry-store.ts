@@ -269,7 +269,7 @@ function foldSingleLine(text: string): string {
 }
 
 /** Entries in injection order: category order first, then creation, then name. */
-function sortEntryRecords<T extends EntryRecord>(entries: readonly T[]): T[] {
+export function sortEntryRecords<T extends EntryRecord>(entries: readonly T[]): T[] {
   const order = new Map(
     (["preference", "architecture", "decision", "convention", "gotcha", "workflow"] as const).map(
       (category, index) => [category, index],

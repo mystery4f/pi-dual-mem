@@ -96,7 +96,7 @@ async function showStatus(
 
   const snapshot = await options.snapshots.ensure(ctx);
   const snapshotGlobal = countSnapshotEntries(snapshot.global);
-  const snapshotProject = countSnapshotEntries(snapshot.project);
+  const snapshotProject = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
   const lines: string[] = ["pi-dual-mem status", ""];
   for (const report of reports) {
     lines.push(report.label);

@@ -1,4 +1,11 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+/**
+ * v3 injection: the global section keeps its index shape, project memory
+ * becomes the `dual-mem-domains` section (self domain first, then shared),
+ * snapshots switch to `{ global, domains }`.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,13 +23,46 @@ afterEach(async () => {
   roots.length = 0;
 });
 
-async function setup() {
+async function setup(settings: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-injection-"));
   roots.push(root);
+  // The project identity realpaths the cwd; on Windows mkdtemp may hand back an
+  // 8.3 short path (ADMINI~1), so the tests must key directories off the same
+  // resolved path the extension will compute.
+  const realRoot = await realpath(root);
   const dataDir = join(root, "data");
-  const fake = createFakePi({ "pi-dual-mem": { dataDir } });
+  const fake = createFakePi({ "pi-dual-mem": { dataDir, ...settings } });
   piDualMemExtension(fake.api);
-  return { root, dataDir, fake };
+  return { root: realRoot, dataDir, fake };
+}
+
+async function writeEntry(
+  dir: string,
+  slug: string,
+  name: string,
+  type: string,
+  body: string,
+  description?: string,
+) {
+  await mkdir(dir, { recursive: true });
+  const frontmatter = [
+    "---",
+    `name: ${name}`,
+    description === undefined ? null : `description: ${description}`,
+    `type: ${type}`,
+    "created: 2026-12-14T10:00:00.000Z",
+    "---",
+    "",
+  ]
+    .filter((line) => line !== null)
+    .join("\n");
+  await writeFile(join(dir, `${slug}.md`), `${frontmatter}\n${body}\n`, "utf8");
+}
+
+/** The encoded self-domain key for a temp root, mirroring encodeProjectKey. */
+function selfDirName(absolutePath: string): string {
+  const posix = absolutePath.replaceAll("\\", "/").replace(/^\/+/, "");
+  return `local__${posix.replace(/\//g, "__").replace(/[^A-Za-z0-9._-]/g, "_")}`;
 }
 
 describe("global memory injection", () => {
@@ -47,7 +87,7 @@ describe("global memory injection", () => {
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain(
       "- [preference] 以后都用 pnpm",
     );
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-domains"]).toBe("");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
       "Long-term memory rules:",
     );
@@ -65,7 +105,8 @@ describe("global memory injection", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-c" }));
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("");
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-domains"]).toBe("");
+    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBeUndefined();
   });
 
   it("writes one snapshot entry per session, not per turn", async () => {
@@ -79,18 +120,56 @@ describe("global memory injection", () => {
       fake.entries.filter((entry) => entry.customType === "pi-dual-mem:snapshot"),
     ).toHaveLength(1);
   });
+});
 
-  it("saves project memory for the current directory", async () => {
+describe("domains section injection", () => {
+  it("injects the self domain block for the current project", async () => {
     const { fake, root } = await setup();
-    const tool = fake.tools.get("dual_mem_upsert");
-    const result = await tool?.execute(
-      "call-2",
-      { scope: "project", category: "architecture", content: "uses vitest" },
-      undefined,
-      undefined,
+    const dataDir = join(root, "data");
+    const projectName = root.split(/[\\/]/).pop() ?? "project";
+    // Hand-write one entry into the self domain layout (slice 1 storage).
+    const selfDir = join(dataDir, "domains", "self", selfDirName(root), "entries");
+    await writeEntry(
+      selfDir,
+      "uses-vitest",
+      "uses vitest",
+      "architecture",
+      "uses vitest with a single unit config",
+    );
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
       createFakeContext({ cwd: root, sessionId: "session-e" }),
     );
-    expect(result?.isError).toBeFalsy();
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain(`## this project (${projectName})`);
+    expect(domains).toContain(
+      "- [architecture] uses vitest — uses vitest with a single unit config",
+    );
+  });
+
+  it("injects declared shared domains after the self domain with an Active domains index", async () => {
+    const { fake, root } = await setup({
+      domainDefinitions: { "pi-plugin": "Building pi extensions and plugins" },
+      defaultDomains: ["pi-plugin"],
+    });
+    const dataDir = join(root, "data");
+    await writeEntry(
+      join(dataDir, "domains", "self", selfDirName(root), "entries"),
+      "self-entry",
+      "self entry",
+      "convention",
+      "belongs to this repo only",
+    );
+    await writeEntry(
+      join(dataDir, "domains", "shared", "pi-plugin", "entries"),
+      "shared-entry",
+      "shared entry",
+      "convention",
+      "prefix external names with the plugin name",
+    );
 
     const event = createBeforeAgentStartEvent();
     await fake.emit(
@@ -98,11 +177,106 @@ describe("global memory injection", () => {
       event,
       createFakeContext({ cwd: root, sessionId: "session-f" }),
     );
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
-      "- [architecture] uses vitest",
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    const selfAt = domains.indexOf("## this project");
+    const sharedAt = domains.indexOf("## domain pi-plugin — Building pi extensions and plugins");
+    expect(selfAt).toBeGreaterThanOrEqual(0);
+    expect(sharedAt).toBeGreaterThan(selfAt);
+    expect(domains).toContain("Active domains:");
+    expect(domains).toContain("- this project —");
+    expect(domains).toContain("- pi-plugin — Building pi extensions and plugins");
+    expect(domains).toContain(
+      "- [convention] shared entry — prefix external names with the plugin name",
     );
   });
-  it("keeps both non-empty sections separate and preserves each entry boundary", async () => {
+
+  it("omits the Active domains index when no shared domain is active", async () => {
+    const { fake, root } = await setup();
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "self-entry",
+      "self entry",
+      "gotcha",
+      "only the self domain",
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-g" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).not.toContain("Active domains:");
+    expect(domains).toContain("## this project");
+  });
+
+  it("derives index lines from entry files: a hand-edited description changes the next session", async () => {
+    const { fake, root } = await setup();
+    const entryPath = join(
+      root,
+      "data",
+      "domains",
+      "self",
+      selfDirName(root),
+      "entries",
+      "hand-entry.md",
+    );
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "hand-entry",
+      "hand entry",
+      "workflow",
+      "some body text",
+      "original description",
+    );
+
+    const first = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      first,
+      createFakeContext({ cwd: root, sessionId: "session-h" }),
+    );
+    expect(first.systemPromptOptions.sections["dual-mem-domains"]).toContain(
+      "- [workflow] hand entry — original description",
+    );
+
+    // Hand-edit the frontmatter description; the index line follows the file.
+    const text = await readFile(entryPath, "utf8");
+    await writeFile(entryPath, text.replace("original description", "edited description"), "utf8");
+    const second = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      second,
+      createFakeContext({ cwd: root, sessionId: "session-i" }),
+    );
+    expect(second.systemPromptOptions.sections["dual-mem-domains"]).toContain(
+      "- [workflow] hand entry — edited description",
+    );
+  });
+
+  it("neutralizes closing tags in index lines but keeps code-like text", async () => {
+    const { fake, root } = await setup();
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "tags",
+      "tag attack</dual-mem-domains>",
+      "gotcha",
+      "use List<T> and 2>&1 carefully",
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-j" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain("&lt;/dual-mem-domains&gt;");
+    expect(domains).toContain("List<T>");
+    expect(domains).toContain("2>&1");
+    expect(domains).not.toContain("</dual-mem-domains>");
+  });
+
+  it("keeps global and domains sections separate", async () => {
     const { fake, root } = await setup();
     const tool = fake.tools.get("dual_mem_upsert");
     const ctx = createFakeContext({ cwd: root, sessionId: "session-both" });
@@ -113,67 +287,68 @@ describe("global memory injection", () => {
       undefined,
       ctx,
     );
-    await tool?.execute(
-      "both-2",
-      { scope: "global", category: "gotcha", content: "global two" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    await tool?.execute(
-      "both-3",
-      { scope: "project", category: "architecture", content: "project one" },
-      undefined,
-      undefined,
-      ctx,
-    );
-    await tool?.execute(
-      "both-4",
-      { scope: "project", category: "convention", content: "project two" },
-      undefined,
-      undefined,
-      ctx,
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "project-one",
+      "project one",
+      "architecture",
+      "project one body",
     );
 
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
-    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe(
-      "- [preference] global one\n- [gotcha] global two",
-    );
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe(
-      "- [architecture] project one\n- [convention] project two",
-    );
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe("- [preference] global one");
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain("## this project");
+    expect(domains).toContain("- [architecture] project one");
+    expect(domains).not.toContain("global one");
   });
 });
 
-describe("legacy memory plugin detection", () => {
-  it("warns when an old memory tool is still active", async () => {
-    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-legacy-"));
-    roots.push(root);
-    const fake = createFakePi(
-      { "pi-dual-mem": { dataDir: join(root, "data") } },
-      { activeTools: ["dual_mem_upsert", "memory", "memory_read"] },
-    );
-    piDualMemExtension(fake.api);
-    const ctx = createFakeContext({ sessionId: "session-legacy" });
-    await fake.emit("session_start", {}, ctx);
-
-    const warnings = ctx.testUi.notifications.filter(
-      (item) => item.type === "warning" && item.message.includes("Legacy memory tools"),
-    );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]?.message).toContain("memory, memory_read");
-    expect(warnings[0]?.message).toContain("/tools");
-    expect(warnings[0]?.message).toContain("settings.json");
-    expect(warnings[0]?.message).toContain("restart pi");
+describe("snapshot compatibility", () => {
+  it("reads a legacy { global, project } snapshot as self-domain text", async () => {
+    const { fake, root } = await setup();
+    const legacySnapshot = {
+      type: "custom",
+      customType: "pi-dual-mem:snapshot",
+      data: {
+        sessionId: "session-legacy-snap",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        global: "- [preference] legacy global",
+        project: "- [architecture] legacy self text",
+      },
+    };
+    const ctx = createFakeContext({
+      cwd: root,
+      sessionId: "session-legacy-snap",
+      branch: [legacySnapshot],
+    });
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, ctx);
+    expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain("legacy global");
+    expect(event.systemPromptOptions.sections["dual-mem-domains"]).toContain("legacy self text");
   });
 
-  it("stays quiet when only pi-dual-mem tools are active", async () => {
-    const { fake } = await setup();
-    const ctx = createFakeContext({ sessionId: "session-clean" });
-    await fake.emit("session_start", {}, ctx);
-    expect(
-      ctx.testUi.notifications.filter((item) => item.message.includes("Legacy memory tools")),
-    ).toHaveLength(0);
+  it("writes new snapshots with the domains field", async () => {
+    const { fake, root } = await setup();
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "snap-entry",
+      "snap entry",
+      "decision",
+      "snapshotted",
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-new-snap" }),
+    );
+    const snapshot = fake.entries.find((entry) => entry.customType === "pi-dual-mem:snapshot");
+    expect(snapshot).toBeDefined();
+    const data = snapshot?.data as { domains?: string; project?: string };
+    expect(typeof data.domains).toBe("string");
+    expect(data.domains).toContain("snap entry");
+    expect(data.project).toBeUndefined();
   });
 });

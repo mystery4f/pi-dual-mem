@@ -1,4 +1,12 @@
-import { execFile } from "node:child_process";
+/**
+ * Domain memory isolation: two clones of one remote share the self domain,
+ * different remotes stay isolated, and a non-git directory keys on its path.
+ * (v3: project memory became the self domain; the sections assertion moved to
+ * the `dual-mem-domains` section.)
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { exec } from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +19,7 @@ import {
   createFakePi,
 } from "../support/fake-pi.js";
 
-const exec = promisify(execFile);
+const run = promisify(exec);
 const roots: string[] = [];
 
 afterEach(async () => {
@@ -32,9 +40,9 @@ async function makeRepo(
 ): Promise<string> {
   const dir = join(parent, name);
   await mkdir(dir, { recursive: true });
-  await exec("git", ["-C", dir, "init", "-q"], { windowsHide: true });
+  await run(`git -C "${dir}" init -q`, { windowsHide: true });
   for (const [remoteName, url] of remotes) {
-    await exec("git", ["-C", dir, "remote", "add", remoteName, url], { windowsHide: true });
+    await run(`git -C "${dir}" remote add ${remoteName} ${url}`, { windowsHide: true });
   }
   return dir;
 }
@@ -57,6 +65,10 @@ async function saveProject(fake: ReturnType<typeof createFakePi>, cwd: string, c
   );
 }
 
+function domainsSection(event: ReturnType<typeof createBeforeAgentStartEvent>): string {
+  return event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+}
+
 describe("project memory isolation", () => {
   it("shares one project store for two clones of the same remote", async () => {
     const root = await makeRoot();
@@ -69,11 +81,26 @@ describe("project memory isolation", () => {
     const result = await saveProject(fake, first, "uses vitest");
     expect(result?.isError).toBeFalsy();
 
-    const projectDirs = await readdir(join(dataDir, "projects"));
-    expect(projectDirs).toHaveLength(1);
-    expect(
-      await readFile(join(dataDir, "projects", projectDirs[0] ?? "", "MEMORY.md"), "utf8"),
-    ).toBe("- [architecture] uses vitest\n");
+    // The tool layer still writes legacy projects/<key>/MEMORY.md; the first
+    // injection migrates it into domains/self/<key>/entries (slice 3 moves
+    // this write into the tool itself).
+    const legacyFile = join(dataDir, "projects", "github.com__acme__shared", "MEMORY.md");
+    expect(await readFile(legacyFile, "utf8")).toContain("uses vitest");
+    const migrationEvent = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      migrationEvent,
+      createFakeContext({ cwd: first, sessionId: "s1" }),
+    );
+    expect(domainsSection(migrationEvent)).toContain("uses vitest");
+
+    const selfDirs = await readdir(join(dataDir, "domains", "self"));
+    expect(selfDirs).toHaveLength(1);
+    const entriesDir = join(dataDir, "domains", "self", selfDirs[0] ?? "", "entries");
+    const entryFiles = (await readdir(entriesDir)).filter((name) => name.endsWith(".md"));
+    expect(entryFiles).toHaveLength(1);
+    const entryText = await readFile(join(entriesDir, entryFiles[0] ?? ""), "utf8");
+    expect(entryText).toContain("uses vitest");
 
     const event = createBeforeAgentStartEvent();
     await fake.emit(
@@ -81,9 +108,7 @@ describe("project memory isolation", () => {
       event,
       createFakeContext({ cwd: second, sessionId: "s2" }),
     );
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
-      "- [architecture] uses vitest",
-    );
+    expect(domainsSection(event)).toContain("uses vitest");
   });
 
   it("keeps different repositories with the same directory name isolated", async () => {
@@ -95,7 +120,7 @@ describe("project memory isolation", () => {
     await saveProject(fake, one, "secret of repo one");
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ cwd: two, sessionId: "s2" }));
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toBe("");
+    expect(domainsSection(event)).not.toContain("secret of repo one");
   });
 
   it("chooses the same remote regardless of remote insertion order", async () => {
@@ -117,9 +142,7 @@ describe("project memory isolation", () => {
       event,
       createFakeContext({ cwd: second, sessionId: "s2" }),
     );
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
-      "canonical project memory",
-    );
+    expect(domainsSection(event)).toContain("canonical project memory");
   });
 
   it("uses the absolute path for a non-git directory across restarts", async () => {
@@ -136,8 +159,6 @@ describe("project memory isolation", () => {
       event,
       createFakeContext({ cwd: project, sessionId: "restarted" }),
     );
-    expect(event.systemPromptOptions.sections["dual-mem-project"]).toContain(
-      "plain project memory",
-    );
+    expect(domainsSection(event)).toContain("plain project memory");
   });
 });

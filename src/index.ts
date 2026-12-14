@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
@@ -14,8 +14,12 @@ import type {
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, loadConfig } from "./config.js";
+import { DomainLayout } from "./domain-store.js";
 import {
+  type DomainBlock,
   memorySections,
+  renderDomainsSection,
+  renderEntryIndexLines,
   renderMemorySection,
   renderSectionsForPrompt,
   sectionsMissingFrom,
@@ -48,6 +52,14 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     projectKey: config.projectKey,
     aliases: config.projectAliases,
   });
+  const domainLayout = new DomainLayout({
+    dataDir: config.dataDir,
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    keyOptions: { projectKey: config.projectKey, aliases: config.projectAliases },
+    activeDomains: config.defaultDomains,
+    definedDomains: config.domainDefinitions,
+  });
 
   const applyConfig = (next: DualMemConfig): void => {
     config = next;
@@ -57,6 +69,14 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     projectResolver.configure(next.dataDir, next.indexCharLimit, {
       projectKey: next.projectKey,
       aliases: next.projectAliases,
+    });
+    domainLayout.configure({
+      dataDir: next.dataDir,
+      bodyLimit: next.entryBodyCharLimit,
+      descriptionLimit: next.descriptionCharLimit,
+      keyOptions: { projectKey: next.projectKey, aliases: next.projectAliases },
+      activeDomains: next.defaultDomains,
+      definedDomains: next.domainDefinitions,
     });
   };
   const ensureConfig = (): DualMemConfig => {
@@ -75,8 +95,8 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
     ensureConfig();
     const global = await readSection(globalStore);
-    const project = await readProjectSection(projectResolver, ctx);
-    return { global, project };
+    const domains = await readDomainsSection(domainLayout, ctx);
+    return { global, domains };
   });
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
@@ -96,6 +116,7 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     }
     snapshots.reset();
     projectResolver.clear();
+    domainLayout.clear();
     await refreshStatus(ctx).catch(() => {});
   });
   pi.on("before_agent_start", async (event, ctx) => {
@@ -177,14 +198,38 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   });
 }
 
-async function readProjectSection(
-  resolver: ProjectStoreResolver,
-  ctx: ExtensionContext,
-): Promise<string> {
+/**
+ * Build the `dual-mem-domains` text: the self domain first, then each active
+ * shared domain, as index blocks with an Active domains index up front.
+ */
+async function readDomainsSection(layout: DomainLayout, ctx: ExtensionContext): Promise<string> {
   try {
-    const resolved = await resolver.resolve(ctx.cwd);
-    return await readSection(resolved.store);
+    const resolved = await layout.resolve(ctx.cwd);
+    const selfEntries = await resolved.self.read();
+    const selfBlock: DomainBlock = {
+      heading: `## this project (${basename(resolved.identity.root)})`,
+      lines: renderEntryIndexLines(selfEntries.entries),
+    };
+    const sharedBlocks: DomainBlock[] = [];
+    const sharedDescriptions: { name: string; description: string }[] = [];
+    for (const shared of resolved.shared) {
+      const state = await shared.store.read();
+      sharedBlocks.push({
+        heading: `## domain ${shared.name} — ${layout.definedDomain(shared.name)?.description ?? ""}`,
+        lines: renderEntryIndexLines(state.entries),
+      });
+      const definition = layout.definedDomain(shared.name);
+      sharedDescriptions.push({ name: shared.name, description: definition?.description ?? "" });
+    }
+    return renderDomainsSection({
+      self: selfBlock,
+      shared: sharedBlocks,
+      selfDescription: "the current repository's own memory",
+      sharedDescriptions,
+    });
   } catch {
+    // Injection treats an unreadable layout as empty; /dual-mem status reports
+    // the failure separately instead of breaking every turn.
     return "";
   }
 }
