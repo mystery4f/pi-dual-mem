@@ -10,10 +10,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DomainDefinition } from "./config.js";
 import { firstSentence, slugForName } from "./entry-file.js";
-import { EntryStore } from "./entry-store.js";
+import { backupRootFor, EntryStore } from "./entry-store.js";
 import { isMemoryCategory, normalizeLineEndings, parseMemory, stripBom } from "./memory.js";
 import {
   encodeProjectKey,
@@ -72,6 +72,7 @@ export class DomainLayout {
   sharedStore(name: string): EntryStore {
     return new EntryStore({
       dir: join(this.options.dataDir, "domains", "shared", name, "entries"),
+      backupDir: join(backupRootFor(this.options.dataDir), "domains", "shared", name, "entries"),
       bodyLimit: this.options.bodyLimit,
       descriptionLimit: this.options.descriptionLimit,
     });
@@ -95,6 +96,7 @@ export class DomainLayout {
     );
     const self = new EntryStore({
       dir: selfDir,
+      backupDir: join(backupRootFor(this.options.dataDir), "domains", "self", encoded, "entries"),
       bodyLimit: this.options.bodyLimit,
       descriptionLimit: this.options.descriptionLimit,
     });
@@ -146,7 +148,18 @@ export async function migrateLegacyProject(
   if (!legacyExists || !selfExists) {
     const memoryPath = join(selfDomainDir, "MEMORY.md");
     if (await pathExists(memoryPath)) {
-      await convertLegacyMemoryFile(memoryPath, join(selfDomainDir, "entries"), warnings);
+      await convertLegacyMemoryFile(
+        memoryPath,
+        join(selfDomainDir, "entries"),
+        warnings,
+        join(
+          backupRootFor(thisDataDir(selfDomainDir)),
+          "domains",
+          "self",
+          basename(selfDomainDir),
+          "entries",
+        ),
+      );
     }
   }
 }
@@ -161,6 +174,8 @@ export async function convertLegacyMemoryFile(
   memoryPath: string,
   entriesDir: string,
   warnings: string[],
+  /** Where the pre-conversion copy lands; defaults to `<MEMORY.md>.bak` in place. */
+  backupDir?: string,
 ): Promise<void> {
   let raw: string;
   try {
@@ -207,15 +222,71 @@ export async function convertLegacyMemoryFile(
       throw new MemoryUnavailableError(file, error);
     }
   }
-  const backupPath = `${memoryPath}.bak`;
+  const backupPath =
+    backupDir === undefined ? `${memoryPath}.bak` : join(backupDir, "MEMORY.md.bak");
   try {
+    if (backupDir !== undefined) await mkdir(backupDir, { recursive: true });
     await copyFile(memoryPath, backupPath);
     await rm(memoryPath, { force: true });
+    if (backupDir !== undefined) {
+      await moveLegacyLeftovers(memoryPath, backupDir, dirname(backupDir), warnings);
+    }
     warnings.push(
-      `Converted ${parsed.entries.length} line entries of ${memoryPath} into ${entriesDir}; the original was kept as MEMORY.md.bak.`,
+      `Converted ${parsed.entries.length} line entries of ${memoryPath} into ${entriesDir}; the original was kept as MEMORY.md.bak${backupDir === undefined ? "" : ` under ${backupDir}`}.`,
     );
   } catch (error) {
     throw new MemoryUnavailableError(memoryPath, error);
+  }
+}
+
+/**
+ * Move the rest of a converted legacy directory out of the live store: the
+ * date sidecar and any dated `MEMORY.md.bak.*` copies go next to the converted
+ * `MEMORY.md.bak`, the `notes/` directory goes one level up. The live store
+ * keeps entry files only; nothing reads the moved files afterwards.
+ */
+async function moveLegacyLeftovers(
+  memoryPath: string,
+  backupDir: string,
+  notesBackupDir: string,
+  warnings: string[],
+): Promise<void> {
+  const dir = dirname(memoryPath);
+  const files = [
+    { name: `${basename(memoryPath)}.dates.json`, target: join(backupDir, "MEMORY.md.dates.json") },
+  ];
+  let names: string[] = [];
+  try {
+    names = await readdir(dir);
+  } catch {
+    names = [];
+  }
+  for (const name of names) {
+    if (name.startsWith(`${basename(memoryPath)}.bak.`)) {
+      files.push({ name, target: join(backupDir, name) });
+    }
+  }
+  const notesDir = join(dir, "notes");
+  if (await pathExists(notesDir)) {
+    try {
+      await mkdir(notesBackupDir, { recursive: true });
+      await rename(notesDir, join(notesBackupDir, "notes"));
+      warnings.push(`Moved legacy notes ${notesDir} to ${join(notesBackupDir, "notes")}.`);
+    } catch (error) {
+      warnings.push(
+        `Could not move legacy notes ${notesDir}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  for (const file of files) {
+    if (!(await pathExists(join(dir, file.name)))) continue;
+    try {
+      await rename(join(dir, file.name), file.target);
+    } catch (error) {
+      warnings.push(
+        `Could not move legacy file ${file.name}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
   }
 }
 
@@ -249,6 +320,11 @@ async function readLegacyDates(
     dates.set(key, { createdAt: record.createdAt, updatedAt: record.updatedAt });
   }
   return dates;
+}
+
+/** `<dataDir>/domains/self/<key>` -> `<dataDir>`; keeps migration backups in the sibling tree. */
+function thisDataDir(selfDomainDir: string): string {
+  return dirname(dirname(dirname(selfDomainDir)));
 }
 
 async function pathExists(path: string): Promise<boolean> {

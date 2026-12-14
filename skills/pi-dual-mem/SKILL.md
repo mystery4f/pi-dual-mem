@@ -60,7 +60,7 @@ A manual `projectKey` overrides the derived key; `projectAliases` maps a derived
 - A `confirm` write is only pending in the current process; after a restart its id no longer exists and the write must be issued again.
 - File not found: check `dataDir`, then the three directories above; for a self domain also check that the current directory's git remote matches the one used when the entry was written.
 - Written entry not visible to the model: the session uses a frozen snapshot; open a new session, compact, or run `/dual-mem refresh`. `dual_mem_read` always reads disk.
-- Write rejected for capacity: `/dual-mem status` shows usage; the plugin never auto-deletes — the user decides. The previous version of a written entry file is kept next to it as `<name>.slug.md.bak`.
+- Write rejected for capacity: `/dual-mem status` shows usage; the plugin never auto-deletes — the user decides. The previous version of a written entry file is kept outside the data directory, mirroring its path under `<dataDir>-bak/` (default `~/.pi/agent/dual-mem-bak/`), as `<slug>.md.bak`.
 - Load failure: the message includes `E_MEMORY_UNAVAILABLE` and the path; check write permission and UTF-8 without BOM.
 - Rules or entries missing from the model's prompt while `/dual-mem status` looks healthy: prove it on the wire. `npm run probe:load` loads the package through pi's real loader and exits non-zero when the extension was dropped; `npm run probe:wire -- <label> <package>...` sends two prompts to a local stub and prints each request's top-level tags (bodies under `.tmp/wire/`); `npm run probe:scan -- <session.jsonl> [last]` lists what a recorded session carried.
 ## Editing one entry by hand

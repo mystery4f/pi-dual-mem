@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EntryStore } from "../../src/entry-store.js";
 
@@ -106,6 +106,18 @@ describe("EntryStore.upsert", () => {
     expect(state.entries.map((entry) => entry.name).sort()).toEqual(["a/b", "a_b"]);
     const files = (await readdir(dir)).filter((file) => file.endsWith(".md"));
     expect(files).toHaveLength(2);
+  });
+
+  it("keeps the .bak in backupDir when one is configured", async () => {
+    const backupDir = join(dir, "..", "backup-tree", "entries");
+    const separate = new EntryStore({ dir, backupDir, bodyLimit: 4_000, descriptionLimit: 200 });
+    const first = await separate.upsert({ name: "fact", type: "gotcha", body: "old" });
+    if (!first.ok) throw new Error("expected ok");
+    await separate.upsert({ name: "fact", type: "gotcha", body: "new" });
+    expect(await readFile(join(backupDir, `${basename(first.value.file)}.bak`), "utf8")).toContain(
+      "old",
+    );
+    expect((await readdir(dir)).some((file) => file.endsWith(".bak"))).toBe(false);
   });
 
   it("keeps a .bak next to a rewritten entry file", async () => {

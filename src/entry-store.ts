@@ -8,7 +8,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ENTRY_NAME_LIMIT,
   type EntryRecord,
@@ -24,6 +24,12 @@ import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./
 export interface EntryStoreOptions {
   /** Absolute path of the `entries/` directory. */
   readonly dir: string;
+  /**
+   * Absolute directory for `<slug>.md.bak` copies. Backups stay out of the
+   * data directory so it only holds current entries; default is the entry's
+   * own directory (tests that do not care where the copy lands).
+   */
+  readonly backupDir?: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
 }
@@ -62,11 +68,13 @@ export interface EntryDeleteOutcome {
 
 export class EntryStore {
   readonly dir: string;
+  private readonly backupDir: string | undefined;
   private readonly bodyLimit: number;
   private readonly descriptionLimit: number;
 
   constructor(options: EntryStoreOptions) {
     this.dir = options.dir;
+    this.backupDir = options.backupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
   }
@@ -154,7 +162,7 @@ export class EntryStore {
     let file: string;
     if (existing) {
       file = existing.file;
-      await backupFile(file);
+      await backupFile(file, this.backupDir);
     } else {
       file = await this.freeSlugPath(slugForName(name));
     }
@@ -203,7 +211,7 @@ export class EntryStore {
     }
     const target = matches[0];
     if (!target) return failure("E_INVALID", "No entry matches the query.");
-    await backupFile(target.file);
+    await backupFile(target.file, this.backupDir);
     try {
       await rm(target.file, { force: true });
     } catch (error) {
@@ -288,14 +296,24 @@ function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-async function backupFile(file: string): Promise<void> {
+/**
+ * The backup tree that mirrors a data directory: `<dataDir>-bak`. Backups are
+ * kept out of `dataDir` so the store a person browses holds current entries only.
+ */
+export function backupRootFor(dataDir: string): string {
+  return `${dataDir}-bak`;
+}
+
+async function backupFile(file: string, backupDir: string | undefined): Promise<void> {
   try {
     await stat(file);
   } catch {
     return; // Nothing to back up yet.
   }
+  const target = backupDir === undefined ? `${file}.bak` : join(backupDir, `${basename(file)}.bak`);
   try {
-    await copyFile(file, `${file}.bak`);
+    if (backupDir !== undefined) await mkdir(backupDir, { recursive: true });
+    await copyFile(file, target);
   } catch (error) {
     throw new MemoryUnavailableError(file, error);
   }

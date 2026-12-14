@@ -21,6 +21,8 @@ export type MemoryLocation = "global" | "self" | (string & {});
 export interface DomainStoresOptions {
   readonly layout: DomainLayout;
   readonly globalEntriesDir: string;
+  /** Where the global store keeps `<slug>.md.bak` copies; defaults to the entries directory. */
+  readonly globalBackupDir?: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
 }
@@ -33,6 +35,7 @@ export interface ResolvedLocation {
 export class DomainStores {
   private layout: DomainLayout;
   private globalDir: string;
+  private globalBackupDir: string | undefined;
   private bodyLimit: number;
   private descriptionLimit: number;
   private globalCache: EntryStore | undefined;
@@ -40,6 +43,7 @@ export class DomainStores {
   constructor(options: DomainStoresOptions) {
     this.layout = options.layout;
     this.globalDir = options.globalEntriesDir;
+    this.globalBackupDir = options.globalBackupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
   }
@@ -47,6 +51,7 @@ export class DomainStores {
   configure(options: DomainStoresOptions): void {
     this.layout = options.layout;
     this.globalDir = options.globalEntriesDir;
+    this.globalBackupDir = options.globalBackupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
     this.globalCache = undefined;
@@ -105,6 +110,7 @@ export class DomainStores {
     if (this.globalCache === undefined) {
       this.globalCache = new EntryStoreClass({
         dir: this.globalDir,
+        backupDir: this.globalBackupDir,
         bodyLimit: this.bodyLimit,
         descriptionLimit: this.descriptionLimit,
       });

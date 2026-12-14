@@ -12,6 +12,7 @@ import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, loadConfig } from "./config.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
+import { backupRootFor } from "./entry-store.js";
 import {
   type DomainBlock,
   memorySections,
@@ -51,6 +52,7 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   const domainStores = new DomainStores({
     layout: domainLayout,
     globalEntriesDir: join(config.dataDir, "global", "entries"),
+    globalBackupDir: join(backupRootFor(config.dataDir), "global", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
   });
@@ -70,6 +72,7 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     domainStores.configure({
       layout: domainLayout,
       globalEntriesDir: join(next.dataDir, "global", "entries"),
+      globalBackupDir: join(backupRootFor(next.dataDir), "global", "entries"),
       bodyLimit: next.entryBodyCharLimit,
       descriptionLimit: next.descriptionCharLimit,
     });
