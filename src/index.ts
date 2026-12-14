@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ChangeLog } from "./changes.js";
@@ -14,14 +14,8 @@ import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath }
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import { backupRootFor } from "./entry-store.js";
-import {
-  type DomainBlock,
-  memorySections,
-  renderDomainsSection,
-  renderEntryIndexLines,
-  renderSectionsForPrompt,
-  sectionsMissingFrom,
-} from "./injection.js";
+import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
+import { applyInjectionBudget, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
 import { SnapshotService } from "./snapshot.js";
@@ -55,6 +49,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     dataDir: config.dataDir,
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
     keyOptions: { projectKey: config.projectKey, aliases: config.projectAliases },
     activeDomains: config.activeDomains,
     definedDomains: config.domainDefinitions,
@@ -65,6 +60,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     globalBackupDir: join(backupRootFor(config.dataDir), "global", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
   });
 
   const applyConfig = (next: DualMemConfig): void => {
@@ -75,6 +71,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
       descriptionLimit: next.descriptionCharLimit,
+      indexLimit: next.indexCharLimit,
       keyOptions: { projectKey: next.projectKey, aliases: next.projectAliases },
       activeDomains: next.activeDomains,
       definedDomains: next.domainDefinitions,
@@ -85,6 +82,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       globalBackupDir: join(backupRootFor(next.dataDir), "global", "entries"),
       bodyLimit: next.entryBodyCharLimit,
       descriptionLimit: next.descriptionCharLimit,
+      indexLimit: next.indexCharLimit,
     });
   };
   const ensureConfig = (): DualMemConfig => {
@@ -97,10 +95,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
 
   const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
-    ensureConfig();
-    const global = await readGlobalSection(domainStores, ctx);
-    const domains = await readDomainsSection(domainLayout, ctx);
-    return { global, domains };
+    const activeConfig = ensureConfig();
+    const sections = await collectSections(domainLayout, domainStores, ctx);
+    return applyInjectionBudget(sections, activeConfig.injectionCharLimit);
   });
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
@@ -209,58 +206,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     ensureConfig,
     userConfigPath: userConfigPath(agentDir),
   });
-}
-
-/**
- * Build the `dual-mem-domains` text: the self domain first, then each active
- * shared domain, as index blocks with an Active domains index up front.
- */
-async function readDomainsSection(layout: DomainLayout, ctx: ExtensionContext): Promise<string> {
-  try {
-    const resolved = await layout.resolve(ctx.cwd);
-    const selfEntries = await resolved.self.read();
-    const selfBlock: DomainBlock = {
-      heading: `## this project (${basename(resolved.identity.root)})`,
-      lines: renderEntryIndexLines(selfEntries.entries),
-    };
-    const sharedBlocks: DomainBlock[] = [];
-    const sharedDescriptions: { name: string; description: string }[] = [];
-    for (const shared of resolved.shared) {
-      const state = await shared.store.read();
-      sharedBlocks.push({
-        heading: `## domain ${shared.name} — ${layout.definedDomain(shared.name)?.description ?? ""}`,
-        lines: renderEntryIndexLines(state.entries),
-      });
-      const definition = layout.definedDomain(shared.name);
-      sharedDescriptions.push({ name: shared.name, description: definition?.description ?? "" });
-    }
-    return renderDomainsSection({
-      self: selfBlock,
-      shared: sharedBlocks,
-      selfDescription: "the current repository's own memory",
-      sharedDescriptions,
-    });
-  } catch {
-    // Injection treats an unreadable layout as empty; /dual-mem status reports
-    // the failure separately instead of breaking every turn.
-    return "";
-  }
-}
-
-async function readGlobalSection(
-  domainStores: DomainStores,
-  ctx: ExtensionContext,
-): Promise<string> {
-  try {
-    const resolved = await domainStores.resolve(ctx, "global");
-    if (!resolved.ok) return "";
-    const state = await resolved.value.store.read();
-    return renderEntryIndexLines(state.entries).join("\n");
-  } catch {
-    // Injection treats an unreadable store as empty; /dual-mem status reports
-    // the failure separately instead of breaking every turn.
-    return "";
-  }
 }
 
 async function buildStatus(

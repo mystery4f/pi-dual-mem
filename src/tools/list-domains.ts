@@ -59,6 +59,7 @@ export function createListDomainsTool(options: ListDomainsOptions): ToolDefiniti
                 dir: path,
                 bodyLimit: config.entryBodyCharLimit,
                 descriptionLimit: config.descriptionCharLimit,
+                indexLimit: config.indexCharLimit,
               }).read()
             ).entries.length;
           } catch (caught) {

@@ -35,6 +35,8 @@ export interface EntryStoreOptions {
   readonly backupDir?: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
+  /** Budget for the derived index; a write may not push it past this. */
+  readonly indexLimit?: number;
 }
 
 export interface EntryReadState {
@@ -74,12 +76,14 @@ export class EntryStore {
   private readonly backupDir: string | undefined;
   private readonly bodyLimit: number;
   private readonly descriptionLimit: number;
+  private readonly indexLimit: number;
 
   constructor(options: EntryStoreOptions) {
     this.dir = options.dir;
     this.backupDir = options.backupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
+    this.indexLimit = options.indexLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
   }
 
   async read(): Promise<EntryReadState> {
@@ -164,6 +168,17 @@ export class EntryStore {
           file: existing.file,
         },
       };
+    }
+
+    const projected = renderEntryIndexBlock(
+      sortEntryRecords([...entries.filter((candidate) => candidate.name !== name), record]),
+    ).length;
+    const current = renderEntryIndexBlock(sortEntryRecords(entries)).length;
+    if (projected > this.indexLimit && projected > current) {
+      return failure(
+        "E_CAPACITY",
+        `The index would reach ${projected} characters and pass its ${this.indexLimit}-character budget. Merge or delete entries first; /dual-mem audit lists candidates.`,
+      );
     }
 
     let file: string;

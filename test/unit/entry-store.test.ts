@@ -35,7 +35,9 @@ describe("EntryStore.upsert", () => {
       /^---\nname: rtk lint 分两步\ndescription: 先 lint:check 再 eslint\ntype: workflow\n/,
     );
     const state = await store.read();
-    expect(state.indexUsage).toBe("- [workflow] rtk lint 分两步 — 先 lint:check 再 eslint".length);
+    expect(state.indexUsage).toBe(
+      "**workflow:**\n- rtk lint 分两步 — 先 lint:check 再 eslint".length,
+    );
     expect(state.entries[0]?.body ?? "").toContain("先 lint:check");
   });
 
@@ -247,5 +249,54 @@ describe("EntryStore concurrency", () => {
     const state = await store.read();
     expect(state.entries).toHaveLength(8);
     expect(state.invalid).toHaveLength(0);
+  });
+});
+
+describe("EntryStore index budget", () => {
+  it("refuses a write that would push the index past its budget", async () => {
+    const budgeted = new EntryStore({
+      dir,
+      bodyLimit: 4_000,
+      descriptionLimit: 200,
+      indexLimit: 45,
+    });
+    const first = await budgeted.upsert({ name: "one", type: "gotcha", body: "first fact" });
+    expect(first.ok).toBe(true);
+    const second = await budgeted.upsert({ name: "two", type: "gotcha", body: "second fact" });
+    expect(second.ok).toBe(false);
+    if (!second.ok) {
+      expect(second.code).toBe("E_CAPACITY");
+      expect(second.message).toContain("45-character budget");
+    }
+    expect((await budgeted.read()).entries).toHaveLength(1);
+  });
+
+  it("refuses a growing update while the index is over budget, allows a shrinking one", async () => {
+    await store.upsert({
+      name: "a",
+      description: "short description",
+      type: "gotcha",
+      body: "fact",
+    });
+    const budgeted = new EntryStore({
+      dir,
+      bodyLimit: 4_000,
+      descriptionLimit: 200,
+      indexLimit: 30,
+    });
+    const grow = await budgeted.upsert({
+      name: "a",
+      description: "a much longer description that grows the index",
+      type: "gotcha",
+      body: "fact",
+    });
+    expect(grow.ok).toBe(false);
+    const shrink = await budgeted.upsert({
+      name: "a",
+      description: "s",
+      type: "gotcha",
+      body: "fact",
+    });
+    expect(shrink.ok).toBe(true);
   });
 });

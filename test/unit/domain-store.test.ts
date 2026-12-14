@@ -33,6 +33,7 @@ function layout(active: string[] = ["pi-plugin"]): DomainLayout {
     dataDir,
     bodyLimit: 4000,
     descriptionLimit: 200,
+    indexLimit: 12000,
     keyOptions: KEY_OPTIONS,
     activeDomains: active,
     definedDomains: DEFINED,

@@ -28,6 +28,7 @@ export interface DomainLayoutOptions {
   readonly dataDir: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
+  readonly indexLimit: number;
   readonly keyOptions: ProjectKeyOptions;
   /** Ordered shared-domain activation list; the self domain is always active. */
   readonly activeDomains: readonly string[];
@@ -75,6 +76,7 @@ export class DomainLayout {
       backupDir: join(backupRootFor(this.options.dataDir), "domains", "shared", name, "entries"),
       bodyLimit: this.options.bodyLimit,
       descriptionLimit: this.options.descriptionLimit,
+      indexLimit: this.options.indexLimit,
     });
   }
 
@@ -99,6 +101,7 @@ export class DomainLayout {
       backupDir: join(backupRootFor(this.options.dataDir), "domains", "self", encoded, "entries"),
       bodyLimit: this.options.bodyLimit,
       descriptionLimit: this.options.descriptionLimit,
+      indexLimit: this.options.indexLimit,
     });
     const shared: { name: string; store: EntryStore }[] = [];
     for (const name of this.options.activeDomains) {

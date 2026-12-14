@@ -25,6 +25,7 @@ export interface DomainStoresOptions {
   readonly globalBackupDir?: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
+  readonly indexLimit: number;
 }
 
 export interface ResolvedLocation {
@@ -38,6 +39,7 @@ export class DomainStores {
   private globalBackupDir: string | undefined;
   private bodyLimit: number;
   private descriptionLimit: number;
+  private indexLimit: number;
   private globalCache: EntryStore | undefined;
 
   constructor(options: DomainStoresOptions) {
@@ -46,6 +48,7 @@ export class DomainStores {
     this.globalBackupDir = options.globalBackupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
+    this.indexLimit = options.indexLimit;
   }
 
   configure(options: DomainStoresOptions): void {
@@ -54,6 +57,7 @@ export class DomainStores {
     this.globalBackupDir = options.globalBackupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
+    this.indexLimit = options.indexLimit;
     this.globalCache = undefined;
   }
 
@@ -113,6 +117,7 @@ export class DomainStores {
         backupDir: this.globalBackupDir,
         bodyLimit: this.bodyLimit,
         descriptionLimit: this.descriptionLimit,
+        indexLimit: this.indexLimit,
       });
     }
     return this.globalCache;
