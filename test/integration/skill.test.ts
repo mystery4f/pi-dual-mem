@@ -43,8 +43,12 @@ async function writeMemory(filePath: string, body: string): Promise<void> {
 describe("companion skill", () => {
   it("names both stores, every setting and the troubleshooting order", async () => {
     const text = await readFile(skillPath, "utf8");
-    expect(text).toContain("~/.pi/agent/dual-mem/global/MEMORY.md");
-    expect(text).toContain("~/.pi/agent/dual-mem/projects/<project-key>/MEMORY.md");
+    expect(text).toContain("~/.pi/agent/dual-mem/global/entries/");
+    expect(text).toContain("domains/self/<encoded project key>/entries/");
+    expect(text).toContain("domains/shared/<domain name>/entries/");
+    expect(text).toContain("domainDefinitions");
+    expect(text).toContain("defaultDomains");
+    expect(text).toContain("pi-dual-mem.domains");
     expect(text).toContain("indexCharLimit");
     expect(text).toContain("12000");
     expect(text).toContain("injectionCharLimit");
@@ -56,7 +60,7 @@ describe("companion skill", () => {
     expect(text).toContain("local/");
     expect(text).toContain("Troubleshooting order");
     expect(text).toContain("E_MEMORY_UNAVAILABLE");
-    expect(text).toContain("MEMORY.md.bak");
+    expect(text).toContain("entries/.index.md");
   });
 
   it("reports every invalid setting by key and keeps the defaults", () => {
@@ -110,9 +114,9 @@ describe("list-memories script", () => {
     const root = await tempRoot("pi-dual-mem-skill-");
     const agentDir = join(root, "agent");
     const dataDir = join(root, "data");
-    const globalFile = join(dataDir, "global", "MEMORY.md");
-    const projectName = "github.com__owner__repo";
-    const projectFile = join(dataDir, "projects", projectName, "MEMORY.md");
+    const globalDir = join(dataDir, "global", "entries");
+    const selfDir = join(dataDir, "domains", "self", "github.com__owner__repo", "entries");
+    const sharedDir = join(dataDir, "domains", "shared", "pi-plugin", "entries");
     await mkdir(agentDir, { recursive: true });
     await writeFile(
       join(agentDir, "settings.json"),
@@ -120,10 +124,22 @@ describe("list-memories script", () => {
       "utf8",
     );
     await writeMemory(
-      globalFile,
-      "- [preference] Use pnpm.\n- [gotcha] Node 22 is required.\nnot a memory line\n",
+      join(globalDir, "use-pnpm.md"),
+      "---\nname: Use pnpm\ntype: preference\ndescription: Package manager choice\n---\n\nUse pnpm.\n",
     );
-    await writeMemory(projectFile, "- [architecture] Uses vitest.\n");
+    await writeMemory(
+      join(globalDir, "node-22.md"),
+      "---\nname: Node 22\ntype: gotcha\n---\n\nNode 22 is required.\n",
+    );
+    await writeMemory(
+      join(selfDir, "uses-vitest.md"),
+      "---\nname: Uses vitest\ntype: architecture\n---\n\nUses vitest.\n",
+    );
+    await writeMemory(
+      join(sharedDir, "cards.md"),
+      "---\nname: Tool cards\ntype: convention\n---\n\nCards are self-rendered.\n",
+    );
+    await writeFile(join(globalDir, "broken.md"), "no frontmatter here\n", "utf8");
 
     const output = execFileSync(process.execPath, [scriptPath], {
       cwd: repoRoot,
@@ -131,11 +147,13 @@ describe("list-memories script", () => {
       encoding: "utf8",
     });
 
-    expect(output).toContain(`Global memory: ${globalFile} (2 entries, 1 invalid lines)`);
-    expect(output).toContain("  - [preference] Use pnpm.");
-    expect(output).toContain("  - [gotcha] Node 22 is required.");
-    expect(output).toContain(`Project memory (${projectName}): ${projectFile} (1 entries)`);
-    expect(output).toContain("  - [architecture] Uses vitest.");
+    expect(output).toContain(`Global memory: ${globalDir} (2 entries, 1 invalid files)`);
+    expect(output).toContain("  - [preference] Use pnpm — Package manager choice");
+    expect(output).toContain("  - [gotcha] Node 22 — Node 22 is required.");
+    expect(output).toContain(`Self domain (github.com__owner__repo): ${selfDir} (1 entries)`);
+    expect(output).toContain("  - [architecture] Uses vitest — Uses vitest.");
+    expect(output).toContain(`Shared domain (pi-plugin): ${sharedDir} (1 entries)`);
+    expect(output).toContain("  - [convention] Tool cards — Cards are self-rendered.");
   });
 
   it("still marks the global store when no project store exists", async () => {
@@ -155,7 +173,7 @@ describe("list-memories script", () => {
       encoding: "utf8",
     });
 
-    expect(output).toContain(`Global memory: ${join(dataDir, "global", "MEMORY.md")} (missing)`);
-    expect(output).not.toContain("Project memory");
+    expect(output).toContain(`Global memory: ${join(dataDir, "global", "entries")} (missing)`);
+    expect(output).not.toContain("Self domain");
   });
 });

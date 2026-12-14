@@ -7,7 +7,8 @@
  *
  * With PI_CODING_AGENT_DIR set, the script reads that profile; otherwise it
  * uses ~/.pi/agent. The pi-dual-mem.dataDir setting and ~ expansion are
- * matched to src/config.ts.
+ * matched to src/config.ts. v3 layout: one entry file per memory under
+ * `<store>/entries/`; legacy MEMORY.md lines are reported, never parsed.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -19,50 +20,58 @@ const agentDir = expandHome(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), "
 const settings = readSettings(join(agentDir, "settings.json"));
 const section = isRecord(settings?.["pi-dual-mem"]) ? settings["pi-dual-mem"] : {};
 const dataDir = resolve(expandHome(section.dataDir ?? join(agentDir, "dual-mem")));
-
-const stores = [{ label: "Global memory", path: join(dataDir, "global", "MEMORY.md") }];
-const projectsDir = join(dataDir, "projects");
-if (existsSync(projectsDir)) {
-  for (const name of readdirSync(projectsDir, { withFileTypes: true })
+const stores = [{ label: "Global memory", dir: join(dataDir, "global", "entries") }];
+for (const [label, base] of [
+  ["Self domain", join(dataDir, "domains", "self")],
+  ["Shared domain", join(dataDir, "domains", "shared")],
+]) {
+  if (!existsSync(base)) continue;
+  const names = readdirSync(base, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
-    .sort()) {
-    stores.push({
-      label: `Project memory (${name})`,
-      path: join(projectsDir, name, "MEMORY.md"),
-    });
-  }
+    .sort();
+  for (const name of names)
+    stores.push({ label: `${label} (${name})`, dir: join(base, name, "entries") });
 }
-
-for (const store of stores) {
-  printStore(store.label, store.path);
-}
-
-function printStore(label, filePath) {
-  if (!existsSync(filePath)) {
-    console.log(`${label}: ${filePath} (missing)`);
+for (const store of stores) printStore(store.label, store.dir);
+function printStore(label, entriesDir) {
+  if (!existsSync(entriesDir)) {
+    console.log(`${label}: ${entriesDir} (missing)`);
     return;
   }
-  const lines = readFileSync(filePath, "utf8").replace(/\r\n?/g, "\n").split("\n");
+  const files = readdirSync(entriesDir)
+    .filter((name) => name.endsWith(".md") && !name.endsWith(".md.bak"))
+    .sort();
   const entries = [];
   let invalid = 0;
-  for (const line of lines) {
-    if (line.trim() === "") continue;
-    const match = /^- \[([^\]]+)\] (.*)$/.exec(line);
-    if (match === null || (match[2] ?? "").trim() === "") {
-      invalid += 1;
-      continue;
-    }
-    entries.push({ category: match[1] ?? "", content: match[2] ?? "" });
+  for (const name of files) {
+    const parsed = parseEntry(readFileSync(join(entriesDir, name), "utf8"));
+    if (parsed === undefined) invalid += 1;
+    else entries.push(parsed);
   }
   console.log(
-    `${label}: ${filePath} (${entries.length} entries${invalid > 0 ? `, ${invalid} invalid lines` : ""})`,
+    `${label}: ${entriesDir} (${entries.length} entries${invalid > 0 ? `, ${invalid} invalid files` : ""})`,
   );
-  for (const entry of entries) {
-    console.log(`  - [${entry.category}] ${entry.content}`);
-  }
+  for (const entry of entries)
+    console.log(`  - [${entry.type}] ${entry.name} — ${entry.description}`);
 }
-
+/** Frontmatter `name`/`type`/`description` plus the first body line, or undefined. */
+function parseEntry(text) {
+  const match = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text.replace(/\r\n?/g, "\n"));
+  if (match === null) return undefined;
+  const fields = {};
+  for (const line of (match[1] ?? "").split("\n")) {
+    const pair = /^([a-zA-Z]+):\s?(.*)$/.exec(line);
+    if (pair !== null) fields[pair[1] ?? ""] = pair[2] ?? "";
+  }
+  const name = fields.name;
+  const type = fields.type;
+  if (name === undefined || name === "" || type === undefined) return undefined;
+  const body = (match[2] ?? "").trim();
+  const described = typeof fields.description === "string" ? fields.description.trim() : "";
+  const description = described !== "" ? described : (body.split("\n")[0] ?? "");
+  return { name, type, description };
+}
 function readSettings(filePath) {
   try {
     return JSON.parse(readFileSync(filePath, "utf8"));
@@ -70,16 +79,11 @@ function readSettings(filePath) {
     return undefined;
   }
 }
-
 function expandHome(path) {
   if (path === "~") return homedir();
   if (path.startsWith("~/") || path.startsWith("~\\")) return join(homedir(), path.slice(2));
   return path;
 }
-
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-
-// The project key is not resolved for listing: every existing project store
-// is printed, including stores created by other checkouts on this machine.
