@@ -20,21 +20,49 @@ _避免_: 类型、type、标签。
 
 _避免_: 用户记忆、user memory、通用库。
 
+## 领域记忆（domain memory）
+
+按领域组织、可跨项目复用的记忆库。不是「仓库的记忆」，而是「一类工作的记忆」：一个项目同时读到自身域与多个共享域，一个共享域可被多个项目激活。取代旧词「项目记忆」。
+
+_避免_: 项目记忆、仓库记忆、repo memory。
+
+## 自身域（self domain）
+
+领域记忆的一种，身份取自项目键，只有当前项目读到。保存这个仓库特有的技术栈、目录结构、接口约定、已知坑与阶段决策。默认文件是 `domains/<项目键>/MEMORY.md`，永远处于激活状态。
+
+_避免_: 项目记忆、项目库、本地域、project domain。
+
+## 共享域（shared domain）
+
+领域记忆的一种，按名字定义、由项目显式激活，保存跨项目通用的领域知识（如 pi 插件开发约定、git 操作坑）。定义在用户级设置，激活在项目设置里；一个共享域只有一份内容，所有激活它的项目读到同一份。
+
+_避免_: 全局域、公共库、共享项目记忆。
+
+## 域定义（domain definition）
+
+用户级设置 `pi-dual-mem.domainDefinitions` 里的一条：域名加一句说明。说明会进 `dual-mem-domains` 开头的索引，模型据此选择写入哪个域；没有定义的域名不能激活。
+
+_避免_: 领域声明、domain config、域注册。
+
+## 域激活（domain activation）
+
+决定某个项目注入哪些共享域的列表：项目设置 `pi-dual-mem.domains`；项目里没有这个键时用用户级默认 `pi-dual-mem.defaultDomains`，项目列表存在则整份替换默认。顺序即注入顺序；自身域永远激活，不写进列表。
+
+_避免_: 挂载、订阅、enabled domains。
+
 ## 项目记忆（project memory）
 
-只属于当前项目的记忆库，保存技术栈、目录结构、接口约定、已知 Bug 与阶段决策。默认文件是 `projects/<项目键>/MEMORY.md`。
-
-_避免_: 工作区记忆、workspace memory、仓库库。
+已废弃，v3 起由领域记忆取代：原先的项目库改称自身域，跨项目通用的部分提升为共享域。
 
 ## 记忆明细（memory detail）
 
-项目记忆条目引用的本地 Markdown 文件，放在项目记忆目录的 `notes/` 下；条目只留一条可独立阅读的概述，过程、命令、日志与长清单放在该文件；条目末尾用相对路径 `notes/<slug>.md` 引用。明细文件不参与记忆容量计算，也不进入双库注入。
+任一记忆条目引用的本地 Markdown 文件，放在该库目录的 `notes/` 下；条目只留一条可独立阅读的概述，过程、命令、日志与长清单放在该文件；条目末尾用相对路径引用。共享域的明细按 `notes/<项目键>/<slug>.md` 分子目录，防止两个项目同名覆盖。明细文件不参与记忆容量计算，也不进入注入。
 
 _避免_: 笔记、附件、note、memory annex。
 
 ## 作用域（scope）
 
-记忆条目所属的层级，只有两个值：`global` 与 `project`。`project` 永远指当前项目，不指任意其他项目。
+记忆条目所属的层级：`global`（全局库）与 `domain`（领域记忆，再分自身域与共享域）。工具里的 `domain` 参数可再指定共享域名，省略即自身域。
 
 _避免_: 层级、level、target。
 
@@ -45,25 +73,25 @@ _避免_: 层级、level、target。
 _避免_: 项目名、仓库名、project id。
 ## 项目分组（project group）
 
-计划中的概念：若干个仓库共享同一份项目记忆时，它们组成一个项目分组。分组如何声明、与项目键的关系、旧分库如何迁移都尚未决定，见 `docs/plan-multi-repo-projects.md`；现状下用同一个手写 `projectKey` 让多个仓库落到同一库。
+两个仓库需要共享同一份记忆时的组织方式：让它们落进同一自身域（同一个手写 `projectKey`），或让两个项目激活同一共享域；正式的分组声明仍未决定，见 `docs/plan-multi-repo-projects.md`。
 
 _避免_: 多仓库项目、共享项目、workspace、monorepo（那只是分组的一种形态）。
 
 ## 记忆存储（memory store）
 
-一个作用域对应的 `MEMORY.md` 文件加它在内存中的条目列表。存储只负责读写与容量校验，不负责注入。
+一个作用域（全局库或某个域）对应的 `MEMORY.md` 文件加它在内存中的条目列表。存储只负责读写与容量校验，不负责注入。
 
 _避免_: 数据库、database、缓存。
 
 ## 记忆快照（memory snapshot）
 
-会话第一次进入时从两个存储读出的注入文本，按会话冻结并持久化。同一会话的 resume、fork 与普通轮次都复用它；只有新会话或压缩后才重新生成。
+会话第一次进入时从全局库与各激活域读出的注入文本，按会话冻结并持久化。同一会话的 resume、fork 与普通轮次都复用它；只有新会话或压缩后才重新生成。
 
 _避免_: 注入缓存、prompt cache、快照缓存。
 
 ## 注入（injection）
 
-把记忆快照放进系统提示的固定 section：`dual-mem-global`、`dual-mem-project`。指导文本放在 `dual-mem-guidance`。注入只改 `systemPromptOptions.sections`，不整体替换系统提示。
+把记忆快照放进系统提示的固定 section：`dual-mem-global`、`dual-mem-domains`。指导文本放在 `dual-mem-guidance`。注入只改 `systemPromptOptions.sections`，不整体替换系统提示。
 
 _避免_: 拼提示、prompt 拼接、塞上下文。
 
