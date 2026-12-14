@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -123,13 +123,13 @@ describe("/dual-mem show", () => {
 });
 
 describe("status bar", () => {
-  it("shows global and self entry counts on session start", async () => {
+  it("shows each library's index usage as a percentage on session start", async () => {
     const { root, fake, ctx } = await setup();
     await upsertEntry(fake, ctx, "status-1", {
       scope: "global",
       category: "preference",
       name: "pnpm",
-      content: "use pnpm",
+      content: "x".repeat(400),
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
@@ -137,7 +137,7 @@ describe("status bar", () => {
       value?.startsWith("mem "),
     );
     expect(status).toBeDefined();
-    expect(status).toContain("G 1");
+    expect(status).toMatch(/mem G [1-9]\d*% · S 0%/);
     expect(status).toContain("S 0");
   });
 });
@@ -199,5 +199,33 @@ describe("changes, undo and dates", () => {
     expect(show).not.toContain("second fact");
     const log = await runCommand(fake, ctx, "log 10");
     expect(log.match(/undo of/g)).toHaveLength(2);
+  });
+});
+
+describe("/dual-mem domain new", () => {
+  it("writes the same settings shape as the tool and keeps a backup", async () => {
+    const { root, fake, ctx } = await setup();
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = root;
+    try {
+      await writeFile(join(root, "settings.json"), '{ "theme": "dark" }\n', "utf8");
+      const message = await runCommand(fake, ctx, "domain new pi-plugin Building pi extensions");
+      expect(message).toContain('Created domain "pi-plugin".');
+      expect(message).toContain(`Settings: ${join(root, "settings.json")}`);
+      const settings = JSON.parse(await readFile(join(root, "settings.json"), "utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(settings).toEqual({
+        theme: "dark",
+        "pi-dual-mem": { domainDefinitions: { "pi-plugin": "Building pi extensions" } },
+      });
+      expect(await readFile(join(root, "settings.json.bak"), "utf8")).toBe('{ "theme": "dark" }\n');
+      const again = await runCommand(fake, ctx, "domain new pi-plugin Other");
+      expect(again).toContain("already defined");
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
   });
 });

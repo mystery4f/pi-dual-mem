@@ -23,7 +23,9 @@ import {
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
 import { SnapshotService } from "./snapshot.js";
+import { createCreateDomainTool } from "./tools/create-domain.js";
 import { createDeleteTool } from "./tools/delete.js";
+import { createListDomainsTool } from "./tools/list-domains.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
@@ -89,8 +91,8 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   });
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
-    ensureConfig();
-    const status = await buildStatus(domainStores, ctx);
+    const activeConfig = ensureConfig();
+    const status = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
     ctx.ui.setStatus(STATUS_KEY, status);
   };
 
@@ -173,6 +175,8 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     }),
   );
   pi.registerTool(createReadTool({ domainStores, ensureConfig }));
+  pi.registerTool(createCreateDomainTool({ ensureConfig, onChanged: refreshStatus }));
+  pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
   registerMemoryCommand(pi, {
     domainStores,
     snapshots,
@@ -235,17 +239,30 @@ async function readGlobalSection(
   }
 }
 
-async function buildStatus(domainStores: DomainStores, ctx: ExtensionContext): Promise<string> {
+async function buildStatus(
+  domainStores: DomainStores,
+  ctx: ExtensionContext,
+  indexLimit: number,
+): Promise<string> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
-    const counts = await Promise.all(
-      libraries.map(async (library) => (await library.store.read()).entries.length),
-    );
-    const global = counts[0] ?? 0;
-    const self = counts[1] ?? 0;
-    const shared = counts.slice(2).reduce((sum, count) => sum + count, 0);
-    return shared > 0 ? `mem G ${global} · S ${self} · D ${shared}` : `mem G ${global} · S ${self}`;
+    const states = await Promise.all(libraries.map(async (library) => library.store.read()));
+    const usage = states.map((state) => state.indexUsage);
+    const global = percentOf(usage[0] ?? 0, indexLimit);
+    const self = percentOf(usage[1] ?? 0, indexLimit);
+    const domains = usage.slice(2);
+    const parts = [`mem G ${global}%`, `S ${self}%`];
+    if (domains.length > 0) {
+      const usageSum = domains.reduce((sum, value) => sum + value, 0);
+      parts.push(`D ${percentOf(usageSum, indexLimit * domains.length)}%`);
+    }
+    return parts.join(" · ");
   } catch {
     return "memory unavailable";
   }
+}
+
+function percentOf(usage: number, limit: number): number {
+  if (limit <= 0) return 0;
+  return Math.min(100, Math.round((usage / limit) * 100));
 }

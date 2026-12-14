@@ -1,17 +1,21 @@
 /**
- * `/dual-mem` command: status, show, refresh, log, undo and confirm. Status is
+ * `/dual-mem` command: status, show, domain new, refresh, log, undo and confirm.
  * the human-facing view of every memory library; show prints one library's
  * entries with their sidecar timestamps; the write commands expose the
  * append-only change history.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
+import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexLine } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import type { PendingWrites } from "../pending.js";
+import { addDomainDefinition } from "../settings-writer.js";
 import type { SnapshotService } from "../snapshot.js";
 import { undoLastChange } from "../undo.js";
 
@@ -22,7 +26,7 @@ export interface MemoryCommandOptions {
   readonly pendingWrites?: PendingWrites;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
-  readonly ensureConfig?: () => void;
+  readonly ensureConfig?: () => DualMemConfig;
 }
 
 interface LibraryReport {
@@ -65,22 +69,55 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await undo(ctx, options);
         return;
       }
+      if (action === "domain" && parts[1] === "new" && parts.length >= 4) {
+        await createDomain(ctx, options, parts[2] ?? "", parts.slice(3).join(" "));
+        return;
+      }
       if (action === "confirm" && parts.length === 2) {
         await confirm(ctx, options, parts[1] ?? "");
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
+        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
         "info",
       );
     },
   });
 }
 
+async function createDomain(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  name: string,
+  description: string,
+): Promise<void> {
+  const result = await addDomainDefinition({ name, description });
+  if (!result.ok) {
+    ctx.ui.notify(result.message, "error");
+    return;
+  }
+  const config = options.ensureConfig?.();
+  await options.onChanged?.(ctx);
+  const lines = [
+    `Created domain "${result.value.name}".`,
+    `Description: ${result.value.description}`,
+    `Settings: ${result.value.settingsPath}`,
+    config === undefined
+      ? ""
+      : `Library: ${join(config.dataDir, "domains", "shared", result.value.name, "entries")}`,
+    result.value.backupPath === undefined ? "" : `Backup: ${result.value.backupPath}`,
+    "Settings are read at session start: the definition applies after a restart.",
+    "Activate it in a project through pi-dual-mem.domains in that project's .pi/settings.json.",
+  ].filter((line) => line !== "");
+  ctx.ui.notify(lines.join("\n"), "info");
+}
+
 async function showStatus(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
 ): Promise<void> {
+  const config = options.ensureConfig?.();
+  const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
   const reports = await readLibraryReports(ctx, options);
   const snapshot = await options.snapshots.ensure(ctx);
   const lines: string[] = ["pi-dual-mem status", ""];
@@ -92,7 +129,10 @@ async function showStatus(
     }
     lines.push(`  dir: ${report.store.dir}`);
     lines.push(`  entries: ${report.entries.length}`);
-    lines.push(`  index: ${report.indexUsage} characters`);
+    lines.push(
+      `  index: ${report.indexUsage} / ${indexLimit} characters (${percentOf(report.indexUsage, indexLimit)}%)`,
+    );
+    lines.push(`  backup: ${report.store.dir}.bak`);
     if (report.invalid > 0) {
       lines.push(`  invalid files: ${report.invalid}`);
     }
@@ -276,6 +316,10 @@ function formatDate(value: string | undefined): string | undefined {
   return date.toISOString().slice(0, 16).replace("T", " ");
 }
 
+function percentOf(usage: number, limit: number): number {
+  if (limit <= 0) return 0;
+  return Math.min(100, Math.round((usage / limit) * 100));
+}
 function countSnapshotEntries(section: string): number {
   return section.split("\n").filter((line) => line.startsWith("- [")).length;
 }
