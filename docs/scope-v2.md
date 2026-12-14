@@ -1,6 +1,6 @@
 # pi-dual-mem 范围（v2，草稿待签字）
 
-状态：草稿。对应 issue #8。签字之前不重置 `.pi-plugin-chain-state.md`，不切票，不写代码。v1 与 v1.1 的范围见 `docs/scope-v1.md`、`docs/scope-v1.1.md`。
+状态：草稿，前提待重画。对应 issue #8。v3 已签字并交付（`docs/scope-v3.md`，ADR-0015/0016）：项目记忆换成领域记忆、条目改文件、注入只发索引，因此本文件里所有以「项目记忆」「MEMORY.md 行」「project 作用域」为前提的段落都已过时——保留作意图记录，重画前不切票、不写代码。v1 与 v1.1 的范围见 `docs/scope-v1.md`、`docs/scope-v1.1.md`。
 
 ## 已定前提
 
