@@ -1,6 +1,6 @@
 # pi-dual-mem 范围（v3：领域记忆）
 
-状态：已签字（2026-12-14）。签字后按末节「切片顺序」建票；实现在独立会话，验收按「验收线」逐条核对。v1 与 v1.1 的范围见 `docs/scope-v1.md`、`docs/scope-v1.1.md`；v2 自动收集顺延到 v3 交付之后，草稿中的 `project` 前提按本文件重画。
+状态：已签字（2026-12-14）。签字后按末节「切片顺序」建票；实现在独立会话，验收按「验收线」逐条核对。v1 与 v1.1 的范围见 `docs/scope-v1.md`、`docs/scope-v1.1.md`；v2 自动收集顺延到 v3 交付之后，草稿中的 `project` 前提按本文件重画。同日二签修订：条目改文件、注入只发索引（ADR-0016），相关章节已按修订改写；修订前文本见 git 历史。
 
 ## 已定前提
 
@@ -11,8 +11,9 @@
 - 全局库规则不变（ADR-0013）：只收在任何项目、任何机器、任何时刻都成立的事实，不收日志。
 - 项目激活哪些共享域，由项目 `.pi/settings.json` 的 `pi-dual-mem.domains` 声明；项目没写这个键时用用户级 `pi-dual-mem.defaultDomains`，项目列表存在则整份替换。不做自动匹配。
 - 模型按注入的域名与说明选择写入目标；不填域名时写入自身域。
-- 容量按域独立计算，不做跨域合计上限（暂缓，见下表）。
+- 注入预算封顶每轮成本：全局与激活域的索引行合计受 `pi-dual-mem.injectionCharLimit`（默认 30,000 字符）限制；每库索引另受 `indexCharLimit`（默认 12,000）。
 - 注入快照仍按会话冻结（ADR-0004 的前提保留，快照内容改为多域）。
+- 记忆条目是文件不是行：一条一个 `entries/<slug>.md`（frontmatter：`name`、可选 `description`、`type`、`created`、`modified`），正文上限 4,000 字符；注入只发索引行，正文按需读（ADR-0016，取代 ADR-0002 / 0014 的格式、ADR-0007 的容量语义）。
 
 ## 做（v3）
 
@@ -20,13 +21,13 @@
 
 | 项 | 决定 |
 |---|---|
-| 全局记忆 | `global/MEMORY.md`，默认 8,000 字符，不变 |
+| 全局记忆 | `global/entries/*.md`；索引预算 `indexCharLimit` 默认 12,000 |
 | 自身域 | 每个项目自动一个，身份沿用项目键（ADR-0005）；存储从 `projects/<编码后的项目键>/` 迁到 `domains/self/<编码后的项目键>/`（自身域与共享域分子目录，手写 `projectKey` 与域名同名也不会相撞） |
-| 共享域 | 名字形如 `pi-plugin`、`git`；存储 `domains/shared/<域名>/MEMORY.md`；域名规则 `^[a-z][a-z0-9-]{0,63}$`；保留名 `self`、`global` 不能作域名 |
-| 域定义 | 用户级设置 `pi-dual-mem.domainDefinitions`：`{ "<域名>": "一句话说明" }`；说明必填，最多 200 字符 |
+| 自身域 | 每个项目自动一个，身份沿用项目键（ADR-0005）；存储从 `projects/<编码后的项目键>/` 迁到 `domains/self/<编码后的项目键>/`（条目在 `entries/` 子目录；自身域与共享域分子目录，手写 `projectKey` 与域名同名也不会相撞） |
+| 共享域 | 名字形如 `pi-plugin`、`git`；存储 `domains/shared/<域名>/entries/`；域名规则 `^[a-z][a-z0-9-]{0,63}$`；保留名 `self`、`global` 不能作域名 |
 | 域激活 | 项目级 `.pi/settings.json` 的 `pi-dual-mem.domains`：`["pi-plugin", "git"]`，顺序即注入顺序；缺这个键时用用户级 `pi-dual-mem.defaultDomains`，存在则整份替换；自身域永远激活，不在列表里写 |
 | 容量 | 每个域独立上限 `domainCharLimit`（默认 12,000），全局 8,000；超限只拒绝对应域的写入 |
-| 写入策略 | `writePolicy` 从 `{ global, project }` 改为 `{ global, domain }`；`domain` 同时管自身域与共享域 |
+| 预算 | 索引每库 `indexCharLimit` 12,000、全局与激活域合计 `injectionCharLimit` 30,000；正文每条 `entryBodyCharLimit` 4,000、`descriptionCharLimit` 200；索引超限截断注入，正文 / 描述超限拒绝写入 |
 | 域名显示 | 自身域的显示名取项目根目录名（如 `pi-dual-mem`）；工具里用 `self` 指代自身域 |
 
 ### 存储布局
@@ -34,21 +35,19 @@
 ```text
 <dataDir>/
   global/
-    MEMORY.md  MEMORY.md.bak  MEMORY.md.dates.json
+    entries/<slug>.md
   domains/
     self/<编码后的项目键>/         自身域；旧 projects/<键>/ 改名而来
-      MEMORY.md  MEMORY.md.bak  MEMORY.md.dates.json
-      notes/<slug>.md
+      entries/<slug>.md            每条一个文件，frontmatter 含 name/type/created/modified
     shared/<域名>/                 共享域
-      MEMORY.md  MEMORY.md.bak  MEMORY.md.dates.json
-      notes/<项目键>/<slug>.md
+      entries/<slug>.md
   changes.jsonl                    单份改动日志，记录带 scope / domain / storePath
   projects/                        旧目录，改名后不再使用
 ```
 
 - 设置不进数据目录：域定义与 `defaultDomains` 在用户 `settings.json`，项目激活在项目 `.pi/settings.json`。
 - 会话快照不进数据目录：存在会话记录（`pi-dual-mem:snapshot`）里。
-- 每个库一个 `MEMORY.md`，条目格式、容量、锁与备份规则沿用 v1；`changes.jsonl` 与 `undo` 的语义见迁移一节。
+- 每个库一个 `entries/` 目录；锁与备份按库沿用：每库一把 `.lock`，改写单条前先留该文件 `.bak`；日期进 frontmatter，`MEMORY.md.dates.json` 废除；`changes.jsonl` 与 `undo` 的语义见迁移一节。
 
 ### 域定义与激活
 
@@ -62,23 +61,26 @@
 
 - 建域两个入口：工具 `dual_mem_create_domain`（`name` + `description`，写用户级设置；已存在、非法名、保留名报错）与斜杠命令 `/dual-mem domain new <name> <说明>`，共用同一段写设置代码，写前留 `.bak`。
 - 查看域：`dual_mem_list_domains` 返回已定义域、是否被当前项目激活、条目数；命令行只看 `/dual-mem status` 的激活域。
-- 录入记忆只走模型：`dual_mem_upsert` 带 `scope: "domain"` 与 `domain`；不做人用录入命令。人工兜底是直接编辑 `MEMORY.md`，绕过容量校验、去重与改动日志。
+- 录入记忆只走模型：`dual_mem_upsert` 带 `name`（必填，≤120 字符）、可选 `description`（≤200）、`content`（正文，≤4,000）与 `scope` / `domain`；不做人用录入命令。人工兜底是直接增删 `entries/*.md`，绕过校验、去重与改动日志。
 - 激活不做工具与命令：只改项目 `.pi/settings.json`，一个项目只做一次。
-- 共享域的明细文件放 `domains/shared/<域名>/notes/<项目键>/<slug>.md`；条目末尾按相对路径引用，明细不计入容量。全局库不提供 notes。
-- 存量提升：迁移完成后提供一次性脚本，扫描各自身域条目、按域名关键词列出候选（默认只打印，`--write` 才搬），逐条由用户批准，不做自动判断。
+- 明细并入条目正文：没有独立 `notes/` 文件；正文上限 4,000 字符，写不下的事实该进仓库文档（ADR / scope），不该进记忆（ADR-0016）。
+- 存量提升：迁移完成后提供一次性脚本，扫描各自身域条目、按域名关键词列出候选（默认只打印，`--approve <编号>` 才搬），逐条由用户批准，不做自动判断。
 
 ### 注入与快照
 
 - 固定 section 从三段改为三段：`dual-mem-global`、`dual-mem-domains`、`dual-mem-guidance`；不再设置 `dual-mem-project`。
-- `dual-mem-domains` 的内容按「自身域在前，共享域按激活顺序」拼接，每块格式：
+- `dual-mem-domains` 的内容按「自身域在前，共享域按激活顺序」拼接，每块是索引行（不是全文）：
 
 ```text
 ## this project (pi-dual-mem)
-- [architecture] ...
+- [architecture] rtk lint 分两步 — 先 lint:check 再 eslint
+- [architecture] 快照按会话冻结 — 压缩后重建，写入不改当前快照
 
 ## domain pi-plugin — Building pi extensions and plugins
-- [convention] ...
+- [convention] 对外名字一律带插件名前缀 — 工具下划线、命令连字符
 ```
+
+索引行格式 `- [category] name — description`（description 缺省取正文首句）；`^…^` 是指向条目文件的 wikilink 式记号，仅作展示。
 
 - `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明）；空域只出现在索引里，不产生条目块，这样即使域是空的，模型也知道可以往哪里写。
 - 没有任何共享域时省略索引；自身域也为空时整个 section 为空、照旧不渲染空 section。
@@ -92,16 +94,17 @@
 
 | 工具 | 契约 |
 |---|---|
-| `dual_mem_upsert` | `scope: "global" \| "domain"`；`domain?: string` 仅当 `scope: "domain"`，省略或传 `"self"` 表示自身域；其余参数不变 |
-| `dual_mem_delete` | 同上：`scope`、可选 `domain`、`query` |
-| `dual_mem_read` | `scope?`、`domain?`；两者都省略时返回全局库与全部激活域，按库分块并带路径与用量 |
+| `dual_mem_upsert` | `scope: "global" \| "domain"`；`domain?: string` 仅当 `scope: "domain"`，省略或传 `"self"` 表示自身域；`name` 必填（≤120 字符，唯一定位键）、`description?`（≤200）、`content`（正文 ≤4,000）；不再按正文子串定位 |
+| `dual_mem_delete` | `scope`、可选 `domain`、`name`（或唯一子串）；命中零条或多条拒绝并列候选，文件不变 |
+| `dual_mem_read` | `scope?`、`domain?` 都省略时返回索引（与注入同文本）加各库路径与条数；带 `name` 时返回该条完整正文，精确命中优先、唯一子串次之，0 条或多条列候选拒绝 |
 | `dual_mem_move` | `from` / `to` 取 `"global"`、`"self"` 或共享域名；跨库两阶段写入语义不变（ADR-0010） |
 | `dual_mem_create_domain` | `name`、`description`；写用户级 `pi-dual-mem.domainDefinitions`，返回定义与库路径 |
 | `dual_mem_list_domains` | 无必填参数；返回已定义域、是否被当前项目激活、条目数 |
 
 - 工具描述与参数说明全英文（项目规则）；`domain` 参数说明必须写清「省略即当前项目自身域」，并指向注入里的域说明。
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
-- `/dual-mem status`：全局库一行；每个激活域一行（路径、条目数、字符用量与百分比、备份路径）；未知域与坏定义在此点名。
+- `/dual-mem status`：全局库一行；每个激活域一行（路径、条目数、索引用量与百分比、备份路径）；未知域与坏定义在此点名。
+- `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
 - `/dual-mem show [global|self|<域名>]`：默认显示全部；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
 - 状态栏显示 `mem G <全局百分比> · D <激活域合计百分比>`；激活域合计 = 各域用量之和 ÷ 各域上限之和。
@@ -109,18 +112,19 @@
 ### 迁移与兼容
 
 - 当前项目的旧目录 `projects/<编码后的项目键>/` 在首次解析时整体改名为 `domains/self/<编码后的项目键>/`；`notes/`、`.bak`、日期旁车文件一起搬。
+- 行式库机械转换成条目文件（自动、幂等、可重复）：每行建一个 `entries/<slug>.md`，`type` 取原类别，`name` 取原行首句（超 120 截断），整行余文进正文；原 `MEMORY.md` 留 `.bak`；转换后按条目格式重新计算用量。
 - 新旧目录同时存在时使用 `domains/self/`，旧目录保留不动并给一条警告，不自动合并。
 - `changes.jsonl` 旧记录里的 `scope: "project"` 在撤销时按自身域解释；新记录写 `scope: "domain"` 并带 `domain` 字段（自身域为 `"self"`）。
 - 旧快照 `{ global, project }` 继续可读；新快照只写 `{ global, domains }`。
 - 旧数据导入脚本的目标目录改为 `domains/self/<编码后的项目键>/`；`--projects-only` 语义不变。
-- 配置键 `projectCharLimit` 改名为 `domainCharLimit`；本机设置中未出现旧键，不做兼容分支。`projectKey`、`projectAliases` 保留，用于自身域身份。
+- 配置键改名并直接替换：`globalCharLimit` / `projectCharLimit`（`domainCharLimit`）废除，新增 `indexCharLimit` / `injectionCharLimit` / `entryBodyCharLimit` / `descriptionCharLimit`；本机设置中未出现旧键，不做兼容分支。`projectKey`、`projectAliases` 保留，用于自身域身份。
 
 ## 不做（v3）
 
 | 能力 | 理由 |
 |---|---|
 | 按文件特征自动匹配域 | 用户选定显式声明；规则引擎与误判不值得，先看真实使用 |
-| 跨域合计容量上限 | 先按每域独立上限；真的被提示词体积困扰再加 |
+| 写入时计算库总字符 | 索引注入预算封顶每轮成本，正文进的是按需读取；库总大小不再是注入成本 |
 | 每域独立写入策略与独立容量 | 统一策略够用，配置面越小越好 |
 | 删除域定义（工具与命令） | 库非空或仍被激活时删起来危险；删除保留给人手改设置，文件不动 |
 | 工具或命令写项目设置来激活域 | 项目设置是用户自己的文件，未信任时也读不到；激活一个项目只做一次，手改足够 |
@@ -133,7 +137,7 @@
 | 暂缓项 | 解锁条件 |
 |---|---|
 | 自动匹配域（按 package.json、路径、`.git` 等） | 显式声明在真实使用中连续出现「新项目忘记声明」三次以上 |
-| 跨域合计注入上限 | 激活域合计超过 30,000 字符且实际拖慢或干扰对话 |
+| 注入预算的轮换淘汰（按 modified 丢最旧索引行以外的策略） | 12,000 / 库与 30,000 合计在真实使用中同时被打满 |
 | 每域独立容量与写入策略 | 某个域经常被另一个域的容量策略误伤 |
 | 域定义的跨机器同步 | 用户提出明确需求且愿意处理冲突 |
 
@@ -143,18 +147,19 @@
 |---|---|
 | 项目声明 `domains: ["pi-plugin", "git"]` 后，注入包含自身域、`pi-plugin`、`git` 三块；未声明项目只有自身域 | `test/integration/injection.test.ts` |
 | 自身域显示项目根目录名；共享域标题带定义里的说明 | `test/integration/injection.test.ts` |
-| 旧 `projects/<项目键>/MEMORY.md` 首次打开后出现在 `domains/self/<项目键>/MEMORY.md`，条目与用量不变 | `test/integration/migration.test.ts` |
+| 旧 `projects/<项目键>/MEMORY.md` 首次打开后出现 `domains/self/<项目键>/entries/*.md`，条数不变、每条正文含原行全文、原文件留 `.bak` | `test/integration/migration.test.ts` |
 | 新旧目录同时存在时用 `domains/self/`、给警告、旧目录不动 | `test/integration/migration.test.ts` |
 | `dual_mem_upsert` 省略 `domain` 写自身域；写 `domain: "pi-plugin"` 落共享域；未知域名拒绝并列出可选域，文件不变 | `test/unit/tool.test.ts` |
 | `dual_mem_read` 省略 scope 返回全局与全部激活域，每块带路径与用量 | `test/unit/tool.test.ts` |
 | `dual_mem_move` 支持 global / self / 共享域两两搬移；目标写失败源不动，删源失败回滚目标 | `test/integration/move.test.ts` |
-| 每个域独立计算容量，一个域超限不影响另一个域写入 | `test/unit/store.test.ts` |
+| 索引超 `indexCharLimit` 时注入按 modified 最旧截断并带标记；正文超 4,000 / 描述超 200 拒绝写入，文件不变 | `test/unit/store.test.ts` |
 | 卡片首行显示 `global` / `domain:self` / `domain:<name>`，80/120 列不越界 | `test/integration/render.test.ts` |
 | `/dual-mem status` 列出全局与每个激活域的路径、条目、用量；未知域点名 | `test/integration/command.test.ts` |
+| `/dual-mem audit` 只打印编号与理由，不改任何文件 | `test/integration/command.test.ts` |
 | `dual_mem_create_domain` 写入定义，已存在 / 非法名 / 保留名拒绝且设置不变 | `test/unit/domain-tool.test.ts` |
 | `/dual-mem domain new` 与工具写出同一形状，写前有 `.bak` | `test/integration/command.test.ts` |
 | 项目未写 `domains` 键时用 `defaultDomains`；写了则整份替换 | `test/integration/config.test.ts` |
-| 共享域 notes 落在 `notes/<项目键>/<slug>.md`，两个项目同名 slug 互不覆盖 | `test/unit/store.test.ts` |
+| 注入行由条目文件现场派生：改 frontmatter 的 `description` 后下一会话索引行变化；手改正文不进索引 | `test/integration/injection.test.ts` |
 | 旧快照 `{ global, project }` resume 后正常注入为自身域；新快照为 `{ global, domains }` | `test/integration/snapshot.test.ts` |
 | 旧 `changes.jsonl` 的 `scope: "project"` 可撤销；新记录带 `domain` | `test/integration/undo-scope.test.ts` |
 | 注入文本对 `</dual-mem-domains>` 中和，`List<T>` 与 `2>&1` 保留 | `test/integration/injection.test.ts` |
@@ -167,17 +172,27 @@
 - 工具与卡片：四个工具的域参数、域名徽标、读写路由。
 - 命令与状态：`status`、`show`、状态栏。
 - 建域维护：`dual_mem_create_domain`、`dual_mem_list_domains`、`/dual-mem domain new`、设置写入安全（`.bak`、合并）。
-- 存量提升脚本：候选清单（默认 dry run）、`--write` 搬运、逐条批准。
+- 存量提升脚本：候选清单（默认 dry run）、`--approve <编号>` 搬运、逐条批准。
+- 误用报告：`/dual-mem audit` 四条判据与只读输出。
 - 导入与兼容：旧数据导入、`changes.jsonl` 旧记录。
 - 文档与技能：ADR、GLOSSARY、`skills/pi-dual-mem/SKILL.md`、v2 草稿改写。
 
-## 已签字（2026-12-14）
+## 已签字（2026-12-14 第一轮）
 
 - 域定义在用户级设置 `pi-dual-mem.domainDefinitions`，项目只写激活列表：接受；另加用户级 `pi-dual-mem.defaultDomains`，项目列表存在则整份替换。
 - 自身域存储迁到 `domains/self/<编码后的项目键>/`，共享域在 `domains/shared/<域名>/`，旧 `projects/` 首次打开时改名：接受；另加一次性提升脚本，候选逐条批准。
 - 工具契约 `scope: "global" | "domain"` 加可选 `domain`；`dual_mem_move` 的 `from` / `to` 取 `global`、`self`、域名：接受。
 - 注入段名用 `dual-mem-domains` 取代 `dual-mem-project`：接受。
 - 维护面：`dual_mem_create_domain` + `dual_mem_list_domains` 与 `/dual-mem domain new`；不做删除、不做激活、不做人用录入命令。
-- 共享域允许 notes，按项目键分目录（`notes/<项目键>/<slug>.md`）。
-- 全局库不提供 notes（2026-12-14 用户确认）；明细只属于域记忆。
 - 多仓库共享记忆由领域覆盖：同一 `projectKey` 或同一共享域，不再单独设计项目分组。
+
+## 已签字（2026-12-14 第二轮，ADR-0016）
+
+- 条目改文件（frontmatter `name` / 可选 `description` / `type` / 日期，正文 ≤4,000），`MEMORY.md` 从数据目录消失，索引加载时派生；看全库走 `/dual-mem show`：接受。
+- `name` 必填 ≤120 且是唯一定位键；`description` 可选，缺省取正文首句：接受。
+- 存量 456 条机械转换（首句截 120 作 name、余文进正文、原行留 `.bak`），不做双形状共存，不逐条人批：接受。
+- `dual_mem_read` 不带定位参数返回索引、带 `name` 返回正文，不加新工具：接受。
+- 四个预算键：`indexCharLimit` 12,000 / `injectionCharLimit` 30,000 / `entryBodyCharLimit` 4,000 / `descriptionCharLimit` 200；旧 `globalCharLimit` / `domainCharLimit` 删除；索引超限按 modified 最旧丢、带截断标记，全局与自身域永不丢，共享域从激活顺序末尾往前丢：接受。
+- 就地改写本文件并标注二签，不开 v4 文档：接受。
+- `/dual-mem audit` 只读报告四判据：接受。
+- `notes/` 词条与实现废除：明细并入条目正文；全局库自然同样只有条目文件。
