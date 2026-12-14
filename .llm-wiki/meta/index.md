@@ -44,6 +44,9 @@
 - [[sources/obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失]] — Observation: pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入]] — Observation: retro 落地：探针转正、提交前钩子、记忆规则改由插件注入 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试]] — Observation: undo 对 move 记录跨工作区：目标库路径与逐条尝试 *(created: 2026-12-13)*
+- [[sources/obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description]] — Observation: pi-dual-mem 328 条迁移条目回填 notes 明细并补 description *(created: 2026-12-14)*
+- [[sources/obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3]] — Observation: pi-dual-mem 记忆提示词生成架构图已交付（现状 v3） *(created: 2026-12-14)*
+- [[sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键]] — Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆]] — Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3]] — Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3 *(created: 2026-12-14)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
@@ -56,4 +59,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-14T06:55:52.051Z* | *Total pages: 47*
+*Last updated: 2026-12-14T12:31:05.579Z* | *Total pages: 50*

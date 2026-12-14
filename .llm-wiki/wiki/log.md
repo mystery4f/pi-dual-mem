@@ -2,6 +2,9 @@
 
 ## 2026-12-14
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键","title":"pi-dual-mem 容量预算只拦正文，索引与注入上限是死键"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description","title":"pi-dual-mem 328 条迁移条目回填 notes 明细并补 description"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3","title":"pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3","title":"pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆","title":"pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆"}
 

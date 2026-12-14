@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-14T06:55:52.051Z",
+  "last_updated": "2026-12-14T12:31:05.579Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -665,6 +665,25 @@
       "created": "2026-12-13",
       "updated": "2026-12-13"
     },
+    "sources/obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 328 条迁移条目回填 notes 明细并补 description",
+      "tags": [
+        "pi-dual-mem",
+        "migration",
+        "notes",
+        "inline",
+        "description",
+        "defaultDescription"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description",
+      "relevance": "high",
+      "observed_at": "2026-12-14T11:50:18.871Z",
+      "source_context": "统计并修复 pi-dual-mem 迁移后 body 指向 notes/ 的条目",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
+    },
     "sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3": {
       "type": "source",
       "title": "Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3",
@@ -697,6 +716,33 @@
       "relevance": "high",
       "observed_at": "2026-12-14T03:40:57.550Z",
       "source_context": "pi-dual-mem 设计 v3 领域记忆，grill-with-docs 盘问与定稿",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
+    },
+    "sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键",
+      "status": "observation",
+      "slug": "obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键",
+      "relevance": "high",
+      "observed_at": "2026-12-14T12:31:05.564Z",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
+    },
+    "sources/obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）",
+      "tags": [
+        "pi-dual-mem",
+        "architecture-diagram",
+        "injection",
+        "snapshot"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3",
+      "relevance": "medium",
+      "observed_at": "2026-12-14T11:38:05.113Z",
+      "source_context": "解析 pi-dual-mem 记忆提示词生成并出架构图",
       "created": "2026-12-14",
       "updated": "2026-12-14"
     },

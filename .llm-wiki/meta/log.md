@@ -146,3 +146,12 @@
 ## [2026-12-14T06:55:52.023Z] observe
 - slug: "obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3", title: "pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3", relevance: "medium"
 
+## [2026-12-14T11:38:05.119Z] observe
+- slug: "obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3", title: "pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）", relevance: "medium"
+
+## [2026-12-14T11:50:18.873Z] observe
+- slug: "obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description", title: "pi-dual-mem 328 条迁移条目回填 notes 明细并补 description", relevance: "high"
+
+## [2026-12-14T12:31:05.566Z] observe
+- slug: "obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键", title: "pi-dual-mem 容量预算只拦正文，索引与注入上限是死键", relevance: "high"
+

@@ -46,3 +46,6 @@
 {"slug":"obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试","title":"undo 对 move 记录跨工作区：目标库路径与逐条尝试","relevance":"high","timestamp":"2026-12-13T16:35:32.624Z","kind":"observe"}
 {"slug":"obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆","title":"pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆","relevance":"high","timestamp":"2026-12-14T03:40:57.553Z","kind":"observe"}
 {"slug":"obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3","title":"pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3","relevance":"medium","timestamp":"2026-12-14T06:55:52.023Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3","title":"pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）","relevance":"medium","timestamp":"2026-12-14T11:38:05.119Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description","title":"pi-dual-mem 328 条迁移条目回填 notes 明细并补 description","relevance":"high","timestamp":"2026-12-14T11:50:18.873Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键","title":"pi-dual-mem 容量预算只拦正文，索引与注入上限是死键","relevance":"high","timestamp":"2026-12-14T12:31:05.566Z","kind":"observe"}
