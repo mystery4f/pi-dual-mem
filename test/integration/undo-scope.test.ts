@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 
 const execFileAsync = promisify(execFile);
@@ -33,8 +34,9 @@ async function setup() {
     await mkdir(repo, { recursive: true });
     await execFileAsync("git", ["init", "-q", repo], { windowsHide: true });
   }
-  const fake = createFakePi({ "pi-dual-mem": { dataDir } });
-  piDualMemExtension(fake.api);
+  const { agentDir } = await seedUserConfig(root, { dataDir });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
   const ctxA = createFakeContext({ cwd: repoA, sessionId: "session-a" });
   const ctxB = createFakeContext({ cwd: repoB, sessionId: "session-b" });
   return { dataDir, fake, ctxA, ctxB };

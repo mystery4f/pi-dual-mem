@@ -135,25 +135,22 @@ async function readJson(filePath) {
   }
 }
 
+async function userConfig() {
+  const config = await readJson(join(agentDir(), "pi-dual-mem.json"));
+  return config && typeof config === "object" && !Array.isArray(config) ? config : undefined;
+}
+
 async function resolveDestination(options) {
   if (options.dataDir) return resolve(expandHome(options.dataDir));
-  const settings = await readJson(join(agentDir(), "settings.json"));
-  const config =
-    settings && typeof settings === "object" && !Array.isArray(settings)
-      ? settings["pi-dual-mem"]
-      : undefined;
-  if (config && typeof config === "object" && typeof config.dataDir === "string") {
+  const config = await userConfig();
+  if (typeof config?.dataDir === "string") {
     return resolve(expandHome(config.dataDir));
   }
   return join(agentDir(), "dual-mem");
 }
 
 async function readLimits() {
-  const settings = await readJson(join(agentDir(), "settings.json"));
-  const config =
-    settings && typeof settings === "object" && !Array.isArray(settings)
-      ? settings["pi-dual-mem"]
-      : undefined;
+  const config = await userConfig();
   const positiveInteger = (value, fallback) =>
     typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
   return {

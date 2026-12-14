@@ -1,34 +1,39 @@
 /**
- * New v3 keys resolve with warnings, not throws: the four budget keys, the
- * domain definitions with their name rules and the default activation list.
+ * Config resolution: the four budget keys, domain definitions with their name
+ * rules, the activation list, and the two files the plugin owns
+ * (`pi-dual-mem.json` at user and project level).
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { homedir } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   DEFAULT_INJECTION_CHAR_LIMIT,
   isValidDomainName,
+  legacySettingsWarning,
   loadConfig,
+  resolveConfig,
+  userConfigPath,
 } from "../../src/config.js";
 
-describe("loadConfig", () => {
+describe("resolveConfig", () => {
   it("expands ~ and ~/x against the user's home directory", () => {
-    const home = loadConfig({ "pi-dual-mem": { dataDir: "~" } });
+    const home = resolveConfig({ dataDir: "~" });
     expect(home.dataDir).toBe(homedir());
-    const nested = loadConfig({ "pi-dual-mem": { dataDir: "~/pi-dual-mem-data" } });
+    const nested = resolveConfig({ dataDir: "~/pi-dual-mem-data" });
     expect(nested.dataDir).toBe(join(homedir(), "pi-dual-mem-data"));
-    const windowsStyle = loadConfig({ "pi-dual-mem": { dataDir: "~\\pi-dual-mem-data" } });
+    const windowsStyle = resolveConfig({ dataDir: "~\\pi-dual-mem-data" });
     expect(windowsStyle.dataDir).toBe(join(homedir(), "pi-dual-mem-data"));
   });
 
   it("uses the documented defaults when no settings are present", () => {
-    const config = loadConfig({});
+    const config = resolveConfig({});
     expect(config.indexCharLimit).toBe(DEFAULT_INDEX_CHAR_LIMIT);
     expect(config.injectionCharLimit).toBe(DEFAULT_INJECTION_CHAR_LIMIT);
     expect(config.entryBodyCharLimit).toBe(DEFAULT_ENTRY_BODY_CHAR_LIMIT);
@@ -39,16 +44,14 @@ describe("loadConfig", () => {
   });
 
   it("warns and falls back for invalid limits", () => {
-    const config = loadConfig({
-      "pi-dual-mem": { indexCharLimit: 0, injectionCharLimit: "large" },
-    });
+    const config = resolveConfig({ indexCharLimit: 0, injectionCharLimit: "large" });
     expect(config.indexCharLimit).toBe(DEFAULT_INDEX_CHAR_LIMIT);
     expect(config.injectionCharLimit).toBe(DEFAULT_INJECTION_CHAR_LIMIT);
     expect(config.warnings).toHaveLength(2);
   });
 
   it("defaults to automatic writes and no project overrides", () => {
-    const config = loadConfig({});
+    const config = resolveConfig({});
     expect(config.writePolicy).toEqual({ global: "auto", domain: "auto", project: "auto" });
     expect(config.projectKey).toBeUndefined();
     expect(config.projectAliases).toEqual({});
@@ -57,41 +60,39 @@ describe("loadConfig", () => {
   });
 
   it("reads write policies and warns per invalid scope", () => {
-    const config = loadConfig({
-      "pi-dual-mem": { writePolicy: { global: "confirm", project: "sometimes" } },
-    });
+    const config = resolveConfig({ writePolicy: { global: "confirm", domain: "sometimes" } });
     expect(config.writePolicy).toEqual({ global: "confirm", domain: "auto", project: "auto" });
-    expect(config.warnings.some((warning) => warning.includes("writePolicy.project"))).toBe(true);
+    expect(config.warnings.some((warning) => warning.includes("writePolicy.domain"))).toBe(true);
+  });
+
+  it("applies the v1.1 self/project write-policy keys to the domain library", () => {
+    expect(resolveConfig({ writePolicy: { project: "off" } }).writePolicy.domain).toBe("off");
+    expect(resolveConfig({ writePolicy: { self: "confirm" } }).writePolicy.domain).toBe("confirm");
   });
 
   it("reads a manual project key and aliases", () => {
-    const config = loadConfig({
-      "pi-dual-mem": {
-        projectKey: "shared",
-        projectAliases: { "github.com/acme/old": "shared" },
-      },
+    const config = resolveConfig({
+      projectKey: "shared",
+      projectAliases: { "github.com/acme/old": "shared" },
     });
     expect(config.projectKey).toBe("shared");
     expect(config.projectAliases).toEqual({ "github.com/acme/old": "shared" });
   });
 
   it("warns and falls back for invalid project overrides", () => {
-    const config = loadConfig({
-      "pi-dual-mem": { projectKey: 42, projectAliases: ["nope"] },
-    });
+    const config = resolveConfig({ projectKey: 42, projectAliases: ["nope"] });
     expect(config.projectKey).toBeUndefined();
     expect(config.projectAliases).toEqual({});
     expect(config.warnings).toHaveLength(2);
   });
+
   it("reads domain definitions and rejects invalid ones", () => {
-    const config = loadConfig({
-      "pi-dual-mem": {
-        domainDefinitions: {
-          "pi-plugin": "Building pi extensions and plugins",
-          self: "reserved name",
-          Upper: "invalid name",
-          empty: "  ",
-        },
+    const config = resolveConfig({
+      domainDefinitions: {
+        "pi-plugin": "Building pi extensions and plugins",
+        self: "reserved name",
+        Upper: "invalid name",
+        empty: "  ",
       },
     });
     expect(config.domainDefinitions).toEqual({
@@ -101,9 +102,7 @@ describe("loadConfig", () => {
   });
 
   it("reads defaultDomains with deduplication and order kept", () => {
-    const config = loadConfig({
-      "pi-dual-mem": { defaultDomains: ["git", "pi-plugin", "git", ""] },
-    });
+    const config = resolveConfig({ defaultDomains: ["git", "pi-plugin", "git", ""] });
     expect(config.defaultDomains).toEqual(["git", "pi-plugin"]);
     expect(config.warnings).toHaveLength(1);
   });
@@ -119,5 +118,70 @@ describe("loadConfig", () => {
     expect(isValidDomainName("-lead")).toBe(false);
     expect(isValidDomainName(`a${"b".repeat(64)}`)).toBe(false);
     expect(isValidDomainName(`a${"b".repeat(63)}`)).toBe(true);
+  });
+});
+
+describe("loadConfig files", () => {
+  let root: string;
+  let agentDir: string;
+  let projectDir: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "pi-dual-mem-config-"));
+    agentDir = join(root, "agent");
+    projectDir = join(root, "project");
+    await mkdir(agentDir, { recursive: true });
+    await mkdir(join(projectDir, ".pi"), { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  async function writeUser(values: unknown): Promise<void> {
+    await writeFile(userConfigPath(agentDir), JSON.stringify(values), "utf8");
+  }
+  async function writeProject(values: unknown): Promise<void> {
+    await writeFile(join(projectDir, ".pi", "pi-dual-mem.json"), JSON.stringify(values), "utf8");
+  }
+
+  it("returns defaults without any config file", () => {
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.dataDir).toBe(join(agentDir, "dual-mem"));
+    expect(config.warnings).toEqual([]);
+  });
+
+  it("reads the user file and lets the project file override a key", async () => {
+    await writeUser({ dataDir: join(root, "data"), defaultDomains: ["git"] });
+    await writeProject({ domains: ["pi-plugin"] });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.dataDir).toBe(join(root, "data"));
+    expect(config.defaultDomains).toEqual(["git"]);
+    expect(config.activeDomains).toEqual(["pi-plugin"]);
+  });
+
+  it("ignores and reports keys a project file may not set", async () => {
+    await writeUser({ domainDefinitions: { git: "Git itself" } });
+    await writeProject({ domains: ["git"], dataDir: join(root, "elsewhere") });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.dataDir).toBe(join(agentDir, "dual-mem"));
+    expect(config.domainDefinitions.git).toBeDefined();
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings[0]).toContain('"dataDir"');
+  });
+
+  it("warns and uses defaults when a config file is broken", async () => {
+    await writeFile(userConfigPath(agentDir), "{ not json", "utf8");
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.dataDir).toBe(join(agentDir, "dual-mem"));
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings[0]).toContain("Could not parse");
+  });
+
+  it("reports a leftover settings.json key instead of reading it", () => {
+    expect(legacySettingsWarning({ "pi-dual-mem": { dataDir: "x" } })).toContain(
+      "pi-dual-mem.json",
+    );
+    expect(legacySettingsWarning({})).toBeUndefined();
   });
 });

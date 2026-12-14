@@ -10,7 +10,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { SCHEMA_URL } from "../../src/config.js";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -28,8 +30,9 @@ async function setup() {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-command-"));
   roots.push(root);
   const dataDir = join(root, "data");
-  const fake = createFakePi({ "pi-dual-mem": { dataDir } });
-  piDualMemExtension(fake.api);
+  const { agentDir } = await seedUserConfig(root, { dataDir });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
   const ctx = createFakeContext({ cwd: root, sessionId: "command-session" });
   return { root, dataDir, fake, ctx };
 }
@@ -197,28 +200,22 @@ describe("changes, undo and dates", () => {
 describe("/dual-mem domain new", () => {
   it("writes the same settings shape as the tool and keeps a backup", async () => {
     const { root, fake, ctx } = await setup();
-    const previous = process.env.PI_CODING_AGENT_DIR;
-    process.env.PI_CODING_AGENT_DIR = root;
-    try {
-      await writeFile(join(root, "settings.json"), '{ "theme": "dark" }\n', "utf8");
-      const message = await runCommand(fake, ctx, "domain new pi-plugin Building pi extensions");
-      expect(message).toContain('Created domain "pi-plugin".');
-      expect(message).toContain(`Settings: ${join(root, "settings.json")}`);
-      const settings = JSON.parse(await readFile(join(root, "settings.json"), "utf8")) as Record<
-        string,
-        unknown
-      >;
-      expect(settings).toEqual({
-        theme: "dark",
-        "pi-dual-mem": { domainDefinitions: { "pi-plugin": "Building pi extensions" } },
-      });
-      expect(await readFile(join(root, "settings.json.bak"), "utf8")).toBe('{ "theme": "dark" }\n');
-      const again = await runCommand(fake, ctx, "domain new pi-plugin Other");
-      expect(again).toContain("already defined");
-    } finally {
-      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
-      else process.env.PI_CODING_AGENT_DIR = previous;
-    }
+    const configPath = join(root, "agent", "pi-dual-mem.json");
+    const original = `${JSON.stringify({ $schema: SCHEMA_URL, dataDir: join(root, "data") }, null, 2)}
+`;
+    await writeFile(configPath, original, "utf8");
+    const message = await runCommand(fake, ctx, "domain new pi-plugin Building pi extensions");
+    expect(message).toContain('Created domain "pi-plugin".');
+    expect(message).toContain(`Config: ${configPath}`);
+    const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+    expect(config).toEqual({
+      $schema: SCHEMA_URL,
+      dataDir: join(root, "data"),
+      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+    });
+    expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
+    const again = await runCommand(fake, ctx, "domain new pi-plugin Other");
+    expect(again).toContain("already defined");
   });
 });
 

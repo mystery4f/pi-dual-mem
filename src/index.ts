@@ -7,9 +7,10 @@
  */
 import { basename, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
-import { type DualMemConfig, loadConfig } from "./config.js";
+import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath } from "./config.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import { backupRootFor } from "./entry-store.js";
@@ -33,11 +34,20 @@ import { createUpsertTool } from "./tools/upsert.js";
 
 const STATUS_KEY = "pi-dual-mem";
 
-export default function piDualMemExtension(pi: ExtensionAPI): void {
+export interface ExtensionOptions {
+  /** pi agent directory holding `pi-dual-mem.json`; defaults to pi's own agent dir. */
+  readonly agentDir?: string;
+  /** Project root read for `.pi/pi-dual-mem.json`; defaults to the process cwd. */
+  readonly cwd?: string;
+}
+
+export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionOptions = {}): void {
   // Loading runs with throwing action stubs: settings may only be read from a
   // real runtime (session_start or a later action), never in this factory.
-  let config: DualMemConfig = loadConfig({});
+  let config: DualMemConfig = loadConfig();
   let configLoaded = false;
+  const agentDir = options.agentDir ?? getAgentDir();
+  const configCwd = options.cwd ?? process.cwd();
 
   const changeLog = new ChangeLog(config.dataDir);
   const pendingWrites = new PendingWrites();
@@ -78,11 +88,11 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     });
   };
   const ensureConfig = (): DualMemConfig => {
-    if (!configLoaded) applyConfig(loadConfig(pi.getSettings()));
+    if (!configLoaded) applyConfig(loadConfig({ agentDir, cwd: configCwd }));
     return config;
   };
-  const refreshConfig = (): DualMemConfig => {
-    applyConfig(loadConfig(pi.getSettings()));
+  const refreshConfig = (cwd: string): DualMemConfig => {
+    applyConfig(loadConfig({ agentDir, cwd }));
     return config;
   };
 
@@ -100,9 +110,13 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   };
 
   pi.on("session_start", async (_event, ctx) => {
-    const activeConfig = refreshConfig();
+    const activeConfig = refreshConfig(ctx.cwd);
     for (const warning of activeConfig.warnings) {
       ctx.ui.notify(`[pi-dual-mem] ${warning}`, "warning");
+    }
+    const legacySettings = legacySettingsWarning(pi.getSettings());
+    if (legacySettings !== undefined) {
+      ctx.ui.notify(`[pi-dual-mem] ${legacySettings}`, "warning");
     }
     const legacyTools = findLegacyMemoryTools(pi.getActiveTools());
     if (legacyTools.length > 0) {
@@ -178,7 +192,13 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     }),
   );
   pi.registerTool(createReadTool({ domainStores, ensureConfig }));
-  pi.registerTool(createCreateDomainTool({ ensureConfig, onChanged: refreshStatus }));
+  pi.registerTool(
+    createCreateDomainTool({
+      ensureConfig,
+      onChanged: refreshStatus,
+      userConfigPath: userConfigPath(agentDir),
+    }),
+  );
   pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
   registerMemoryCommand(pi, {
     domainStores,
@@ -187,6 +207,7 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
     pendingWrites,
     onChanged: refreshStatus,
     ensureConfig,
+    userConfigPath: userConfigPath(agentDir),
   });
 }
 

@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
+  "title": "pi-dual-mem config",
+  "description": "Config for the pi-dual-mem pi extension. The user file is <agentDir>/pi-dual-mem.json (default ~/.pi/agent/pi-dual-mem.json). A project file <project>/.pi/pi-dual-mem.json may set only \"domains\" and \"writePolicy\"; its values override the user file.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "This schema, so editors validate and complete the file."
+    },
+    "dataDir": {
+      "type": "string",
+      "description": "Memory data directory. \"~\" and \"~/x\" expand to the home directory; defaults to <agentDir>/dual-mem.",
+      "examples": ["~/.pi/agent/dual-mem"]
+    },
+    "domainDefinitions": {
+      "type": "object",
+      "description": "Shared domains this user can activate anywhere: name to one-sentence description.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$",
+        "not": { "enum": ["self", "global"] }
+      },
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
+    "defaultDomains": {
+      "type": "array",
+      "description": "Shared domains active in every project that does not set \"domains\".",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "domains": {
+      "type": "array",
+      "description": "Activation list. In the project file it replaces defaultDomains wholesale; in the user file it does the same for every project without its own list.",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "indexCharLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Character budget for one library index injected into the prompt. Default 12000."
+    },
+    "injectionCharLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Character budget for all memory sections together. Default 30000."
+    },
+    "entryBodyCharLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Character limit for one entry body. Default 4000."
+    },
+    "descriptionCharLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Character limit for one entry description. Default 200."
+    },
+    "writePolicy": {
+      "type": "object",
+      "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes.",
+      "additionalProperties": false,
+      "properties": {
+        "global": { "$ref": "#/definitions/writePolicyValue" },
+        "self": { "$ref": "#/definitions/writePolicyValue" },
+        "shared": { "$ref": "#/definitions/writePolicyValue" }
+      }
+    },
+    "projectKey": {
+      "type": "string",
+      "description": "Manual project key for the self domain instead of the key derived from git remote or path."
+    },
+    "projectAliases": {
+      "type": "object",
+      "description": "Map a derived project key to a manual one, one hop only.",
+      "additionalProperties": { "type": "string" }
+    }
+  },
+  "definitions": {
+    "writePolicyValue": { "enum": ["auto", "confirm", "off"] }
+  }
+}

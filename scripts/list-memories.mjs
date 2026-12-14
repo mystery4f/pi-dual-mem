@@ -6,7 +6,7 @@
  *   node scripts/list-memories.mjs
  *
  * With PI_CODING_AGENT_DIR set, the script reads that profile; otherwise it
- * uses ~/.pi/agent. The pi-dual-mem.dataDir setting and ~ expansion are
+ * uses ~/.pi/agent. The dataDir key in pi-dual-mem.json and ~ expansion are
  * matched to src/config.ts. v3 layout: one entry file per memory under
  * `<store>/entries/`; legacy MEMORY.md lines are reported, never parsed.
  *
@@ -17,8 +17,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 const agentDir = expandHome(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"));
-const settings = readSettings(join(agentDir, "settings.json"));
-const section = isRecord(settings?.["pi-dual-mem"]) ? settings["pi-dual-mem"] : {};
+const settings = readSettings(join(agentDir, "pi-dual-mem.json"));
+const section = isRecord(settings) ? settings : {};
 const dataDir = resolve(expandHome(section.dataDir ?? join(agentDir, "dual-mem")));
 const stores = [{ label: "Global memory", dir: join(dataDir, "global", "entries") }];
 for (const [label, base] of [

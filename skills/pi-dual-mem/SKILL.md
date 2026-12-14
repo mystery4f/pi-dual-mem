@@ -20,11 +20,11 @@ The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`
 One entry is one Markdown file. Frontmatter holds `name` (≤120 characters), `type` (`preference`/`architecture`/`decision`/`convention`/`gotcha`/`workflow`), `description` (≤200), `created`, `modified`; the body is at most 4,000 characters. The file name is a slug of the name and never matters. Writes leave `entries/.index.md`, a generated digest per directory; never edit it. Legacy `MEMORY.md` files stay on disk but are not read; `dataDir/projects/` is renamed to `domains/self/` on first use.
 ## Domains
 - Domain names match `^[a-z][a-z0-9-]{0,63}$`; `self` and `global` are reserved.
-- A shared domain must be **defined** before use: user level `pi-dual-mem.domainDefinitions` maps a name to a one-line description, at most 200 characters. `dual_mem_create_domain` adds one definition and nothing else; it never edits a project's settings.
-- A project **activates** domains with `pi-dual-mem.domains` (array of names) in its project settings; with no such key, the user-level `pi-dual-mem.defaultDomains` applies; a project list replaces the defaults entirely. No automatic matching by repository name. The self domain is always active.
+- A shared domain must be **defined** before use: `domainDefinitions` in the user config maps a name to a one-line description, at most 200 characters. `dual_mem_create_domain` adds one definition and nothing else; it never edits a project config.
+- A project **activates** domains with `domains` (array of names) in `<project>/.pi/pi-dual-mem.json`; with no such key, the user-level `defaultDomains` applies; a project list replaces the defaults entirely. No automatic matching by repository name. The self domain is always active.
 - Writes and reads name the domain explicitly: `dual_mem_upsert` / `dual_mem_read` / `dual_mem_delete` take `scope` `global` or `domain` plus `domain` = the shared domain name, omitted for the self domain. The old value `project` returns a teaching error that names `self`.
 ## Settings
-Settings live under the `pi-dual-mem` object in pi's `settings.json`:
+Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at the shipped schema); `<project>/.pi/pi-dual-mem.json` may set `domains` and `writePolicy` only. The old `pi-dual-mem` key in pi's `settings.json` is ignored and reported once at startup:
 | Key | Default | Purpose |
 | --- | --- | --- |
 | `domainDefinitions` | `{}` | `{ "<name>": "<one-line description>" }`, user level |
@@ -34,7 +34,7 @@ Settings live under the `pi-dual-mem` object in pi's `settings.json`:
 | `injectionCharLimit` | `30000` | Budget for the injected memory sections |
 | `entryBodyCharLimit` | `4000` | Body limit for one entry file |
 | `descriptionCharLimit` | `200` | Description limit for one entry |
-| `writePolicy` | `{ "global": "auto", "self": "auto", "shared": "auto" }` | Per-store write policy: `auto` writes immediately, `confirm` returns a pending id until `/dual-mem confirm <id>`, `off` rejects writes |
+| `writePolicy` | `{ "global": "auto", "domain": "auto" }` | Per-library write policy: `auto` writes immediately, `confirm` returns a pending id until `/dual-mem confirm <id>`, `off` rejects writes; the v1.1 keys `self`/`project` still apply to the domain library |
 | `projectKey` | derived from git | Manual self-domain key; applies to the current settings scope |
 | `projectAliases` | `{}` | Maps a derived project key to another key, so several clones share one self domain |
 | `dataDir` | `<agentDir>/dual-mem` | Root directory; `~` expands to the user's home and `~/x` is `x` under home |

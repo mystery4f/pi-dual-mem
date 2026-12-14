@@ -36,12 +36,8 @@ async function readJson(filePath) {
 }
 
 async function settingsSection() {
-  const settings = await readJson(join(agentDir(), "settings.json"));
-  const section =
-    settings && typeof settings === "object" && !Array.isArray(settings)
-      ? settings["pi-dual-mem"]
-      : undefined;
-  return section && typeof section === "object" ? section : {};
+  const config = await readJson(join(agentDir(), "pi-dual-mem.json"));
+  return config && typeof config === "object" && !Array.isArray(config) ? config : {};
 }
 
 async function resolveDataDir(override) {

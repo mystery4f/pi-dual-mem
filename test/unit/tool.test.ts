@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 
 const roots: string[] = [];
@@ -22,8 +23,9 @@ async function setup(settings: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-tool-"));
   roots.push(root);
   const dataDir = join(root, "data");
-  const fake = createFakePi({ "pi-dual-mem": { dataDir, ...settings } });
-  piDualMemExtension(fake.api);
+  const { agentDir } = await seedUserConfig(root, { dataDir, ...settings });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
   return { root, dataDir, fake };
 }
 
@@ -52,17 +54,17 @@ async function seedEntry(
   );
 }
 
-/** Activate a shared domain for this project via the project settings file. */
+/** Activate a shared domain for this project via the project config file. */
 async function declareDomain(root: string, name: string): Promise<void> {
   await mkdir(join(root, ".pi"), { recursive: true });
   await writeFile(
-    join(root, ".pi", "settings.json"),
-    JSON.stringify({ "pi-dual-mem": { domains: [name] } }),
+    join(root, ".pi", "pi-dual-mem.json"),
+    JSON.stringify({ domains: [name] }),
     "utf8",
   );
 }
 
-/** A domain must be defined in user settings for the project activation to take effect. */
+/** A domain must be defined in the user config for the project activation to take effect. */
 function withDomain(name: string, description: string): Record<string, unknown> {
   return { domainDefinitions: { [name]: description }, defaultDomains: [name] };
 }

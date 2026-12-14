@@ -27,17 +27,8 @@ beforeEach(async () => {
   process.env.PI_CODING_AGENT_DIR = agentDir;
   await mkdir(agentDir, { recursive: true });
   await writeFile(
-    join(agentDir, "settings.json"),
-    `${JSON.stringify(
-      {
-        "pi-dual-mem": {
-          dataDir,
-          domainDefinitions: { "pi-plugin": "Building pi extensions" },
-        },
-      },
-      null,
-      2,
-    )}\n`,
+    join(agentDir, "pi-dual-mem.json"),
+    `${JSON.stringify({ dataDir, domainDefinitions: { "pi-plugin": "Building pi extensions" } }, null, 2)}\n`,
     "utf8",
   );
 });

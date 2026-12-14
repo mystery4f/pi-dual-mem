@@ -11,11 +11,11 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
+import { addDomainDefinition } from "../config-writer.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexLine } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import type { PendingWrites } from "../pending.js";
-import { addDomainDefinition } from "../settings-writer.js";
 import type { SnapshotService } from "../snapshot.js";
 import { undoLastChange } from "../undo.js";
 
@@ -27,6 +27,8 @@ export interface MemoryCommandOptions {
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
+  /** The user config file `/dual-mem domain new` writes to. */
+  readonly userConfigPath?: string;
 }
 
 interface LibraryReport {
@@ -95,7 +97,15 @@ async function createDomain(
   name: string,
   description: string,
 ): Promise<void> {
-  const result = await addDomainDefinition({ name, description });
+  if (options.userConfigPath === undefined) {
+    ctx.ui.notify("No user config file is configured; the domain was not created.", "error");
+    return;
+  }
+  const result = await addDomainDefinition({
+    name,
+    description,
+    configPath: options.userConfigPath,
+  });
   if (!result.ok) {
     ctx.ui.notify(result.message, "error");
     return;
@@ -105,13 +115,13 @@ async function createDomain(
   const lines = [
     `Created domain "${result.value.name}".`,
     `Description: ${result.value.description}`,
-    `Settings: ${result.value.settingsPath}`,
+    `Config: ${result.value.configPath}`,
     config === undefined
       ? ""
       : `Library: ${join(config.dataDir, "domains", "shared", result.value.name, "entries")}`,
     result.value.backupPath === undefined ? "" : `Backup: ${result.value.backupPath}`,
     "Settings are read at session start: the definition applies after a restart.",
-    "Activate it in a project through pi-dual-mem.domains in that project's .pi/settings.json.",
+    'Activate it in a project with a "domains" array in that project\'s .pi/pi-dual-mem.json.',
   ].filter((line) => line !== "");
   ctx.ui.notify(lines.join("\n"), "info");
 }

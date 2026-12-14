@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -28,8 +29,9 @@ async function setup() {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-snapshot-"));
   roots.push(root);
   const dataDir = join(root, "data");
-  const fake = createFakePi({ "pi-dual-mem": { dataDir } });
-  piDualMemExtension(fake.api);
+  const { agentDir } = await seedUserConfig(root, { dataDir });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
   return { root, dataDir, fake };
 }
 

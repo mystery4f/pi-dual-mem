@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -31,8 +32,9 @@ async function setup(settings: Record<string, unknown> = {}) {
   // resolved path the extension will compute.
   const realRoot = await realpath(root);
   const dataDir = join(root, "data");
-  const fake = createFakePi({ "pi-dual-mem": { dataDir, ...settings } });
-  piDualMemExtension(fake.api);
+  const { agentDir } = await seedUserConfig(root, { dataDir, ...settings });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
   return { root: realRoot, dataDir, fake };
 }
 

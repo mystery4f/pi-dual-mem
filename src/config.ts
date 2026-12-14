@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -44,9 +45,8 @@ export interface DualMemConfig {
  * `warnings` and falls back to its default; it never stops the plugin from
  * loading, because a config typo must not hide the user's memory.
  */
-export function loadConfig(settings: unknown): DualMemConfig {
-  const section = isRecord(settings) ? settings[SETTINGS_KEY] : undefined;
-  const values = isRecord(section) ? section : {};
+export function resolveConfig(input: unknown): DualMemConfig {
+  const values: Record<string, unknown> = isRecord(input) ? input : {};
   const warnings: string[] = [];
 
   const indexCharLimit = resolvePositiveLimit(
@@ -192,14 +192,20 @@ function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConf
     );
     return result;
   }
-  for (const scope of ["global", "domain", "project"] as const) {
-    const policy = value[scope];
+  // `self` and `project` are the v1.1 names for the domain library; they still apply.
+  for (const [key, scope] of [
+    ["global", "global"],
+    ["domain", "domain"],
+    ["self", "domain"],
+    ["project", "domain"],
+  ] as const) {
+    const policy = value[key];
     if (policy === undefined) continue;
     if (isWritePolicy(policy)) {
       result[scope] = policy;
     } else {
       warnings.push(
-        `Invalid pi-dual-mem setting "writePolicy.${scope}": expected auto, confirm, or off, got ${describe(policy)}; using auto.`,
+        `Invalid pi-dual-mem setting "writePolicy.${key}": expected auto, confirm, or off, got ${describe(policy)}; using auto.`,
       );
     }
   }
@@ -269,4 +275,108 @@ function describe(value: unknown): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The config file this plugin owns, in the pi agent directory and in a project. */
+export const CONFIG_FILE_NAME = "pi-dual-mem.json";
+/** JSON Schema shipped with the package; written into the file's `$schema`. */
+export const SCHEMA_URL =
+  "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json";
+/** Project-relative location of the project config file. */
+export const PROJECT_CONFIG_FILE = join(".pi", CONFIG_FILE_NAME);
+/**
+ * The only keys a project config may set. A project file that names anything
+ * else gets one warning and that key is ignored: definitions and limits are
+ * user-level, so a checkout cannot silently redefine every project's memory.
+ */
+export const PROJECT_CONFIG_KEYS: readonly string[] = ["domains", "writePolicy"];
+
+export interface LoadConfigInput {
+  /** pi agent directory; without it no user config file is read. */
+  readonly agentDir?: string;
+  /** Project root; without it no project config file is read. */
+  readonly cwd?: string;
+}
+
+/** The user config file path inside a pi agent directory. */
+export function userConfigPath(agentDir: string): string {
+  return join(agentDir, CONFIG_FILE_NAME);
+}
+
+/** The project config file path for a project root. */
+export function projectConfigPath(cwd: string): string {
+  return join(cwd, PROJECT_CONFIG_FILE);
+}
+
+/**
+ * Load the config from the two files the plugin owns: `<agentDir>/pi-dual-mem.json`
+ * and `<cwd>/.pi/pi-dual-mem.json`. The project file overrides user-level keys;
+ * arrays replace wholesale. A missing file is normal, a broken one is reported
+ * in `warnings` and treated as absent. `settings.json` is never read.
+ */
+export function loadConfig(input: LoadConfigInput = {}): DualMemConfig {
+  const warnings: string[] = [];
+  const userValues =
+    input.agentDir === undefined
+      ? {}
+      : readConfigObject(userConfigPath(input.agentDir), "user config file", warnings);
+  let values: Record<string, unknown> = userValues;
+  if (input.cwd !== undefined) {
+    const projectPath = projectConfigPath(input.cwd);
+    const projectValues = readConfigObject(projectPath, "project config file", warnings);
+    const ignored = Object.keys(projectValues).filter(
+      (key) => key !== "$schema" && !PROJECT_CONFIG_KEYS.includes(key),
+    );
+    if (ignored.length > 0) {
+      warnings.push(
+        `${projectPath} sets ${ignored.map((key) => `"${key}"`).join(", ")}; a project config may only set ${PROJECT_CONFIG_KEYS.map((key) => `"${key}"`).join(" and ")}, so the rest is ignored.`,
+      );
+      for (const key of ignored) delete projectValues[key];
+    }
+    values = { ...userValues, ...projectValues };
+  }
+  const seeded =
+    values.dataDir === undefined && input.agentDir !== undefined
+      ? { dataDir: join(input.agentDir, "dual-mem"), ...values }
+      : values;
+  const config = resolveConfig(seeded);
+  if (warnings.length === 0) return config;
+  return { ...config, warnings: [...warnings, ...config.warnings] };
+}
+
+/**
+ * One warning when pi's settings document still carries the old `pi-dual-mem`
+ * key; the key is ignored now and the message says where the config moved.
+ */
+export function legacySettingsWarning(settings: unknown): string | undefined {
+  if (!isRecord(settings) || !Object.hasOwn(settings, SETTINGS_KEY)) return undefined;
+  return `The "pi-dual-mem" key in settings.json is no longer read; move its contents into ${CONFIG_FILE_NAME} in the pi agent directory (or .pi/${CONFIG_FILE_NAME} in a project, for "domains" and "writePolicy" only).`;
+}
+
+function readConfigObject(
+  filePath: string,
+  label: string,
+  warnings: string[],
+): Record<string, unknown> {
+  let raw: string;
+  try {
+    raw = readFileSync(filePath, "utf8");
+  } catch {
+    return {};
+  }
+  if (raw.trim() === "") return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    warnings.push(
+      `Could not parse ${label} ${filePath} (${error instanceof Error ? error.message : String(error)}); using defaults.`,
+    );
+    return {};
+  }
+  if (!isRecord(parsed)) {
+    warnings.push(`${label} ${filePath} is not a JSON object; using defaults.`);
+    return {};
+  }
+  return parsed;
 }

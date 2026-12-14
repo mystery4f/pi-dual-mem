@@ -13,6 +13,7 @@ import { discoverAndLoadExtensions } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
 import { MEMORY_GUIDANCE } from "../../src/injection.js";
+import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -45,12 +46,10 @@ describe("pi extension loading", () => {
   it("does not touch action methods while the factory runs", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-strict-"));
     roots.push(root);
-    const fake = createFakePi(
-      { "pi-dual-mem": { dataDir: join(root, "data") } },
-      { strictFactory: true },
-    );
+    const { agentDir } = await seedUserConfig(root, { dataDir: join(root, "data") });
+    const fake = createFakePi({}, { strictFactory: true });
 
-    expect(() => piDualMemExtension(fake.api)).not.toThrow();
+    expect(() => piDualMemExtension(fake.api, { agentDir, cwd: root })).not.toThrow();
     expect(fake.tools.has("dual_mem_upsert")).toBe(true);
     expect(fake.commands.has("dual-mem")).toBe(true);
 
@@ -69,9 +68,10 @@ describe("frozen system prompt", () => {
   it("appends memory sections when an earlier handler froze the prompt", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-frozen-"));
     roots.push(root);
-    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    const { agentDir } = await seedUserConfig(root, { dataDir: join(root, "data") });
+    const fake = createFakePi();
     fake.api.on("before_agent_start", (() => ({ systemPrompt: "FROZEN" })) as never);
-    piDualMemExtension(fake.api);
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
     fake.markReady();
     const ctx = createFakeContext({ cwd: root, sessionId: "frozen-session" });
     const event = createBeforeAgentStartEvent();
@@ -87,8 +87,9 @@ describe("frozen system prompt", () => {
   it("keeps the sections path when no earlier handler froze the prompt", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-unfrozen-"));
     roots.push(root);
-    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
-    piDualMemExtension(fake.api);
+    const { agentDir } = await seedUserConfig(root, { dataDir: join(root, "data") });
+    const fake = createFakePi();
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
     fake.markReady();
     const ctx = createFakeContext({ cwd: root, sessionId: "unfrozen-session" });
     const event = createBeforeAgentStartEvent();
@@ -103,11 +104,12 @@ describe("frozen system prompt", () => {
   it("does not append a section the frozen prompt already contains in full", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-refrozen-"));
     roots.push(root);
-    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    const { agentDir } = await seedUserConfig(root, { dataDir: join(root, "data") });
+    const fake = createFakePi();
     // The same extension loaded twice, or an earlier handler that rendered the section.
     const already = `FROZEN\n\n<dual-mem-guidance>\n${MEMORY_GUIDANCE}\n</dual-mem-guidance>`;
     fake.api.on("before_agent_start", (() => ({ systemPrompt: already })) as never);
-    piDualMemExtension(fake.api);
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
     fake.markReady();
     const ctx = createFakeContext({ cwd: root, sessionId: "refrozen-session" });
     const event = createBeforeAgentStartEvent();
@@ -123,11 +125,12 @@ describe("frozen system prompt", () => {
     roots.push(root);
     await mkdir(join(root, "data", "global"), { recursive: true });
     await writeFile(join(root, "data", "global", "MEMORY.md"), "- [preference] numbered options\n");
-    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    const { agentDir } = await seedUserConfig(root, { dataDir: join(root, "data") });
+    const fake = createFakePi();
     const frozen =
       "FROZEN\n\n<dual-mem-global>\n- [preference] numbered options\n</dual-mem-global>";
     fake.api.on("before_agent_start", (() => ({ systemPrompt: frozen })) as never);
-    piDualMemExtension(fake.api);
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
     fake.markReady();
     const ctx = createFakeContext({ cwd: root, sessionId: "partly-frozen-session" });
     const event = createBeforeAgentStartEvent();
@@ -143,10 +146,11 @@ describe("frozen system prompt", () => {
   it("still appends a section the frozen prompt only names in prose", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-tag-mention-"));
     roots.push(root);
-    const fake = createFakePi({ "pi-dual-mem": { dataDir: join(root, "data") } });
+    const { agentDir } = await seedUserConfig(root, { dataDir: join(root, "data") });
+    const fake = createFakePi();
     const frozen = "FROZEN: the <dual-mem-guidance> section is described in AGENTS.md.";
     fake.api.on("before_agent_start", (() => ({ systemPrompt: frozen })) as never);
-    piDualMemExtension(fake.api);
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
     fake.markReady();
     const ctx = createFakeContext({ cwd: root, sessionId: "tag-mention-session" });
     const event = createBeforeAgentStartEvent();

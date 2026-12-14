@@ -11,8 +11,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadConfig } from "../../src/config.js";
+import { resolveConfig } from "../../src/config.js";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -48,7 +49,7 @@ describe("companion skill", () => {
     expect(text).toContain("domains/shared/<domain name>/entries/");
     expect(text).toContain("domainDefinitions");
     expect(text).toContain("defaultDomains");
-    expect(text).toContain("pi-dual-mem.domains");
+    expect(text).toContain(".pi/pi-dual-mem.json");
     expect(text).toContain("indexCharLimit");
     expect(text).toContain("12000");
     expect(text).toContain("injectionCharLimit");
@@ -64,9 +65,7 @@ describe("companion skill", () => {
   });
 
   it("reports every invalid setting by key and keeps the defaults", () => {
-    const config = loadConfig({
-      "pi-dual-mem": { indexCharLimit: "large", injectionCharLimit: -1, dataDir: 42 },
-    });
+    const config = resolveConfig({ indexCharLimit: "large", injectionCharLimit: -1, dataDir: 42 });
     expect(config.indexCharLimit).toBe(12000);
     expect(config.injectionCharLimit).toBe(30000);
     expect(config.warnings).toHaveLength(3);
@@ -76,11 +75,14 @@ describe("companion skill", () => {
   });
 
   it("warns at session start about every invalid setting", async () => {
-    const fake = createFakePi({
-      "pi-dual-mem": { indexCharLimit: 0, injectionCharLimit: "large" },
+    const root = await tempRoot("pi-dual-mem-warn-");
+    const { agentDir } = await seedUserConfig(root, {
+      indexCharLimit: 0,
+      injectionCharLimit: "large",
     });
-    piDualMemExtension(fake.api);
-    const ctx = createFakeContext();
+    const fake = createFakePi();
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
+    const ctx = createFakeContext({ cwd: root });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     const warnings = ctx.testUi.notifications.filter((entry) => entry.type === "warning");
     expect(warnings.some((entry) => entry.message.includes("indexCharLimit"))).toBe(true);
@@ -90,8 +92,9 @@ describe("companion skill", () => {
   it("lets a manual file edit appear in the next session", async () => {
     const root = await tempRoot("pi-dual-mem-manual-");
     const dataDir = join(root, "data");
-    const fake = createFakePi({ "pi-dual-mem": { dataDir } });
-    piDualMemExtension(fake.api);
+    const { agentDir } = await seedUserConfig(root, { dataDir });
+    const fake = createFakePi();
+    piDualMemExtension(fake.api, { agentDir, cwd: root });
     const firstCtx = createFakeContext({ cwd: root, sessionId: "first-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, firstCtx);
     await fake.emit("before_agent_start", createBeforeAgentStartEvent(), firstCtx);
@@ -118,11 +121,7 @@ describe("list-memories script", () => {
     const selfDir = join(dataDir, "domains", "self", "github.com__owner__repo", "entries");
     const sharedDir = join(dataDir, "domains", "shared", "pi-plugin", "entries");
     await mkdir(agentDir, { recursive: true });
-    await writeFile(
-      join(agentDir, "settings.json"),
-      JSON.stringify({ "pi-dual-mem": { dataDir } }),
-      "utf8",
-    );
+    await writeFile(join(agentDir, "pi-dual-mem.json"), JSON.stringify({ dataDir }), "utf8");
     await writeMemory(
       join(globalDir, "use-pnpm.md"),
       "---\nname: Use pnpm\ntype: preference\ndescription: Package manager choice\n---\n\nUse pnpm.\n",
@@ -161,11 +160,7 @@ describe("list-memories script", () => {
     const agentDir = join(root, "agent");
     const dataDir = join(root, "data");
     await mkdir(agentDir, { recursive: true });
-    await writeFile(
-      join(agentDir, "settings.json"),
-      JSON.stringify({ "pi-dual-mem": { dataDir } }),
-      "utf8",
-    );
+    await writeFile(join(agentDir, "pi-dual-mem.json"), JSON.stringify({ dataDir }), "utf8");
 
     const output = execFileSync(process.execPath, [scriptPath], {
       cwd: repoRoot,

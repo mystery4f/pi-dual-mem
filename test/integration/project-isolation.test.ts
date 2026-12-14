@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -49,8 +50,9 @@ async function makeRepo(
 
 async function setup(dataRoot: string) {
   const dataDir = join(dataRoot, "data");
-  const fake = createFakePi({ "pi-dual-mem": { dataDir } });
-  piDualMemExtension(fake.api);
+  const { agentDir } = await seedUserConfig(dataRoot, { dataDir });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: dataRoot });
   return { fake, dataDir };
 }
 

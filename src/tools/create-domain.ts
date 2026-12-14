@@ -1,6 +1,6 @@
 /**
- * `dual_mem_create_domain`: define a shared memory domain in the user-level
- * settings file. The definition is what makes a domain name usable from every
+ * `dual_mem_create_domain`: define a shared memory domain in the user config
+ * file (`<agentDir>/pi-dual-mem.json`). The definition is what makes a domain name usable from every
  * project; creating it never touches a project's activation list. The tool and
  * `/dual-mem domain new` share the same write path, so both produce exactly the
  * same settings shape and both leave a `settings.json.bak` behind.
@@ -12,12 +12,14 @@ import { join } from "node:path";
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { DualMemConfig } from "../config.js";
-import { type AddDomainDefinitionInput, addDomainDefinition } from "../settings-writer.js";
+import { addDomainDefinition } from "../config-writer.js";
 import type { MemoryResult } from "../store.js";
 
 export interface CreateDomainOptions {
   readonly ensureConfig: () => DualMemConfig;
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
+  /** The user config file the definition is written to. */
+  readonly userConfigPath: string;
 }
 
 const Parameters = Type.Object({
@@ -36,11 +38,16 @@ export function createCreateDomainTool(options: CreateDomainOptions): ToolDefini
     name: "dual_mem_create_domain",
     label: "Create memory domain",
     description:
-      "Define a shared memory domain in the user-level settings file. Use it when the user asks to start a domain for a subject area that spans repositories. Creating a domain does not activate it in any project: the project's .pi/settings.json pi-dual-mem.domains list does that.",
+      "Define a shared memory domain in the user config file. Use it when the user asks to start a domain for a subject area that spans repositories. Creating a domain does not activate it in any project: the project's .pi/pi-dual-mem.json domains list does that.",
     parameters: Parameters,
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const config = options.ensureConfig();
-      const result = await addDomainDefinition(params as AddDomainDefinitionInput);
+      const input = params as { name: string; description: string };
+      const result = await addDomainDefinition({
+        name: input.name,
+        description: input.description,
+        configPath: options.userConfigPath,
+      });
       if (!result.ok) return failureResult(result);
       const value = result.value;
       const entriesDir = join(config.dataDir, "domains", "shared", value.name, "entries");
@@ -50,12 +57,12 @@ export function createCreateDomainTool(options: CreateDomainOptions): ToolDefini
           {
             type: "text",
             text: [
-              `Created domain "${value.name}" in ${value.settingsPath}.`,
+              `Created domain "${value.name}" in ${value.configPath}.`,
               `Description: ${value.description}`,
               `Library: ${entriesDir}`,
               value.backupPath === undefined ? "" : `Backup: ${value.backupPath}`,
               "Settings are read at session start: the definition applies after a restart.",
-              "Activate it in a project by adding its name to pi-dual-mem.domains in that project's .pi/settings.json.",
+              'Activate it in a project by adding its name to a "domains" array in that project\'s .pi/pi-dual-mem.json.',
             ]
               .filter((line) => line !== "")
               .join("\n"),
