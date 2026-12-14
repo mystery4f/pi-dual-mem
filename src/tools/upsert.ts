@@ -100,7 +100,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     name: "dual_mem_upsert",
     label: "Save memory",
     description:
-      "Save or update a long-term memory entry. Call this when you find a valuable personal coding preference (global) or a durable fact about the current project or a declared shared domain (domain). Writes are addressed by a short name, not by substring.",
+      "Save or update a long-term memory entry. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring.",
     parameters: UpsertParameters,
     renderShell: "self",
     renderCall(args, theme, context) {

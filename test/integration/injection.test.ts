@@ -95,10 +95,13 @@ describe("global memory injection", () => {
     );
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain("dual_mem_move");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
-      "Never save a log entry",
+      "never save a log entry",
     );
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
-      "every project, on every machine",
+      "Subject knowledge never goes to global",
+    );
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
+      "dual_mem_create_domain",
     );
   });
 
