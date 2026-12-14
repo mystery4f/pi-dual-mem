@@ -9,7 +9,7 @@
 ## 决定
 
 - 三种库：`global` 不变（ADR-0013 的规则保留）；自身域（身份沿用项目键，自动存在，只有当前项目读到）；共享域（按名字定义，被多个项目显式激活，所有激活者读到同一份内容）。
-- 存储：自身域 `domains/<编码后的项目键>/`，共享域 `domains/<域名>/`；域名规则 `^[a-z][a-z0-9-]{0,63}$`，保留名 `self`、`global`。旧 `projects/` 目录首次打开时整体改名，不自动合并。
+- 存储：自身域 `domains/self/<编码后的项目键>/`，共享域 `domains/shared/<域名>/`；两个子目录从结构上排除手写 `projectKey` 与域名同名（编码后仍是 `foo`）的相撞。域名规则 `^[a-z][a-z0-9-]{0,63}$`，保留名 `self`、`global`。旧 `projects/` 目录首次打开时整体改名到 `domains/self/`，不自动合并。
 - 域定义在用户级设置 `pi-dual-mem.domainDefinitions`（`{ "<域名>": "一句话说明" }`，说明必填、不超过 200 字符）；激活在项目级 `pi-dual-mem.domains`，缺键时用用户级 `pi-dual-mem.defaultDomains`，项目列表存在则整份替换。不做自动匹配。
 - 注入三个固定 section：`dual-mem-global`、`dual-mem-domains`、`dual-mem-guidance`；`dual-mem-domains` 开头是 Active domains 索引（域名 + 说明），空域只进索引。快照格式 `{ global, domains }`，旧 `{ global, project }` 按自身域读。
 - 工具：`dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` 的 `scope` 取 `"global" | "domain"`，加可选 `domain`（省略或 `"self"` 即自身域）；`dual_mem_move` 的 `from` / `to` 取 `"global"`、`"self"` 或域名。新增 `dual_mem_create_domain` 与 `dual_mem_list_domains`，另加 `/dual-mem domain new <name> <说明>`，两者共用同一段写设置代码。
@@ -23,6 +23,7 @@
 - 保留「项目记忆」层，领域只作标签：用户明确否认这个概念，换皮不能解决「新项目从零开始」。
 - 按文件特征自动匹配域：规则引擎与误判成本不成比例，用户选定显式声明。
 - 域定义放项目设置：同一域名在不同仓库可能定义成不同含义。
+- 平铺 `domains/<名字>/`、靠启动时检测同名冲突：手写 `projectKey: "foo"` 编码后仍是 `foo`，会与共享域 `foo` 争同一目录；两个子目录从结构上排除。
 - 工具或命令删除域定义：库非空或仍被激活时删起来危险，留给人手改设置。
 - 工具或命令写项目设置来激活域：项目设置是用户文件，未信任时也读不到，激活一个项目只做一次。
 - 单工具 `dual_mem_domain` 加 `action` 枚举：违反 ADR-0012 的动词 + 对象命名。
