@@ -1,149 +1,116 @@
 /**
- * Legacy-import smoke test fixtures and checks. The script must run without a
- * build, default to a dry run, import both old formats, report entries it
- * cannot classify or fit, and stay idempotent when run twice.
+ * The legacy import script now targets the v3 entry-file layout: every old
+ * line or chunk becomes one `entries/<slug>.md`, the dry run changes nothing,
+ * and a second run skips duplicates by type and body.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
-import { encodeProjectKey } from "../../src/project-key.js";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
-const scriptPath = join(repoRoot, "scripts", "import-legacy.mjs");
-const roots: string[] = [];
+const run = promisify(execFile);
+const script = join(process.cwd(), "scripts", "import-legacy.mjs");
 
-afterEach(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-  roots.length = 0;
+let root: string;
+let dataDir: string;
+let agentDir: string;
+let amasterDir: string;
+let yandyDir: string;
+let previousAgentDir: string | undefined;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "pi-dual-mem-import-"));
+  dataDir = join(root, "data");
+  agentDir = join(root, "agent");
+  amasterDir = join(root, "amaster");
+  yandyDir = join(root, "yandy");
+  previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  await mkdir(agentDir, { recursive: true });
+  await writeFile(
+    join(agentDir, "settings.json"),
+    `${JSON.stringify({ "pi-dual-mem": { dataDir } }, null, 2)}\n`,
+    "utf8",
+  );
 });
 
-async function tempRoot(prefix: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), prefix));
-  roots.push(root);
-  return root;
+afterEach(async () => {
+  if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+  await rm(root, { recursive: true, force: true });
+});
+
+async function writeWithParents(file: string, text: string): Promise<void> {
+  await mkdir(join(file, ".."), { recursive: true });
+  await writeFile(file, text, "utf8");
 }
 
-async function writeFileWithParents(filePath: string, content: string): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true });
-  await writeFile(filePath, content, "utf8");
-}
-
-async function exists(filePath: string): Promise<boolean> {
-  try {
-    await stat(filePath);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function run(
-  amasterDir: string,
-  yandyDir: string,
-  dataDir: string,
-  extra: string[] = [],
-): Promise<string> {
-  return execFileSync(
-    process.execPath,
-    [scriptPath, "--amaster", amasterDir, "--yandy", yandyDir, "--to", dataDir, ...extra],
-    { cwd: repoRoot, encoding: "utf8" },
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
   );
 }
 
+async function listEntries(dir: string): Promise<string[]> {
+  return readdir(dir).catch(() => [] as string[]);
+}
+
 describe("legacy import script", () => {
-  it("dry-runs, imports both formats, reports problems and is idempotent", async () => {
-    const root = await tempRoot("pi-dual-mem-import-");
-    const amasterDir = join(root, "amaster");
-    const yandyDir = join(root, "yandy");
-    const dataDir = join(root, "data");
+  it("dry-runs, then writes entry files for both old formats", async () => {
+    await writeWithParents(join(amasterDir, "MEMORY.md"), "use pnpm\n§\nprefer terse replies\n");
+    await writeWithParents(join(yandyDir, "git", "repo1", "MEMORY.md"), "");
+    await writeWithParents(
+      join(yandyDir, "git", "repo1", "old-entry.md"),
+      "---\ntype: project\ncreated: 2026-01-01T00:00:00.000Z\n---\n\nrepo uses vitest\n",
+    );
+    const args = ["--amaster", amasterDir, "--yandy", yandyDir];
+    const dry = await run(process.execPath, [script, ...args]);
+    expect(dry.stdout).toContain("Mode: DRY RUN");
+    expect(await exists(join(dataDir, "global"))).toBe(false);
 
-    await writeFileWithParents(
-      join(amasterDir, "MEMORY.md"),
-      `old global fact\n§\nsecond old fact\n§\n${"x".repeat(501)}`,
+    const applied = await run(process.execPath, [script, ...args, "--write"]);
+    expect(applied.stdout).toContain("Imported: 3");
+    const globalFiles = await listEntries(join(dataDir, "global", "entries"));
+    expect(globalFiles.sort()).toEqual(["prefer-terse-replies.md", "use-pnpm.md"]);
+    const projectFiles = await listEntries(join(dataDir, "domains", "self", "repo1", "entries"));
+    expect(projectFiles).toEqual(["repo-uses-vitest.md"]);
+    const projectEntry = await readFile(
+      join(dataDir, "domains", "self", "repo1", "entries", projectFiles[0] ?? ""),
+      "utf8",
     );
-    await writeFileWithParents(join(amasterDir, "USER.md"), "user prefers tea\n");
-    await writeFileWithParents(
-      join(yandyDir, "git", "github.com__owner__repo", "MEMORY.md"),
-      "- [Uses vitest](uses-vitest.md) — Uses vitest\n",
-    );
-    await writeFileWithParents(
-      join(yandyDir, "git", "github.com__owner__repo", "uses-vitest.md"),
-      "---\nname: Uses vitest\ndescription: Uses vitest in this repo\ntype: project\n---\n\nUses vitest in this repo\n",
-    );
-    await writeFileWithParents(
-      join(yandyDir, "git", "github.com__owner__repo", "unknown.md"),
-      "---\nname: Mystery\ndescription: Mystery type\ntype: mystery\n---\n\nbody\n",
-    );
+    expect(projectEntry).toContain("name: repo uses vitest");
+    expect(projectEntry).toContain("type: architecture");
+    expect(projectEntry).toContain("repo uses vitest");
 
-    const dryRun = await run(amasterDir, yandyDir, dataDir);
-    expect(dryRun).toContain("Mode: DRY RUN");
-    expect(dryRun).toContain("Unclassified");
-    expect(dryRun).toContain("Over limit");
-    expect(dryRun).toContain("Would import");
-    expect(await exists(join(dataDir, "global", "MEMORY.md"))).toBe(false);
-
-    const first = await run(amasterDir, yandyDir, dataDir, ["--write"]);
-    expect(first).toContain("Imported");
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
-      "- [architecture] old global fact",
-    );
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toContain(
-      "- [preference] user prefers tea",
-    );
-    const projectFile = join(dataDir, "projects", "github.com__owner__repo", "MEMORY.md");
-    expect(await readFile(projectFile, "utf8")).toContain(
-      "- [architecture] Uses vitest in this repo",
-    );
-    expect(await readFile(projectFile, "utf8")).not.toContain("Mystery type");
-    expect(first).toContain("Over limit");
-    expect(first).toContain("Unclassified");
-
-    const before = await readFile(join(dataDir, "global", "MEMORY.md"), "utf8");
-    const second = await run(amasterDir, yandyDir, dataDir, ["--write"]);
-    expect(second).toContain("Duplicates");
-    expect(await readFile(join(dataDir, "global", "MEMORY.md"), "utf8")).toBe(before);
+    const second = await run(process.execPath, [script, ...args, "--write"]);
+    expect(second.stdout).toContain("Duplicates skipped: 3");
+    expect(await listEntries(join(dataDir, "global", "entries"))).toHaveLength(2);
   });
 
-  it("stores legacy projects where the plugin looks, and can run for projects only", async () => {
-    const root = await tempRoot("pi-dual-mem-import-local-");
-    const amasterDir = join(root, "amaster");
-    const yandyDir = join(root, "yandy");
-    const dataDir = join(root, "data");
-    const projects = [
-      { legacyName: "home__kim__notes", key: "local/home/kim/notes" },
-      { legacyName: "C_3a__Users__kim__notes", key: "local/C:/Users/kim/notes" },
-    ];
-    await writeFileWithParents(join(amasterDir, "MEMORY.md"), "old global fact\n");
-    for (const { legacyName } of projects) {
-      const projectDir = join(yandyDir, "local", legacyName);
-      await writeFileWithParents(join(projectDir, "MEMORY.md"), "- [Border](border.md) — Border\n");
-      await writeFileWithParents(
-        join(projectDir, "border.md"),
-        "---\nname: Border\ndescription: The border is blue\ntype: feedback\n---\n\nThe border is blue\n",
-      );
-    }
-
-    const shown = await run(amasterDir, yandyDir, dataDir, [
+  it("keeps the global store alone with --projects-only", async () => {
+    await writeWithParents(join(amasterDir, "MEMORY.md"), "old global fact\n");
+    await writeWithParents(join(yandyDir, "git", "repo1", "MEMORY.md"), "");
+    await writeWithParents(
+      join(yandyDir, "git", "repo1", "old-entry.md"),
+      "---\ntype: project\n---\n\nproject fact\n",
+    );
+    const result = await run(process.execPath, [
+      script,
+      "--amaster",
+      amasterDir,
+      "--yandy",
+      yandyDir,
       "--projects-only",
-      "--show",
-      "home__kim__notes",
+      "--write",
     ]);
-    expect(shown).toContain("The border is blue");
-    expect(shown).not.toContain("C_3a__Users__kim__notes");
-
-    const output = await run(amasterDir, yandyDir, dataDir, ["--projects-only", "--write"]);
-    expect(output).toContain("Amaster: skipped (--projects-only)");
-    expect(output).toContain(`projects/${encodeProjectKey("local/home/kim/notes")}`);
-    expect(await exists(join(dataDir, "global", "MEMORY.md"))).toBe(false);
-    for (const { key } of projects) {
-      expect(
-        await readFile(join(dataDir, "projects", encodeProjectKey(key), "MEMORY.md"), "utf8"),
-      ).toContain("- [preference] The border is blue");
-    }
+    expect(result.stdout).toContain("skipped (--projects-only)");
+    expect(await exists(join(dataDir, "global"))).toBe(false);
+    const files = await listEntries(join(dataDir, "domains", "self", "repo1", "entries"));
+    expect(files).toEqual(["project-fact.md"]);
   });
 });

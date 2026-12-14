@@ -3,8 +3,9 @@
  * One-shot migration from the two legacy memory plugins into pi-dual-mem files.
  *
  * Reads copies only; never writes to the source directories. Default is a dry
- * run. Pass --write to update the destination files. The destination store is
- * the same text format the extension writes, so a second run skips duplicates.
+ * run. Pass --write to create entry files. The destination is the v3 entry-file
+ * layout (`global/entries/` and `domains/self/<project>/entries/`), the same
+ * format the extension writes, so a second run skips duplicates by type+body.
  *
  * Supported sources:
  *   @amaster.ai/pi-memory  MEMORY.md / USER.md, entries separated by §
@@ -17,20 +18,10 @@
  * keeps this script's encoder equal to encodeProjectKey in src/project-key.ts.
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { createHash, randomBytes } from "node:crypto";
-import {
-  copyFile,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 const VALID_CATEGORIES = new Set([
   "preference",
@@ -47,9 +38,9 @@ const YANDY_TYPE_CATEGORIES = new Map([
   ["reference", "architecture"],
 ]);
 const DEFAULT_AMASTER_CATEGORY = "architecture";
-const ENTRY_CONTENT_LIMIT = 500;
-const LOCK_WAIT_MS = 2_000;
-const LOCK_STALE_MS = 10_000;
+let entryBodyLimit = 4_000;
+const _LOCK_WAIT_MS = 2_000;
+const _LOCK_STALE_MS = 10_000;
 
 function usage() {
   return [
@@ -166,8 +157,7 @@ async function readLimits() {
   const positiveInteger = (value, fallback) =>
     typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
   return {
-    globalLimit: positiveInteger(config?.indexCharLimit, 12_000),
-    projectLimit: positiveInteger(config?.injectionCharLimit, 30_000),
+    entryBodyLimit: positiveInteger(config?.entryBodyCharLimit, 4_000),
   };
 }
 
@@ -245,10 +235,10 @@ function makeEntry({ source, sourceLabel, scope, project, category, content, unc
     category,
     content: folded,
     unclassified,
-    overLimit: folded.length > ENTRY_CONTENT_LIMIT,
+    overLimit: folded.length > entryBodyLimit,
     overLimitReason:
-      folded.length > ENTRY_CONTENT_LIMIT
-        ? `entry is ${folded.length} characters; limit is ${ENTRY_CONTENT_LIMIT}`
+      folded.length > entryBodyLimit
+        ? `entry is ${folded.length} characters; limit is ${entryBodyLimit}`
         : undefined,
   };
 }
@@ -448,141 +438,152 @@ async function collectYandy(root) {
   return { entries, report };
 }
 
-function targetPathFor(entry, dataDir) {
-  if (entry.scope === "global") return join(dataDir, "global", "MEMORY.md");
+/** Sentence breaks used by this memory style, written as escapes (check:english gate). */
+const SENTENCE_BREAKS = "\u3002\uff01\uff1f\uff1b\uff1a\u2014!?;";
+
+/** First sentence of a fact, truncated for the entry name (v3 entry-name limit 120). */
+function firstSentence(text, limit = 120) {
+  const compact = text.replace(/\s+/g, " ").trim();
+  let breakAt = -1;
+  for (let index = 0; index < compact.length; index += 1) {
+    const char = compact[index];
+    if (char !== undefined && SENTENCE_BREAKS.includes(char)) {
+      breakAt = index;
+      break;
+    }
+  }
+  const sentence = breakAt === -1 ? compact : compact.slice(0, breakAt + 1);
+  if (sentence.length <= limit) return sentence;
+  return `${sentence.slice(0, limit - 1).trimEnd()}\u2026`;
+}
+
+function slugForName(name) {
+  const slug = name
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return slug === "" ? "entry" : slug;
+}
+
+/** v3 layout: global entries and each project's own domain live in `entries/` directories. */
+function targetDirFor(entry, dataDir) {
+  if (entry.scope === "global") return join(dataDir, "global", "entries");
   const projectName = basename(entry.project ?? "");
   if (!projectName || projectName === "." || projectName === "..") {
     throw new Error(`Unsafe project name: ${entry.project}`);
   }
-  return join(dataDir, "projects", projectName, "MEMORY.md");
+  return join(dataDir, "domains", "self", projectName, "entries");
 }
 
-function parseMemoryLine(line) {
-  const match = /^- \[([a-z]+)\] (.*)$/.exec(line);
-  if (!match || !VALID_CATEGORIES.has(match[1])) return undefined;
-  return { category: match[1], content: match[2] };
+function parseEntryFile(raw) {
+  const text = raw.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (!text.startsWith("---\n")) return undefined;
+  const end = text.indexOf("\n---", 4);
+  if (end === -1) return undefined;
+  const fields = {};
+  for (const line of text.slice(4, end).split("\n")) {
+    const match = /^([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$/.exec(line);
+    if (match === null) continue;
+    const value = match[2].trim();
+    fields[match[1]] = value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+  }
+  if (typeof fields.name !== "string" || fields.name === "") return undefined;
+  if (typeof fields.type !== "string" || fields.type === "") return undefined;
+  return { fields, body: text.slice(end + 4).replace(/^\n+/, "") };
 }
 
-function entryKey(entry) {
-  return `${entry.category}\u0000${entry.content}`;
+async function listEntryFiles(dir) {
+  try {
+    const children = await readdir(dir, { withFileTypes: true });
+    return children
+      .filter((child) => child.isFile() && child.name.endsWith(".md"))
+      .map((child) => join(dir, child.name))
+      .sort();
+  } catch {
+    return [];
+  }
 }
 
-function composeMemory(lines) {
-  return lines.length === 0 ? "" : `${lines.join("\n")}\n`;
+function composeEntryFile({ name, type, body }) {
+  return `${["---", `name: ${name}`, `type: ${type}`, "---", "", body].join("\n")}\n`;
 }
 
-async function acquireLock(lockPath) {
-  const startedAt = Date.now();
+function entryKey(type, body) {
+  return `${type}\u0000${body}`;
+}
+
+/** Write one entry file, suffixing the slug until the name is free; never overwrites. */
+async function writeEntryFile(dir, name, type, body) {
+  await mkdir(dir, { recursive: true });
+  const base = slugForName(name);
+  let file = join(dir, `${base}.md`);
+  let attempt = 1;
   for (;;) {
     try {
-      const handle = await open(lockPath, "wx");
-      try {
-        await handle.writeFile(`${process.pid}\n${Date.now()}\n`, "utf8");
-      } catch (error) {
-        await handle.close();
-        await rm(lockPath, { force: true });
-        throw error;
-      }
-      await handle.close();
-      return async () => {
-        await rm(lockPath, { force: true });
-      };
+      await writeFile(file, composeEntryFile({ name, type, body }), {
+        encoding: "utf8",
+        flag: "wx",
+      });
+      return file;
     } catch (error) {
       if (!error || typeof error !== "object" || error.code !== "EEXIST") throw error;
-      const lockStat = await stat(lockPath).catch(() => undefined);
-      if (lockStat && Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
-        await rm(lockPath, { force: true });
-        continue;
-      }
-      if (Date.now() - startedAt >= LOCK_WAIT_MS) {
-        throw new Error(`Timed out waiting for lock: ${lockPath}`);
-      }
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 25));
+      file = join(dir, `${base}-${attempt}.md`);
+      attempt += 1;
     }
   }
 }
 
-async function writeMemoryFile(filePath, text) {
-  await mkdir(dirname(filePath), { recursive: true });
-  const release = await acquireLock(`${filePath}.lock`);
-  try {
-    if (await isFile(filePath)) await copyFile(filePath, `${filePath}.bak`);
-    const temporaryPath = `${filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-    try {
-      await writeFile(temporaryPath, text, "utf8");
-      await rename(temporaryPath, filePath);
-    } finally {
-      await rm(temporaryPath, { force: true });
-    }
-  } finally {
-    await release();
-  }
-}
-
-async function planImports(entries, dataDir, globalLimit, projectLimit, write) {
+async function planImports(entries, dataDir, write) {
   const groups = new Map();
   for (const entry of entries) {
     if (!entry.category || entry.overLimit) continue;
-    const filePath = targetPathFor(entry, dataDir);
-    const group = groups.get(filePath) ?? { filePath, scope: entry.scope, entries: [] };
+    const dir = targetDirFor(entry, dataDir);
+    const group = groups.get(dir) ?? { dir, scope: entry.scope, entries: [] };
     group.entries.push(entry);
-    groups.set(filePath, group);
+    groups.set(dir, group);
   }
   const targetReports = [];
   let imported = 0;
   let duplicates = 0;
   for (const group of groups.values()) {
-    const limit = group.scope === "global" ? globalLimit : projectLimit;
-    const currentText = (await readTextFile(group.filePath)) ?? "";
-    const lines = currentText === "" ? [] : currentText.replace(/\n$/, "").split("\n");
     const existingKeys = new Set();
-    for (const line of lines) {
-      const parsed = parseMemoryLine(line);
-      if (parsed) existingKeys.add(entryKey(parsed));
+    const existingFiles = await listEntryFiles(group.dir);
+    for (const file of existingFiles) {
+      const parsed = parseEntryFile(await readFile(file, "utf8"));
+      if (parsed !== undefined) existingKeys.add(entryKey(parsed.fields.type, parsed.body.trim()));
     }
     const accepted = [];
-    const capacitySkipped = [];
     for (const entry of group.entries) {
-      const key = entryKey(entry);
+      const key = entryKey(entry.category, entry.content.trim());
       if (existingKeys.has(key)) {
         duplicates += 1;
-        continue;
-      }
-      const candidate = composeMemory([
-        ...lines,
-        ...accepted.map((item) => `- [${item.category}] ${item.content}`),
-        `- [${entry.category}] ${entry.content}`,
-      ]);
-      if (candidate.length > limit) {
-        capacitySkipped.push({
-          ...entry,
-          overLimitReason: `destination would be ${candidate.length} characters; limit is ${limit}`,
-        });
         continue;
       }
       accepted.push(entry);
       existingKeys.add(key);
       imported += 1;
     }
-    if (write && accepted.length > 0) {
-      const finalLines = [
-        ...lines,
-        ...accepted.map((item) => `- [${item.category}] ${item.content}`),
-      ];
-      await writeMemoryFile(group.filePath, composeMemory(finalLines));
+    if (write) {
+      for (const entry of accepted) {
+        await writeEntryFile(
+          group.dir,
+          firstSentence(entry.content),
+          entry.category,
+          entry.content,
+        );
+      }
     }
     targetReports.push({
-      filePath: group.filePath,
-      limit,
-      accepted,
-      capacitySkipped,
-      duplicateCount: group.entries.length - accepted.length - capacitySkipped.length,
-      existingCount: lines.filter((line) => parseMemoryLine(line) !== undefined).length,
+      dir: group.dir,
+      scope: group.scope,
+      imported: accepted.length,
+      duplicateCount: group.entries.length - accepted.length,
+      existingCount: existingFiles.length,
     });
   }
   return { targetReports, imported, duplicates };
 }
-
 function printEntry(entry) {
   const preview = entry.content.length > 100 ? `${entry.content.slice(0, 100)}...` : entry.content;
   console.log(`  - ${entry.sourceLabel}: ${preview}`);
@@ -607,7 +608,7 @@ function printReport({ entries, amasterReport, yandyReport }, result, options, d
   console.log(`  Yandy: ${yandyReport.dir}`);
   for (const project of yandyReport.projects) {
     console.log(
-      `    ${project.name}: ${project.count} entries${project.dirName === undefined ? "" : ` -> projects/${project.dirName}`}`,
+      `    ${project.name}: ${project.count} entries${project.dirName === undefined ? "" : ` -> domains/self/${project.dirName}`}`,
     );
   }
   console.log("");
@@ -618,7 +619,7 @@ function printReport({ entries, amasterReport, yandyReport }, result, options, d
   console.log("Targets:");
   for (const target of result.targetReports) {
     console.log(
-      `  - ${target.filePath}: ${target.accepted.length} imported, ${target.duplicateCount} duplicates, ${target.capacitySkipped.length} capacity over-limit (existing ${target.existingCount})`,
+      `  - ${target.dir}: ${target.imported} imported, ${target.duplicateCount} duplicates (existing ${target.existingCount} entry files)`,
     );
   }
   if (result.targetReports.length === 0) console.log("  (none)");
@@ -628,10 +629,7 @@ function printReport({ entries, amasterReport, yandyReport }, result, options, d
   for (const entry of unclassified) printEntry(entry);
   if (unclassified.length === 0) console.log("  (none)");
   console.log("");
-  const overLimit = [
-    ...entries.filter((entry) => entry.overLimit),
-    ...result.targetReports.flatMap((target) => target.capacitySkipped),
-  ];
+  const overLimit = entries.filter((entry) => entry.overLimit);
   console.log(`Over limit entries: ${overLimit.length}`);
   for (const entry of overLimit) {
     console.log(`  - ${entry.sourceLabel}: ${entry.overLimitReason}`);
@@ -667,8 +665,8 @@ async function main() {
     return;
   }
   const entries = [...amaster.entries, ...yandy.entries];
-  const { globalLimit, projectLimit } = await readLimits();
-  const result = await planImports(entries, destination, globalLimit, projectLimit, options.write);
+  entryBodyLimit = (await readLimits()).entryBodyLimit;
+  const result = await planImports(entries, destination, options.write);
   printReport(
     { entries, amasterReport: amaster.report, yandyReport: yandy.report },
     result,

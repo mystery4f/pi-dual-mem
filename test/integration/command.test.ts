@@ -142,14 +142,6 @@ describe("status bar", () => {
   });
 });
 
-describe("legacy import script", () => {
-  // The v2 importer still writes MEMORY.md files, which v3 no longer reads.
-  // Slice 8 of scope-v3 rewrites it to emit entry files; this test returns then.
-  it.skip("runs on a copied source, reports problems and skips duplicates on a second run", () => {
-    expect(true).toBe(true);
-  });
-});
-
 describe("changes, undo and dates", () => {
   it("shows dates, lists changes and undoes the latest write", async () => {
     const { dataDir, fake, ctx } = await setup();
