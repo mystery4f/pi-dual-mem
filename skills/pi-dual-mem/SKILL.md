@@ -17,7 +17,7 @@ The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`
 | Global | `~/.pi/agent/dual-mem/global/entries/` (default dataDir) |
 | Self domain | `~/.pi/agent/dual-mem/domains/self/<encoded project key>/entries/` |
 | Shared domain | `~/.pi/agent/dual-mem/domains/shared/<domain name>/entries/` |
-One entry is one Markdown file. Frontmatter holds `name` (≤120 characters), `type` (`preference`/`architecture`/`decision`/`convention`/`gotcha`/`workflow`), `description` (≤200), `created`, `modified`; the body is at most 4,000 characters. The file name is a slug of the name and never matters. Writes leave `entries/.index.md`, a generated digest per directory; never edit it. Legacy `MEMORY.md` files stay on disk but are not read; `dataDir/projects/` is renamed to `domains/self/` on first use.
+One entry is one Markdown file. Frontmatter holds `name` (≤120 characters; a label, so sentence punctuation at its end is dropped), `type` (`preference`/`architecture`/`decision`/`convention`/`gotcha`/`workflow`), `description` (≤200), `created`, `modified`; the body is at most 4,000 characters. The file name is a slug of the name and never matters. Writes leave `entries/.index.md`, a generated digest per directory; never edit it. Legacy `MEMORY.md` files stay on disk but are not read; `dataDir/projects/` is renamed to `domains/self/` on first use.
 ## Domains
 - Domain names match `^[a-z][a-z0-9-]{0,63}$`; `self` and `global` are reserved.
 - A shared domain must be **defined** before use: `domainDefinitions` in the user config maps a name to a one-line description, at most 200 characters. `dual_mem_create_domain` adds one definition and nothing else; it never edits a project config.

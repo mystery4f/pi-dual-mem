@@ -105,9 +105,11 @@ describe("indexLine", () => {
 
 describe("firstSentence", () => {
   it("cuts at the first sentence break and keeps the break", () => {
-    expect(firstSentence("第一句。第二句")).toBe("第一句。");
-    expect(firstSentence("rtk lint 分两步 — 先 lint:check 再 eslint")).toBe("rtk lint 分两步 —");
+    expect(firstSentence("第一句。第二句")).toBe("第一句");
+    expect(firstSentence("rtk lint 分两步 — 先 lint:check 再 eslint")).toBe("rtk lint 分两步");
     expect(firstSentence("没有断句的一句话")).toBe("没有断句的一句话");
+    expect(firstSentence("全局规则文件的结构：`##` 是父标题")).toBe("全局规则文件的结构");
+    expect(firstSentence("结尾带空格和标点 ； ")).toBe("结尾带空格和标点");
   });
 
   it("truncates to the name limit", () => {

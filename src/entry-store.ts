@@ -17,6 +17,7 @@ import {
   parseEntryFile,
   serializeEntryFile,
   slugForName,
+  trimTrailingBreaks,
 } from "./entry-file.js";
 import { isMemoryCategory, type MemoryCategory } from "./memory.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
@@ -95,7 +96,7 @@ export class EntryStore {
   }
 
   private async upsertLocked(input: EntryUpsertInput): Promise<MemoryResult<EntryUpsertOutcome>> {
-    const name = foldSingleLine(input.name);
+    const name = trimTrailingBreaks(foldSingleLine(input.name));
     const description =
       input.description === undefined ? undefined : foldSingleLine(input.description);
     const body = input.body.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();

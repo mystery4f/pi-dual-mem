@@ -90,6 +90,17 @@ describe("EntryStore.upsert", () => {
     expect((await store.read()).entries).toHaveLength(0);
   });
 
+  it("drops punctuation that would otherwise end the name", async () => {
+    const result = await store.upsert({
+      name: "背景与目的：",
+      type: "convention",
+      body: "Keep it.",
+    });
+    expect(result.ok).toBe(true);
+    const read = await store.read();
+    expect(read.entries[0]?.name).toBe("背景与目的");
+  });
+
   it("rejects an empty name or body", async () => {
     expect((await store.upsert({ name: "", type: "gotcha", body: "b" })).ok).toBe(false);
     expect((await store.upsert({ name: "x", type: "gotcha", body: "  \n  " })).ok).toBe(false);

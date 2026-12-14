@@ -164,14 +164,27 @@ export function defaultDescription(body: string): string {
 
 /**
  * The first sentence of a text, used to name converted legacy lines. Cut at
- * the first sentence break (keeping the break), folded to one line and cut to
+ * the first sentence break, folded to one line, the break and any trailing
+ * whitespace dropped (a name is a label, not a sentence) and the result cut to
  * `ENTRY_NAME_LIMIT` characters.
  */
 export function firstSentence(text: string): string {
   const single = foldToSingleLine(text).trim();
   const breakAt = firstBreak(single);
-  const sentence = breakAt === -1 ? single : single.slice(0, breakAt + 1);
+  const cut = breakAt === -1 ? single : single.slice(0, breakAt);
+  const sentence = trimTrailingBreaks(cut);
   return sentence.length > ENTRY_NAME_LIMIT ? sentence.slice(0, ENTRY_NAME_LIMIT) : sentence;
+}
+
+/** Drop sentence breaks and whitespace from the end of a name. */
+export function trimTrailingBreaks(text: string): string {
+  let end = text.length;
+  while (end > 0) {
+    const char = text[end - 1];
+    if (char === undefined || (!SENTENCE_BREAKS.includes(char) && !/\s/.test(char))) break;
+    end -= 1;
+  }
+  return text.slice(0, end);
 }
 
 // Built from string escapes so the control-character range survives linting
