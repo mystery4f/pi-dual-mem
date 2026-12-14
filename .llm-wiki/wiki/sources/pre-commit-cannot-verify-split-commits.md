@@ -5,10 +5,13 @@ status: insight
 category: devops
 created: 2026-12-14
 updated: 2026-12-14
+superseded: 2026-12-14
 slug: pre-commit-cannot-verify-split-commits
 ---
 
 # pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝
+
+> **已修正（2026-12-14，beb1f02）**：钩子已改成验索引——`git write-tree` + `git commit-tree` 出一个快照提交，在 `mktemp -d` 的 worktree 里软链 `node_modules` 后跑 `npm run verify`，未跟踪文件的检查随之删除。`git commit` 传给钩子的 `GIT_INDEX_FILE=.git/index` 必须在钩子开头 `unset`，否则嵌套 worktree 会报 `.git/index：打开索引文件失败: 不是目录`。下面记的是修正前的行为，留作背景。
 
 ## 场景
 
