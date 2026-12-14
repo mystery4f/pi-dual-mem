@@ -121,6 +121,29 @@ describe("convertLegacyMemoryFile", () => {
     expect(warnings.some((warning) => warning.includes("2 line entries"))).toBe(true);
   });
 
+  it("carries v2 sidecar dates into the entry frontmatter", async () => {
+    const dir = join(dataDir, "sidecar");
+    await mkdir(dir, { recursive: true });
+    const memoryPath = join(dir, "MEMORY.md");
+    await writeFile(memoryPath, "- [gotcha] keep pnpm\n", "utf8");
+    await writeFile(
+      `${memoryPath}.dates.json`,
+      JSON.stringify({
+        "gotcha\u0000keep pnpm": {
+          createdAt: "2026-12-13T09:50:43.487Z",
+          updatedAt: "2026-12-13T11:05:38.932Z",
+        },
+      }),
+      "utf8",
+    );
+    const warnings: string[] = [];
+    await convertLegacyMemoryFile(memoryPath, join(dir, "entries"), warnings);
+    const files = await listEntryFiles(join(dir, "entries"));
+    const text = await readFile(join(dir, "entries", files[0] ?? ""), "utf8");
+    expect(text).toContain("created: 2026-12-13T09:50:43.487Z");
+    expect(text).toContain("modified: 2026-12-13T11:05:38.932Z");
+  });
+
   it("is idempotent: a second conversion finds no MEMORY.md and leaves entries alone", async () => {
     const dir = join(dataDir, "idem");
     await mkdir(join(dir, "entries"), { recursive: true });

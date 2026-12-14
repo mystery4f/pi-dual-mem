@@ -169,6 +169,7 @@ export async function convertLegacyMemoryFile(
     throw new MemoryUnavailableError(memoryPath, error);
   }
   const parsed = parseMemory(normalizeLineEndings(stripBom(raw)));
+  const legacyDates = await readLegacyDates(`${memoryPath}.dates.json`);
   if (parsed.entries.length === 0) {
     // Nothing to convert; still leave the original in place untouched.
     return;
@@ -180,6 +181,7 @@ export async function convertLegacyMemoryFile(
   }
   for (const entry of parsed.entries) {
     const type = isMemoryCategory(entry.category) ? entry.category : "gotcha";
+    const stamp = legacyDates.get(`${entry.category}\u0000${entry.content}`);
     const name = firstSentence(entry.content);
     const slug = slugForName(name);
     let file = join(entriesDir, `${slug}.md`);
@@ -192,8 +194,8 @@ export async function convertLegacyMemoryFile(
       "---",
       `name: ${name}`,
       `type: ${type}`,
-      `created: ${entry.createdAt ?? new Date().toISOString()}`,
-      `modified: ${entry.updatedAt ?? new Date().toISOString()}`,
+      `created: ${entry.createdAt ?? stamp?.createdAt ?? new Date().toISOString()}`,
+      `modified: ${entry.updatedAt ?? stamp?.updatedAt ?? new Date().toISOString()}`,
       "---",
       "",
       entry.content,
@@ -215,6 +217,38 @@ export async function convertLegacyMemoryFile(
   } catch (error) {
     throw new MemoryUnavailableError(memoryPath, error);
   }
+}
+
+/**
+ * Read a v2 date sidecar (`<file>.dates.json`): a map keyed by
+ * `category<U+0000>content`, the format the retired dates module wrote.
+ * Missing, unreadable or malformed files yield an empty map; a stale sidecar
+ * must never block the conversion.
+ */
+async function readLegacyDates(
+  filePath: string,
+): Promise<Map<string, { createdAt: string; updatedAt: string }>> {
+  const dates = new Map<string, { createdAt: string; updatedAt: string }>();
+  let text: string;
+  try {
+    text = await readFile(filePath, "utf8");
+  } catch {
+    return dates;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return dates;
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return dates;
+  for (const [key, value] of Object.entries(parsed)) {
+    if (typeof value !== "object" || value === null) continue;
+    const record = value as { createdAt?: unknown; updatedAt?: unknown };
+    if (typeof record.createdAt !== "string" || typeof record.updatedAt !== "string") continue;
+    dates.set(key, { createdAt: record.createdAt, updatedAt: record.updatedAt });
+  }
+  return dates;
 }
 
 async function pathExists(path: string): Promise<boolean> {
