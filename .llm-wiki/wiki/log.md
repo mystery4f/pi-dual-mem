@@ -2,6 +2,7 @@
 
 ## 2026-12-14
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3","title":"pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆","title":"pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆"}
 
 ## 2026-12-13

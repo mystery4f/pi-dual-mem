@@ -143,3 +143,6 @@
 ## [2026-12-14T03:40:57.553Z] observe
 - slug: "obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆", title: "pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆", relevance: "high"
 
+## [2026-12-14T06:55:52.023Z] observe
+- slug: "obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3", title: "pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3", relevance: "medium"
+

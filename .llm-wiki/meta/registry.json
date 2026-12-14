@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-14T03:40:57.565Z",
+  "last_updated": "2026-12-14T06:55:52.051Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -664,6 +664,23 @@
       "source_context": "验收 pi-dual-mem 记忆规则注入修复（根因 2，冻结提示词）",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3",
+      "tags": [
+        "pi-dual-mem",
+        "v3",
+        "domain-memory",
+        "issue-tracker"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3",
+      "relevance": "medium",
+      "observed_at": "2026-12-14T06:55:52.020Z",
+      "source_context": "pi-dual-mem v3 domain memory implementation ticket creation",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
     },
     "sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆": {
       "type": "source",

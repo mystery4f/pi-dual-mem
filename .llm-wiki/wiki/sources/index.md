@@ -42,6 +42,7 @@
 - [Observation: 旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪](obs-2026-12-13-%E6%97%A7%E8%AE%B0%E5%BF%86%E6%AE%8B%E7%95%99%E6%B8%85%E7%90%86-pi-memory-stores-%E6%94%B9%E4%B8%BA%E8%B7%AF%E7%94%B1%E9%A1%B5-%E8%A7%84%E5%88%99%E9%93%BE%E4%B8%A4%E4%B8%AA%E6%8A%80%E8%83%BD%E5%9B%9B%E8%A1%8C%E6%94%B9%E6%8C%87-dual-mem-qmd-%E7%B4%A2%E5%BC%95%E5%8F%96%E6%B6%88.md)
 - [Observation: 真实会话重载后模型可见 memory_guidance：74f133e 生效](obs-2026-12-13-%E7%9C%9F%E5%AE%9E%E4%BC%9A%E8%AF%9D%E9%87%8D%E8%BD%BD%E5%90%8E%E6%A8%A1%E5%9E%8B%E5%8F%AF%E8%A7%81-memory-guidance-74f133e-%E7%94%9F%E6%95%88.md)
 - [Observation: 规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段](obs-2026-12-13-%E8%A7%84%E5%88%99%E6%B3%A8%E5%85%A5%E4%BF%AE%E5%A4%8D-74f133e-%E9%AA%8C%E6%94%B6%E9%80%9A%E8%BF%87-%E5%86%BB%E7%BB%93%E6%8F%90%E7%A4%BA%E8%AF%8D%E5%90%8E%E8%BF%BD%E5%8A%A0%E8%AE%B0%E5%BF%86%E4%B8%89%E6%AE%B5.md)
+- [Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3](obs-2026-12-14-pi-dual-mem-v3-%E5%AE%9E%E7%8E%B0%E7%A5%A8-issue-13-%E5%BB%BA%E7%AB%8B-%E9%AA%8C%E6%94%B6%E5%AF%B9%E9%BD%90-scope-v3.md)
 - [Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆](obs-2026-12-14-pi-dual-mem-v3-%E9%A2%86%E5%9F%9F%E8%AE%B0%E5%BF%86%E7%AD%BE%E5%AD%97-%E8%87%AA%E8%BA%AB%E5%9F%9F-%E5%85%B1%E4%BA%AB%E5%9F%9F%E5%8F%96%E4%BB%A3%E9%A1%B9%E7%9B%AE%E8%AE%B0%E5%BF%86.md)
 - [pi 冻结提示词下追加段的做法与等价读法](pi-frozen-prompt-append-missing-sections.md)
 - [提示词注入类改动只认线路证据](prompt-injection-verify-on-the-wire.md)

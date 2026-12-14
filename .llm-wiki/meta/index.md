@@ -45,6 +45,7 @@
 - [[sources/obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入]] — Observation: retro 落地：探针转正、提交前钩子、记忆规则改由插件注入 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试]] — Observation: undo 对 move 记录跨工作区：目标库路径与逐条尝试 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆]] — Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆 *(created: 2026-12-14)*
+- [[sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3]] — Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3 *(created: 2026-12-14)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
 
@@ -55,4 +56,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-14T03:40:57.565Z* | *Total pages: 46*
+*Last updated: 2026-12-14T06:55:52.051Z* | *Total pages: 47*
