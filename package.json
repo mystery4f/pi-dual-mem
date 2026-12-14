@@ -31,6 +31,7 @@
     "lint:fix": "biome check --fix .",
     "format": "biome format --write .",
     "import:legacy": "node scripts/import-legacy.mjs",
+    "promote:domains": "node scripts/promote-domains.mjs",
     "check:english": "node scripts/check-english.mjs",
     "test": "vitest run --passWithNoTests",
     "test:unit": "vitest run --project unit --passWithNoTests",
