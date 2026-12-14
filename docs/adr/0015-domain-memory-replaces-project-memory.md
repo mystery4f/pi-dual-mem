@@ -15,7 +15,7 @@
 - 工具：`dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` 的 `scope` 取 `"global" | "domain"`，加可选 `domain`（省略或 `"self"` 即自身域）；`dual_mem_move` 的 `from` / `to` 取 `"global"`、`"self"` 或域名。新增 `dual_mem_create_domain` 与 `dual_mem_list_domains`，另加 `/dual-mem domain new <name> <说明>`，两者共用同一段写设置代码。
 - 写入冲突的优先级：自身域 > 共享域 > 全局；共享域只收无争议的领域知识。
 - 容量按域独立计算：`domainCharLimit` 默认 12,000（原 `projectCharLimit` 改名），全局 8,000；不做跨域合计上限。
-- 共享域的明细文件按 `notes/<项目键>/<slug>.md` 分目录，避免两个项目同名 slug 互相覆盖。
+- 共享域的明细文件按 `notes/<项目键>/<slug>.md` 分目录，避免两个项目同名 slug 互相覆盖；全局库不提供 notes（沿用 v1）。
 - 存量提升：提供一次性脚本，扫描各自身域条目、按域名关键词列出候选，默认只打印，`--write` 才搬，逐条由用户批准。
 
 ## 被否决的选项
