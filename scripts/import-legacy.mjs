@@ -166,8 +166,8 @@ async function readLimits() {
   const positiveInteger = (value, fallback) =>
     typeof value === "number" && Number.isInteger(value) && value > 0 ? value : fallback;
   return {
-    globalLimit: positiveInteger(config?.globalCharLimit, 8_000),
-    projectLimit: positiveInteger(config?.projectCharLimit, 12_000),
+    globalLimit: positiveInteger(config?.indexCharLimit, 12_000),
+    projectLimit: positiveInteger(config?.injectionCharLimit, 30_000),
   };
 }
 

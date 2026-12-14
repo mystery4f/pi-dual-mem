@@ -40,11 +40,11 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
 
   const globalStore = new MemoryStore({
     filePath: join(config.dataDir, "global", "MEMORY.md"),
-    charLimit: config.globalCharLimit,
+    charLimit: config.indexCharLimit,
   });
   const changeLog = new ChangeLog(config.dataDir);
   const pendingWrites = new PendingWrites();
-  const projectResolver = new ProjectStoreResolver(config.dataDir, config.projectCharLimit, {
+  const projectResolver = new ProjectStoreResolver(config.dataDir, config.indexCharLimit, {
     projectKey: config.projectKey,
     aliases: config.projectAliases,
   });
@@ -52,9 +52,9 @@ export default function piDualMemExtension(pi: ExtensionAPI): void {
   const applyConfig = (next: DualMemConfig): void => {
     config = next;
     configLoaded = true;
-    globalStore.configure(join(next.dataDir, "global", "MEMORY.md"), next.globalCharLimit);
+    globalStore.configure(join(next.dataDir, "global", "MEMORY.md"), next.indexCharLimit);
     changeLog.configure(next.dataDir);
-    projectResolver.configure(next.dataDir, next.projectCharLimit, {
+    projectResolver.configure(next.dataDir, next.indexCharLimit, {
       projectKey: next.projectKey,
       aliases: next.projectAliases,
     });

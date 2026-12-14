@@ -1,15 +1,19 @@
 /**
- * `dataDir` must use shell `~` semantics (the user's home), not the agent
- * directory, and broken setting values must fall back without throwing.
+ * New v3 keys resolve with warnings, not throws: the four budget keys, the
+ * domain definitions with their name rules and the default activation list.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_GLOBAL_CHAR_LIMIT,
-  DEFAULT_PROJECT_CHAR_LIMIT,
+  DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+  DEFAULT_INDEX_CHAR_LIMIT,
+  DEFAULT_INJECTION_CHAR_LIMIT,
+  isValidDomainName,
   loadConfig,
 } from "../../src/config.js";
 
@@ -25,15 +29,21 @@ describe("loadConfig", () => {
 
   it("uses the documented defaults when no settings are present", () => {
     const config = loadConfig({});
-    expect(config.globalCharLimit).toBe(DEFAULT_GLOBAL_CHAR_LIMIT);
-    expect(config.projectCharLimit).toBe(DEFAULT_PROJECT_CHAR_LIMIT);
+    expect(config.indexCharLimit).toBe(DEFAULT_INDEX_CHAR_LIMIT);
+    expect(config.injectionCharLimit).toBe(DEFAULT_INJECTION_CHAR_LIMIT);
+    expect(config.entryBodyCharLimit).toBe(DEFAULT_ENTRY_BODY_CHAR_LIMIT);
+    expect(config.descriptionCharLimit).toBe(DEFAULT_DESCRIPTION_CHAR_LIMIT);
+    expect(config.domainDefinitions).toEqual({});
+    expect(config.defaultDomains).toEqual([]);
     expect(config.warnings).toEqual([]);
   });
 
   it("warns and falls back for invalid limits", () => {
-    const config = loadConfig({ "pi-dual-mem": { globalCharLimit: 0, projectCharLimit: "large" } });
-    expect(config.globalCharLimit).toBe(DEFAULT_GLOBAL_CHAR_LIMIT);
-    expect(config.projectCharLimit).toBe(DEFAULT_PROJECT_CHAR_LIMIT);
+    const config = loadConfig({
+      "pi-dual-mem": { indexCharLimit: 0, injectionCharLimit: "large" },
+    });
+    expect(config.indexCharLimit).toBe(DEFAULT_INDEX_CHAR_LIMIT);
+    expect(config.injectionCharLimit).toBe(DEFAULT_INJECTION_CHAR_LIMIT);
     expect(config.warnings).toHaveLength(2);
   });
 
@@ -70,5 +80,42 @@ describe("loadConfig", () => {
     expect(config.projectKey).toBeUndefined();
     expect(config.projectAliases).toEqual({});
     expect(config.warnings).toHaveLength(2);
+  });
+  it("reads domain definitions and rejects invalid ones", () => {
+    const config = loadConfig({
+      "pi-dual-mem": {
+        domainDefinitions: {
+          "pi-plugin": "Building pi extensions and plugins",
+          self: "reserved name",
+          Upper: "invalid name",
+          empty: "  ",
+        },
+      },
+    });
+    expect(config.domainDefinitions).toEqual({
+      "pi-plugin": { name: "pi-plugin", description: "Building pi extensions and plugins" },
+    });
+    expect(config.warnings).toHaveLength(3);
+  });
+
+  it("reads defaultDomains with deduplication and order kept", () => {
+    const config = loadConfig({
+      "pi-dual-mem": { defaultDomains: ["git", "pi-plugin", "git", ""] },
+    });
+    expect(config.defaultDomains).toEqual(["git", "pi-plugin"]);
+    expect(config.warnings).toHaveLength(1);
+  });
+
+  it("validates domain names against the pattern and reserved list", () => {
+    expect(isValidDomainName("pi-plugin")).toBe(true);
+    expect(isValidDomainName("git")).toBe(true);
+    expect(isValidDomainName("self")).toBe(false);
+    expect(isValidDomainName("global")).toBe(false);
+    expect(isValidDomainName("Upper")).toBe(false);
+    expect(isValidDomainName("has space")).toBe(false);
+    expect(isValidDomainName("")).toBe(false);
+    expect(isValidDomainName("-lead")).toBe(false);
+    expect(isValidDomainName(`a${"b".repeat(64)}`)).toBe(false);
+    expect(isValidDomainName(`a${"b".repeat(63)}`)).toBe(true);
   });
 });

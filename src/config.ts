@@ -5,20 +5,34 @@ import type { MemoryScope } from "./memory.js";
 
 /** The key this plugin owns inside pi's settings document. */
 export const SETTINGS_KEY = "pi-dual-mem";
-export const DEFAULT_GLOBAL_CHAR_LIMIT = 8_000;
-export const DEFAULT_PROJECT_CHAR_LIMIT = 12_000;
+export const DEFAULT_INDEX_CHAR_LIMIT = 12_000;
+export const DEFAULT_INJECTION_CHAR_LIMIT = 30_000;
+export const DEFAULT_ENTRY_BODY_CHAR_LIMIT = 4_000;
+export const DEFAULT_DESCRIPTION_CHAR_LIMIT = 200;
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
+/** A shared-domain name: lowercase letter first, then lowercase, digits, hyphens. */
+export const DOMAIN_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
+export const RESERVED_DOMAIN_NAMES = ["self", "global"] as const;
 
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
 export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
 
+export interface DomainDefinition {
+  readonly name: string;
+  readonly description: string;
+}
+
 export interface DualMemConfig {
-  readonly globalCharLimit: number;
-  readonly projectCharLimit: number;
+  readonly indexCharLimit: number;
+  readonly injectionCharLimit: number;
+  readonly entryBodyCharLimit: number;
+  readonly descriptionCharLimit: number;
   readonly dataDir: string;
   readonly writePolicy: WritePolicyConfig;
   readonly projectKey: string | undefined;
   readonly projectAliases: Readonly<Record<string, string>>;
+  readonly domainDefinitions: Readonly<Record<string, DomainDefinition>>;
+  readonly defaultDomains: readonly string[];
   /** Human-readable problems found while resolving settings; the defaults stay in force. */
   readonly warnings: readonly string[];
 }
@@ -32,32 +46,113 @@ export function loadConfig(settings: unknown): DualMemConfig {
   const values = isRecord(section) ? section : {};
   const warnings: string[] = [];
 
-  const globalCharLimit = resolvePositiveLimit(
-    values.globalCharLimit,
-    DEFAULT_GLOBAL_CHAR_LIMIT,
-    "globalCharLimit",
+  const indexCharLimit = resolvePositiveLimit(
+    values.indexCharLimit,
+    DEFAULT_INDEX_CHAR_LIMIT,
+    "indexCharLimit",
     warnings,
   );
-  const projectCharLimit = resolvePositiveLimit(
-    values.projectCharLimit,
-    DEFAULT_PROJECT_CHAR_LIMIT,
-    "projectCharLimit",
+  const injectionCharLimit = resolvePositiveLimit(
+    values.injectionCharLimit,
+    DEFAULT_INJECTION_CHAR_LIMIT,
+    "injectionCharLimit",
+    warnings,
+  );
+  const entryBodyCharLimit = resolvePositiveLimit(
+    values.entryBodyCharLimit,
+    DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+    "entryBodyCharLimit",
+    warnings,
+  );
+  const descriptionCharLimit = resolvePositiveLimit(
+    values.descriptionCharLimit,
+    DEFAULT_DESCRIPTION_CHAR_LIMIT,
+    "descriptionCharLimit",
     warnings,
   );
   const dataDir = resolveDataDir(values.dataDir, warnings);
   const writePolicy = resolveWritePolicy(values.writePolicy, warnings);
   const projectKey = resolveProjectKeySetting(values.projectKey, warnings);
   const projectAliases = resolveProjectAliases(values.projectAliases, warnings);
+  const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
+  const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
 
   return {
-    globalCharLimit,
-    projectCharLimit,
+    indexCharLimit,
+    injectionCharLimit,
+    entryBodyCharLimit,
+    descriptionCharLimit,
     dataDir,
-    writePolicy,
     projectKey,
+    writePolicy,
     projectAliases,
+    domainDefinitions,
+    defaultDomains,
     warnings,
   };
+}
+function resolveDomainDefinitions(
+  value: unknown,
+  warnings: string[],
+): Record<string, DomainDefinition> {
+  if (value === undefined) return {};
+  if (!isRecord(value)) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "domainDefinitions": expected an object mapping domain names to descriptions, got ${describe(value)}; using no domains.`,
+    );
+    return {};
+  }
+  const definitions: Record<string, DomainDefinition> = {};
+  for (const [name, raw] of Object.entries(value)) {
+    if (!isValidDomainName(name)) {
+      warnings.push(
+        `Invalid pi-dual-mem setting "domainDefinitions.${name}": expected a name matching ${DOMAIN_NAME_PATTERN}, not a reserved name (${RESERVED_DOMAIN_NAMES.join(", ")}); ignoring this definition.`,
+      );
+      continue;
+    }
+    const description = typeof raw === "string" ? raw.trim() : "";
+    if (description === "") {
+      warnings.push(
+        `Invalid pi-dual-mem setting "domainDefinitions.${name}": expected a non-empty description; ignoring this definition.`,
+      );
+      continue;
+    }
+    definitions[name] = { name, description };
+  }
+  return definitions;
+}
+
+/** Resolve a domain activation list: strings only, deduplicated, order kept. */
+function resolveDomainList(value: unknown, key: string, warnings: string[]): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "${key}": expected an array of domain names, got ${describe(value)}; using an empty list.`,
+    );
+    return [];
+  }
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}" entry: expected a non-empty domain name, got ${describe(entry)}; ignoring it.`,
+      );
+      continue;
+    }
+    const name = entry.trim();
+    if (seen.has(name)) continue;
+    seen.add(name);
+    names.push(name);
+  }
+  return names;
+}
+
+/** A domain name is valid when it matches the pattern and is not reserved. */
+export function isValidDomainName(name: string): boolean {
+  return (
+    DOMAIN_NAME_PATTERN.test(name) && !(RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)
+  );
 }
 
 function resolvePositiveLimit(

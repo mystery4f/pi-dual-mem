@@ -1,0 +1,205 @@
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EntryStore } from "../../src/entry-store.js";
+
+let root: string;
+let dir: string;
+let store: EntryStore;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "pi-dual-mem-entry-store-"));
+  dir = join(root, "entries");
+  store = new EntryStore({ dir, bodyLimit: 4_000, descriptionLimit: 200 });
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("EntryStore.upsert", () => {
+  it("adds an entry as one frontmatter file and derives the index", async () => {
+    const result = await store.upsert({
+      name: "rtk lint 分两步",
+      description: "先 lint:check 再 eslint",
+      type: "workflow",
+      body: "rtk lint 分两步 — 先 lint:check 再 eslint",
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.value.action).toBe("added");
+    const files = await readdir(dir);
+    expect(files.filter((file) => file.endsWith(".md"))).toHaveLength(1);
+    const text = await readFile(join(dir, files[0] ?? ""), "utf8");
+    expect(text).toMatch(
+      /^---\nname: rtk lint 分两步\ndescription: 先 lint:check 再 eslint\ntype: workflow\n/,
+    );
+    const state = await store.read();
+    expect(state.indexUsage).toBe("- [workflow] rtk lint 分两步 — 先 lint:check 再 eslint".length);
+    expect(state.entries[0]?.body ?? "").toContain("先 lint:check");
+  });
+
+  it("replaces by exact name and keeps the creation timestamp", async () => {
+    await store.upsert({ name: "fact", type: "gotcha", body: "old body" });
+    const before = await store.read();
+    const created = before.entries[0]?.createdAt;
+    const result = await store.upsert({ name: "fact", type: "gotcha", body: "new body" });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.action).toBe("replaced");
+      expect(result.value.previous?.body).toBe("old body");
+    }
+    const after = await store.read();
+    expect(after.entries[0]?.body ?? "").toBe("new body");
+    expect(after.entries[0]?.createdAt).toBe(created);
+    expect(after.entries).toHaveLength(1);
+  });
+
+  it("does not rewrite an unchanged entry", async () => {
+    const first = await store.upsert({ name: "fact", type: "gotcha", body: "same body" });
+    if (!first.ok) throw new Error("expected ok");
+    const before = await readFile(first.value.file, "utf8");
+    const second = await store.upsert({ name: "fact", type: "gotcha", body: "same body" });
+    expect(second.ok).toBe(true);
+    if (second.ok) expect(second.value.action).toBe("unchanged");
+    expect(await readFile(first.value.file, "utf8")).toBe(before);
+  });
+
+  it("refuses a body over the limit and leaves the library unchanged", async () => {
+    const small = new EntryStore({ dir, bodyLimit: 20, descriptionLimit: 200 });
+    await small.upsert({ name: "kept", type: "gotcha", body: "keep me" });
+    const result = await small.upsert({ name: "too long", type: "gotcha", body: "x".repeat(21) });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("E_INVALID");
+    const state = await small.read();
+    expect(state.entries.map((entry) => entry.name)).toEqual(["kept"]);
+  });
+
+  it("refuses an over-limit name and description", async () => {
+    const longName = "n".repeat(121);
+    const result = await store.upsert({ name: longName, type: "gotcha", body: "body" });
+    expect(result.ok).toBe(false);
+    const longDescription = "d".repeat(201);
+    const described = await store.upsert({
+      name: "ok",
+      type: "gotcha",
+      body: "body",
+      description: longDescription,
+    });
+    expect(described.ok).toBe(false);
+    expect((await store.read()).entries).toHaveLength(0);
+  });
+
+  it("rejects an empty name or body", async () => {
+    expect((await store.upsert({ name: "", type: "gotcha", body: "b" })).ok).toBe(false);
+    expect((await store.upsert({ name: "x", type: "gotcha", body: "  \n  " })).ok).toBe(false);
+    expect((await store.upsert({ name: "x", type: "gotcha", body: "b", description: "" })).ok).toBe(
+      false,
+    );
+  });
+
+  it("disambiguates slug collisions with a numeric suffix", async () => {
+    // Two names that map to the same slug: "a/b" and "a_b" both clean to "a_b".
+    await store.upsert({ name: "a/b", type: "gotcha", body: "first" });
+    await store.upsert({ name: "a_b", type: "gotcha", body: "second" });
+    const state = await store.read();
+    expect(state.entries.map((entry) => entry.name).sort()).toEqual(["a/b", "a_b"]);
+    const files = (await readdir(dir)).filter((file) => file.endsWith(".md"));
+    expect(files).toHaveLength(2);
+  });
+
+  it("keeps a .bak next to a rewritten entry file", async () => {
+    const first = await store.upsert({ name: "fact", type: "gotcha", body: "old" });
+    if (!first.ok) throw new Error("expected ok");
+    await store.upsert({ name: "fact", type: "gotcha", body: "new" });
+    const backup = await readFile(`${first.value.file}.bak`, "utf8");
+    expect(backup).toContain("old");
+  });
+});
+
+describe("EntryStore.delete", () => {
+  it("deletes by exact name and leaves a .bak", async () => {
+    const added = await store.upsert({ name: "fact", type: "gotcha", body: "body" });
+    if (!added.ok) throw new Error("expected ok");
+    const result = await store.delete("fact");
+    expect(result.ok).toBe(true);
+    const state = await store.read();
+    expect(state.entries).toHaveLength(0);
+    expect(state.indexUsage).toBe(0);
+    expect(await readFile(`${added.value.file}.bak`, "utf8")).toContain("body");
+  });
+
+  it("falls back to a unique substring match on name or body", async () => {
+    await store.upsert({ name: "unique name", type: "gotcha", body: "plain body" });
+    const result = await store.delete("unique");
+    expect(result.ok).toBe(true);
+    expect((await store.read()).entries).toHaveLength(0);
+  });
+
+  it("rejects an ambiguous or missing query and changes nothing", async () => {
+    await store.upsert({ name: "one", type: "gotcha", body: "shared text" });
+    await store.upsert({ name: "two", type: "gotcha", body: "shared text" });
+    const ambiguous = await store.delete("shared text");
+    expect(ambiguous.ok).toBe(false);
+    if (!ambiguous.ok) {
+      expect(ambiguous.code).toBe("E_AMBIGUOUS");
+      expect(ambiguous.candidates).toHaveLength(2);
+    }
+    const missing = await store.delete("nope");
+    expect(missing.ok).toBe(false);
+    if (!missing.ok) {
+      expect(missing.code).toBe("E_NO_MATCH");
+      expect(missing.candidates).toHaveLength(2);
+    }
+    expect((await store.read()).entries).toHaveLength(2);
+  });
+});
+
+describe("EntryStore.read", () => {
+  it("orders entries by category order, then creation time", async () => {
+    await store.upsert({
+      name: "late gotcha",
+      type: "gotcha",
+      body: "b1",
+      createdAt: "2026-01-02T00:00:00.000Z",
+    });
+    await store.upsert({
+      name: "early gotcha",
+      type: "gotcha",
+      body: "b2",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
+    await store.upsert({
+      name: "a preference",
+      type: "preference",
+      body: "b3",
+      createdAt: "2026-01-03T00:00:00.000Z",
+    });
+    const state = await store.read();
+    expect(state.entries.map((entry) => entry.name)).toEqual([
+      "a preference",
+      "early gotcha",
+      "late gotcha",
+    ]);
+  });
+
+  it("reports an invalid hand-edited file instead of throwing", async () => {
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "broken.md"), "no frontmatter here\n", "utf8");
+    const state = await store.read();
+    expect(state.entries).toHaveLength(0);
+    expect(state.invalid).toHaveLength(1);
+    expect(state.invalid[0]?.file ?? "").toContain("broken.md");
+    expect(state.indexUsage).toBe(0);
+  });
+
+  it("ignores .bak files when reading", async () => {
+    const added = await store.upsert({ name: "fact", type: "gotcha", body: "body" });
+    if (!added.ok) throw new Error("expected ok");
+    await store.upsert({ name: "fact", type: "gotcha", body: "body two" });
+    const state = await store.read();
+    expect(state.entries).toHaveLength(1);
+    expect(state.entries[0]?.body ?? "").toBe("body two");
+    expect(added.value.file).toContain("fact");
+  });
+});

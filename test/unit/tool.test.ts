@@ -151,7 +151,7 @@ describe("dual_mem_delete", () => {
 
 describe("dual_mem_upsert capacity", () => {
   it("rejects an over-limit entry without suggesting deletion", async () => {
-    const { root, dataDir, fake } = await setup({ globalCharLimit: 60 });
+    const { root, dataDir, fake } = await setup({ indexCharLimit: 60 });
     const upsert = fake.tools.get("dual_mem_upsert");
     const ctx = createFakeContext({ cwd: root });
     await upsert?.execute(

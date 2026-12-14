@@ -45,10 +45,10 @@ describe("companion skill", () => {
     const text = await readFile(skillPath, "utf8");
     expect(text).toContain("~/.pi/agent/dual-mem/global/MEMORY.md");
     expect(text).toContain("~/.pi/agent/dual-mem/projects/<project-key>/MEMORY.md");
-    expect(text).toContain("globalCharLimit");
-    expect(text).toContain("8000");
-    expect(text).toContain("projectCharLimit");
+    expect(text).toContain("indexCharLimit");
     expect(text).toContain("12000");
+    expect(text).toContain("injectionCharLimit");
+    expect(text).toContain("30000");
     expect(text).toContain("dataDir");
     expect(text).toContain("<agentDir>/dual-mem");
     expect(text).toContain("git remote");
@@ -61,24 +61,26 @@ describe("companion skill", () => {
 
   it("reports every invalid setting by key and keeps the defaults", () => {
     const config = loadConfig({
-      "pi-dual-mem": { globalCharLimit: "large", projectCharLimit: -1, dataDir: 42 },
+      "pi-dual-mem": { indexCharLimit: "large", injectionCharLimit: -1, dataDir: 42 },
     });
-    expect(config.globalCharLimit).toBe(8000);
-    expect(config.projectCharLimit).toBe(12000);
+    expect(config.indexCharLimit).toBe(12000);
+    expect(config.injectionCharLimit).toBe(30000);
     expect(config.warnings).toHaveLength(3);
-    expect(config.warnings[0]).toContain("globalCharLimit");
-    expect(config.warnings[1]).toContain("projectCharLimit");
+    expect(config.warnings[0]).toContain("indexCharLimit");
+    expect(config.warnings[1]).toContain("injectionCharLimit");
     expect(config.warnings[2]).toContain("dataDir");
   });
 
   it("warns at session start about every invalid setting", async () => {
-    const fake = createFakePi({ "pi-dual-mem": { globalCharLimit: 0, projectCharLimit: "large" } });
+    const fake = createFakePi({
+      "pi-dual-mem": { indexCharLimit: 0, injectionCharLimit: "large" },
+    });
     piDualMemExtension(fake.api);
     const ctx = createFakeContext();
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     const warnings = ctx.testUi.notifications.filter((entry) => entry.type === "warning");
-    expect(warnings.some((entry) => entry.message.includes("globalCharLimit"))).toBe(true);
-    expect(warnings.some((entry) => entry.message.includes("projectCharLimit"))).toBe(true);
+    expect(warnings.some((entry) => entry.message.includes("indexCharLimit"))).toBe(true);
+    expect(warnings.some((entry) => entry.message.includes("injectionCharLimit"))).toBe(true);
   });
 
   it("lets a manual file edit appear in the next session", async () => {

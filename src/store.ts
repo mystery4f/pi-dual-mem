@@ -118,7 +118,7 @@ export class MemoryStore {
   }
 
   async upsert(input: UpsertInput): Promise<MemoryResult<UpsertOutcome>> {
-    return withLock(this.filePath, () => this.upsertLocked(input));
+    return withLock(`${this.filePath}.lock`, () => this.upsertLocked(input));
   }
 
   private async upsertLocked(input: UpsertInput): Promise<MemoryResult<UpsertOutcome>> {
@@ -234,7 +234,7 @@ export class MemoryStore {
   }
 
   async delete(query: string): Promise<MemoryResult<DeleteOutcome>> {
-    return withLock(this.filePath, () => this.deleteLocked(query));
+    return withLock(`${this.filePath}.lock`, () => this.deleteLocked(query));
   }
 
   private async deleteLocked(query: string): Promise<MemoryResult<DeleteOutcome>> {
@@ -425,13 +425,13 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-async function withLock<T>(filePath: string, work: () => Promise<T>): Promise<T> {
+export async function withLock<T>(lockPath: string, work: () => Promise<T>): Promise<T> {
   try {
-    await mkdir(dirname(filePath), { recursive: true });
+    await mkdir(dirname(lockPath), { recursive: true });
   } catch (error) {
-    throw new MemoryUnavailableError(filePath, error);
+    throw new MemoryUnavailableError(lockPath, error);
   }
-  const lockPath = `${filePath}.lock`;
+  const lockPathOwned = lockPath;
   const deadline = Date.now() + LOCK_WAIT_MS;
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   while (handle === undefined) {
@@ -445,14 +445,14 @@ async function withLock<T>(filePath: string, work: () => Promise<T>): Promise<T>
         handle = undefined;
       }
       if (errorCode(error) !== "EEXIST") {
-        throw new MemoryUnavailableError(filePath, error);
+        throw new MemoryUnavailableError(lockPathOwned, error);
       }
       const lockStat = await stat(lockPath).catch(() => undefined);
       if (lockStat && Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
         await rm(lockPath, { force: true }).catch(() => {});
         continue;
       }
-      if (Date.now() >= deadline) throw new MemoryLockTimeoutError(filePath);
+      if (Date.now() >= deadline) throw new MemoryLockTimeoutError(lockPathOwned);
       await sleep(50);
     }
   }

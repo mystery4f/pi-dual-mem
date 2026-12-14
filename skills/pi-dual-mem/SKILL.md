@@ -43,8 +43,10 @@ Settings live under the `pi-dual-mem` object in pi's `settings.json`:
 
 | Key | Default | Purpose |
 | --- | --- | --- |
-| `globalCharLimit` | `8000` | Total character limit for the global `MEMORY.md`; writes over the limit are rejected |
-| `projectCharLimit` | `12000` | Character limit for one project's `MEMORY.md`; writes over the limit are rejected |
+| `indexCharLimit` | `12000` | Character budget for the injected index lines; over-budget domains drop their oldest entries first (never the global or self domain) |
+| `injectionCharLimit` | `30000` | Character budget for the injected memory sections in the system prompt |
+| `entryBodyCharLimit` | `4000` | Body limit for one entry file; writes over the limit are rejected |
+| `descriptionCharLimit` | `200` | Description limit for one entry; writes over the limit are rejected |
 | `writePolicy` | `{ "global": "auto", "project": "auto" }` | Per-scope write policy: `auto` writes immediately, `confirm` returns a pending id until `/dual-mem confirm <id>`, `off` rejects writes |
 | `projectKey` | derived from git | Manual project key override; applies to the current settings scope |
 | `projectAliases` | `{}` | Maps a derived project key to another key, so several remotes can share one store |
