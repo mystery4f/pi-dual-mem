@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-14T13:02:43.695Z",
+  "last_updated": "2026-12-14T13:35:26.126Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -777,6 +777,7 @@
       "title": "pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝",
       "category": "devops",
       "status": "insight",
+      "superseded": "2026-12-14",
       "slug": "pre-commit-cannot-verify-split-commits",
       "created": "2026-12-14",
       "updated": "2026-12-14"
