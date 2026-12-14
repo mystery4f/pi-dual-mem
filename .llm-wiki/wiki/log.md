@@ -2,6 +2,9 @@
 
 ## 2026-12-14
 
+- **retro**: {"category":"tooling","slug":"hashline-wide-replace-deletes-neighbors","title":"hashline 大范围 replace 会静默吞掉相邻块"}
+- **retro**: {"category":"devops","slug":"pre-commit-cannot-verify-split-commits","title":"pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝"}
+- **retro**: {"category":"architecture","slug":"pi-dual-mem-budget-keys-truth","title":"pi-dual-mem 四个预算键中三个从未生效"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键","title":"pi-dual-mem 容量预算只拦正文，索引与注入上限是死键"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description","title":"pi-dual-mem 328 条迁移条目回填 notes 明细并补 description"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3","title":"pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）"}

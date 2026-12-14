@@ -1,5 +1,6 @@
 {
   "sources/agent-shell-multiline-via-script-file": [],
+  "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
   "sources/legacy-memory-migration-curate": [],
   "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": [],
@@ -79,7 +80,9 @@
   "sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆": [],
   "sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键": [],
   "sources/obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3": [],
+  "sources/pi-dual-mem-budget-keys-truth": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],
+  "sources/pre-commit-cannot-verify-split-commits": [],
   "sources/prompt-injection-verify-on-the-wire": [],
   "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口": [],
   "syntheses/pi-dual-mem-评审-v1-处理清单共识版": [],

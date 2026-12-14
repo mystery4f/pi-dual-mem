@@ -5,6 +5,7 @@
 ## Sources
 
 - [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
+- [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
 - [[sources/legacy-memory-migration-curate]] — 旧记忆迁移靠逐库提炼而不是脚本导入 *(created: 2026-12-13)*
 - [[sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定]] — Observation: pi-dual-mem 工具卡片与第三个读取工具已定 *(created: 2026-12-12)*
@@ -49,7 +50,9 @@
 - [[sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键]] — Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆]] — Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3]] — Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3 *(created: 2026-12-14)*
+- [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
+- [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
 
 ## Synthesiss
@@ -59,4 +62,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-14T12:31:05.579Z* | *Total pages: 50*
+*Last updated: 2026-12-14T13:02:43.695Z* | *Total pages: 53*

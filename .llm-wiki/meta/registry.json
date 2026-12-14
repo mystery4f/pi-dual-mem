@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-14T12:31:05.579Z",
+  "last_updated": "2026-12-14T13:02:43.695Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -9,6 +9,15 @@
       "slug": "agent-shell-multiline-via-script-file",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/hashline-wide-replace-deletes-neighbors": {
+      "type": "source",
+      "title": "hashline 大范围 replace 会静默吞掉相邻块",
+      "category": "tooling",
+      "status": "insight",
+      "slug": "hashline-wide-replace-deletes-neighbors",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
     },
     "sources/intercom-check-target-context-first": {
       "type": "source",
@@ -746,6 +755,15 @@
       "created": "2026-12-14",
       "updated": "2026-12-14"
     },
+    "sources/pi-dual-mem-budget-keys-truth": {
+      "type": "source",
+      "title": "pi-dual-mem 四个预算键中三个从未生效",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "pi-dual-mem-budget-keys-truth",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
+    },
     "sources/pi-frozen-prompt-append-missing-sections": {
       "type": "source",
       "title": "pi 冻结提示词下追加段的做法与等价读法",
@@ -753,6 +771,15 @@
       "slug": "pi-frozen-prompt-append-missing-sections",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/pre-commit-cannot-verify-split-commits": {
+      "type": "source",
+      "title": "pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝",
+      "category": "devops",
+      "status": "insight",
+      "slug": "pre-commit-cannot-verify-split-commits",
+      "created": "2026-12-14",
+      "updated": "2026-12-14"
     },
     "sources/prompt-injection-verify-on-the-wire": {
       "type": "source",

@@ -3,6 +3,7 @@
 ## Concepts
 
 - [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
+- [hashline 大范围 replace 会静默吞掉相邻块](hashline-wide-replace-deletes-neighbors.md)
 - [发 intercom 前先看目标会话的上下文占用](intercom-check-target-context-first.md)
 - [旧记忆迁移靠逐库提炼而不是脚本导入](legacy-memory-migration-curate.md)
 - [Observation: pi-dual-mem v1 已安装并禁用旧记忆插件](obs-2026-12-12-pi-dual-mem-v1-%E5%B7%B2%E5%AE%89%E8%A3%85%E5%B9%B6%E7%A6%81%E7%94%A8%E6%97%A7%E8%AE%B0%E5%BF%86%E6%8F%92%E4%BB%B6.md)
@@ -47,5 +48,7 @@
 - [Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆](obs-2026-12-14-pi-dual-mem-v3-%E9%A2%86%E5%9F%9F%E8%AE%B0%E5%BF%86%E7%AD%BE%E5%AD%97-%E8%87%AA%E8%BA%AB%E5%9F%9F-%E5%85%B1%E4%BA%AB%E5%9F%9F%E5%8F%96%E4%BB%A3%E9%A1%B9%E7%9B%AE%E8%AE%B0%E5%BF%86.md)
 - [Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键](obs-2026-12-14-pi-dual-mem-%E5%AE%B9%E9%87%8F%E9%A2%84%E7%AE%97%E5%8F%AA%E6%8B%A6%E6%AD%A3%E6%96%87-%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%B3%A8%E5%85%A5%E4%B8%8A%E9%99%90%E6%98%AF%E6%AD%BB%E9%94%AE.md)
 - [Observation: pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）](obs-2026-12-14-pi-dual-mem-%E8%AE%B0%E5%BF%86%E6%8F%90%E7%A4%BA%E8%AF%8D%E7%94%9F%E6%88%90%E6%9E%B6%E6%9E%84%E5%9B%BE%E5%B7%B2%E4%BA%A4%E4%BB%98-%E7%8E%B0%E7%8A%B6-v3.md)
+- [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)
 - [pi 冻结提示词下追加段的做法与等价读法](pi-frozen-prompt-append-missing-sections.md)
+- [pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝](pre-commit-cannot-verify-split-commits.md)
 - [提示词注入类改动只认线路证据](prompt-injection-verify-on-the-wire.md)

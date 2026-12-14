@@ -155,3 +155,12 @@
 ## [2026-12-14T12:31:05.566Z] observe
 - slug: "obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键", title: "pi-dual-mem 容量预算只拦正文，索引与注入上限是死键", relevance: "high"
 
+## [2026-12-14T13:02:36.289Z] retro
+- slug: "pi-dual-mem-budget-keys-truth", title: "pi-dual-mem 四个预算键中三个从未生效", category: "architecture"
+
+## [2026-12-14T13:02:40.335Z] retro
+- slug: "pre-commit-cannot-verify-split-commits", title: "pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝", category: "devops"
+
+## [2026-12-14T13:02:43.685Z] retro
+- slug: "hashline-wide-replace-deletes-neighbors", title: "hashline 大范围 replace 会静默吞掉相邻块", category: "tooling"
+
