@@ -20,7 +20,7 @@ export const MEMORY_GUIDANCE = [
   "- To move a fact between domains, use dual_mem_move instead of upserting into the target and deleting the source.",
   "- If a write returns a pending id, tell the user it is waiting for /dual-mem confirm <id>; if the scope policy is off, report that writes are disabled.",
   '- Do not repeatedly tell the user "according to my memory"; use the remembered fact naturally.',
-  "Entry bodies hold the fact itself; the injected index carries only `name — description`. Details worth keeping (commands, logs, tables, long lists, steps) go into the entry body, up to the 4,000-character limit; a fact that outgrows the body belongs in the repository's own documentation, not in memory.",
+  "Entry bodies hold the fact itself; the injected index carries only `name — description`. Details worth keeping (commands, logs, tables, long lists, steps) go into the entry body, up to the 4,000-character limit. Design decisions and their reasons live in the repository's own ADRs and scope docs; memory holds only what those docs cannot tell, and a fact that outgrows the body belongs there, not in memory.",
 ].join("\n");
 
 /** The two sections that carry entries; a closing tag inside an entry must not end the block. */
