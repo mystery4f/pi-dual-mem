@@ -126,11 +126,21 @@ export function serializeEntryFile(entry: EntryRecord): string {
  * A missing description falls back to the body: the text after the first
  * sentence break when the body continues past it, else the body itself.
  */
+/** `name — description`, the part every index line shares. */
+export function indexDetail(entry: Pick<EntryRecord, "name" | "description" | "body">): string {
+  const description = entry.description ?? defaultDescription(entry.body);
+  return `${entry.name} — ${description}`;
+}
+
+/**
+ * The index line injection sends for one entry: `- [type] name — description`.
+ * A missing description falls back to the body: the text after the first
+ * sentence break when the body continues past it, else the body itself.
+ */
 export function indexLine(
   entry: Pick<EntryRecord, "type" | "name" | "description" | "body">,
 ): string {
-  const description = entry.description ?? defaultDescription(entry.body);
-  return `- [${entry.type}] ${entry.name} — ${description}`;
+  return `- [${entry.type}] ${indexDetail(entry)}`;
 }
 
 /**
@@ -194,7 +204,7 @@ const UNSAFE_SLUG_CHARS = new RegExp(`[/\\\\:*?"<>|${"\\u0000"}-${"\\u001f"}]`, 
  * Encode an entry name into one file-system-safe slug: forbidden characters
  * become `_`; trailing dots and spaces are removed. A name over
  * `SLUG_BYTE_LIMIT` UTF-8 bytes is cut to a whole character under the limit
- * and suffixed with `-<sha256[0..8]>` of the full name.
+ * and suffixed with `-<sha256[0..8]>` of the cleaned name.
  */
 export function slugForName(name: string): string {
   const cleaned = name

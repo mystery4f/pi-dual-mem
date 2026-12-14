@@ -114,7 +114,7 @@ describe("/dual-mem show", () => {
 
     const message = await runCommand(fake, ctx, "show global");
     expect(message).toContain("Global memory");
-    expect(message).toContain("- [preference] pnpm — use pnpm");
+    expect(message).toContain("- pnpm — use pnpm");
     expect(message).not.toContain("This project");
   });
 
@@ -122,6 +122,25 @@ describe("/dual-mem show", () => {
     const { fake, ctx } = await setup();
     const message = await runCommand(fake, ctx, "show everything");
     expect(message).toContain('Unknown library "everything"');
+  });
+});
+
+describe("/dual-mem argument completion", () => {
+  it("offers subcommands, show targets and domain actions", async () => {
+    const { fake } = await setup();
+    const command = fake.commands.get("dual-mem") as {
+      getArgumentCompletions(prefix: string): { value: string }[] | null;
+    };
+    const values = (prefix: string): string[] =>
+      (command.getArgumentCompletions(prefix) ?? []).map((item) => item.value);
+    expect(values("")).toEqual(
+      expect.arrayContaining(["status", "show", "domain", "refresh", "log", "undo", "confirm"]),
+    );
+    expect(values("sh")).toEqual(["show"]);
+    expect(values("show ")).toEqual(expect.arrayContaining(["all", "global", "self"]));
+    expect(values("show g")).toEqual(["global"]);
+    expect(values("domain ")).toEqual(["new"]);
+    expect(values("zz")).toEqual([]);
   });
 });
 

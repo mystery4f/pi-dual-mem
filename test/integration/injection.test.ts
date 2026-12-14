@@ -87,7 +87,7 @@ describe("global memory injection", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-b" }));
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain(
-      "- [preference] pnpm — 以后都用 pnpm",
+      "**preference:**\n- pnpm — 以后都用 pnpm",
     );
     expect(event.systemPromptOptions.sections["dual-mem-domains"]).toBe("");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
@@ -148,7 +148,7 @@ describe("domains section injection", () => {
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).toContain(`## this project (${projectName})`);
     expect(domains).toContain(
-      "- [architecture] uses vitest — uses vitest with a single unit config",
+      "**architecture:**\n- uses vitest — uses vitest with a single unit config",
     );
   });
 
@@ -188,7 +188,7 @@ describe("domains section injection", () => {
     expect(domains).toContain("- this project —");
     expect(domains).toContain("- pi-plugin — Building pi extensions and plugins");
     expect(domains).toContain(
-      "- [convention] shared entry — prefix external names with the plugin name",
+      "**convention:**\n- shared entry — prefix external names with the plugin name",
     );
   });
 
@@ -239,7 +239,7 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-h" }),
     );
     expect(first.systemPromptOptions.sections["dual-mem-domains"]).toContain(
-      "- [workflow] hand entry — original description",
+      "**workflow:**\n- hand entry — original description",
     );
 
     // Hand-edit the frontmatter description; the index line follows the file.
@@ -252,7 +252,7 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-i" }),
     );
     expect(second.systemPromptOptions.sections["dual-mem-domains"]).toContain(
-      "- [workflow] hand entry — edited description",
+      "**workflow:**\n- hand entry — edited description",
     );
   });
 
@@ -300,11 +300,11 @@ describe("domains section injection", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe(
-      "- [preference] global-one — global one",
+      "**preference:**\n- global-one — global one",
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).toContain("## this project");
-    expect(domains).toContain("- [architecture] project one");
+    expect(domains).toContain("**architecture:**\n- project one");
     expect(domains).not.toContain("global one");
   });
 });

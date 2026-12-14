@@ -7,8 +7,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { type EntryRecord, indexLine } from "./entry-file.js";
-import { sortEntryRecords } from "./entry-store.js";
+import type { EntryRecord } from "./entry-file.js";
+import { renderEntryIndexBlock } from "./entry-store.js";
 
 export const MEMORY_GUIDANCE = [
   "Long-term memory rules:",
@@ -92,7 +92,8 @@ export function renderDomainsSection(input: DomainsSectionInput): string {
 
 /** Index lines for entry records (entry-file stores) in injection order. */
 export function renderEntryIndexLines(entries: readonly EntryRecord[]): string[] {
-  return sortEntryRecords(entries).map((entry) => neutralizeClosingTags(indexLine(entry)));
+  const block = renderEntryIndexBlock(entries);
+  return block === "" ? [] : neutralizeClosingTags(block).split("\n");
 }
 
 /**

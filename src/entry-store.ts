@@ -9,10 +9,12 @@
  */
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
 import {
   ENTRY_NAME_LIMIT,
   type EntryRecord,
   type InvalidEntryFile,
+  indexDetail,
   indexLine,
   parseEntryFile,
   serializeEntryFile,
@@ -83,8 +85,12 @@ export class EntryStore {
   async read(): Promise<EntryReadState> {
     const { entries, invalid } = await this.readAll();
     const sorted = sortEntryRecords(entries);
-    const index = sorted.map(indexLine).join("\n");
-    return { entries: sorted, invalid, indexUsage: index.length, path: this.dir };
+    return {
+      entries: sorted,
+      invalid,
+      indexUsage: renderEntryIndexBlock(sorted).length,
+      path: this.dir,
+    };
   }
 
   async upsert(input: EntryUpsertInput): Promise<MemoryResult<EntryUpsertOutcome>> {
@@ -291,6 +297,22 @@ export function sortEntryRecords<T extends EntryRecord>(entries: readonly T[]): 
     if (created !== 0) return created;
     return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
   });
+}
+
+/**
+ * The index block injection sends: entries grouped under a `**type:**` heading,
+ * one group per category in the fixed order, a blank line between groups so a
+ * markdown renderer keeps each heading out of the preceding list. This string
+ * is also the index char budget, so injected size and the limit cannot drift.
+ */
+export function renderEntryIndexBlock(entries: readonly EntryRecord[]): string {
+  const groups = new Map<string, string[]>();
+  for (const entry of sortEntryRecords(entries)) {
+    const lines = groups.get(entry.type) ?? [];
+    lines.push(`- ${indexDetail(entry)}`);
+    groups.set(entry.type, lines);
+  }
+  return [...groups].map(([type, lines]) => [`**${type}:**`, ...lines].join("\n")).join("\n\n");
 }
 
 function compare(left: string, right: string): number {

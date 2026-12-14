@@ -9,12 +9,13 @@
 
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import { addDomainDefinition } from "../config-writer.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { type EntryRecord, indexLine } from "../entry-file.js";
-import type { EntryStore } from "../entry-store.js";
+import { type EntryRecord, indexDetail } from "../entry-file.js";
+import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import type { PendingWrites } from "../pending.js";
 import type { SnapshotService } from "../snapshot.js";
 import { undoLastChange } from "../undo.js";
@@ -45,6 +46,21 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
   pi.registerCommand("dual-mem", {
     description:
       "Show domain memory status, entries, refresh, log, undo, or confirm a pending write",
+    getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
+      const parts = prefix.split(/\s+/);
+      const trailing = /\s$/.test(prefix);
+      const head = (trailing ? parts : parts.slice(0, -1)).filter(Boolean);
+      const current = trailing ? "" : (parts.at(-1) ?? "");
+      const pick = (items: AutocompleteItem[]): AutocompleteItem[] | null => {
+        const matched = items.filter((item) => item.value.startsWith(current));
+        return matched.length > 0 ? matched : null;
+      };
+      if (head.length === 0) return pick(SUBCOMMAND_ITEMS);
+      if (head[0] === "show" && head.length === 1) return pick(showTargetItems(options));
+      if (head[0] === "domain" && head.length === 1)
+        return pick([{ value: "new", label: "new", description: "Define a shared domain" }]);
+      return null;
+    },
     handler: async (args, ctx) => {
       options.ensureConfig?.();
       const parts = args.trim() === "" ? [] : args.trim().split(/\s+/);
@@ -197,8 +213,9 @@ async function showStatus(
     }
     lines.push(`  dir: ${report.store.dir}`);
     lines.push(`  entries: ${report.entries.length}`);
+    const indexText = renderEntryIndexBlock(report.entries);
     lines.push(
-      `  index: ${report.indexUsage} / ${indexLimit} characters (${percentOf(report.indexUsage, indexLimit)}%)`,
+      `  index: ${report.indexUsage} / ${indexLimit} characters (${percentOf(report.indexUsage, indexLimit)}%) ≈ ${estimateTokens(indexText)} tokens`,
     );
     lines.push(`  backup: ${report.store.dir}.bak`);
     if (report.invalid > 0) {
@@ -234,7 +251,8 @@ async function showEntries(
   const lines: string[] = [];
   for (const report of selected) {
     if (lines.length > 0) lines.push("");
-    lines.push(`${report.label} (${report.store.dir})`);
+    lines.push(highlight(`${report.label} (${report.store.dir})`));
+    lines.push("");
     if (report.error !== undefined) {
       lines.push(`unavailable: ${report.error}`);
       continue;
@@ -243,7 +261,7 @@ async function showEntries(
       lines.push("(empty)");
       continue;
     }
-    lines.push(...report.entries.map(formatEntryLine));
+    lines.push(...groupEntryLines(report.entries));
   }
   ctx.ui.notify(lines.join("\n"), "info");
 }
@@ -360,7 +378,62 @@ function describeLibrary(location: MemoryLocation): string {
 function formatEntryLine(entry: EntryRecord): string {
   const created = formatDate(entry.createdAt) ?? "unknown";
   const updated = formatDate(entry.modifiedAt) ?? created;
-  return `${indexLine(entry)}  · created ${created} · updated ${updated}`;
+  return `- ${indexDetail(entry)}  · created ${created} · updated ${updated}`;
+}
+
+/**
+ * `ctx.ui.notify` wraps the whole message in the dim colour, so a library header
+ * inside a multi-library report looks like every other line. Bold plus an accent
+ * foreground makes it stand out; codes are closed with 22;39 so the dim wrapper
+ * still applies to the lines below.
+ */
+function highlight(text: string): string {
+  return `\x1b[1;38;5;75m${text}\x1b[22;39m`;
+}
+
+const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
+  {
+    value: "status",
+    label: "status",
+    description: "Per-library characters, tokens and entry counts",
+  },
+  { value: "show", label: "show", description: "List entries: all | global | self | <domain>" },
+  { value: "audit", label: "audit", description: "Check stores for inconsistent files" },
+  { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
+  { value: "log", label: "log", description: "Recent change-log records" },
+  { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
+  { value: "confirm", label: "confirm", description: "Apply one pending write by id" },
+  {
+    value: "domain",
+    label: "domain",
+    description: "Manage domains: domain new <name> <description>",
+  },
+];
+
+function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
+  const config = options.ensureConfig?.();
+  const names = Object.keys(config?.domainDefinitions ?? {});
+  return [
+    { value: "all", label: "all", description: "Every library" },
+    { value: "global", label: "global", description: "Global memory" },
+    { value: "self", label: "self", description: "This project's self domain" },
+    ...names.map((name) => ({ value: name, label: name, description: "Shared domain" })),
+  ];
+}
+
+/** Entries grouped under a `**type:**` heading, a blank line between groups. */
+function groupEntryLines(entries: readonly EntryRecord[]): string[] {
+  const lines: string[] = [];
+  let current: string | undefined;
+  for (const entry of entries) {
+    if (entry.type !== current) {
+      if (current !== undefined) lines.push("");
+      lines.push(`**${entry.type}:**`);
+      current = entry.type;
+    }
+    lines.push(formatEntryLine(entry));
+  }
+  return lines;
 }
 
 function formatChange(record: ChangeRecord): string {
@@ -388,6 +461,19 @@ function percentOf(usage: number, limit: number): number {
   if (limit <= 0) return 0;
   return Math.min(100, Math.round((usage / limit) * 100));
 }
+function estimateTokens(text: string): number {
+  let cjk = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (
+      (code >= 0x2e80 && code <= 0x9fff) ||
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef)
+    )
+      cjk += 1;
+  }
+  return Math.round(cjk + (text.length - cjk) / 4);
+}
 function countSnapshotEntries(section: string): number {
-  return section.split("\n").filter((line) => line.startsWith("- [")).length;
+  return section.split("\n").filter((line) => line.startsWith("- ")).length;
 }
