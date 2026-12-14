@@ -229,3 +229,38 @@ describe("/dual-mem domain new", () => {
     }
   });
 });
+
+describe("/dual-mem audit", () => {
+  it("lists suspicious entries without changing any file", async () => {
+    const { dataDir, fake, ctx } = await setup();
+    await upsertEntry(fake, ctx, "audit-1", {
+      scope: "global",
+      category: "gotcha",
+      name: "doc pointer",
+      content: "see docs/adr/0001 for the decision",
+    });
+    await upsertEntry(fake, ctx, "audit-2", {
+      scope: "global",
+      category: "gotcha",
+      name: "huge fact",
+      content: "y".repeat(2500),
+    });
+    await upsertEntry(fake, ctx, "audit-3", {
+      scope: "global",
+      category: "gotcha",
+      name: "clean fact",
+      content: "short and stable",
+    });
+    const entriesDir = join(dataDir, "global", "entries");
+    const before = (await readdir(entriesDir)).sort();
+    const message = await runCommand(fake, ctx, "audit");
+    expect(message).toContain("pi-dual-mem audit (read-only");
+    expect(message).toContain("doc pointer");
+    expect(message).toContain("docs/adr or docs/scope path");
+    expect(message).toContain("huge fact");
+    expect(message).toContain("2500 characters");
+    expect(message).not.toContain("clean fact");
+    const after = (await readdir(entriesDir)).sort();
+    expect(after).toEqual(before);
+  });
+});

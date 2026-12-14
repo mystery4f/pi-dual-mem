@@ -61,6 +61,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showEntries(ctx, options, target);
         return;
       }
+      if (action === "audit" && parts.length <= 1) {
+        await audit(ctx, options);
+        return;
+      }
       if (action === "log" && parts.length <= 2) {
         await showLog(ctx, options, parts[1]);
         return;
@@ -78,7 +82,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
+        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
         "info",
       );
     },
@@ -112,6 +116,60 @@ async function createDomain(
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
+/** Read-only audit: list entries that look like docs, like history, or like duplicates. */
+async function audit(ctx: ExtensionCommandContext, options: MemoryCommandOptions): Promise<void> {
+  const reports = await readLibraryReports(ctx, options);
+  const findings: string[] = [];
+  const byName = new Map<string, string[]>();
+  const now = Date.now();
+  const sixMonths = 1000 * 60 * 60 * 24 * 182;
+  for (const report of reports) {
+    if (report.error !== undefined) {
+      findings.push(`(${report.label} unavailable: ${report.error})`);
+      continue;
+    }
+    for (const entry of report.entries) {
+      const reasons: string[] = [];
+      if (/docs[\\/](adr|scope)/.test(entry.body)) {
+        reasons.push(
+          "cites a docs/adr or docs/scope path; the document is the source, not the memory",
+        );
+      }
+      if (entry.body.length > 2_000) {
+        reasons.push(
+          `body is ${entry.body.length} characters; long text belongs in a note or a document`,
+        );
+      }
+      const modified = entry.modifiedAt ?? entry.createdAt;
+      if (modified !== undefined) {
+        const time = Date.parse(modified);
+        if (!Number.isNaN(time) && now - time > sixMonths) {
+          reasons.push(`last modified ${modified.slice(0, 10)}, older than six months`);
+        }
+      }
+      const key = entry.name.toLowerCase().replace(/\s+/g, " ").trim();
+      const siblings = byName.get(key) ?? [];
+      siblings.push(`${report.location}: ${entry.name}`);
+      byName.set(key, siblings);
+      if (reasons.length > 0) {
+        findings.push(`- [${report.location}] ${entry.name} — ${reasons.join("; ")}`);
+      }
+    }
+  }
+  for (const [, siblings] of byName) {
+    const distinct = [...new Set(siblings)];
+    if (distinct.length > 1) {
+      findings.push(`- same name in several libraries: ${distinct.join(", ")}`);
+    }
+  }
+  const lines = ["pi-dual-mem audit (read-only, nothing was changed)", ""];
+  lines.push(
+    ...(findings.length === 0
+      ? ["No entries look like documentation, history or duplicates."]
+      : findings),
+  );
+  ctx.ui.notify(lines.join("\n"), "info");
+}
 async function showStatus(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
