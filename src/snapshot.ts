@@ -11,7 +11,7 @@ export const SNAPSHOT_CUSTOM_TYPE = "pi-dual-mem:snapshot";
 
 export interface SnapshotContent {
   readonly global: string;
-  /** The rendered `dual-mem-domains` text (self domain first, then shared). */
+  /** The rendered `dual-mem-domains` text (shared domains first, then self). */
   readonly domains: string;
 }
 

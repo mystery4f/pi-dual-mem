@@ -24,7 +24,7 @@ function entry(
 }
 
 function sections(overrides: Partial<PendingSections> = {}): PendingSections {
-  return { project: "demo", readable: true, global: [], self: [], shared: [], ...overrides };
+  return { readable: true, global: [], self: [], shared: [], ...overrides };
 }
 
 describe("applyInjectionBudget", () => {
@@ -51,7 +51,7 @@ describe("applyInjectionBudget", () => {
     );
     expect(result.domains).toContain("\n- git\n");
     expect(result.domains).not.toContain("- git —");
-    expect(result.domains).toContain("## domain git\n");
+    expect(result.domains).toContain("### git\n");
   });
 
   it("drops the oldest entry of the last shared domain and marks the block", () => {
@@ -69,7 +69,7 @@ describe("applyInjectionBudget", () => {
         },
       ],
     });
-    const result = applyInjectionBudget(state, 200);
+    const result = applyInjectionBudget(state, 180);
     expect(result.domains).not.toMatch(/^- old — /m);
     expect(result.domains).toMatch(/\(\d+ older entries hidden to fit the injection budget\)/);
     expect(result.global).toContain("g");

@@ -446,14 +446,14 @@ function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
   ];
 }
 
-/** Entries grouped under a `**type:**` heading, a blank line between groups. */
+/** Entries grouped under a `type:` heading, a blank line between groups. */
 function groupEntryLines(entries: readonly EntryRecord[]): string[] {
   const lines: string[] = [];
   let current: string | undefined;
   for (const entry of entries) {
     if (entry.type !== current) {
       if (current !== undefined) lines.push("");
-      lines.push(`**${entry.type}:**`);
+      lines.push(`${entry.type}:`);
       current = entry.type;
     }
     lines.push(formatEntryLine(entry));

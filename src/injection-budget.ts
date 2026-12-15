@@ -6,7 +6,6 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { basename } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DomainLayout } from "./domain-store.js";
 import type { DomainStores } from "./domain-stores.js";
@@ -16,7 +15,6 @@ import { type DomainBlock, renderDomainsSection, renderEntryIndexLines } from ".
 import type { SnapshotContent } from "./snapshot.js";
 
 export interface PendingSections {
-  readonly project: string;
   readonly readable: boolean;
   readonly global: EntryRecord[];
   readonly self: EntryRecord[];
@@ -66,7 +64,7 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     dropped[index] = (dropped[index] ?? 0) + 1;
   }
   const selfBlock: DomainBlock = {
-    heading: `## this project (${state.project})`,
+    heading: "## self",
     lines: renderEntryIndexLines(kept[1] ?? []),
   };
   // An empty domain stays in the Active domains index and gets no block, so
@@ -78,10 +76,7 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     if (count > 0) lines.push(droppedMarker(count));
     if (lines.length === 0) return;
     sharedBlocks.push({
-      heading:
-        domain.description === undefined
-          ? `## domain ${domain.name}`
-          : `## domain ${domain.name} — ${domain.description}`,
+      heading: `### ${domain.name}`,
       lines,
     });
   });
@@ -117,11 +112,9 @@ export async function collectSections(
   }
   const self: EntryRecord[] = [];
   const shared: PendingSections["shared"][number][] = [];
-  let project = "";
   let readable = true;
   try {
     const resolved = await layout.resolve(ctx.cwd);
-    project = basename(resolved.identity.root);
     self.push(...(await resolved.self.read()).entries);
     for (const item of resolved.shared) {
       shared.push({
@@ -133,5 +126,5 @@ export async function collectSections(
   } catch {
     readable = false;
   }
-  return { project, readable, global, self, shared };
+  return { readable, global, self, shared };
 }

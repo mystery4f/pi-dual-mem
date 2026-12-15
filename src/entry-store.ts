@@ -315,7 +315,7 @@ export function sortEntryRecords<T extends EntryRecord>(entries: readonly T[]): 
 }
 
 /**
- * The index block injection sends: entries grouped under a `**type:**` heading,
+ * The index block injection sends: entries grouped under a `type:` heading,
  * one group per category in the fixed order, a blank line between groups so a
  * markdown renderer keeps each heading out of the preceding list. This string
  * is also the index char budget, so injected size and the limit cannot drift.
@@ -327,7 +327,7 @@ export function renderEntryIndexBlock(entries: readonly EntryRecord[]): string {
     lines.push(`- ${indexDetail(entry)}`);
     groups.set(entry.type, lines);
   }
-  return [...groups].map(([type, lines]) => [`**${type}:**`, ...lines].join("\n")).join("\n\n");
+  return [...groups].map(([type, lines]) => [`${type}:`, ...lines].join("\n")).join("\n\n");
 }
 
 function compare(left: string, right: string): number {

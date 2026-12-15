@@ -35,9 +35,7 @@ describe("EntryStore.upsert", () => {
       /^---\nname: rtk lint 分两步\ndescription: 先 lint:check 再 eslint\ntype: workflow\n/,
     );
     const state = await store.read();
-    expect(state.indexUsage).toBe(
-      "**workflow:**\n- rtk lint 分两步 — 先 lint:check 再 eslint".length,
-    );
+    expect(state.indexUsage).toBe("workflow:\n- rtk lint 分两步 — 先 lint:check 再 eslint".length);
     expect(state.entries[0]?.body ?? "").toContain("先 lint:check");
   });
 

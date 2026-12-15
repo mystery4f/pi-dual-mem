@@ -31,7 +31,7 @@ export const CONTENT_SECTIONS = ["dual-mem-global", "dual-mem-domains"] as const
 const CLOSING_TAG_PATTERN = new RegExp(`<\\s*/\\s*(${CONTENT_SECTIONS.join("|")})\\s*>`, "gi");
 
 export interface DomainBlock {
-  /** Title line: `## this project (<root name>)` or `## domain <name>` (plus ` — <description>` when defined). */
+  /** Heading line: `## self` or `### <name>`. */
   readonly heading: string;
   /** Index lines of the block, already neutralized. */
   readonly lines: readonly string[];
@@ -39,7 +39,7 @@ export interface DomainBlock {
 
 export interface DomainsSectionInput {
   readonly self: DomainBlock;
-  /** Shared domains in activation order; empty blocks render heading only. */
+  /** Shared domains in activation order; empty blocks render no heading. */
   readonly shared: readonly DomainBlock[];
   /** Definitions for the Active domains index; self comes first. */
   readonly selfDescription: string;
@@ -73,7 +73,7 @@ export function memorySections(snapshot: {
 
 /**
  * Render the domains section: the Active domains index first (omitted when
- * there are no shared domains), then the self block and each shared block.
+ * there are no shared domains), then the shared blocks and the self block.
  */
 export function renderDomainsSection(input: DomainsSectionInput): string {
   const parts: string[] = [];
@@ -89,12 +89,14 @@ export function renderDomainsSection(input: DomainsSectionInput): string {
     ];
     parts.push(index.join("\n"));
   }
-  for (const block of [input.self, ...input.shared]) {
-    parts.push(block.lines.length > 0 ? [block.heading, ...block.lines].join("\n") : block.heading);
+  const blocks = input.shared
+    .filter((block) => block.lines.length > 0)
+    .map((block) => [block.heading, "", ...block.lines].join("\n"));
+  if (blocks.length > 0) parts.push(`## shared\n${blocks.join("\n\n")}`);
+  if (input.self.lines.length > 0) {
+    parts.push(`${input.self.heading}\n\n${input.self.lines.join("\n")}`);
   }
-  // An empty self domain with no shared domains renders as an empty section
-  // (the wrapper omits blank sections), matching the v1 behaviour.
-  return parts.length === 1 && parts[0] === input.self.heading ? "" : parts.join("\n\n");
+  return parts.join("\n\n");
 }
 
 /** Index lines for entry records (entry-file stores) in injection order. */

@@ -1,6 +1,6 @@
 /**
  * v3 injection: the global section keeps its index shape, project memory
- * becomes the `dual-mem-domains` section (self domain first, then shared),
+ * becomes the `dual-mem-domains` section (shared domains first, then self),
  * snapshots switch to `{ global, domains }`.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -87,7 +87,7 @@ describe("global memory injection", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, createFakeContext({ sessionId: "session-b" }));
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toContain(
-      "**preference:**\n- pnpm — 以后都用 pnpm",
+      "preference:\n- pnpm — 以后都用 pnpm",
     );
     expect(event.systemPromptOptions.sections["dual-mem-domains"]).toBe("");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
@@ -131,7 +131,6 @@ describe("domains section injection", () => {
   it("injects the self domain block for the current project", async () => {
     const { fake, root } = await setup();
     const dataDir = join(root, "data");
-    const projectName = root.split(/[\\/]/).pop() ?? "project";
     // Hand-write one entry into the self domain layout (slice 1 storage).
     const selfDir = join(dataDir, "domains", "self", selfDirName(root), "entries");
     await writeEntry(
@@ -149,13 +148,13 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-e" }),
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    expect(domains).toContain(`## this project (${projectName})`);
+    expect(domains).toContain("## self");
     expect(domains).toContain(
-      "**architecture:**\n- uses vitest — uses vitest with a single unit config",
+      "architecture:\n- uses vitest — uses vitest with a single unit config",
     );
   });
 
-  it("injects declared shared domains after the self domain with an Active domains index", async () => {
+  it("injects declared shared domains before the self domain with an Active domains index", async () => {
     const { fake, root } = await setup({
       domainDefinitions: { "pi-plugin": "Building pi extensions and plugins" },
       defaultDomains: ["pi-plugin"],
@@ -183,15 +182,18 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-f" }),
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    const selfAt = domains.indexOf("## this project");
-    const sharedAt = domains.indexOf("## domain pi-plugin — Building pi extensions and plugins");
-    expect(selfAt).toBeGreaterThanOrEqual(0);
-    expect(sharedAt).toBeGreaterThan(selfAt);
+    const sharedAt = domains.indexOf("## shared");
+    const domainAt = domains.indexOf("### pi-plugin");
+    const selfAt = domains.indexOf("## self");
+    expect(sharedAt).toBeGreaterThanOrEqual(0);
+    expect(domainAt).toBeGreaterThan(sharedAt);
+    expect(selfAt).toBeGreaterThan(domainAt);
     expect(domains).toContain("Active domains:");
     expect(domains).toContain("- this project —");
     expect(domains).toContain("- pi-plugin — Building pi extensions and plugins");
+    expect(domains).toContain("### pi-plugin\n\nconvention:");
     expect(domains).toContain(
-      "**convention:**\n- shared entry — prefix external names with the plugin name",
+      "convention:\n- shared entry — prefix external names with the plugin name",
     );
   });
 
@@ -212,7 +214,7 @@ describe("domains section injection", () => {
     expect(domains).toContain("Active domains:");
     expect(domains.split("\n")).toContain("- pi-plugin");
     expect(domains).not.toContain("- pi-plugin —");
-    expect(domains).not.toContain("## domain pi-plugin");
+    expect(domains).not.toContain("### pi-plugin");
   });
 
   it("keeps an active domain with no entries in the Active domains index only", async () => {
@@ -236,8 +238,8 @@ describe("domains section injection", () => {
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).toContain("Active domains:");
     expect(domains).toContain("- pi-plugin — Building pi extensions and plugins");
-    expect(domains).not.toContain("## domain pi-plugin");
-    expect(domains).toContain("## this project");
+    expect(domains).not.toContain("### pi-plugin");
+    expect(domains).toContain("## self");
   });
 
   it("omits the Active domains index when no shared domain is active", async () => {
@@ -257,7 +259,7 @@ describe("domains section injection", () => {
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).not.toContain("Active domains:");
-    expect(domains).toContain("## this project");
+    expect(domains).toContain("## self");
   });
 
   it("derives index lines from entry files: a hand-edited description changes the next session", async () => {
@@ -287,7 +289,7 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-h" }),
     );
     expect(first.systemPromptOptions.sections["dual-mem-domains"]).toContain(
-      "**workflow:**\n- hand entry — original description",
+      "workflow:\n- hand entry — original description",
     );
 
     // Hand-edit the frontmatter description; the index line follows the file.
@@ -300,7 +302,7 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-i" }),
     );
     expect(second.systemPromptOptions.sections["dual-mem-domains"]).toContain(
-      "**workflow:**\n- hand entry — edited description",
+      "workflow:\n- hand entry — edited description",
     );
   });
 
@@ -348,11 +350,11 @@ describe("domains section injection", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
     expect(event.systemPromptOptions.sections["dual-mem-global"]).toBe(
-      "**preference:**\n- global-one — global one",
+      "preference:\n- global-one — global one",
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    expect(domains).toContain("## this project");
-    expect(domains).toContain("**architecture:**\n- project one");
+    expect(domains).toContain("## self");
+    expect(domains).toContain("architecture:\n- project one");
     expect(domains).not.toContain("global one");
   });
 });
