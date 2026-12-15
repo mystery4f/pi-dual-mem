@@ -27,8 +27,7 @@ import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
 
-const STATUS_KEY = "pi-dual-mem";
-const DOMAINS_WIDGET_KEY = "pi-dual-mem-domains";
+const STATUS_WIDGET_KEY = "pi-dual-mem-status";
 
 export interface ExtensionOptions {
   /** pi agent directory holding `pi-dual-mem.json`; defaults to pi's own agent dir. */
@@ -104,11 +103,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
-    const { status, domains } = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
-    ctx.ui.setStatus(STATUS_KEY, status);
-    ctx.ui.setWidget(DOMAINS_WIDGET_KEY, domains === undefined ? undefined : [domains], {
-      placement: "aboveEditor",
-    });
+    const status = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
+    ctx.ui.setWidget(STATUS_WIDGET_KEY, [status], { placement: "aboveEditor" });
   };
 
   pi.on("session_start", async (_event, ctx) => {
@@ -218,7 +214,7 @@ async function buildStatus(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   indexLimit: number,
-): Promise<{ status: string; domains?: string }> {
+): Promise<string> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
     const states = await Promise.all(libraries.map(async (library) => library.store.read()));
@@ -236,12 +232,10 @@ async function buildStatus(
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
       parts.push(`D ${percentOf(usageSum, indexLimit * shared.length)}%`);
     }
-    return {
-      status: parts.join(" · "),
-      domains: renderDomainBadges(libraries.map((library) => library.location)),
-    };
+    const separator = "\x1b[38;2;118;129;134m│\x1b[0m";
+    return `${parts.join(" · ")}  ${separator}  ${renderDomainBadges(libraries.map((library) => library.location))}`;
   } catch {
-    return { status: "memory unavailable" };
+    return "memory unavailable";
   }
 }
 
@@ -252,7 +246,7 @@ const DOMAIN_BADGE_COLORS = [
   "38;2;93;179;186",
 ];
 
-/** One widget line above the editor naming this session's self and active shared domains. */
+/** Colored badges naming this session's self and active shared domains. */
 function renderDomainBadges(locations: readonly string[]): string {
   const badges = ["\x1b[38;2;104;183;141m● self\x1b[0m"];
   const shared = locations.filter((location) => location !== "global" && location !== "self");

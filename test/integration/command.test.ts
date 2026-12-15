@@ -196,8 +196,8 @@ describe("/dual-mem argument completion", () => {
   });
 });
 
-describe("status bar", () => {
-  it("shows each library's index usage as a percentage on session start", async () => {
+describe("status widget", () => {
+  it("shows each library's index usage and domain badges above the editor", async () => {
     const { root, fake, ctx } = await setup();
     await upsertEntry(fake, ctx, "status-1", {
       scope: "global",
@@ -207,17 +207,13 @@ describe("status bar", () => {
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
-    const status = [...sessionCtx.testUi.statuses.values()].find((value) =>
-      value?.startsWith("mem "),
-    );
-    expect(status).toBeDefined();
-    expect(status).toMatch(/mem G [1-9]\d*% · S 0%/);
-    expect(status).toContain("S 0");
-    expect(status).not.toContain("● self");
-    const domains = sessionCtx.testUi.widgets.get("pi-dual-mem-domains");
-    expect(domains?.join("\n")).toContain("● self");
+    const line = sessionCtx.testUi.widgets.get("pi-dual-mem-status")?.join("\n");
+    expect(line).toBeDefined();
+    expect(line).toMatch(/mem G [1-9]\d*% · S 0%/);
+    expect(line).toContain("● self");
+    expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
-  it("shows active shared domains as colored badges above the editor", async () => {
+  it("shows active shared domains as colored badges on the same line", async () => {
     const { root, fake } = await setup({
       projectKey: "local",
       domainDefinitions: { "pi-plugin": "Building pi extensions" },
@@ -225,16 +221,12 @@ describe("status bar", () => {
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-domains-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
-    const status = [...sessionCtx.testUi.statuses.values()].find((value) =>
-      value?.startsWith("mem "),
-    );
-    expect(status).toBeDefined();
-    expect(status).not.toContain("●");
-    const domains = sessionCtx.testUi.widgets.get("pi-dual-mem-domains");
-    const line = domains?.join("\n") ?? "";
+    const line = sessionCtx.testUi.widgets.get("pi-dual-mem-status")?.join("\n") ?? "";
+    expect(line).toMatch(/mem G \d+% · S \d+% · D \d+%/);
     expect(line).toContain("● self");
     expect(line).toContain("● pi-plugin");
     expect(line).toContain("\x1b[38;2;");
+    expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
 });
 
