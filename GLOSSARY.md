@@ -8,6 +8,12 @@ pi-dual-mem 的领域词汇。一个概念一个词；`_避免_` 行列出不要
 一条可长期保存的事实或约定，是记忆库的最小写入单位。一条一个 `entries/<slug>.md` 文件：frontmatter 写 `name`（唯一定位键）、可选 `description`、`type` 与日期，正文最多 4,000 字符；注入只发索引行，正文按需读（ADR-0016）。
 _避免_: 记忆项、memory item、记录。
 
+## 记忆列表（memory list）
+
+`dual_mem_list_memories` 返回的只读清单：按库列出每条记忆的 `type`、`name`、`description`、`created`、`updated` 与源文件路径，不含正文；空库标 `(empty)`。
+
+_避免_: 记忆目录、memory table、entries dump.
+
 ## 记忆分类（category）
 
 条目的类型标签，只允许六个值：`preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`。分类写在条目 frontmatter 的 `type` 字段里，索引与注入按这个固定顺序分组。

@@ -22,6 +22,7 @@ import { SnapshotService } from "./snapshot.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
 import { createDeleteTool } from "./tools/delete.js";
 import { createListDomainsTool } from "./tools/list-domains.js";
+import { createListMemoriesTool } from "./tools/list-memories.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
@@ -197,6 +198,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     }),
   );
   pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
+  pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig }));
   registerMemoryCommand(pi, {
     domainStores,
     snapshots,

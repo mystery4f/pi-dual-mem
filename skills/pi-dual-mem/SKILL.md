@@ -5,11 +5,11 @@ metadata:
   author: mystery4f
   version: "2.0"
 created: 2026-12-12T23:57
-updated: 2026-12-14T16:50
+updated: 2026-12-15T12:24
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
-The model reads and writes through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` / `dual_mem_move` / `dual_mem_list_domains` / `dual_mem_create_domain`; users can also edit files directly.
+The model reads and writes through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` / `dual_mem_move` / `dual_mem_list_memories` / `dual_mem_list_domains` / `dual_mem_create_domain`; users can also edit files directly.
 ## File layout
 The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`):
 | Store | Default directory |
@@ -49,7 +49,7 @@ The key comes from the current repository's git remotes. The plugin sorts remote
 A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key and applies once.
 ## Commands and scripts
 - `/dual-mem status` — paths, entry counts, percent of each limit, pending ids, and how many entries the session snapshot is behind disk.
-- `/dual-mem show [all|global|self|<domain>]` — every entry with dates; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
+- `/dual-mem show [global|self|<domain>]` — entries grouped as global / shared / self; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
 - `/dual-mem refresh` — take a new snapshot; `/dual-mem confirm <id>` — apply a `confirm`-policy write.
 - `/dual-mem domain new <name> "<description>"` — add a shared-domain definition; `dual_mem_list_domains` prints definitions with active state and how to activate one.
 - `/dual-mem audit` — read-only: entries that cite `docs/adr` or `docs/scope`, bodies over 2,000 characters, entries untouched for six months, the same name in two stores.

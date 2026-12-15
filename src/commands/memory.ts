@@ -17,6 +17,7 @@ import { addDomainDefinition } from "../config-writer.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
+import { formatDate } from "../format-date.js";
 import type { PendingWrites } from "../pending.js";
 import type { SnapshotService } from "../snapshot.js";
 import { undoLastChange } from "../undo.js";
@@ -471,13 +472,6 @@ function formatChange(record: ChangeRecord): string {
   const name = record.name === undefined ? "" : ` ${record.name}`;
   const undo = record.undoneId === undefined ? "" : ` (undo of ${record.undoneId})`;
   return `${formatDate(record.timestamp) ?? record.timestamp} ${scope} ${record.operation}${name}${undo}`;
-}
-
-function formatDate(value: string | undefined): string | undefined {
-  if (value === undefined) return undefined;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return date.toISOString().slice(0, 16).replace("T", " ");
 }
 
 function percentOf(usage: number, limit: number): number {
