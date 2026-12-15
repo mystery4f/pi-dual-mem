@@ -3,8 +3,13 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS, type DetectedDomain, detectBuiltInDomains } from "./builtin-domains.js";
+import { DETECTOR_OS_VALUES, type DetectorOs } from "./domain-detector.js";
+import { detectConfiguredDomains, detectFileDomains } from "./domain-detectors.js";
+import { DOMAIN_NAME_PATTERN, isValidDomainName, RESERVED_DOMAIN_NAMES } from "./domain-name.js";
 import type { MemoryScope } from "./memory.js";
 
+export type { DetectorOs };
+export { DOMAIN_NAME_PATTERN, isValidDomainName, RESERVED_DOMAIN_NAMES };
 /** The key this plugin owns inside pi's settings document. */
 export const SETTINGS_KEY = "pi-dual-mem";
 export const DEFAULT_INDEX_CHAR_LIMIT = 12_000;
@@ -12,9 +17,6 @@ export const DEFAULT_INJECTION_CHAR_LIMIT = 30_000;
 export const DEFAULT_ENTRY_BODY_CHAR_LIMIT = 4_000;
 export const DEFAULT_DESCRIPTION_CHAR_LIMIT = 200;
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
-/** A shared-domain name: lowercase letter first, then lowercase, digits, hyphens. */
-export const DOMAIN_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
-export const RESERVED_DOMAIN_NAMES = ["self", "global"] as const;
 
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
 export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
@@ -22,6 +24,13 @@ export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
 export interface DomainDefinition {
   readonly name: string;
   readonly description?: string;
+}
+
+/** A zero-code detector rule in the user config. `os` and `hostname` are ANDed. */
+export interface DomainDetectorRule {
+  readonly description: string;
+  readonly os?: readonly DetectorOs[];
+  readonly hostname?: readonly string[];
 }
 
 export interface DualMemConfig {
@@ -34,6 +43,8 @@ export interface DualMemConfig {
   readonly projectKey: string | undefined;
   readonly projectAliases: Readonly<Record<string, string>>;
   readonly domainDefinitions: Readonly<Record<string, DomainDefinition>>;
+  /** Zero-code detectors evaluated before the user's `*.domain.ts` files. */
+  readonly domainDetectors: Readonly<Record<string, DomainDetectorRule>>;
   /** Shared domains active everywhere; the project settings file can replace this list. */
   readonly defaultDomains: readonly string[];
   /** The effective activation list after the project settings replaced defaultDomains. */
@@ -81,6 +92,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const projectKey = resolveProjectKeySetting(values.projectKey, warnings);
   const projectAliases = resolveProjectAliases(values.projectAliases, warnings);
   const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
+  const domainDetectors = resolveDomainDetectors(values.domainDetectors, warnings);
   const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
   // pi merges global and project settings; a project-level "domains" array
   // replaces the global defaultDomains wholesale (deepMerge keeps arrays intact).
@@ -100,6 +112,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     writePolicy,
     projectAliases,
     domainDefinitions,
+    domainDetectors,
     defaultDomains,
     activeDomains,
     detectedDomains: [],
@@ -137,6 +150,119 @@ function resolveDomainDefinitions(
   return definitions;
 }
 
+function resolveDomainDetectors(
+  value: unknown,
+  warnings: string[],
+): Record<string, DomainDetectorRule> {
+  if (value === undefined) return {};
+  if (!isRecord(value)) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "domainDetectors": expected an object mapping domain names to rules, got ${describe(value)}; using no detector rules.`,
+    );
+    return {};
+  }
+  const rules: Record<string, DomainDetectorRule> = {};
+  for (const [name, raw] of Object.entries(value)) {
+    const key = `domainDetectors.${name}`;
+    if (!isValidDomainName(name)) {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}": expected a name matching ${DOMAIN_NAME_PATTERN}, not a reserved name (${RESERVED_DOMAIN_NAMES.join(", ")}); ignoring this rule.`,
+      );
+      continue;
+    }
+    if (!isRecord(raw)) {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}": expected an object with description and os or hostname, got ${describe(raw)}; ignoring this rule.`,
+      );
+      continue;
+    }
+    const description = typeof raw.description === "string" ? raw.description.trim() : "";
+    if (description === "") {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}.description": expected a non-empty description; ignoring this rule.`,
+      );
+      continue;
+    }
+    const os = resolveDetectorOs(raw.os, `${key}.os`, warnings);
+    if (os === null) continue;
+    const hostname = resolveDetectorHostname(raw.hostname, `${key}.hostname`, warnings);
+    if (hostname === null) continue;
+    if (os === undefined && hostname === undefined) {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}": expected "os" or "hostname"; ignoring this rule.`,
+      );
+      continue;
+    }
+    rules[name] = {
+      description,
+      ...(os === undefined ? {} : { os }),
+      ...(hostname === undefined ? {} : { hostname }),
+    };
+  }
+  return rules;
+}
+
+/** `undefined` means absent; `null` means invalid and the rule is skipped. */
+function resolveDetectorOs(
+  value: unknown,
+  key: string,
+  warnings: string[],
+): readonly DetectorOs[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "${key}": expected a non-empty array of ${DETECTOR_OS_VALUES.join(", ")}, got ${describe(value)}; ignoring this rule.`,
+    );
+    return null;
+  }
+  const result: DetectorOs[] = [];
+  for (const entry of value) {
+    if (!isDetectorOs(entry)) {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}" entry: expected ${DETECTOR_OS_VALUES.join(", ")}, got ${describe(entry)}; ignoring this rule.`,
+      );
+      return null;
+    }
+    if (!result.includes(entry)) result.push(entry);
+  }
+  return result;
+}
+
+function isDetectorOs(value: unknown): value is DetectorOs {
+  return typeof value === "string" && (DETECTOR_OS_VALUES as readonly string[]).includes(value);
+}
+
+/** `undefined` means absent; `null` means invalid and the rule is skipped. */
+function resolveDetectorHostname(
+  value: unknown,
+  key: string,
+  warnings: string[],
+): readonly string[] | undefined | null {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "${key}": expected a non-empty array of hostnames, got ${describe(value)}; ignoring this rule.`,
+    );
+    return null;
+  }
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (typeof entry !== "string" || entry.trim() === "") {
+      warnings.push(
+        `Invalid pi-dual-mem setting "${key}" entry: expected a non-empty hostname, got ${describe(entry)}; ignoring this rule.`,
+      );
+      return null;
+    }
+    const hostname = entry.trim();
+    const normalized = hostname.toLowerCase();
+    if (seen.has(normalized)) continue;
+    seen.add(normalized);
+    result.push(hostname);
+  }
+  return result;
+}
+
 /** Resolve a domain activation list: strings only, deduplicated, order kept. */
 function resolveDomainList(value: unknown, key: string, warnings: string[]): string[] {
   if (value === undefined) return [];
@@ -161,13 +287,6 @@ function resolveDomainList(value: unknown, key: string, warnings: string[]): str
     names.push(name);
   }
   return names;
-}
-
-/** A domain name is valid when it matches the pattern and is not reserved. */
-export function isValidDomainName(name: string): boolean {
-  return (
-    DOMAIN_NAME_PATTERN.test(name) && !(RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)
-  );
 }
 
 function resolvePositiveLimit(
@@ -343,27 +462,36 @@ export function loadConfig(input: LoadConfigInput = {}): DualMemConfig {
     values.dataDir === undefined && input.agentDir !== undefined
       ? { dataDir: join(input.agentDir, "dual-mem"), ...values }
       : values;
-  const config = withBuiltInDomains(
-    resolveConfig(seeded),
-    detectBuiltInDomains({ cwd: input.cwd, agentDir: input.agentDir }),
-  );
-  if (warnings.length === 0) return config;
-  return { ...config, warnings: [...warnings, ...config.warnings] };
+  const config = resolveConfig(seeded);
+  const detected = [
+    ...detectBuiltInDomains({ cwd: input.cwd, agentDir: input.agentDir }),
+    ...detectConfiguredDomains(config.domainDetectors),
+    ...detectFileDomains(input.agentDir, warnings),
+  ];
+  const applied = withDetectedDomains(config, detected);
+  if (warnings.length === 0) return applied;
+  return { ...applied, warnings: [...warnings, ...applied.warnings] };
 }
 
 /**
- * Seed the built-in definitions and append every detected domain to the
- * activation list. Explicit entries keep their order (it is the injection
- * order); detected ones go last, so a project list is never silently
- * reordered.
+ * Seed the built-in definitions, seed detector descriptions, and append every
+ * detected domain to the activation list. Explicit entries keep their order
+ * (it is the injection order); detected ones go last, so a project list is
+ * never silently reordered. A user `domainDefinitions` entry always wins over
+ * a detector description for the same name.
  */
-function withBuiltInDomains(
+function withDetectedDomains(
   config: DualMemConfig,
   detected: readonly DetectedDomain[],
 ): DualMemConfig {
   const definitions: Record<string, DomainDefinition> = {};
   for (const domain of BUILT_IN_DOMAINS) {
     definitions[domain.name] = { name: domain.name };
+  }
+  for (const domain of detected) {
+    if (domain.description !== undefined) {
+      definitions[domain.name] = { name: domain.name, description: domain.description };
+    }
   }
   for (const [name, definition] of Object.entries(config.domainDefinitions)) {
     definitions[name] = definition;

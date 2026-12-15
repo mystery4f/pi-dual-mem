@@ -21,13 +21,14 @@ One entry is one Markdown file. Frontmatter holds `name` (≤120 characters; a l
 ## Domains
 - Domain names match `^[a-z][a-z0-9-]{0,63}$`; `self` and `global` are reserved.
 - A shared domain must be **defined** before use: `domainDefinitions` in the user config maps a name to a one-line description, at most 200 characters. `dual_mem_create_domain` adds one definition and nothing else; it never edits a project config. Built-in domains ship with the plugin without a description, so no entry is needed; a user definition of the same name replaces the built-in definition and supplies a description.
-- A project **activates** domains with `domains` (array of names) in `<project>/.pi/pi-dual-mem.json`; with no such key, the user-level `defaultDomains` applies; a project list replaces the defaults entirely. Built-in domains activate without any setting from repository markers; detected domains are appended after the explicit list and `/dual-mem status` marks them `(auto: <reason>)`. The self domain is always active.
+- A project **activates** domains with `domains` (array of names) in `<project>/.pi/pi-dual-mem.json`; with no such key, the user-level `defaultDomains` applies; a project list replaces the defaults entirely. Built-in domains, user `domainDetectors` rules and `*.domain.ts` files activate without a project entry; detected domains are appended after the explicit list and `/dual-mem status` marks them `(auto: <reason>)`. The self domain is always active.
 - Writes and reads name the domain explicitly: `dual_mem_upsert` / `dual_mem_read` / `dual_mem_delete` take `scope` `global` or `domain` plus `domain` = the shared domain name, omitted for the self domain. The old value `project` returns a teaching error that names `self`.
 ## Settings
 Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at the shipped schema); `<project>/.pi/pi-dual-mem.json` may set `domains` and `writePolicy` only. The old `pi-dual-mem` key in pi's `settings.json` is ignored and reported once at startup:
 | Key | Default | Purpose |
 | --- | --- | --- |
 | `domainDefinitions` | `{}` | `{ "<name>": "<one-line description>" }`, user level |
+| `domainDetectors` | `{}` | User-level zero-code auto-detection: `{ "<name>": { description, os?, hostname? } }`; fields ANDed, array entries ORed, at least one condition. See the `pi-dual-mem-domain-detector` skill for `*.domain.ts` |
 | `domains` | absent | Shared domains activated in this project; replaces the defaults |
 | `defaultDomains` | `[]` | User-level activation used when a project sets no `domains` |
 | `indexCharLimit` | `12000` | Budget for the injected index lines; over-budget domains drop their oldest entries first, never the global or self domain |

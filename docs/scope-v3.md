@@ -63,6 +63,9 @@
   - `java`：仓库根有 `pom.xml`、`build.gradle`、`build.gradle.kts`、`settings.gradle`、`settings.gradle.kts` 之一。
   - `typescript`：仓库根有 `tsconfig.json`，或仓库根 `package.json` 的 `dependencies` / `devDependencies` / `peerDependencies` 含 `typescript`。
 - 自动激活的域去重后追加在显式列表末尾，不改变显式项顺序；不设关闭开关；`/dual-mem status` 在对应域行标 `(auto: <原因>)`。
+- 自定义域识别（ADR-0019）：用户级 `domainDetectors` 提供零代码默认实现，键为域名，规则写 `description` 与 `os` / `hostname`；字段间 AND、数组内 OR，至少一个条件，项目配置不能设置该键。
+- `*.domain.ts` 检测器放在 `<agentDir>/dual-mem/domain-detectors/`，默认导出 `{ name, description, detect(): boolean }`；插件扫描顶层文件，用 Node 原生类型擦除加载，首次使用生成 `tsconfig.json`（paths 指向 `pi-dual-mem/domain-detector`），已有文件不覆盖。
+- 自定义检测的激活顺序在显式列表与内置域之后：`domainDetectors` → `*.domain.ts`，按域名去重；`/dual-mem status` 标 `(auto: os …)` / `(auto: hostname …)` / `(auto: detector <文件名>)`。加载失败、导出错误、抛错或返回非布尔值只警告并跳过，不影响其他域。
 
 ### 建域与录入
 
@@ -99,7 +102,7 @@ architecture:
 
 - `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明；没有说明时只写域名，例如内置域）；空共享域只出现在索引里，不产生条目块，自身域为空时不产生 `## domains/self` 块，这样即使域是空的，模型也知道可以往哪里写。
 - 没有任何共享域时省略索引；自身域也为空时整个 section 为空、照旧不渲染空 section。
-- 共享域的说明来自 `domainDefinitions`，随注入给模型看，作为写入路由的依据；内置域没有自带说明，同名用户定义可补上。
+- 共享域的说明优先取用户 `domainDefinitions`；没有时取检测器的 `description`；内置域没有自带说明，同名用户定义可补上。
 - 条目顺序仍按分类固定顺序（ADR-0002），标签中和的规则扩展到 `dual-mem-domains`。
 - 快照内容从 `{ global, project }` 改为 `{ global, domains }`，`domains` 是渲染好的整段文本；旧快照的 `project` 字段按自身域文本读取，resume 不报错。
 - `sectionsMissingFrom` 的段名列表同步改为新三段；升级后旧会话里冻结的 `dual-mem-project` 段不再补写，但新快照会带 `dual-mem-domains`。
@@ -184,6 +187,8 @@ architecture:
 | 仓库内（向上找到 `.git`）自动激活 `git`；仓库根有 Maven/Gradle 构建文件自动激活 `java`；仓库根有 `tsconfig.json` 或 `typescript` 依赖自动激活 `typescript`；嵌套子目录里的构建文件或 tsconfig 不算 | `test/unit/builtin-domains.test.ts` |
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
+| 用户级 `domainDetectors` 的 `os` / `hostname` 规则命中时自动激活，字段间 AND、数组内 OR，非法规则只警告；项目配置写该键被忽略 | `test/unit/domain-detectors.test.ts` |
+| `<agentDir>/dual-mem/domain-detectors/*.domain.ts` 默认导出的 `{ name, description, detect(): boolean }` 命中时激活；首次生成 tsconfig 的 paths 指向 `pi-dual-mem/domain-detector`；加载失败、抛错、非布尔结果只警告跳过 | `test/unit/domain-detectors.test.ts` |
 | `dual_mem_list_memories` 支持 scope/domain/category/多词 query 筛选、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；每库头部带 index 用量；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
 | 编辑器上方 widget 显示 `mem G`/`S`/`D` 百分比与当前会话的 `● self`、各激活共享域彩色徽标，百分比按 70%/90% 阈值变色且标签为灰色；footer 状态栏无本插件状态 | `test/integration/command.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |

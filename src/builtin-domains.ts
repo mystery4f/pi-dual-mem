@@ -23,6 +23,7 @@ export interface DetectionContext {
 export interface DetectedDomain {
   readonly name: string;
   readonly reason: string;
+  readonly description?: string;
 }
 
 export interface BuiltInDomain {

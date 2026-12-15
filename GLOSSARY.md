@@ -46,15 +46,21 @@ _避免_: 全局域、公共库、共享项目记忆。
 
 ## 域定义（domain definition）
 
-用户级设置 `pi-dual-mem.domainDefinitions` 里的一条：域名加一句说明。说明会进 `dual-mem-domains` 开头的 Active domains 索引，模型据此选择写入哪个域；没有定义的域名不能激活。
+用户级设置 `pi-dual-mem.domainDefinitions` 里的一条：域名加一句说明。说明会进 `dual-mem-domains` 开头的 Active domains 索引，模型据此选择写入哪个域；没有定义、也没有检测器说明的域名不能激活。
 
 _避免_: 领域声明、domain config、域注册。
 
 ## 内置域（built-in domain）
 
-定义随插件发布的共享域，不写进 `domainDefinitions`，由识别规则自动激活；内置域本身不带描述，描述只来自用户 `domainDefinitions`。现有四个：`pi-plugin`（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git`（cwd 位于带 `.git` 的仓库内）、`java`（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript`（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置定义并补上描述（ADR-0018）。
+定义随插件发布的共享域，不写进 `domainDefinitions`，由识别规则自动激活；内置域本身不带描述，说明可由用户 `domainDefinitions` 或域识别器补上。现有四个：`pi-plugin`（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git`（cwd 位于带 `.git` 的仓库内）、`java`（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript`（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置定义（ADR-0018）。
 
 _避免_: 默认域、系统域、内置库。
+
+## 域识别器（domain detector）
+
+用户提供的共享域自动识别：配置 `domainDetectors` 的零代码规则（`os` / `hostname`，字段间 AND、数组内 OR），或 `<agentDir>/dual-mem/domain-detectors/*.domain.ts` 默认导出的 `{ name, description, detect(): boolean }`。检测器只返回布尔值，不接收上下文；插件按显式列表 → 内置域 → 配置规则 → 文件检测器顺序激活并去重，状态显示 `(auto: …)`；用户 `domainDefinitions` 的说明优先于检测器 `description`。
+
+_避免_: 自动域、auto domain、detector 插件、域脚本。
 
 ## 域激活（domain activation）
 

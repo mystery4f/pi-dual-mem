@@ -24,6 +24,35 @@
       },
       "additionalProperties": { "type": "string", "minLength": 1 }
     },
+    "domainDetectors": {
+      "type": "object",
+      "description": "Zero-code auto-detection rules for shared domains: name to { description, os, hostname }. Fields are ANDed, array entries are ORed, at least one of os/hostname is required. User-level only; a project file cannot set this key.",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,63}$",
+        "not": { "enum": ["self", "global"] }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["description"],
+        "properties": {
+          "description": { "type": "string", "minLength": 1 },
+          "os": {
+            "type": "array",
+            "items": { "enum": ["linux", "macos", "windows"] },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "hostname": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "anyOf": [{ "required": ["os"] }, { "required": ["hostname"] }]
+      }
+    },
     "defaultDomains": {
       "type": "array",
       "description": "Shared domains active in every project that does not set \"domains\".",
