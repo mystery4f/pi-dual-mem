@@ -120,7 +120,7 @@ architecture:
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
 - `/dual-mem status`：全局库一行；每个激活域一行（路径、条目数、索引用量与百分比、备份路径）；未知域与坏定义在此点名。
 - `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
-- `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里，条目的 created/updated 放独立一行；参数非法时列出已知域。
+- `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
 - 状态栏显示 `mem G <全局百分比> · D <激活域合计百分比>`；激活域合计 = 各域用量之和 ÷ 各域上限之和。
 

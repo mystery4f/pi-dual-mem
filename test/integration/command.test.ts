@@ -226,11 +226,6 @@ describe("changes, undo and dates", () => {
       content: "use pnpm",
     });
 
-    const show = await runCommand(fake, ctx, "show global");
-    expect(show).toContain("created ");
-    expect(show).toContain("updated ");
-    expect(show).toMatch(/^ {2}created .+ · updated .+$/m);
-
     const log = await runCommand(fake, ctx, "log 5");
     expect(log).toContain("upsert");
     expect(log).toContain("pnpm");

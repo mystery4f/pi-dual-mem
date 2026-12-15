@@ -411,9 +411,7 @@ function describeLibrary(location: MemoryLocation, description?: string): string
 }
 
 function formatEntryLine(entry: EntryRecord): string {
-  const created = formatDate(entry.createdAt) ?? "unknown";
-  const updated = formatDate(entry.modifiedAt) ?? created;
-  return `- ${indexDetail(entry)}\n  created ${created} · updated ${updated}`;
+  return `- ${indexDetail(entry)}`;
 }
 
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
