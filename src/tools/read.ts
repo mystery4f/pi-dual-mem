@@ -13,6 +13,7 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import type { DualMemConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryRecord } from "../entry-file.js";
 import { indexLine } from "../entry-file.js";
@@ -22,6 +23,7 @@ import { formatUsage, MemoryCard } from "../ui/memory-card.js";
 export interface ReadLibrarySummary {
   readonly location: MemoryLocation;
   readonly path: string;
+  readonly description?: string;
   readonly entries: EntryRecord[];
   readonly invalid: number;
   readonly indexUsage: number;
@@ -38,7 +40,7 @@ export interface ReadToolDetails {
 export interface ReadToolOptions {
   readonly domainStores: DomainStores;
   /** Resolve deferred settings before the first action. */
-  readonly ensureConfig?: () => void;
+  readonly ensureConfig?: () => DualMemConfig;
 }
 
 type ReadParams = {
@@ -166,7 +168,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       details: ReadToolDetails;
       isError?: boolean;
     }> {
-      options.ensureConfig?.();
+      const config = options.ensureConfig?.();
       const libraries = await selectLibraries(options.domainStores, ctx, params);
       if ("error" in libraries) {
         return {
@@ -181,7 +183,11 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       }
       const summaries: ReadLibrarySummary[] = [];
       for (const { location, store } of libraries) {
-        summaries.push(await readLibrary(location, store));
+        const description =
+          location === "global" || location === "self"
+            ? undefined
+            : config?.domainDefinitions[location]?.description;
+        summaries.push(await readLibrary(location, store, description));
       }
       const sections = summaries.map(renderLibrary);
       const message = sections.join("\n\n");
@@ -295,12 +301,14 @@ async function readByName(
 async function readLibrary(
   location: MemoryLocation,
   store: EntryStore,
+  description: string | undefined,
 ): Promise<ReadLibrarySummary> {
   try {
     const state = await store.read();
     return {
       location,
       path: state.path,
+      ...(description === undefined ? {} : { description }),
       entries: state.entries,
       invalid: state.invalid.length,
       indexUsage: state.indexUsage,
@@ -325,7 +333,8 @@ function renderLibrary(library: ReadLibrarySummary): string {
         ? "This project (self domain)"
         : `Domain ${library.location}`;
   if (library.error !== undefined) return `${label}: unavailable (${library.error})`;
-  const header = `${label} (${library.path}) — ${library.entries.length} entries, index ${library.indexUsage} characters`;
+  const title = library.description === undefined ? label : `${label} — ${library.description}`;
+  const header = `${title} (${library.path}) — ${library.entries.length} entries, index ${library.indexUsage} characters`;
   const body =
     library.entries.length === 0
       ? "(empty)"

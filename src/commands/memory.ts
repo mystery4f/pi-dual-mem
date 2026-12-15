@@ -345,9 +345,13 @@ async function readLibraryReports(
       },
     ];
   }
+  const config = options.ensureConfig?.();
   const reports: LibraryReport[] = [];
   for (const library of resolved) {
-    const label = describeLibrary(library.location);
+    const label = describeLibrary(
+      library.location,
+      config?.domainDefinitions[library.location]?.description,
+    );
     try {
       const state = await library.store.read();
       reports.push({
@@ -373,10 +377,12 @@ async function readLibraryReports(
   return reports;
 }
 
-function describeLibrary(location: MemoryLocation): string {
+function describeLibrary(location: MemoryLocation, description?: string): string {
   if (location === "global") return "Global memory";
   if (location === "self") return "This project (self domain)";
-  return `Domain ${location}`;
+  return description === undefined || description === ""
+    ? `Domain ${location}`
+    : `Domain ${location} — ${description}`;
 }
 
 function formatEntryLine(entry: EntryRecord): string {

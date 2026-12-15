@@ -111,7 +111,7 @@ describe("dual_mem_read", () => {
     const text = textOf(result as { content: Array<{ type: string; text?: string }> });
     expect(text).toContain("Global memory");
     expect(text).toContain("This project (self domain)");
-    expect(text).toContain("Domain pi-plugin");
+    expect(text).toContain("Domain pi-plugin — Building pi extensions");
     expect(text).toContain("[preference] use pnpm");
     expect(text).toContain("[architecture] uses vitest");
     expect(text).toContain("[convention] prefix names");
