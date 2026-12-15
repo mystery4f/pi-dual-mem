@@ -1,7 +1,7 @@
 /**
  * `dual_mem_list_memories`: list memory entries in the global library and
  * active domains. Filters narrow by library, category, sort order, or a
- * multi-term text query across name, description, and body. Bodies stay out
+ * tokenized, relevance-ranked text query across name, description, and body. Bodies stay out
  * of the listing unless `includeBody` is set; read one with `dual_mem_read`.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -14,10 +14,11 @@ import { formatIndexCapacity } from "../capacity.js";
 import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import { displayMemoryPath } from "../display-path.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { defaultDescription } from "../entry-file.js";
+import { defaultDescription, type EntryRecord } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
+import { searchTerms } from "../search.js";
 import { MemoryCard } from "../ui/memory-card.js";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -47,6 +48,13 @@ export interface ListedMemory {
   readonly file: string;
   readonly match?: ListedMemoryMatch;
   readonly body?: string;
+}
+
+interface PreparedEntry {
+  readonly entry: EntryRecord & { file: string };
+  readonly description: string;
+  readonly fields: Readonly<Record<ListedMemoryMatchField, string>>;
+  readonly order: number;
 }
 
 export interface ListedMemoryInvalidFile {
@@ -145,7 +153,7 @@ const Parameters = Type.Object({
   query: Type.Optional(
     Type.String({
       description:
-        "Only list entries whose name, description, or body contains every whitespace-separated term (case-insensitive). Matched fields and a body snippet are included.",
+        "Only list entries matching any query term (case-insensitive). Terms are Latin tokens of two or more characters and overlapping CJK bigrams, matched as substrings in name, description, or body. Ranked by relevance: each matched term adds ln(1 + N / df) * field weight, where N is the library entry count, df is entries containing the term, and field weight is name 3, description 2, body 1. Matched fields and a body snippet are included.",
     }),
   ),
   sort: Type.Optional(SortSchema),
@@ -173,7 +181,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
     name: "dual_mem_list_memories",
     label: "List memories",
     description:
-      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file, plus each library's index usage against its character limit. Filter by scope/domain, category, or a multi-term case-insensitive query; sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
+      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file, plus each library's index usage against its character limit. Filter by scope/domain, category, or a relevance-ranked query (weighted term rarity across name, description, and body; see query); sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
     parameters: Parameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -270,27 +278,41 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
       for (const { location, store } of selected) {
         try {
           const state = await store.read();
-          const matched: Array<{ entry: ListedMemory; score: number; order: number }> = [];
+          const prepared: PreparedEntry[] = [];
           let order = 0;
           for (const entry of state.entries) {
             order += 1;
             if (params.category !== undefined && entry.type !== params.category) continue;
             const description = entry.description ?? defaultDescription(entry.body);
-            const match = matchQuery(entry.name, description, entry.body, params.terms);
+            const withFile = entry as EntryRecord & { file: string };
+            prepared.push({
+              entry: withFile,
+              description,
+              fields: {
+                name: entry.name.toLowerCase(),
+                description: description.toLowerCase(),
+                body: entry.body.toLowerCase(),
+              },
+              order,
+            });
+          }
+          const idf = buildIdf(prepared, params.terms);
+          const matched: Array<{ entry: ListedMemory; score: number; order: number }> = [];
+          for (const item of prepared) {
+            const match = matchQuery(item, params.terms, idf);
             if (match === undefined) continue;
-            const file = (entry as typeof entry & { file: string }).file;
             const listed: ListedMemory = {
               location,
-              name: entry.name,
-              type: entry.type,
-              description,
-              ...(entry.createdAt === undefined ? {} : { createdAt: entry.createdAt }),
-              ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt }),
-              file,
+              name: item.entry.name,
+              type: item.entry.type,
+              description: item.description,
+              ...(item.entry.createdAt === undefined ? {} : { createdAt: item.entry.createdAt }),
+              ...(item.entry.modifiedAt === undefined ? {} : { modifiedAt: item.entry.modifiedAt }),
+              file: item.entry.file,
               ...(match.fields.length === 0 ? {} : { match: match.match }),
-              ...(params.includeBody ? { body: entry.body } : {}),
+              ...(params.includeBody ? { body: item.entry.body } : {}),
             };
-            matched.push({ entry: listed, score: match.score, order });
+            matched.push({ entry: listed, score: match.score, order: item.order });
           }
           const sorted = sortMatched(matched, params.sort);
           const page = sorted
@@ -389,7 +411,7 @@ function parseParams(raw: ListMemoriesParams): ParsedParams {
     return fail("includeBody must be true or false.");
   }
   const domain = scope === "domain" ? raw.domain?.trim() || "self" : undefined;
-  const terms = query === undefined ? [] : query.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = query === undefined ? [] : searchTerms(query);
   const sort = raw.sort ?? (terms.length > 0 ? "relevance" : "default");
   const limit = raw.limit ?? DEFAULT_LIST_LIMIT;
   const offset = raw.offset ?? 0;
@@ -430,34 +452,42 @@ async function selectLibraries(
   return [{ location, store: resolved.value.store }];
 }
 
-function matchQuery(
-  name: string,
-  description: string,
-  body: string,
+function buildIdf(
+  prepared: readonly PreparedEntry[],
   terms: readonly string[],
+): Map<string, number> {
+  const idf = new Map<string, number>();
+  const total = prepared.length;
+  for (const term of terms) {
+    let df = 0;
+    for (const item of prepared) {
+      if (MATCH_FIELDS.some((field) => item.fields[field].includes(term))) df += 1;
+    }
+    idf.set(term, Math.log(1 + total / Math.max(1, df)));
+  }
+  return idf;
+}
+
+function matchQuery(
+  item: PreparedEntry,
+  terms: readonly string[],
+  idf: ReadonlyMap<string, number>,
 ): { fields: ListedMemoryMatchField[]; match: ListedMemoryMatch; score: number } | undefined {
   if (terms.length === 0) return { fields: [], match: { fields: [] }, score: 0 };
-  const texts: Readonly<Record<ListedMemoryMatchField, string>> = {
-    name: name.toLowerCase(),
-    description: description.toLowerCase(),
-    body: body.toLowerCase(),
-  };
-  for (const term of terms) {
-    if (!MATCH_FIELDS.some((field) => texts[field].includes(term))) return undefined;
-  }
   const fields: ListedMemoryMatchField[] = [];
   let score = 0;
   for (const field of MATCH_FIELDS) {
     let matched = false;
     for (const term of terms) {
-      if (texts[field].includes(term)) {
+      if (item.fields[field].includes(term)) {
         matched = true;
-        score += FIELD_WEIGHTS[field];
+        score += FIELD_WEIGHTS[field] * (idf.get(term) ?? 0);
       }
     }
     if (matched) fields.push(field);
   }
-  const snippet = fields.includes("body") ? makeSnippet(body, terms) : undefined;
+  if (fields.length === 0) return undefined;
+  const snippet = fields.includes("body") ? makeSnippet(item.entry.body, terms) : undefined;
   return {
     fields,
     match: { fields, ...(snippet === undefined ? {} : { snippet }) },

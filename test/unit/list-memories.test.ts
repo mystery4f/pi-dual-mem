@@ -280,7 +280,7 @@ describe("dual_mem_list_memories", () => {
     expect(multiTerm.text).toContain("match name,body");
     expect(multiTerm.text).toContain("Tests live under test/");
 
-    const noMatch = await run({ query: "uses missingterm" });
+    const noMatch = await run({ query: "missingterm" });
     expect(noMatch.names).toEqual([]);
 
     const combined = await run({ category: "convention", query: "plugin" });
@@ -289,6 +289,60 @@ describe("dual_mem_list_memories", () => {
     expect(combined.text).toContain('query="plugin"');
   });
 
+  it("segments Chinese queries and ranks description matches by weighted terms", async () => {
+    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    await seedEntry(dataDir, "global", {
+      name: "memory rules",
+      type: "decision",
+      description: "记忆行为规则由插件注入",
+      created: "2026-01-01T00:00:00.000Z",
+      modified: "2026-01-01T00:00:00.000Z",
+      body: "行为写入系统提示。",
+    });
+    await seedEntry(dataDir, "global", {
+      name: "memory notes",
+      type: "architecture",
+      description: "记忆规则说明",
+      created: "2026-01-01T00:00:00.000Z",
+      modified: "2026-01-01T00:00:00.000Z",
+      body: "普通说明。",
+    });
+    await seedEntry(dataDir, "global", {
+      name: "tool cards",
+      type: "architecture",
+      description: "工具卡片说明",
+      created: "2026-01-01T00:00:00.000Z",
+      modified: "2026-01-01T00:00:00.000Z",
+      body: "卡片使用英文。",
+    });
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const run = async (query: string) =>
+      tool?.execute(
+        "list-cn",
+        { scope: "global", query },
+        undefined,
+        undefined,
+        createFakeContext({ cwd: root }),
+      );
+    const result = await run("现在记忆规则由插件注入吗");
+    const details = result?.details as {
+      libraries: Array<{
+        entries: Array<{ name: string; match?: { fields: string[] } }>;
+      }>;
+    };
+    const entries = details.libraries[0]?.entries ?? [];
+    expect(entries.map((entry) => entry.name)).toEqual(["memory rules", "memory notes"]);
+    expect(entries[0]?.match?.fields).toEqual(["description"]);
+    expect(textOf(result)).toContain("match description");
+
+    const partial = await run("插件注");
+    const partialDetails = partial?.details as {
+      libraries: Array<{ entries: Array<{ name: string }> }>;
+    };
+    expect(partialDetails.libraries[0]?.entries.map((entry) => entry.name)).toEqual([
+      "memory rules",
+    ]);
+  });
   it("reports matched of total when filters match nothing in every library", async () => {
     const { root, dataDir, fake } = await setup(defaultSettings("local"));
     await seedThreeEntries(dataDir);

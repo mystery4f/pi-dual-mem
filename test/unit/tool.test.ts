@@ -169,6 +169,30 @@ describe("dual_mem_read", () => {
     expect(text).toContain("the full body of the entry");
   });
 
+  it("finds an entry by a unique description substring", async () => {
+    const { root, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    await fake.tools.get("dual_mem_upsert")?.execute(
+      "read-desc-setup",
+      {
+        category: "preference",
+        name: "use pnpm",
+        description: "Use pnpm everywhere",
+        content: "Run installs.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const result = await fake.tools
+      .get("dual_mem_read")
+      ?.execute("read-desc", { name: "everywhere" }, undefined, undefined, ctx);
+    expect(result?.isError).toBeFalsy();
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "Run installs.",
+    );
+  });
+
   it("rejects an unknown domain with the active domain list", async () => {
     const { root, fake } = await setup();
     const read = fake.tools.get("dual_mem_read");
@@ -469,6 +493,33 @@ describe("dual_mem_delete", () => {
     expect(files).toHaveLength(0);
   });
 
+  it("deletes an entry matched only by its description", async () => {
+    const { root, dataDir, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    await fake.tools.get("dual_mem_upsert")?.execute(
+      "delete-desc-setup",
+      {
+        category: "preference",
+        name: "use pnpm",
+        description: "Use pnpm everywhere",
+        content: "Run installs.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const result = await fake.tools
+      .get("dual_mem_delete")
+      ?.execute("delete-desc", { query: "everywhere" }, undefined, undefined, ctx);
+    expect(result?.isError).toBeFalsy();
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const files = (await readdir(join(selfDir, keys[0] ?? "", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(files).toHaveLength(0);
+  });
+
   it("deletes from global by exact name", async () => {
     const { root, dataDir, fake } = await setup();
     await seedEntry(dataDir, "global", "use pnpm", "preference", "use pnpm everywhere");
@@ -607,6 +658,40 @@ describe("dual_mem_move", () => {
       await readdir(join(dataDir, "domains", "shared", "pi-plugin", "entries"))
     ).filter((file) => file.endsWith(".md"));
     expect(shared).toHaveLength(0);
+  });
+
+  it("moves an entry matched only by its description", async () => {
+    const { root, dataDir, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    await fake.tools.get("dual_mem_upsert")?.execute(
+      "move-desc-setup",
+      {
+        category: "preference",
+        name: "use pnpm",
+        description: "Use pnpm everywhere",
+        content: "Run installs.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const result = await fake.tools
+      .get("dual_mem_move")
+      ?.execute(
+        "move-desc",
+        { from: "self", to: "global", query: "everywhere" },
+        undefined,
+        undefined,
+        ctx,
+      );
+    expect(result?.isError).toBeFalsy();
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "Moved",
+    );
+    const globalFiles = (await readdir(join(dataDir, "global", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(globalFiles).toHaveLength(1);
   });
 
   it("rejects a move between the same library", async () => {

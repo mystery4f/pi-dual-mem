@@ -22,6 +22,7 @@ import {
   trimTrailingBreaks,
 } from "./entry-file.js";
 import { isMemoryCategory, type MemoryCategory } from "./memory.js";
+import { entryMatchesSubstring } from "./search.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
 
 export interface EntryStoreOptions {
@@ -215,7 +216,7 @@ export class EntryStore {
     const matches =
       exact.length > 0
         ? exact
-        : entries.filter((candidate) => candidateMatchesText(candidate, needle));
+        : entries.filter((candidate) => entryMatchesSubstring(candidate, needle));
     if (matches.length === 0) {
       return {
         ...failure("E_NO_MATCH", `No entry matches "${needle}". The library is unchanged.`),
@@ -288,10 +289,6 @@ export class EntryStore {
       if (!taken) return file;
     }
   }
-}
-
-function candidateMatchesText(entry: EntryRecord, needle: string): boolean {
-  return entry.name.includes(needle) || entry.body.includes(needle);
 }
 
 function foldSingleLine(text: string): string {

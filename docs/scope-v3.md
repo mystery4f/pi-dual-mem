@@ -120,7 +120,7 @@ architecture:
 | `dual_mem_move` | `from` / `to` 取 `"global"`、`"self"` 或共享域名；跨库两阶段写入语义不变（ADR-0010） |
 | `dual_mem_create_domain` | `name`、`description`；写用户级 `pi-dual-mem.domainDefinitions`，返回定义与库路径 |
 | `dual_mem_list_domains` | 无必填参数；返回已定义域、是否被当前项目激活、条目数与索引用量 |
-| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（仅 `scope: "domain"` 可用，省略或 `"self"` 为自身域）、`category?`（六分类过滤）、`query?`（空格分词 AND，不区分大小写，匹配名称/描述/正文并带命中的字段与正文片段）、`sort?`（`default` / `relevance` / `created` / `updated` / `name`，带 query 时默认 `relevance`）、`limit?`（每库默认 50）、`offset?`（默认 0）、`includeBody?`（默认 false，返回完整正文）；输出按 `global → shared → self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里，每条一行 `- [type] name — description · created ... [· updated ...] · file ...`，无效文件列 `! invalid ...`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`，分页标 `showing a-b of N` 并提示剩余条目的 `offset`，每库头部带 `index X / L characters (P%)`；非法参数给教学式错误 |
+| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（仅 `scope: "domain"` 可用，省略或 `"self"` 为自身域）、`category?`（六分类过滤）、`query?`（拉丁词与中文二元组匹配名称/描述/正文，按 IDF 加权字段分排序：名称 3 / 描述 2 / 正文 1，带命中字段与正文片段）、`sort?`（`default` / `relevance` / `created` / `updated` / `name`，带 query 时默认 `relevance`）、`limit?`（每库默认 50）、`offset?`（默认 0）、`includeBody?`（默认 false，返回完整正文）；输出按 `global → shared → self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里，每条一行 `- [type] name — description · created ... [· updated ...] · file ...`，无效文件列 `! invalid ...`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`，分页标 `showing a-b of N` 并提示剩余条目的 `offset`，每库头部带 `index X / L characters (P%)`；非法参数给教学式错误 |
 
 - `dual_mem_read`、`dual_mem_upsert`、`dual_mem_list_domains`、`dual_mem_list_memories` 的输出都带库用量 `X / L characters (P%)`：90% 起追加 near-full 提示，100% 追加 full 提示与 `/dual-mem audit` 候选；模型据此判断容量，不把动态百分比写进系统提示快照。
 - 工具描述与参数说明全英文（项目规则）；`domain` 参数说明必须写清「省略即当前项目自身域」，并指向注入里的域说明。
@@ -191,7 +191,7 @@ architecture:
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
 | 用户级 `domainDetectors` 的 `os` / `hostname` 规则命中时自动激活，字段间 AND、数组内 OR，非法规则只警告；项目配置写该键被忽略 | `test/unit/domain-detectors.test.ts` |
 | `<agentDir>/dual-mem/domain-detectors/*.domain.ts` 默认导出的 `{ name, description, detect(): boolean }` 命中时激活；首次生成 tsconfig 的 paths 指向 `pi-dual-mem/domain-detector`；加载失败、抛错、非布尔结果只警告跳过 | `test/unit/domain-detectors.test.ts` |
-| `dual_mem_list_memories` 支持 scope/domain/category/多词 query 筛选、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；每库头部带 index 用量；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
+| `dual_mem_list_memories` 支持 scope/domain/category/按相关性排序的 query 筛选（拉丁词与中文二元组，IDF 加权字段分）、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；每库头部带 index 用量；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
 | 编辑器上方 widget 显示 `mem G`/`S`/`D` 百分比与当前会话的 `● self`、各激活共享域彩色徽标，百分比按 70%/90% 阈值变色且标签为灰色；footer 状态栏无本插件状态 | `test/integration/command.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
 

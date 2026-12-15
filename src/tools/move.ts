@@ -60,7 +60,7 @@ const MoveParameters = Type.Object({
   query: Type.Optional(
     Type.String({
       description:
-        "A distinctive substring of the entry name or body, used when the exact name is not known. Must match exactly one entry in the source library.",
+        "A distinctive substring of the entry name, description, or body, used when the exact name is not known. Must match exactly one entry in the source library.",
     }),
   ),
 });

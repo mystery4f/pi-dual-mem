@@ -1,6 +1,6 @@
 /**
  * `dual_mem_delete`: delete one entry by exact name, or by a unique substring
- * of name or body when the name is not known. Ambiguous and missing matches
+ * of name, description, or body when the name is not known. Ambiguous and missing matches
  * return the full numbered candidate list and leave the files unchanged.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -66,7 +66,7 @@ const DeleteParameters = Type.Object({
   query: Type.Optional(
     Type.String({
       description:
-        "A distinctive substring of the entry name or body, used when the exact name is not known. Must match exactly one entry.",
+        "A distinctive substring of the entry name, description, or body, used when the exact name is not known. Must match exactly one entry.",
     }),
   ),
 });

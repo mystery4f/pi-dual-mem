@@ -19,6 +19,7 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryRecord } from "../entry-file.js";
 import { indexLine } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
+import { entryMatchesSubstring } from "../search.js";
 import { MemoryCard } from "../ui/memory-card.js";
 
 export interface ReadLibrarySummary {
@@ -251,8 +252,7 @@ async function readByName(
       for (const entry of state.entries) {
         const withFile = entry as EntryRecord & { file: string };
         if (entry.name === query) exact.push({ location, entry: withFile });
-        else if (entry.name.includes(query) || entry.body.includes(query))
-          partial.push({ location, entry: withFile });
+        else if (entryMatchesSubstring(entry, query)) partial.push({ location, entry: withFile });
       }
     } catch (error) {
       errors.push(`${location}: ${String(error)}`);

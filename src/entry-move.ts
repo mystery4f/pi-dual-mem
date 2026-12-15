@@ -8,8 +8,8 @@
  */
 import type { EntryRecord } from "./entry-file.js";
 import type { EntryStore, EntryUpsertInput } from "./entry-store.js";
+import { entryMatchesSubstring } from "./search.js";
 import { failure, type MemoryResult } from "./store.js";
-
 export interface EntryMoveOutcome {
   readonly entry: Pick<EntryRecord, "name" | "type" | "body" | "description" | "createdAt">;
   readonly sourceIndexUsage: number;
@@ -29,7 +29,7 @@ export async function moveEntryBetween(
   const matches =
     exact.length > 0
       ? exact
-      : source.entries.filter((entry) => entry.name.includes(query) || entry.body.includes(query));
+      : source.entries.filter((entry) => entryMatchesSubstring(entry, query));
   if (matches.length === 0) {
     return {
       ...failure(
