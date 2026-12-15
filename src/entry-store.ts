@@ -10,6 +10,7 @@
 import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
+import { findUnsafeContent } from "./content-safety.js";
 import {
   ENTRY_NAME_LIMIT,
   type EntryRecord,
@@ -136,6 +137,16 @@ export class EntryStore {
         "E_INVALID",
         `The description is ${description.length} characters; the limit is ${this.descriptionLimit}.`,
       );
+    }
+    const unsafeFields: readonly (readonly [string, string | undefined])[] = [
+      ["name", name],
+      ["description", description],
+      ["body", body],
+    ];
+    for (const [field, text] of unsafeFields) {
+      if (text === undefined) continue;
+      const unsafe = findUnsafeContent(field, text);
+      if (unsafe !== undefined) return failure("E_INVALID", unsafe);
     }
     if (!isMemoryCategory(input.type)) {
       return failure("E_INVALID", `Unknown entry type "${input.type}".`);

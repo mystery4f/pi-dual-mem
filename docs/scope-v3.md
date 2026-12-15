@@ -184,7 +184,7 @@ architecture:
 | 注入行由条目文件现场派生：改 frontmatter 的 `description` 后下一会话索引行变化；手改正文不进索引 | `test/integration/injection.test.ts` |
 | 旧快照 `{ global, project }` resume 后正常注入为自身域；新快照为 `{ global, domains }` | `test/integration/snapshot.test.ts` |
 | 旧 `changes.jsonl` 的 `scope: "project"` 可撤销；新记录带 `domain` | `test/integration/undo-scope.test.ts` |
-| 注入文本对 `</dual-mem-domains>` 中和，`List<T>` 与 `2>&1` 保留 | `test/integration/injection.test.ts` |
+| 注入文本中和三段 section 的伪造开/闭标签、其他 section 标签与不可见 Unicode 格式字符，`List<T>` 与 `2>&1` 保留且重复应用结果不变；写入路径拒绝同类内容并给出原因，合法尖括号条目可读写 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | 仓库根 `package.json` 的 `pi` 资源清单或 cwd 在 `~/.pi` 内时 `pi-plugin` 自动激活；非插件仓库不激活；显式列表顺序保留、自动域追加末尾；用户定义覆盖内置说明 | `test/unit/builtin-domains.test.ts`、`test/unit/config.test.ts` |
 | 仓库内（向上找到 `.git`）自动激活 `git`；仓库根有 Maven/Gradle 构建文件自动激活 `java`；仓库根有 `tsconfig.json` 或 `typescript` 依赖自动激活 `typescript`；嵌套子目录里的构建文件或 tsconfig 不算 | `test/unit/builtin-domains.test.ts` |
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |

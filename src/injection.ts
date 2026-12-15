@@ -1,13 +1,14 @@
 /**
  * The three fixed system-prompt sections. The global section injects its
- * derived index lines verbatim; the domains section carries the self domain
- * first, then active shared domains, each rendered as an index block (never
- * full bodies). Entry text is neutralized only for fragments that look like a
- * section closing tag, so code-like memories (`List<T>`, `2>&1`) survive.
+ * derived index lines after neutralization; the domains section carries the self domain
+ * full bodies). Entry text and domain metadata are neutralized against section
+ * tags and invisible format characters, so code-like memories (`List<T>`,
+ * `2>&1`) survive.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
+import { neutralizeInjectedText } from "./content-safety.js";
 import { renderDomainHeading } from "./domain-heading.js";
 import type { EntryRecord } from "./entry-file.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
@@ -31,7 +32,6 @@ export const MEMORY_GUIDANCE = [
 
 /** The two sections that carry entries; a closing tag inside an entry must not end the block. */
 export const CONTENT_SECTIONS = ["dual-mem-global", "dual-mem-domains"] as const;
-const CLOSING_TAG_PATTERN = new RegExp(`<\\s*/\\s*(${CONTENT_SECTIONS.join("|")})\\s*>`, "gi");
 
 export interface DomainBlock {
   /** Heading line: `## domains/self` or `### <name>`. */
@@ -70,8 +70,8 @@ export function memorySections(snapshot: {
   readonly project?: string;
 }): MemorySections {
   return {
-    "dual-mem-global": snapshot.global,
-    "dual-mem-domains": snapshot.domains ?? snapshot.project ?? "",
+    "dual-mem-global": neutralizeInjectedText(snapshot.global),
+    "dual-mem-domains": neutralizeInjectedText(snapshot.domains ?? snapshot.project ?? ""),
     "dual-mem-guidance": MEMORY_GUIDANCE,
   };
 }
@@ -99,13 +99,13 @@ export function renderDomainsSection(input: DomainsSectionInput): string {
     .map((block) => renderDomainBlock(block));
   if (blocks.length > 0) parts.push(`## domains/shared\n${blocks.join("\n\n")}`);
   if (input.self.lines.length > 0) parts.push(renderDomainBlock(input.self));
-  return parts.join("\n\n");
+  return neutralizeInjectedText(parts.join("\n\n"));
 }
 
 function renderDomainBlock(block: DomainBlock): string {
   const heading = renderDomainHeading(
     block.heading,
-    block.path === undefined ? undefined : neutralizeClosingTags(block.path),
+    block.path === undefined ? undefined : neutralizeInjectedText(block.path),
   );
   return [heading, "", ...block.lines].join("\n");
 }
@@ -113,7 +113,7 @@ function renderDomainBlock(block: DomainBlock): string {
 /** Index lines for entry records (entry-file stores) in injection order. */
 export function renderEntryIndexLines(entries: readonly EntryRecord[]): string[] {
   const block = renderEntryIndexBlock(entries);
-  return block === "" ? [] : neutralizeClosingTags(block).split("\n");
+  return block === "" ? [] : neutralizeInjectedText(block).split("\n");
 }
 
 /**
@@ -151,10 +151,6 @@ function renderSection(name: MemorySectionName, content: string): string | undef
   return `<${name}>\n${content}\n</${name}>`;
 }
 
-/** `</dual-mem-domains>` and friends become text; every other angle bracket stays untouched. */
-export function neutralizeClosingTags(text: string): string {
-  return text.replace(
-    CLOSING_TAG_PATTERN,
-    (_match, tag: string) => `&lt;/${tag.toLowerCase()}&gt;`,
-  );
-}
+/** Neutralizer alias kept for existing callers; new code uses neutralizeInjectedText. */
+export { neutralizeInjectedText };
+export const neutralizeClosingTags = neutralizeInjectedText;

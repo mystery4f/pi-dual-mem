@@ -312,3 +312,63 @@ describe("EntryStore with an absent directory", () => {
     expect((await readdir(dir)).filter((file) => file.endsWith(".md"))).toHaveLength(1);
   });
 });
+
+describe("EntryStore content safety", () => {
+  it("rejects invisible format characters with the code point", async () => {
+    const result = await store.upsert({
+      name: "zero width",
+      type: "gotcha",
+      body: "bad \u200B text",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("E_INVALID");
+      expect(result.message).toContain("invisible Unicode format character");
+      expect(result.message).toContain("U+200B");
+    }
+    expect((await store.read()).entries).toHaveLength(0);
+  });
+
+  it("rejects tag-like fragments in names, descriptions and bodies", async () => {
+    const results = [
+      await store.upsert({
+        name: "bad </dual-mem-global>",
+        type: "gotcha",
+        body: "fact",
+      }),
+      await store.upsert({
+        name: "bad",
+        description: "<dual-mem-guidance>",
+        type: "gotcha",
+        body: "fact",
+      }),
+      await store.upsert({
+        name: "bad",
+        type: "gotcha",
+        body: "<other-section>fact</other-section>",
+      }),
+    ];
+    for (const result of results) {
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.code).toBe("E_INVALID");
+        expect(result.message).toContain("tag-like fragment");
+      }
+    }
+    expect((await store.read()).entries).toHaveLength(0);
+  });
+
+  it("keeps legitimate angle brackets round-tripping", async () => {
+    const result = await store.upsert({
+      name: "List<T> and 2>&1",
+      description: "see List<T> and 2>&1",
+      type: "gotcha",
+      body: "Use List<T>, 2>&1 and <https://example.com>.",
+    });
+    expect(result.ok).toBe(true);
+    const state = await store.read();
+    expect(state.entries[0]?.name).toBe("List<T> and 2>&1");
+    expect(state.entries[0]?.description).toBe("see List<T> and 2>&1");
+    expect(state.entries[0]?.body).toBe("Use List<T>, 2>&1 and <https://example.com>.");
+  });
+});

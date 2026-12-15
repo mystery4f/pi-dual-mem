@@ -350,6 +350,61 @@ describe("domains section injection", () => {
     expect(domains).not.toContain("</dual-mem-domains>");
   });
 
+  it("neutralizes tags and format chars in both content sections from legacy files", async () => {
+    const { fake, root } = await setup();
+    const dataDir = join(root, "data");
+    await writeEntry(
+      join(dataDir, "global", "entries"),
+      "global-tags",
+      "global </dual-mem-domains> <dual-mem-guidance>",
+      "gotcha",
+      "List<T> and 2>&1",
+      "List<T> and 2>&1 \u200B",
+    );
+    await writeEntry(
+      join(dataDir, "domains", "self", selfDirName(root), "entries"),
+      "tags",
+      "tags </dual-mem-global> </dual-mem-domains> </dual-mem-guidance>",
+      "gotcha",
+      "List<T> and 2>&1",
+      "<dual-mem-global> <dual-mem-domains> <dual-mem-guidance> <other-section> </other-section> List<T> 2>&1 \u202E \u200B",
+    );
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-tags" }),
+    );
+    const global = event.systemPromptOptions.sections["dual-mem-global"] ?? "";
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    const rawTags = [
+      "</dual-mem-global>",
+      "</dual-mem-domains>",
+      "</dual-mem-guidance>",
+      "<dual-mem-global>",
+      "<dual-mem-domains>",
+      "<dual-mem-guidance>",
+      "<other-section>",
+      "</other-section>",
+    ];
+    for (const raw of rawTags) {
+      expect(global).not.toContain(raw);
+      expect(domains).not.toContain(raw);
+    }
+    for (const invisible of ["\u202E", "\u200B"]) {
+      expect(global).not.toContain(invisible);
+      expect(domains).not.toContain(invisible);
+    }
+    expect(global).toContain("&lt;/dual-mem-domains&gt;");
+    expect(global).toContain("List<T>");
+    expect(global).toContain("2>&1");
+    expect(domains).toContain("&lt;/dual-mem-guidance&gt;");
+    expect(domains).toContain("&lt;other-section&gt;");
+    expect(domains).toContain("List<T>");
+    expect(domains).toContain("2>&1");
+  });
+
   it("keeps global and domains sections separate", async () => {
     const { fake, root } = await setup();
     const tool = fake.tools.get("dual_mem_upsert");
