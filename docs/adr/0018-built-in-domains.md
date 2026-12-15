@@ -13,8 +13,7 @@ v3 的共享域靠项目 `.pi/pi-dual-mem.json` 的 `domains` 声明激活。202
 - pi home（`~/.pi`）：配置、提示词、技能与 agent 意图所在；`~/.pi` 本身不是仓库也没有 `pi` 清单，只能靠位置识别。
 
 ## 决定
-
-- 内置定义：`src/builtin-domains.ts` 的 `BUILT_IN_DOMAINS` 随插件发布四个内置域（`pi-plugin`、`git`、`java`、`typescript`）及英文说明。`loadConfig` 先铺内置定义，再用用户的 `domainDefinitions` 覆盖同名项。纯函数 `resolveConfig` 不碰内置定义，原有空定义断言继续成立。
+- 内置定义：`src/builtin-domains.ts` 的 `BUILT_IN_DOMAINS` 随插件发布四个内置域（`pi-plugin`、`git`、`java`、`typescript`）的名称与识别规则，不带描述（2026-12-15 追加：内置描述可剔除，共享域描述展示保留）。描述只来自用户 `domainDefinitions`；同名用户定义仍覆盖内置定义并补上描述。`loadConfig` 先铺内置定义，再用用户的 `domainDefinitions` 覆盖同名项。纯函数 `resolveConfig` 不碰内置定义，原有空定义断言继续成立。
 - 识别规则（`detectBuiltInDomains`，同步读盘）：
   - 从 cwd 向上找第一个含 `.git` 的目录作仓库根（没有 `.git` 时取 cwd），读仓库根的 `package.json`；`pi` 是对象且任一资源字段是字符串数组 → 激活，原因 `package.json pi manifest`。
   - cwd 在 pi home 内 → 激活，原因 `pi home`。home 取 `agentDir` 的上一级，且只有该级目录名为 `.pi`（`CONFIG_DIR_NAME`）时才认，避免测试或非常规布局的 `<tmp>/agent` 误触发。

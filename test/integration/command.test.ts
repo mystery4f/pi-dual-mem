@@ -104,9 +104,7 @@ describe("/dual-mem status", () => {
       "utf8",
     );
     const message = await runCommand(fake, ctx, "status");
-    expect(message).toContain(
-      "Domain pi-plugin — Building pi extensions: plugin structure, tool and command registration, prompt sections, UI, packaging and release. (auto: package.json pi manifest)",
-    );
+    expect(message).toContain("Domain pi-plugin (auto: package.json pi manifest)");
   });
 });
 

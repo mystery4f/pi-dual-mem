@@ -35,16 +35,14 @@ describe("built-in domains", () => {
     const names = BUILT_IN_DOMAINS.map((domain) => domain.name).join(", ");
     expect(MEMORY_GUIDANCE).toContain(`use an existing shared domain such as ${names}.`);
   });
-  it("ships a description for every built-in domain", () => {
+  it("ships a name and detection for every built-in domain, without a description", () => {
     expect(BUILT_IN_DOMAINS.map((domain) => domain.name)).toEqual([
       "pi-plugin",
       "git",
       "java",
       "typescript",
     ]);
-    const piPlugin = BUILT_IN_DOMAINS.find((candidate) => candidate.name === "pi-plugin");
-    expect(piPlugin?.description).toContain("pi extensions");
-    for (const domain of BUILT_IN_DOMAINS) expect(domain.description.length).toBeGreaterThan(0);
+    for (const domain of BUILT_IN_DOMAINS) expect("description" in domain).toBe(false);
   });
 
   it("activates pi-plugin in a repository whose package.json declares pi resources", () => {

@@ -22,7 +22,7 @@ export interface ListDomainsOptions {
 
 interface DomainRow {
   readonly name: string;
-  readonly description: string;
+  readonly description?: string;
   readonly active: boolean;
   readonly builtIn: boolean;
   readonly entries: number;
@@ -71,7 +71,7 @@ export function createListDomainsTool(options: ListDomainsOptions): ToolDefiniti
         }
         rows.push({
           name: definition.name,
-          description: definition.description,
+          ...(definition.description === undefined ? {} : { description: definition.description }),
           active,
           builtIn: builtInNames.has(definition.name),
           entries,
@@ -84,7 +84,7 @@ export function createListDomainsTool(options: ListDomainsOptions): ToolDefiniti
         `domains defined: ${rows.length}`,
         ...rows.map(
           (row) =>
-            `${row.active ? "active  " : "inactive"} ${row.name}${row.builtIn ? " [built-in]" : ""} — ${row.description} (${row.entries} entries)\n  ${row.path}${row.error === undefined ? "" : `\n  error: ${row.error}`}`,
+            `${row.active ? "active  " : "inactive"} ${row.name}${row.builtIn ? " [built-in]" : ""}${row.description === undefined ? "" : ` — ${row.description}`} (${row.entries} entries)\n  ${row.path}${row.error === undefined ? "" : `\n  error: ${row.error}`}`,
         ),
         rows.length === 0
           ? "No shared domain is defined yet. Use dual_mem_create_domain to define one."

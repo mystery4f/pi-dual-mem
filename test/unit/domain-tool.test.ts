@@ -228,10 +228,10 @@ describe("dual_mem_list_domains", () => {
     );
     const text = textOf(result);
     expect(text).toContain("domains defined: 4");
-    expect(text).toContain("inactive git [built-in] — ");
-    expect(text).toContain("inactive java [built-in] — ");
-    expect(text).toContain("inactive pi-plugin [built-in] — Building pi extensions");
-    expect(text).toContain("inactive typescript [built-in] — ");
+    expect(text).toContain("inactive git [built-in] (0 entries)");
+    expect(text).toContain("inactive java [built-in] (0 entries)");
+    expect(text).toContain("inactive pi-plugin [built-in] (0 entries)");
+    expect(text).toContain("inactive typescript [built-in] (0 entries)");
     expect(text).toContain("activated in this project: (none)");
   });
 });

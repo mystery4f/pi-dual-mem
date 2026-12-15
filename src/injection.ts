@@ -31,7 +31,7 @@ export const CONTENT_SECTIONS = ["dual-mem-global", "dual-mem-domains"] as const
 const CLOSING_TAG_PATTERN = new RegExp(`<\\s*/\\s*(${CONTENT_SECTIONS.join("|")})\\s*>`, "gi");
 
 export interface DomainBlock {
-  /** Title line: `## this project (<root name>)` or `## domain <name> — <description>`. */
+  /** Title line: `## this project (<root name>)` or `## domain <name>` (plus ` — <description>` when defined). */
   readonly heading: string;
   /** Index lines of the block, already neutralized. */
   readonly lines: readonly string[];
@@ -43,7 +43,7 @@ export interface DomainsSectionInput {
   readonly shared: readonly DomainBlock[];
   /** Definitions for the Active domains index; self comes first. */
   readonly selfDescription: string;
-  readonly sharedDescriptions: readonly { name: string; description: string }[];
+  readonly sharedDescriptions: readonly { name: string; description?: string }[];
 }
 
 export interface MemorySections {
@@ -81,7 +81,11 @@ export function renderDomainsSection(input: DomainsSectionInput): string {
     const index = [
       "Active domains:",
       `- this project — ${input.selfDescription}`,
-      ...input.sharedDescriptions.map((shared) => `- ${shared.name} — ${shared.description}`),
+      ...input.sharedDescriptions.map((shared) =>
+        shared.description === undefined
+          ? `- ${shared.name}`
+          : `- ${shared.name} — ${shared.description}`,
+      ),
     ];
     parts.push(index.join("\n"));
   }

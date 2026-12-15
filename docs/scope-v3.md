@@ -89,9 +89,9 @@
 
 索引行格式 `- [category] name — description`（description 缺省取正文首句）；`^…^` 是指向条目文件的 wikilink 式记号，仅作展示。
 
-- `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明）；空域只出现在索引里，不产生条目块，这样即使域是空的，模型也知道可以往哪里写。
+- `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明；没有说明时只写域名，例如内置域）；空域只出现在索引里，不产生条目块，这样即使域是空的，模型也知道可以往哪里写。
 - 没有任何共享域时省略索引；自身域也为空时整个 section 为空、照旧不渲染空 section。
-- 共享域的说明来自 `domainDefinitions`，随注入给模型看，作为写入路由的依据。
+- 共享域的说明来自 `domainDefinitions`，随注入给模型看，作为写入路由的依据；内置域没有自带说明，同名用户定义可补上。
 - 条目顺序仍按分类固定顺序（ADR-0002），标签中和的规则扩展到 `dual-mem-domains`。
 - 快照内容从 `{ global, project }` 改为 `{ global, domains }`，`domains` 是渲染好的整段文本；旧快照的 `project` 字段按自身域文本读取，resume 不报错。
 - `sectionsMissingFrom` 的段名列表同步改为新三段；升级后旧会话里冻结的 `dual-mem-project` 段不再补写，但新快照会带 `dual-mem-domains`。

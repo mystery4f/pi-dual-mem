@@ -21,7 +21,7 @@ export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
 
 export interface DomainDefinition {
   readonly name: string;
-  readonly description: string;
+  readonly description?: string;
 }
 
 export interface DualMemConfig {
@@ -363,7 +363,7 @@ function withBuiltInDomains(
 ): DualMemConfig {
   const definitions: Record<string, DomainDefinition> = {};
   for (const domain of BUILT_IN_DOMAINS) {
-    definitions[domain.name] = { name: domain.name, description: domain.description };
+    definitions[domain.name] = { name: domain.name };
   }
   for (const [name, definition] of Object.entries(config.domainDefinitions)) {
     definitions[name] = definition;

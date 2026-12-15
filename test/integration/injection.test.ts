@@ -210,7 +210,8 @@ describe("domains section injection", () => {
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).toContain("Active domains:");
-    expect(domains).toContain("- pi-plugin — Building pi extensions");
+    expect(domains.split("\n")).toContain("- pi-plugin");
+    expect(domains).not.toContain("- pi-plugin —");
     expect(domains).not.toContain("## domain pi-plugin");
   });
 

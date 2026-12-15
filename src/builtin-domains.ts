@@ -27,7 +27,6 @@ export interface DetectedDomain {
 
 export interface BuiltInDomain {
   readonly name: string;
-  readonly description: string;
   readonly detect: (context: DetectionContext) => string | undefined;
 }
 
@@ -49,23 +48,18 @@ const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies"
 export const BUILT_IN_DOMAINS: readonly BuiltInDomain[] = [
   {
     name: "pi-plugin",
-    description:
-      "Building pi extensions: plugin structure, tool and command registration, prompt sections, UI, packaging and release.",
     detect: detectPiPlugin,
   },
   {
     name: "git",
-    description: "Git workflow, repository hygiene and version control conventions.",
     detect: detectGit,
   },
   {
     name: "java",
-    description: "Java development: build tools, JVM conventions and project layout.",
     detect: detectJava,
   },
   {
     name: "typescript",
-    description: "TypeScript development: types, tooling and coding conventions.",
     detect: detectTypeScript,
   },
 ];

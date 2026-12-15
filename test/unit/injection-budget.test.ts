@@ -37,6 +37,23 @@ describe("applyInjectionBudget", () => {
     expect(result.domains).not.toContain("hidden");
   });
 
+  it("omits the description separator for a shared domain without one", () => {
+    const result = applyInjectionBudget(
+      sections({
+        shared: [
+          {
+            name: "git",
+            entries: [entry("commit style", "2026-01-01T00:00:00.000Z")],
+          },
+        ],
+      }),
+      10_000,
+    );
+    expect(result.domains).toContain("\n- git\n");
+    expect(result.domains).not.toContain("- git —");
+    expect(result.domains).toContain("## domain git\n");
+  });
+
   it("drops the oldest entry of the last shared domain and marks the block", () => {
     const state = sections({
       global: [entry("g", "2026-01-01T00:00:00.000Z")],

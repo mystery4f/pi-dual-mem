@@ -22,7 +22,7 @@ export interface PendingSections {
   readonly self: EntryRecord[];
   readonly shared: {
     readonly name: string;
-    readonly description: string;
+    readonly description?: string;
     readonly entries: EntryRecord[];
   }[];
 }
@@ -78,7 +78,10 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     if (count > 0) lines.push(droppedMarker(count));
     if (lines.length === 0) return;
     sharedBlocks.push({
-      heading: `## domain ${domain.name} — ${domain.description}`,
+      heading:
+        domain.description === undefined
+          ? `## domain ${domain.name}`
+          : `## domain ${domain.name} — ${domain.description}`,
       lines,
     });
   });
@@ -123,7 +126,7 @@ export async function collectSections(
     for (const item of resolved.shared) {
       shared.push({
         name: item.name,
-        description: layout.definedDomain(item.name)?.description ?? "",
+        description: layout.definedDomain(item.name)?.description,
         entries: (await item.store.read()).entries,
       });
     }
