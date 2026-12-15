@@ -9,10 +9,19 @@ import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-wor
 
 export const SNAPSHOT_CUSTOM_TYPE = "pi-dual-mem:snapshot";
 
+export interface InjectionBudgetState {
+  readonly limit: number;
+  readonly used: number;
+  readonly hidden: number;
+  readonly overLimitBy: number;
+  readonly unreadable: readonly string[];
+}
+
 export interface SnapshotContent {
   readonly global: string;
   /** The rendered `dual-mem-domains` text (shared domains first, then self). */
   readonly domains: string;
+  readonly budget?: InjectionBudgetState;
 }
 
 export interface MemorySnapshot extends SnapshotContent {

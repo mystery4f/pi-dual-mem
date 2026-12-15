@@ -101,6 +101,33 @@ describe("indexLine", () => {
       }),
     ).toBe("- [architecture] 快照按会话冻结 — 快照按会话冻结，压缩后重建");
   });
+
+  it("bounds derived and explicit descriptions by the description limit", () => {
+    const long = "长".repeat(250);
+    expect(defaultDescription(long)).toHaveLength(200);
+    expect(defaultDescription(long, 40)).toHaveLength(40);
+    expect(
+      indexLine(
+        {
+          type: "gotcha",
+          name: "x",
+          body: long,
+        },
+        40,
+      ),
+    ).toBe(`- [gotcha] x — ${"长".repeat(40)}`);
+    expect(
+      indexLine(
+        {
+          type: "gotcha",
+          name: "x",
+          description: long,
+          body: "short body",
+        },
+        40,
+      ),
+    ).toBe(`- [gotcha] x — ${"长".repeat(40)}`);
+  });
 });
 
 describe("firstSentence", () => {

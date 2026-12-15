@@ -103,7 +103,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
     const activeConfig = ensureConfig();
     const sections = await collectSections(domainLayout, domainStores, ctx);
-    return applyInjectionBudget(sections, activeConfig.injectionCharLimit);
+    return applyInjectionBudget(
+      sections,
+      activeConfig.injectionCharLimit,
+      activeConfig.descriptionCharLimit,
+    );
   });
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {

@@ -23,5 +23,5 @@
 ## 后果
 
 - 用户在同一会话里刚保存的记忆，要等新会话或压缩后才进入系统提示；工具 `read` 能立即读回，状态栏显示磁盘实时用量。
-- 快照要有硬上限（50,000 字符），超限截断并记录状态，避免把会话记录撑爆。
+- 快照注入文本受 `pi-dual-mem.injectionCharLimit`（默认 30,000 字符）约束；超出时按 modified 最旧丢弃共享域条目并带隐藏标记，全局与自身域永不丢；仍超限时注入内给出超限告警，快照同时记录 `budget` 状态（limit、used、hidden、overLimitBy、unreadable），避免把会话记录撑爆。不可读的库保留告警文本并记入 `unreadable`，不再静默当空库。
 - `session_compact` 之后旧的 appendEntry 仍在历史里；读取时必须取最新一条。

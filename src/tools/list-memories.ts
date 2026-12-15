@@ -11,7 +11,11 @@ import { isAbsolute, relative } from "node:path";
 import type { ExtensionContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { formatIndexCapacity } from "../capacity.js";
-import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
+import {
+  DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_INDEX_CHAR_LIMIT,
+  type DualMemConfig,
+} from "../config.js";
 import { displayMemoryPath } from "../display-path.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { defaultDescription, type EntryRecord } from "../entry-file.js";
@@ -266,6 +270,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
       const { params, filters } = parsed;
       const config = options.ensureConfig?.();
       const dataDir = config?.dataDir ?? "";
+      const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
       const selected = await selectLibraries(options.domainStores, ctx, params);
       if ("error" in selected) {
         return {
@@ -283,7 +288,8 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           for (const entry of state.entries) {
             order += 1;
             if (params.category !== undefined && entry.type !== params.category) continue;
-            const description = entry.description ?? defaultDescription(entry.body);
+            const description =
+              entry.description ?? defaultDescription(entry.body, descriptionLimit);
             const withFile = entry as EntryRecord & { file: string };
             prepared.push({
               entry: withFile,

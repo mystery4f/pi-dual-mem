@@ -14,7 +14,11 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { formatIndexCapacity } from "../capacity.js";
-import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
+import {
+  DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_INDEX_CHAR_LIMIT,
+  type DualMemConfig,
+} from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryRecord } from "../entry-file.js";
 import { indexLine } from "../entry-file.js";
@@ -99,6 +103,8 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       );
     },
     renderResult(result, renderOptions, theme) {
+      const descriptionLimit =
+        options.ensureConfig?.()?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
       const details = result.details as ReadToolDetails | undefined;
       if (details === undefined) {
         return new MemoryCard(
@@ -144,7 +150,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
         const lines =
           library.entries.length === 0
             ? ["(empty)"]
-            : library.entries.map((entry) => indexLine(entry));
+            : library.entries.map((entry) => indexLine(entry, descriptionLimit));
         return [`${library.location} (${library.path})`, ...lines];
       });
       return new MemoryCard(
@@ -182,7 +188,11 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       }
 
       if (params.name !== undefined) {
-        return readByName(libraries, params.name);
+        return readByName(
+          libraries,
+          params.name,
+          config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT,
+        );
       }
       const summaries: ReadLibrarySummary[] = [];
       for (const { location, store } of libraries) {
@@ -199,7 +209,8 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           ),
         );
       }
-      const sections = summaries.map(renderLibrary);
+      const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
+      const sections = summaries.map((library) => renderLibrary(library, descriptionLimit));
       const message = sections.join("\n\n");
       const hasUsableLibrary = summaries.some((library) => library.error === undefined);
       return {
@@ -229,6 +240,7 @@ async function selectLibraries(
 async function readByName(
   libraries: Array<{ location: MemoryLocation; store: EntryStore }>,
   needle: string,
+  descriptionLimit: number,
 ): Promise<{
   content: Array<{ type: "text"; text: string }>;
   details: ReadToolDetails;
@@ -272,7 +284,8 @@ async function readByName(
   }
   if (matches.length > 1) {
     const list = matches.map(
-      (match, index) => `${index + 1}. [${match.location}] ${indexLine(match.entry)}`,
+      (match, index) =>
+        `${index + 1}. [${match.location}] ${indexLine(match.entry, descriptionLimit)}`,
     );
     const message = `"${query}" matches ${matches.length} entries. Use the exact entry name.\n${list.join("\n")}`;
     return {
@@ -292,7 +305,7 @@ async function readByName(
   }
   const body = [
     `Found in ${match.location} (${match.entry.file}).`,
-    indexLine(match.entry),
+    indexLine(match.entry, descriptionLimit),
     "",
     match.entry.body,
   ].join("\n");
@@ -337,7 +350,7 @@ async function readLibrary(
   }
 }
 
-function renderLibrary(library: ReadLibrarySummary): string {
+function renderLibrary(library: ReadLibrarySummary, descriptionLimit: number): string {
   const label =
     library.location === "global"
       ? "Global memory"
@@ -350,7 +363,7 @@ function renderLibrary(library: ReadLibrarySummary): string {
   const body =
     library.entries.length === 0
       ? "(empty)"
-      : library.entries.map((entry) => indexLine(entry)).join("\n");
+      : library.entries.map((entry) => indexLine(entry, descriptionLimit)).join("\n");
   const invalid =
     library.invalid > 0 ? `\nInvalid entry files: ${library.invalid} (run /dual-mem status)` : "";
   return `${header}\n${body}${invalid}`;

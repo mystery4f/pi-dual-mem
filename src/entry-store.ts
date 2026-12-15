@@ -12,6 +12,7 @@ import { basename, join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import {
+  DEFAULT_DESCRIPTION_LIMIT,
   ENTRY_NAME_LIMIT,
   type EntryRecord,
   type InvalidEntryFile,
@@ -94,7 +95,7 @@ export class EntryStore {
     return {
       entries: sorted,
       invalid,
-      indexUsage: renderEntryIndexBlock(sorted).length,
+      indexUsage: renderEntryIndexBlock(sorted, this.descriptionLimit).length,
       path: this.dir,
     };
   }
@@ -184,8 +185,9 @@ export class EntryStore {
 
     const projected = renderEntryIndexBlock(
       sortEntryRecords([...entries.filter((candidate) => candidate.name !== name), record]),
+      this.descriptionLimit,
     ).length;
-    const current = renderEntryIndexBlock(sortEntryRecords(entries)).length;
+    const current = renderEntryIndexBlock(sortEntryRecords(entries), this.descriptionLimit).length;
     if (projected > this.indexLimit && projected > current) {
       return failure(
         "E_CAPACITY",
@@ -231,7 +233,9 @@ export class EntryStore {
     if (matches.length === 0) {
       return {
         ...failure("E_NO_MATCH", `No entry matches "${needle}". The library is unchanged.`),
-        candidates: entries.map((entry, index) => `${index + 1}. ${indexLine(entry)}`),
+        candidates: entries.map(
+          (entry, index) => `${index + 1}. ${indexLine(entry, this.descriptionLimit)}`,
+        ),
       };
     }
     if (matches.length > 1) {
@@ -240,7 +244,9 @@ export class EntryStore {
           "E_AMBIGUOUS",
           `"${needle}" matches ${matches.length} entries. The library is unchanged. Use the exact entry name.`,
         ),
-        candidates: matches.map((entry, index) => `${index + 1}. ${indexLine(entry)}`),
+        candidates: matches.map(
+          (entry, index) => `${index + 1}. ${indexLine(entry, this.descriptionLimit)}`,
+        ),
       };
     }
     const target = matches[0];
@@ -328,11 +334,14 @@ export function sortEntryRecords<T extends EntryRecord>(entries: readonly T[]): 
  * markdown renderer keeps each heading out of the preceding list. This string
  * is also the index char budget, so injected size and the limit cannot drift.
  */
-export function renderEntryIndexBlock(entries: readonly EntryRecord[]): string {
+export function renderEntryIndexBlock(
+  entries: readonly EntryRecord[],
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+): string {
   const groups = new Map<string, string[]>();
   for (const entry of sortEntryRecords(entries)) {
     const lines = groups.get(entry.type) ?? [];
-    lines.push(`- ${indexDetail(entry)}`);
+    lines.push(`- ${indexDetail(entry, descriptionLimit)}`);
     groups.set(entry.type, lines);
   }
   return [...groups].map(([type, lines]) => [`${type}:`, ...lines].join("\n")).join("\n\n");

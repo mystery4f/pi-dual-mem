@@ -10,7 +10,7 @@
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
 import { neutralizeInjectedText } from "./content-safety.js";
 import { renderDomainHeading } from "./domain-heading.js";
-import type { EntryRecord } from "./entry-file.js";
+import { DEFAULT_DESCRIPTION_LIMIT, type EntryRecord } from "./entry-file.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 
 const builtInDomainExamples = BUILT_IN_DOMAINS.map((domain) => domain.name).join(", ");
@@ -111,8 +111,11 @@ function renderDomainBlock(block: DomainBlock): string {
 }
 
 /** Index lines for entry records (entry-file stores) in injection order. */
-export function renderEntryIndexLines(entries: readonly EntryRecord[]): string[] {
-  const block = renderEntryIndexBlock(entries);
+export function renderEntryIndexLines(
+  entries: readonly EntryRecord[],
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+): string[] {
+  const block = renderEntryIndexBlock(entries, descriptionLimit);
   return block === "" ? [] : neutralizeInjectedText(block).split("\n");
 }
 

@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -111,6 +111,36 @@ describe("/dual-mem status", () => {
     );
     const message = await runCommand(fake, ctx, "status");
     expect(message).toContain("Domain pi-plugin (auto: package.json pi manifest)");
+  });
+  it("shows snapshot budget hidden and over-limit counts", async () => {
+    const { fake, ctx } = await setup({ injectionCharLimit: 20 });
+    await upsertEntry(fake, ctx, "budget-1", {
+      scope: "global",
+      category: "preference",
+      name: "budget-global",
+      content: "global fact long enough to exceed the tiny injection budget",
+    });
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, ctx);
+    const message = await runCommand(fake, ctx, "status");
+    expect(message).toMatch(
+      /budget: \d+ \/ 20 characters, hidden 0 entries, over limit by \d+ characters/,
+    );
+  });
+
+  it("reports near-full index usage in status and audit", async () => {
+    const { fake, ctx } = await setup({ indexCharLimit: 30 });
+    await upsertEntry(fake, ctx, "near-1", {
+      scope: "global",
+      category: "gotcha",
+      name: "near",
+      description: "1234567890",
+      content: "short",
+    });
+    const status = await runCommand(fake, ctx, "status");
+    expect(status).toContain("near full");
+    const audit = await runCommand(fake, ctx, "audit");
+    expect(audit).toContain("index is near full");
   });
 });
 
@@ -343,5 +373,56 @@ describe("/dual-mem audit", () => {
     expect(message).not.toContain("clean fact");
     const after = (await readdir(entriesDir)).sort();
     expect(after).toEqual(before);
+  });
+
+  it("reports a duplicate name across libraries", async () => {
+    const { fake, ctx } = await setup();
+    await upsertEntry(fake, ctx, "dup-1", {
+      scope: "global",
+      category: "gotcha",
+      name: "duplicate fact",
+      content: "global fact",
+    });
+    await upsertEntry(fake, ctx, "dup-2", {
+      category: "gotcha",
+      name: "duplicate fact",
+      content: "self fact",
+    });
+    const message = await runCommand(fake, ctx, "audit");
+    expect(message).toContain("same name in several libraries");
+    expect(message).toContain("global: duplicate fact");
+    expect(message).toContain("self: duplicate fact");
+  });
+
+  it("reports a 68-entry over-limit store in status and audit", async () => {
+    const { dataDir, fake, ctx } = await setup();
+    const entriesDir = join(dataDir, "global", "entries");
+    await mkdir(entriesDir, { recursive: true });
+    const description = "d".repeat(190);
+    for (let index = 0; index < 68; index += 1) {
+      const id = String(index).padStart(2, "0");
+      await writeFile(
+        join(entriesDir, `entry-${id}.md`),
+        [
+          "---",
+          `name: entry-${id}`,
+          `description: ${description}`,
+          "type: gotcha",
+          "created: 2026-01-01T00:00:00.000Z",
+          "modified: 2026-01-01T00:00:00.000Z",
+          "---",
+          "",
+          "fact",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+    }
+    const status = await runCommand(fake, ctx, "status");
+    expect(status).toContain("over limit by");
+    expect(status).toMatch(/index: \d+ \/ 12000 characters \(100%\)/);
+    const audit = await runCommand(fake, ctx, "audit");
+    expect(audit).toContain("over the 12000-character limit");
+    expect(audit).toContain("merge or delete entries first");
   });
 });

@@ -65,6 +65,14 @@ describe("EntryStore.upsert", () => {
     expect(await readFile(first.value.file, "utf8")).toBe(before);
   });
 
+  it("bounds derived index lines using its description limit", async () => {
+    const limited = new EntryStore({ dir, bodyLimit: 4_000, descriptionLimit: 20 });
+    await limited.upsert({ name: "limited", type: "gotcha", body: "b".repeat(100) });
+    const state = await limited.read();
+    expect(state.entries[0]?.description).toBeUndefined();
+    expect(state.indexUsage).toBe("gotcha:\n- limited — ".length + 20);
+  });
+
   it("refuses a body over the limit and leaves the library unchanged", async () => {
     const small = new EntryStore({ dir, bodyLimit: 20, descriptionLimit: 200 });
     await small.upsert({ name: "kept", type: "gotcha", body: "keep me" });

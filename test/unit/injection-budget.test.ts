@@ -85,4 +85,64 @@ describe("applyInjectionBudget", () => {
     expect(result.global).toContain("g");
     expect(result.domains).toContain("s");
   });
+
+  it("marks overflow and records budget state when global and self exceed the limit", () => {
+    const state = sections({
+      global: [entry("g", "2026-01-01T00:00:00.000Z")],
+      self: [entry("s", "2026-01-01T00:00:00.000Z")],
+    });
+    const result = applyInjectionBudget(state, 1);
+    expect(result.global).toContain("g");
+    expect(result.domains).toContain("s");
+    expect(result.domains).toContain("memory injection exceeds the budget by");
+    expect(result.budget?.limit).toBe(1);
+    expect(result.budget?.overLimitBy).toBeGreaterThan(0);
+    expect(result.budget?.hidden).toBe(0);
+    expect(result.budget?.used).toBe(result.global.length + result.domains.length);
+  });
+
+  it("records the hidden count when shared entries are dropped", () => {
+    const state = sections({
+      shared: [
+        {
+          name: "pi-plugin",
+          description: "pi plugin work",
+          entries: [entry("old", "2026-01-01T00:00:00.000Z")],
+        },
+      ],
+    });
+    const result = applyInjectionBudget(state, 1);
+    expect(result.domains).toContain("pi-plugin");
+    expect(result.budget?.hidden).toBe(1);
+    expect(result.budget?.overLimitBy).toBeGreaterThan(0);
+  });
+
+  it("renders unreadable store warnings and records them in budget state", () => {
+    const result = applyInjectionBudget(
+      sections({ readable: false, warnings: ["self: entries is not a directory"] }),
+      10_000,
+    );
+    expect(result.domains).toContain("WARNING: memory store unavailable");
+    expect(result.domains).toContain("self: entries is not a directory");
+    expect(result.budget?.unreadable).toEqual(["self: entries is not a directory"]);
+    expect(result.budget?.overLimitBy).toBe(0);
+  });
+
+  it("bounds derived description lines using the description limit", () => {
+    const state = sections({
+      self: [
+        {
+          name: "long",
+          type: "gotcha",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          modifiedAt: "2026-01-01T00:00:00.000Z",
+          body: "x".repeat(80),
+        },
+      ],
+    });
+    const result = applyInjectionBudget(state, 10_000, 24);
+    const line = result.domains.split("\n").find((row) => row.startsWith("- long — ")) ?? "";
+    expect(line).toBeDefined();
+    expect(line.length).toBe("- long — ".length + 24);
+  });
 });

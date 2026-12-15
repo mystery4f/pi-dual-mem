@@ -127,8 +127,13 @@ export function serializeEntryFile(entry: EntryRecord): string {
  * sentence break when the body continues past it, else the body itself.
  */
 /** `name — description`, the part every index line shares. */
-export function indexDetail(entry: Pick<EntryRecord, "name" | "description" | "body">): string {
-  const description = entry.description ?? defaultDescription(entry.body);
+export function indexDetail(
+  entry: Pick<EntryRecord, "name" | "description" | "body">,
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+): string {
+  const derived = entry.description ?? defaultDescription(entry.body, descriptionLimit);
+  const description =
+    derived.length > descriptionLimit ? derived.slice(0, descriptionLimit) : derived;
   return `${entry.name} — ${description}`;
 }
 
@@ -139,8 +144,9 @@ export function indexDetail(entry: Pick<EntryRecord, "name" | "description" | "b
  */
 export function indexLine(
   entry: Pick<EntryRecord, "type" | "name" | "description" | "body">,
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
 ): string {
-  return `- [${entry.type}] ${indexDetail(entry)}`;
+  return `- [${entry.type}] ${indexDetail(entry, descriptionLimit)}`;
 }
 
 /**
@@ -165,11 +171,17 @@ function firstBreak(text: string): number {
  * when such a break splits the body into two parts, else the whole body
  * folded to one line.
  */
-export function defaultDescription(body: string): string {
+export function defaultDescription(
+  body: string,
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+): string {
   const single = foldToSingleLine(body).trim();
   const breakAt = firstBreak(single);
   const rest = breakAt === -1 ? "" : single.slice(breakAt + 1).trim();
-  return rest === "" ? single : rest;
+  const description = rest === "" ? single : rest;
+  return description.length > descriptionLimit
+    ? description.slice(0, descriptionLimit)
+    : description;
 }
 
 /**

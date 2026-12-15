@@ -482,4 +482,85 @@ describe("snapshot compatibility", () => {
     expect(data.domains).toContain("snap entry");
     expect(data.project).toBeUndefined();
   });
+
+  it("warns when global and self exceed the injection budget and records budget state", async () => {
+    const { fake, root } = await setup({ injectionCharLimit: 20 });
+    await writeEntry(
+      join(root, "data", "global", "entries"),
+      "global-entry",
+      "global entry",
+      "gotcha",
+      "global fact body",
+      "a long global description",
+    );
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "self-entry",
+      "self entry",
+      "gotcha",
+      "self fact body",
+      "a long self description",
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-overflow" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain("memory injection exceeds the budget by");
+    expect(domains).toContain("global and self entries are never dropped");
+    const snapshot = fake.entries.find((entry) => entry.customType === "pi-dual-mem:snapshot");
+    const data = snapshot?.data as {
+      budget?: { limit?: number; hidden?: number; overLimitBy?: number };
+    };
+    expect(data.budget?.limit).toBe(20);
+    expect(data.budget?.hidden).toBe(0);
+    expect(data.budget?.overLimitBy ?? 0).toBeGreaterThan(0);
+  });
+
+  it("bounds fallback descriptions in injected lines by descriptionCharLimit", async () => {
+    const { fake, root } = await setup({ descriptionCharLimit: 24 });
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "long-entry",
+      "long entry",
+      "gotcha",
+      "x".repeat(100),
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-description-limit" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    const line = domains.split("\n").find((row) => row.startsWith("- long entry — ")) ?? "";
+    expect(line).toBeDefined();
+    expect(line.length).toBe("- long entry — ".length + 24);
+  });
+
+  it("renders warnings and records unreadable stores in budget state", async () => {
+    const { fake, root } = await setup();
+    const dataDir = join(root, "data");
+    await mkdir(join(dataDir, "global"), { recursive: true });
+    await writeFile(join(dataDir, "global", "entries"), "not a directory\n", "utf8");
+    const selfBase = join(dataDir, "domains", "self", selfDirName(root));
+    await mkdir(selfBase, { recursive: true });
+    await writeFile(join(selfBase, "entries"), "not a directory\n", "utf8");
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-unreadable" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain("WARNING: memory store unavailable");
+    expect(domains).toContain("global:");
+    expect(domains).toContain("self:");
+    const snapshot = fake.entries.find((entry) => entry.customType === "pi-dual-mem:snapshot");
+    const data = snapshot?.data as { budget?: { unreadable?: string[] } };
+    expect(data.budget?.unreadable?.some((item) => item.startsWith("global:"))).toBe(true);
+    expect(data.budget?.unreadable?.some((item) => item.startsWith("self:"))).toBe(true);
+  });
 });

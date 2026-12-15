@@ -2,7 +2,8 @@
  * Injection budget for the two memory sections. Once the rendered sections
  * together pass `injectionCharLimit`, shared-domain entries drop oldest-modified
  * first, starting from the last activated domain; global and self entries never
- * drop, so a store that is somehow over budget still shows its newest facts.
+ * drop, so a store that is somehow over budget still shows its newest facts and
+ * carries an explicit warning instead of truncating silently.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -10,13 +11,19 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { SELF_DOMAIN_HEADING } from "./domain-heading.js";
 import type { DomainLayout } from "./domain-store.js";
 import type { DomainStores } from "./domain-stores.js";
-import type { EntryRecord } from "./entry-file.js";
+import { DEFAULT_DESCRIPTION_LIMIT, type EntryRecord } from "./entry-file.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
-import { type DomainBlock, renderDomainsSection, renderEntryIndexLines } from "./injection.js";
-import type { SnapshotContent } from "./snapshot.js";
+import {
+  type DomainBlock,
+  neutralizeInjectedText,
+  renderDomainsSection,
+  renderEntryIndexLines,
+} from "./injection.js";
+import type { InjectionBudgetState, SnapshotContent } from "./snapshot.js";
 
 export interface PendingSections {
   readonly readable: boolean;
+  readonly warnings?: readonly string[];
   readonly global: EntryRecord[];
   readonly self: EntryRecord[];
   /** Absolute entry directory of the self domain, shown in the injected block. */
@@ -32,12 +39,20 @@ export function droppedMarker(count: number): string {
   return `- (${count} older entries hidden to fit the injection budget)`;
 }
 
-function sectionSize(entries: readonly EntryRecord[], dropped: number): number {
-  const size = renderEntryIndexBlock(entries).length;
+function sectionSize(
+  entries: readonly EntryRecord[],
+  dropped: number,
+  descriptionLimit: number,
+): number {
+  const size = renderEntryIndexBlock(entries, descriptionLimit).length;
   return dropped === 0 ? size : size + 1 + droppedMarker(dropped).length;
 }
 
-export function applyInjectionBudget(state: PendingSections, limit: number): SnapshotContent {
+export function applyInjectionBudget(
+  state: PendingSections,
+  limit: number,
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+): SnapshotContent {
   const kept: EntryRecord[][] = [
     [...state.global],
     [...state.self],
@@ -45,7 +60,10 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
   ];
   const dropped = kept.map(() => 0);
   const total = (): number =>
-    kept.reduce((sum, list, index) => sum + sectionSize(list, dropped[index] ?? 0), 0);
+    kept.reduce(
+      (sum, list, index) => sum + sectionSize(list, dropped[index] ?? 0, descriptionLimit),
+      0,
+    );
   while (total() > limit) {
     let index = kept.length - 1;
     while (index >= 2 && (kept[index]?.length ?? 0) === 0) index -= 1;
@@ -66,17 +84,20 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     list.splice(position, 1);
     dropped[index] = (dropped[index] ?? 0) + 1;
   }
+  const hidden = dropped.reduce((sum, count) => sum + count, 0);
+  const overLimitBy = Math.max(0, total() - limit);
+  const warnings = state.warnings ?? (state.readable ? [] : ["memory stores could not be read"]);
   const selfBlock: DomainBlock = {
     heading: SELF_DOMAIN_HEADING,
     ...(state.selfPath === undefined ? {} : { path: state.selfPath }),
-    lines: renderEntryIndexLines(kept[1] ?? []),
+    lines: renderEntryIndexLines(kept[1] ?? [], descriptionLimit),
   };
   // An empty domain stays in the Active domains index and gets no block, so
   // activating a domain never injects bare headings (scope-v3, empty domains).
   const sharedBlocks: DomainBlock[] = [];
   state.shared.forEach((domain, offset) => {
     const count = dropped[offset + 2] ?? 0;
-    const lines = renderEntryIndexLines(kept[offset + 2] ?? []);
+    const lines = renderEntryIndexLines(kept[offset + 2] ?? [], descriptionLimit);
     if (count > 0) lines.push(droppedMarker(count));
     if (lines.length === 0) return;
     sharedBlocks.push({
@@ -84,21 +105,39 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
       lines,
     });
   });
-  const domains = state.readable
-    ? renderDomainsSection({
-        self: selfBlock,
-        shared: sharedBlocks,
-        selfDescription: "the current repository's own memory",
-        sharedDescriptions: state.shared.map((domain) => ({
-          name: domain.name,
-          description: domain.description,
-        })),
-      })
-    : "";
-  return {
-    global: renderEntryIndexBlock(kept[0] ?? []),
-    domains,
+  const renderedDomains = renderDomainsSection({
+    self: selfBlock,
+    shared: sharedBlocks,
+    selfDescription: "the current repository's own memory",
+    sharedDescriptions: state.shared.map((domain) => ({
+      name: domain.name,
+      description: domain.description,
+    })),
+  });
+  const notices = [
+    ...warnings.map((warning) => `> WARNING: memory store unavailable: ${warning}`),
+    ...(overLimitBy > 0
+      ? [
+          `> WARNING: memory injection exceeds the budget by ${overLimitBy} characters; global and self entries are never dropped`,
+        ]
+      : []),
+  ];
+  const domains = neutralizeInjectedText(
+    [renderedDomains, ...notices].filter((part) => part !== "").join("\n\n"),
+  );
+  const global = renderEntryIndexBlock(kept[0] ?? [], descriptionLimit);
+  const budget: InjectionBudgetState = {
+    limit,
+    used: global.length + domains.length,
+    hidden,
+    overLimitBy,
+    unreadable: warnings,
   };
+  return { global, domains, budget };
+}
+
+function warningText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 export async function collectSections(
@@ -106,31 +145,53 @@ export async function collectSections(
   domainStores: DomainStores,
   ctx: ExtensionContext,
 ): Promise<PendingSections> {
+  const warnings: string[] = [];
   let global: EntryRecord[] = [];
   try {
     const resolved = await domainStores.resolve(ctx, "global");
-    if (resolved.ok) global = (await resolved.value.store.read()).entries;
-  } catch {
-    // Injection treats an unreadable store as empty; /dual-mem status reports
-    // the failure separately instead of breaking every turn.
+    if (!resolved.ok) {
+      warnings.push(`global: ${resolved.message}`);
+    } else {
+      try {
+        global = (await resolved.value.store.read()).entries;
+      } catch (error) {
+        warnings.push(`global: ${warningText(error)}`);
+      }
+    }
+  } catch (error) {
+    warnings.push(`global: ${warningText(error)}`);
   }
   const self: EntryRecord[] = [];
   const shared: PendingSections["shared"][number][] = [];
-  let readable = true;
   let selfPath: string | undefined;
   try {
     const resolved = await layout.resolve(ctx.cwd);
     selfPath = resolved.self.dir;
-    self.push(...(await resolved.self.read()).entries);
-    for (const item of resolved.shared) {
-      shared.push({
-        name: item.name,
-        description: layout.definedDomain(item.name)?.description,
-        entries: (await item.store.read()).entries,
-      });
+    try {
+      self.push(...(await resolved.self.read()).entries);
+    } catch (error) {
+      warnings.push(`self: ${warningText(error)}`);
     }
-  } catch {
-    readable = false;
+    for (const item of resolved.shared) {
+      try {
+        shared.push({
+          name: item.name,
+          description: layout.definedDomain(item.name)?.description,
+          entries: (await item.store.read()).entries,
+        });
+      } catch (error) {
+        warnings.push(`domain ${item.name}: ${warningText(error)}`);
+      }
+    }
+  } catch (error) {
+    warnings.push(`domains: ${warningText(error)}`);
   }
-  return { readable, global, self, selfPath, shared };
+  return {
+    readable: warnings.length === 0,
+    warnings,
+    global,
+    self,
+    selfPath,
+    shared,
+  };
 }

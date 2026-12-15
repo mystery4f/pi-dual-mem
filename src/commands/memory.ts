@@ -10,8 +10,13 @@
 import { join, relative } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import { indexCapacity } from "../capacity.js";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
-import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
+import {
+  DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_INDEX_CHAR_LIMIT,
+  type DualMemConfig,
+} from "../config.js";
 import { addDomainDefinition } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
@@ -147,6 +152,8 @@ async function createDomain(
 
 /** Read-only audit: list entries that look like docs, like history, or like duplicates. */
 async function audit(ctx: ExtensionCommandContext, options: MemoryCommandOptions): Promise<void> {
+  const config = options.ensureConfig?.();
+  const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
   const reports = await readLibraryReports(ctx, options);
   const findings: string[] = [];
   const byName = new Map<string, string[]>();
@@ -156,6 +163,15 @@ async function audit(ctx: ExtensionCommandContext, options: MemoryCommandOptions
     if (report.error !== undefined) {
       findings.push(`(${report.label} unavailable: ${report.error})`);
       continue;
+    }
+    if (report.indexUsage > indexLimit) {
+      findings.push(
+        `- [${report.location}] index is ${report.indexUsage - indexLimit} characters over the ${indexLimit}-character limit; merge or delete entries first`,
+      );
+    } else if (indexCapacity(report.indexUsage, indexLimit).level === "near") {
+      findings.push(
+        `- [${report.location}] index is near full (${report.indexUsage} / ${indexLimit} characters); consider merging or deleting entries`,
+      );
     }
     for (const entry of report.entries) {
       const reasons: string[] = [];
@@ -205,6 +221,7 @@ async function showStatus(
 ): Promise<void> {
   const config = options.ensureConfig?.();
   const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
+  const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
   const detected = new Map(
     (config?.detectedDomains ?? []).map((domain) => [domain.name, domain.reason]),
   );
@@ -220,10 +237,23 @@ async function showStatus(
     }
     lines.push(`  dir: ${report.store.dir}`);
     lines.push(`  entries: ${report.entries.length}`);
-    const indexText = renderEntryIndexBlock(report.entries);
-    lines.push(
-      `  index: ${report.indexUsage} / ${indexLimit} characters (${percentOf(report.indexUsage, indexLimit)}%) ≈ ${estimateTokens(indexText)} tokens`,
-    );
+    const indexText = renderEntryIndexBlock(report.entries, descriptionLimit);
+    const capacity = indexCapacity(report.indexUsage, indexLimit);
+    const overBy = Math.max(0, report.indexUsage - indexLimit);
+    const usage = `  index: ${report.indexUsage} / ${indexLimit} characters (${percentOf(report.indexUsage, indexLimit)}%) ≈ ${estimateTokens(indexText)} tokens`;
+    if (overBy > 0) {
+      lines.push(
+        `${usage} — over limit by ${overBy} characters; merge or delete entries first; /dual-mem audit lists candidates`,
+      );
+    } else if (capacity.level === "full") {
+      lines.push(
+        `${usage} — full; merge or delete entries first; /dual-mem audit lists candidates`,
+      );
+    } else if (capacity.level === "near") {
+      lines.push(`${usage} — near full; /dual-mem audit lists candidates`);
+    } else {
+      lines.push(usage);
+    }
     lines.push(`  backup: ${report.store.dir}.bak`);
     if (report.invalid > 0) {
       lines.push(`  invalid files: ${report.invalid}`);
@@ -236,6 +266,20 @@ async function showStatus(
   lines.push(
     `snapshot: global ${snapshotGlobal} (${Math.max(0, globalCount - snapshotGlobal)} behind disk), domains ${snapshotDomains} (${Math.max(0, domainCount - snapshotDomains)} behind disk)`,
   );
+  const budget = snapshot.budget;
+  if (budget !== undefined) {
+    lines.push(
+      `budget: ${budget.used} / ${budget.limit} characters, hidden ${budget.hidden} entries, over limit by ${budget.overLimitBy} characters`,
+    );
+    if (budget.unreadable.length > 0) {
+      lines.push(`snapshot warnings: ${budget.unreadable.join("; ")}`);
+    }
+  } else {
+    const used = snapshot.global.length + (snapshot.domains ?? snapshot.project ?? "").length;
+    lines.push(
+      `budget: legacy snapshot (${used} characters; hidden and over-limit state unavailable)`,
+    );
+  }
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
@@ -260,19 +304,22 @@ async function showEntries(
   const sharedReports = selected.filter(
     (report) => report.location !== "global" && report.location !== "self",
   );
-  const dataDir = options.ensureConfig?.()?.dataDir ?? selected[0]?.store.dir ?? "";
+  const config = options.ensureConfig?.();
+  const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
+  const dataDir = config?.dataDir ?? selected[0]?.store.dir ?? "";
   const sections: string[] = [];
-  if (globalReport !== undefined) sections.push(`## global\n\n${renderReportBody(globalReport)}`);
+  if (globalReport !== undefined)
+    sections.push(`## global\n\n${renderReportBody(globalReport, descriptionLimit)}`);
   if (sharedReports.length > 0) {
     const domains = sharedReports.map(
-      (report) => `### ${report.location}\n\n${renderReportBody(report)}`,
+      (report) => `### ${report.location}\n\n${renderReportBody(report, descriptionLimit)}`,
     );
     sections.push(`## domains/shared\n${domains.join("\n\n")}`);
   }
   if (selfReport !== undefined) {
     const selfPath = relative(dataDir, selfReport.store.dir).replaceAll("\\", "/");
     const heading = renderDomainHeading(SELF_DOMAIN_HEADING, selfPath);
-    sections.push(`${heading}\n\n${renderReportBody(selfReport)}`);
+    sections.push(`${heading}\n\n${renderReportBody(selfReport, descriptionLimit)}`);
   }
   const message = [
     `<dual-mem-memory dir="${displayMemoryPath(dataDir)}">`,
@@ -283,10 +330,10 @@ async function showEntries(
   ctx.ui.notify(message, "info");
 }
 
-function renderReportBody(report: LibraryReport): string {
+function renderReportBody(report: LibraryReport, descriptionLimit: number): string {
   if (report.error !== undefined) return `unavailable: ${report.error}`;
   if (report.entries.length === 0) return "(empty)";
-  return groupEntryLines(report.entries).join("\n");
+  return groupEntryLines(report.entries, descriptionLimit).join("\n");
 }
 
 export { displayMemoryPath };
@@ -406,8 +453,8 @@ function describeLibrary(location: MemoryLocation, description?: string): string
     : `Domain ${location} — ${description}`;
 }
 
-function formatEntryLine(entry: EntryRecord): string {
-  return `- ${indexDetail(entry)}`;
+function formatEntryLine(entry: EntryRecord, descriptionLimit: number): string {
+  return `- ${indexDetail(entry, descriptionLimit)}`;
 }
 
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
@@ -441,7 +488,7 @@ function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
 }
 
 /** Entries grouped under a `type:` heading, a blank line between groups. */
-function groupEntryLines(entries: readonly EntryRecord[]): string[] {
+function groupEntryLines(entries: readonly EntryRecord[], descriptionLimit: number): string[] {
   const lines: string[] = [];
   let current: string | undefined;
   for (const entry of entries) {
@@ -450,7 +497,7 @@ function groupEntryLines(entries: readonly EntryRecord[]): string[] {
       lines.push(`${entry.type}:`);
       current = entry.type;
     }
-    lines.push(formatEntryLine(entry));
+    lines.push(formatEntryLine(entry, descriptionLimit));
   }
   return lines;
 }
@@ -487,5 +534,8 @@ function estimateTokens(text: string): number {
   return Math.round(cjk + (text.length - cjk) / 4);
 }
 function countSnapshotEntries(section: string): number {
-  return section.split("\n").filter((line) => line.startsWith("- ")).length;
+  return section
+    .split("\n")
+    .filter((line) => line.startsWith("- ") && !/^-\s+\(\d+ older entries hidden/.test(line))
+    .length;
 }
