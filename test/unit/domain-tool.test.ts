@@ -211,7 +211,7 @@ describe("dual_mem_list_domains", () => {
       createFakeContext({ cwd: root }),
     );
     const text = textOf(result);
-    expect(text).toContain("active   pi-plugin — Building pi extensions (1 entries)");
+    expect(text).toContain("active   pi-plugin [built-in] — Building pi extensions (1 entries)");
     expect(text).toContain("inactive rust — Rust services (0 entries)");
     expect(text).toContain("activated in this project: pi-plugin");
   });
@@ -228,10 +228,10 @@ describe("dual_mem_list_domains", () => {
     );
     const text = textOf(result);
     expect(text).toContain("domains defined: 4");
-    expect(text).toContain("inactive git — ");
-    expect(text).toContain("inactive java — ");
-    expect(text).toContain("inactive pi-plugin — Building pi extensions");
-    expect(text).toContain("inactive typescript — ");
+    expect(text).toContain("inactive git [built-in] — ");
+    expect(text).toContain("inactive java [built-in] — ");
+    expect(text).toContain("inactive pi-plugin [built-in] — Building pi extensions");
+    expect(text).toContain("inactive typescript [built-in] — ");
     expect(text).toContain("activated in this project: (none)");
   });
 });

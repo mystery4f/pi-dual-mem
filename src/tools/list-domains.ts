@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { BUILT_IN_DOMAINS } from "../builtin-domains.js";
 import type { DualMemConfig } from "../config.js";
 import type { DomainLayout } from "../domain-store.js";
 import { EntryStore } from "../entry-store.js";
@@ -23,6 +24,7 @@ interface DomainRow {
   readonly name: string;
   readonly description: string;
   readonly active: boolean;
+  readonly builtIn: boolean;
   readonly entries: number;
   readonly path: string;
   readonly error?: string;
@@ -33,13 +35,14 @@ export function createListDomainsTool(options: ListDomainsOptions): ToolDefiniti
     name: "dual_mem_list_domains",
     label: "List memory domains",
     description:
-      "List the shared memory domains defined in the user settings, each marked as active or inactive for the current project, with its entry count and library path. Use it before telling the user that no domain covers their topic.",
+      "List the shared memory domains defined in the user settings, each marked as active or inactive for the current project and as built-in when it ships with the plugin, with its entry count and library path. Use it before telling the user that no domain covers their topic.",
     parameters: Type.Object({}),
     async execute(_toolCallId, _params, _signal, _onUpdate, ctx: ExtensionContext) {
       const config = options.ensureConfig();
       const resolved = await options.layout.resolve(ctx.cwd);
       const activeNames = new Set(resolved.shared.map((shared) => shared.name));
       const rows: DomainRow[] = [];
+      const builtInNames = new Set(BUILT_IN_DOMAINS.map((domain) => domain.name));
       for (const definition of Object.values(config.domainDefinitions)) {
         const path = join(config.dataDir, "domains", "shared", definition.name, "entries");
         const active = activeNames.has(definition.name);
@@ -70,6 +73,7 @@ export function createListDomainsTool(options: ListDomainsOptions): ToolDefiniti
           name: definition.name,
           description: definition.description,
           active,
+          builtIn: builtInNames.has(definition.name),
           entries,
           path,
           ...(error === undefined ? {} : { error }),
@@ -80,7 +84,7 @@ export function createListDomainsTool(options: ListDomainsOptions): ToolDefiniti
         `domains defined: ${rows.length}`,
         ...rows.map(
           (row) =>
-            `${row.active ? "active  " : "inactive"} ${row.name} — ${row.description} (${row.entries} entries)\n  ${row.path}${row.error === undefined ? "" : `\n  error: ${row.error}`}`,
+            `${row.active ? "active  " : "inactive"} ${row.name}${row.builtIn ? " [built-in]" : ""} — ${row.description} (${row.entries} entries)\n  ${row.path}${row.error === undefined ? "" : `\n  error: ${row.error}`}`,
         ),
         rows.length === 0
           ? "No shared domain is defined yet. Use dual_mem_create_domain to define one."
