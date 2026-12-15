@@ -232,9 +232,38 @@ describe("dual_mem_list_memories", () => {
 
     const query = await run({ query: "VITEST" });
     expect(query.names).toEqual(["uses vitest"]);
+    expect(query.text).toContain("1 of 1 entry");
+    expect(query.text).toContain("0 of 1 entry");
+    expect(query.text).toContain("(no matches)");
 
     const combined = await run({ category: "convention", query: "plugin" });
     expect(combined.names).toEqual(["prefix names"]);
+  });
+
+  it("reports matched of total when filters match nothing", async () => {
+    const { root, dataDir, fake } = await setup({
+      projectKey: "local",
+      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      defaultDomains: ["pi-plugin"],
+    });
+    await seedThreeEntries(dataDir);
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const result = await tool?.execute(
+      "list-no-match",
+      { query: "no-such-text" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    const text = textOf(result);
+    expect(text).toContain("0 of 1 entry");
+    expect(text).toContain("(no matches)");
+    expect(text).not.toContain("(empty)");
+    const details = result?.details as {
+      libraries: Array<{ totalEntries: number; entries: unknown[] }>;
+    };
+    expect(details.libraries.every((library) => library.totalEntries === 1)).toBe(true);
+    expect(details.libraries.every((library) => library.entries.length === 0)).toBe(true);
   });
 
   it("rejects an unknown domain and marks empty libraries as (empty)", async () => {
@@ -258,6 +287,7 @@ describe("dual_mem_list_memories", () => {
       createFakeContext({ cwd: root }),
     );
     expect(textOf(empty)).toContain("(empty)");
+    expect(textOf(empty)).not.toContain("(no matches)");
     const details = empty?.details as { libraries: Array<{ entries: unknown[] }> };
     expect(details.libraries).toHaveLength(2);
     expect(details.libraries.every((library) => library.entries.length === 0)).toBe(true);

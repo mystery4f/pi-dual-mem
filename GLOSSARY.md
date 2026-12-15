@@ -10,7 +10,7 @@ _避免_: 记忆项、memory item、记录。
 
 ## 记忆列表（memory list）
 
-`dual_mem_list_memories` 返回的只读清单：按库列出每条记忆的 `type`、`name`、`description`、`created`、`updated` 与源文件路径，支持 scope/domain/category/query 筛选，卡片默认直接列出条目，不含正文；空库标 `(empty)`。
+`dual_mem_list_memories` 返回的只读清单：按库列出每条记忆的 `type`、`name`、`description`、`created`、`updated` 与源文件路径，支持 scope/domain/category/query 筛选，卡片默认直接列出条目，不含正文；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`。
 
 _避免_: 记忆目录、memory table、entries dump.
 

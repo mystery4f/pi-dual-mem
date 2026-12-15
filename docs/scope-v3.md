@@ -115,7 +115,7 @@ architecture:
 | `dual_mem_move` | `from` / `to` 取 `"global"`、`"self"` 或共享域名；跨库两阶段写入语义不变（ADR-0010） |
 | `dual_mem_create_domain` | `name`、`description`；写用户级 `pi-dual-mem.domainDefinitions`，返回定义与库路径 |
 | `dual_mem_list_domains` | 无必填参数；返回已定义域、是否被当前项目激活、条目数 |
-| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（规则同 `dual_mem_read`）、`category?`（六分类过滤）、`query?`（按名称/描述/正文不区分大小写子串）；返回各库条目元数据（分类、`name`、`description`、`created`、`updated`、源文件路径），卡片默认直接列出条目；空库标 `(empty)`；正文仍用 `dual_mem_read` 按名读取 |
+| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（规则同 `dual_mem_read`）、`category?`（六分类过滤）、`query?`（按名称/描述/正文不区分大小写子串）；返回各库条目元数据（分类、`name`、`description`、`created`、`updated`、源文件路径），卡片默认直接列出条目；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`；正文仍用 `dual_mem_read` 按名读取 |
 
 - 工具描述与参数说明全英文（项目规则）；`domain` 参数说明必须写清「省略即当前项目自身域」，并指向注入里的域说明。
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
@@ -183,7 +183,7 @@ architecture:
 | 仓库内（向上找到 `.git`）自动激活 `git`；仓库根有 Maven/Gradle 构建文件自动激活 `java`；仓库根有 `tsconfig.json` 或 `typescript` 依赖自动激活 `typescript`；嵌套子目录里的构建文件或 tsconfig 不算 | `test/unit/builtin-domains.test.ts` |
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
-| `dual_mem_list_memories` 支持 scope/domain/category/query 筛选，卡片默认列出条目含分类、描述、创建/更新与文件路径；空库标 `(empty)`；未知域拒绝 | `test/unit/list-memories.test.ts` |
+| `dual_mem_list_memories` 支持 scope/domain/category/query 筛选，卡片默认列出条目含分类、描述、创建/更新与文件路径；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；未知域拒绝 | `test/unit/list-memories.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
 
 ## 切片顺序（签字后建票）

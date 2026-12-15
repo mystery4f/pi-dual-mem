@@ -32,6 +32,7 @@ export interface MemoryListLibrary {
   readonly location: MemoryLocation;
   readonly path: string;
   readonly entries: ListedMemory[];
+  readonly totalEntries: number;
   readonly invalid: number;
   readonly error?: string;
 }
@@ -207,6 +208,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             location,
             path: state.path,
             entries,
+            totalEntries: state.entries.length,
             invalid: state.invalid.length,
           });
         } catch (error) {
@@ -214,12 +216,14 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             location,
             path: store.dir,
             entries: [],
+            totalEntries: 0,
             invalid: 0,
             error: `Cannot read ${store.dir}: ${String(error)}`,
           });
         }
       }
-      const message = libraries.map(renderLibrary).join("\n\n");
+      const filtered = filtersEntries(filters);
+      const message = libraries.map((library) => renderLibrary(library, filtered)).join("\n\n");
       const hasUsableLibrary = libraries.some((library) => library.error === undefined);
       return {
         content: [{ type: "text", text: message }],
@@ -251,15 +255,33 @@ function locationLabel(location: MemoryLocation): string {
       : `Domain ${location}`;
 }
 
-function renderLibrary(library: MemoryListLibrary): string {
+function filtersEntries(filters: ListMemoriesFilters): boolean {
+  return filters.category !== undefined || (filters.query?.trim() ?? "") !== "";
+}
+
+function libraryHeader(library: MemoryListLibrary, filtered: boolean): string {
+  const matched = library.entries.length;
+  const total = library.totalEntries;
+  const count =
+    total === 0
+      ? "0 entries"
+      : filtered
+        ? `${matched} of ${total} ${total === 1 ? "entry" : "entries"}`
+        : `${total} ${total === 1 ? "entry" : "entries"}`;
+  const invalid = library.invalid > 0 ? `, ${library.invalid} invalid files` : "";
+  return `${locationLabel(library.location)} (${library.path}) — ${count}${invalid}`;
+}
+
+function renderLibrary(library: MemoryListLibrary, filtered: boolean): string {
   const label = locationLabel(library.location);
   if (library.error !== undefined) return `${label}: unavailable (${library.error})`;
-  const count = `${library.entries.length} ${library.entries.length === 1 ? "entry" : "entries"}`;
-  const invalid = library.invalid > 0 ? `, ${library.invalid} invalid files` : "";
-  const header = `${label} (${library.path}) — ${count}${invalid}`;
   const body =
-    library.entries.length === 0 ? "(empty)" : library.entries.map(renderEntry).join("\n");
-  return `${header}\n${body}`;
+    library.entries.length === 0
+      ? library.totalEntries > 0
+        ? "(no matches)"
+        : "(empty)"
+      : library.entries.map(renderEntry).join("\n");
+  return `${libraryHeader(library, filtered)}\n${body}`;
 }
 
 function renderEntry(entry: ListedMemory): string {
@@ -270,6 +292,7 @@ function renderEntry(entry: ListedMemory): string {
 
 function renderCardLines(details: ListMemoriesDetails): string[] {
   const lines: string[] = [];
+  const filtered = filtersEntries(details.filters);
   if (details.filters.query !== undefined && details.filters.query.trim() !== "")
     lines.push(`Query: ${details.filters.query.trim()}`);
   details.libraries.forEach((library, index) => {
@@ -278,11 +301,9 @@ function renderCardLines(details: ListMemoriesDetails): string[] {
       lines.push(`${library.location}: unavailable (${library.error})`);
       return;
     }
-    const count = `${library.entries.length} ${library.entries.length === 1 ? "entry" : "entries"}`;
-    const invalid = library.invalid > 0 ? ` · ${library.invalid} invalid files` : "";
-    lines.push(`${locationLabel(library.location)} (${library.path}) — ${count}${invalid}`);
+    lines.push(libraryHeader(library, filtered));
     if (library.entries.length === 0) {
-      lines.push("(empty)");
+      lines.push(library.totalEntries > 0 ? "(no matches)" : "(empty)");
       return;
     }
     for (const entry of library.entries) {
