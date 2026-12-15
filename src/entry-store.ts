@@ -76,7 +76,7 @@ export class EntryStore {
   private readonly backupDir: string | undefined;
   private readonly bodyLimit: number;
   private readonly descriptionLimit: number;
-  private readonly indexLimit: number;
+  readonly indexLimit: number;
 
   constructor(options: EntryStoreOptions) {
     this.dir = options.dir;

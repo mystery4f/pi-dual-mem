@@ -8,6 +8,7 @@
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { indexCapacity } from "./capacity.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath } from "./config.js";
@@ -221,8 +222,8 @@ async function buildStatus(
     const usageByLocation = new Map(
       libraries.map((library, index) => [library.location, states[index]?.indexUsage ?? 0]),
     );
-    const global = percentOf(usageByLocation.get("global") ?? 0, indexLimit);
-    const self = percentOf(usageByLocation.get("self") ?? 0, indexLimit);
+    const global = indexCapacity(usageByLocation.get("global") ?? 0, indexLimit).percent;
+    const self = indexCapacity(usageByLocation.get("self") ?? 0, indexLimit).percent;
     const sharedLocations = [...usageByLocation.keys()].filter(
       (location) => location !== "global" && location !== "self",
     );
@@ -230,7 +231,7 @@ async function buildStatus(
     const parts = [styleUsage("mem G", global), styleUsage("S", self)];
     if (shared.length > 0) {
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
-      parts.push(styleUsage("D", percentOf(usageSum, indexLimit * shared.length)));
+      parts.push(styleUsage("D", indexCapacity(usageSum, indexLimit * shared.length).percent));
     }
     const separator = `\x1b[${MUTED_COLOR}m│\x1b[0m`;
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
@@ -265,9 +266,4 @@ function renderDomainBadges(locations: readonly string[]): string {
     badges.push(`\x1b[${color}m● ${name}\x1b[0m`);
   });
   return `\x1b[${MUTED_COLOR}mdomains\x1b[0m  ${badges.join("  ")}`;
-}
-
-function percentOf(usage: number, limit: number): number {
-  if (limit <= 0) return 0;
-  return Math.min(100, Math.round((usage / limit) * 100));
 }

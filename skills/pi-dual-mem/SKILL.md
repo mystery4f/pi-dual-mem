@@ -49,8 +49,8 @@ The key comes from the current repository's git remotes. The plugin sorts remote
 A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key and applies once.
 ## Commands and scripts
 - `/dual-mem status` — paths, entry counts, percent of each limit, pending ids, and how many entries the session snapshot is behind disk.
-- `dual_mem_list_memories` — browse active libraries as compact one-line entries; filter by scope/domain/category and multi-term query (with matched fields and snippets), sort, paginate with limit/offset, and pass includeBody for full bodies; a widget above the editor shows `mem G/S/D` usage percentages (muted labels, green below 70%, amber 70-89%, red 90%+) plus the session's self domain and active shared domains as colored badges.
-- `/dual-mem show [global|self|<domain>]` — entries grouped as global / shared / self; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
+- `dual_mem_list_memories` — browse active libraries as compact one-line entries; filter by scope/domain/category and multi-term query (with matched fields and snippets), sort, paginate with limit/offset, pass includeBody for full bodies, and read each library's index usage; a widget above the editor shows `mem G/S/D` usage percentages (muted labels, green below 70%, amber 70-89%, red 90%+) plus the session's self domain and active shared domains as colored badges.
+- `/dual-mem show [global|self|<domain>]` — entries grouped as `## global` / `## domains/shared` / `## domains/self`; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
 - `/dual-mem refresh` — take a new snapshot; `/dual-mem confirm <id>` — apply a `confirm`-policy write.
 - `/dual-mem domain new <name> "<description>"` — add a shared-domain definition; `dual_mem_list_domains` prints definitions with active state and how to activate one.
 - `/dual-mem audit` — read-only: entries that cite `docs/adr` or `docs/scope`, bodies over 2,000 characters, entries untouched for six months, the same name in two stores.

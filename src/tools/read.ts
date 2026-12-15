@@ -13,12 +13,13 @@ import type {
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { DualMemConfig } from "../config.js";
+import { formatIndexCapacity } from "../capacity.js";
+import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryRecord } from "../entry-file.js";
 import { indexLine } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
-import { formatUsage, MemoryCard } from "../ui/memory-card.js";
+import { MemoryCard } from "../ui/memory-card.js";
 
 export interface ReadLibrarySummary {
   readonly location: MemoryLocation;
@@ -27,6 +28,7 @@ export interface ReadLibrarySummary {
   readonly entries: EntryRecord[];
   readonly invalid: number;
   readonly indexUsage: number;
+  readonly indexLimit: number;
   readonly error?: string;
 }
 
@@ -73,7 +75,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
     name: "dual_mem_read",
     label: "Read memory",
     description:
-      "Read long-term memory entries. With no arguments this returns the injected index (global plus every active domain) with paths and usage. Pass a name to fetch one entry's full body; use it before saving or updating a related fact to avoid duplicates.",
+      "Read long-term memory entries. With no arguments this returns the injected index (global plus every active domain) with paths and each library's index usage against its character limit, including near-full and full warnings. Pass a name to fetch one entry's full body; use it before saving or updating a related fact to avoid duplicates.",
     parameters: ReadParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -133,7 +135,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       const summary = details.libraries.map((library) => {
         if (library.error !== undefined)
           return `${library.location} · unavailable: ${library.error}`;
-        return `${library.location} · ${library.entries.length} entries · ${formatUsage(library.indexUsage, Number.NaN)}`;
+        return `${library.location} · ${library.entries.length} entries · ${formatIndexCapacity(library.indexUsage, library.indexLimit)}`;
       });
       const expandedDetails = details.libraries.flatMap((library) => {
         if (library.error !== undefined)
@@ -187,7 +189,14 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           location === "global" || location === "self"
             ? undefined
             : config?.domainDefinitions[location]?.description;
-        summaries.push(await readLibrary(location, store, description));
+        summaries.push(
+          await readLibrary(
+            location,
+            store,
+            description,
+            config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT,
+          ),
+        );
       }
       const sections = summaries.map(renderLibrary);
       const message = sections.join("\n\n");
@@ -302,6 +311,7 @@ async function readLibrary(
   location: MemoryLocation,
   store: EntryStore,
   description: string | undefined,
+  indexLimit: number,
 ): Promise<ReadLibrarySummary> {
   try {
     const state = await store.read();
@@ -312,6 +322,7 @@ async function readLibrary(
       entries: state.entries,
       invalid: state.invalid.length,
       indexUsage: state.indexUsage,
+      indexLimit,
     };
   } catch (error) {
     return {
@@ -320,6 +331,7 @@ async function readLibrary(
       entries: [],
       invalid: 0,
       indexUsage: 0,
+      indexLimit,
       error: `Cannot read ${store.dir}: ${String(error)}`,
     };
   }
@@ -334,7 +346,7 @@ function renderLibrary(library: ReadLibrarySummary): string {
         : `Domain ${library.location}`;
   if (library.error !== undefined) return `${label}: unavailable (${library.error})`;
   const title = library.description === undefined ? label : `${label} — ${library.description}`;
-  const header = `${title} (${library.path}) — ${library.entries.length} entries, index ${library.indexUsage} characters`;
+  const header = `${title} (${library.path}) — ${library.entries.length} entries, index ${formatIndexCapacity(library.indexUsage, library.indexLimit)}`;
   const body =
     library.entries.length === 0
       ? "(empty)"

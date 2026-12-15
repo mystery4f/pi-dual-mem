@@ -148,7 +148,7 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-e" }),
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    expect(domains).toContain("## self");
+    expect(domains).toContain("## domains/self");
     expect(domains).toContain(
       "architecture:\n- uses vitest — uses vitest with a single unit config",
     );
@@ -182,9 +182,9 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-f" }),
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    const sharedAt = domains.indexOf("## shared");
+    const sharedAt = domains.indexOf("## domains/shared");
     const domainAt = domains.indexOf("### pi-plugin");
-    const selfAt = domains.indexOf("## self");
+    const selfAt = domains.indexOf("## domains/self");
     expect(sharedAt).toBeGreaterThanOrEqual(0);
     expect(domainAt).toBeGreaterThan(sharedAt);
     expect(selfAt).toBeGreaterThan(domainAt);
@@ -239,7 +239,7 @@ describe("domains section injection", () => {
     expect(domains).toContain("Active domains:");
     expect(domains).toContain("- pi-plugin — Building pi extensions and plugins");
     expect(domains).not.toContain("### pi-plugin");
-    expect(domains).toContain("## self");
+    expect(domains).toContain("## domains/self");
   });
 
   it("omits the Active domains index when no shared domain is active", async () => {
@@ -259,7 +259,7 @@ describe("domains section injection", () => {
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).not.toContain("Active domains:");
-    expect(domains).toContain("## self");
+    expect(domains).toContain("## domains/self");
   });
 
   it("derives index lines from entry files: a hand-edited description changes the next session", async () => {
@@ -353,7 +353,7 @@ describe("domains section injection", () => {
       "preference:\n- global-one — global one",
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    expect(domains).toContain("## self");
+    expect(domains).toContain("## domains/self");
     expect(domains).toContain("architecture:\n- project one");
     expect(domains).not.toContain("global one");
   });

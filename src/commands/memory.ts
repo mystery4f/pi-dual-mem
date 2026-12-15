@@ -266,9 +266,9 @@ async function showEntries(
     const domains = sharedReports.map(
       (report) => `### ${report.location}\n\n${renderReportBody(report)}`,
     );
-    sections.push(`## shared\n${domains.join("\n\n")}`);
+    sections.push(`## domains/shared\n${domains.join("\n\n")}`);
   }
-  if (selfReport !== undefined) sections.push(`## self\n\n${renderReportBody(selfReport)}`);
+  if (selfReport !== undefined) sections.push(`## domains/self\n\n${renderReportBody(selfReport)}`);
   const message = [
     `<dual-mem-memory dir="${displayMemoryPath(dataDir)}">`,
     "",

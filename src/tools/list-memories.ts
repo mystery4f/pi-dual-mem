@@ -10,7 +10,8 @@
 import { isAbsolute, relative } from "node:path";
 import type { ExtensionContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { DualMemConfig } from "../config.js";
+import { formatIndexCapacity } from "../capacity.js";
+import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import { displayMemoryPath } from "../display-path.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { defaultDescription } from "../entry-file.js";
@@ -59,6 +60,7 @@ export interface MemoryListLibrary {
   readonly entries: ListedMemory[];
   readonly totalEntries: number;
   readonly matchedEntries: number;
+  readonly indexUsage: number;
   readonly invalid: number;
   readonly invalidFiles: ListedMemoryInvalidFile[];
   readonly error?: string;
@@ -171,7 +173,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
     name: "dual_mem_list_memories",
     label: "List memories",
     description:
-      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file. Filter by scope/domain, category, or a multi-term case-insensitive query; sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
+      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file, plus each library's index usage against its character limit. Filter by scope/domain, category, or a multi-term case-insensitive query; sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
     parameters: Parameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -214,8 +216,10 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           : filters.scope === "global"
             ? "global"
             : filters.domain?.trim() || "self";
-      const dataDir = options.ensureConfig?.()?.dataDir ?? "";
-      const summary = renderListing(details, dataDir);
+      const config = options.ensureConfig?.();
+      const dataDir = config?.dataDir ?? "";
+      const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
+      const summary = renderListing(details, dataDir, indexLimit);
       if (failed && summary.length === 0) summary.push(details.message);
       const expandedDetails = renderExpandedDetails(details, dataDir);
       return new MemoryCard(
@@ -298,6 +302,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             entries: page,
             totalEntries: state.entries.length,
             matchedEntries: sorted.length,
+            indexUsage: state.indexUsage,
             invalid: state.invalid.length,
             invalidFiles: state.invalid.map((item) => ({ file: item.file, reason: item.reason })),
           });
@@ -308,15 +313,18 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             entries: [],
             totalEntries: 0,
             matchedEntries: 0,
+            indexUsage: 0,
             invalid: 0,
             invalidFiles: [],
             error: `Cannot read ${store.dir}: ${String(error)}`,
           });
         }
       }
-      const message = renderListing({ ok: true, libraries, message: "", filters }, dataDir).join(
-        "\n",
-      );
+      const message = renderListing(
+        { ok: true, libraries, message: "", filters },
+        dataDir,
+        config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT,
+      ).join("\n");
       const hasUsableLibrary = libraries.some((library) => library.error === undefined);
       return {
         content: [{ type: "text", text: message }],
@@ -569,17 +577,18 @@ function renderEntryLine(entry: ListedMemory, dataDir: string, includeBody: bool
 
 function renderLibraryLines(
   library: MemoryListLibrary,
-  prefix: "## global" | "## self" | "shared",
+  prefix: "## global" | "## domains/self" | "shared",
   filtered: boolean,
   offset: number,
   dataDir: string,
   includeBody: boolean,
+  indexLimit: number,
   sharedName?: string,
 ): string[] {
   const prefixHeading = prefix === "shared" ? `### ${sharedName ?? ""}` : prefix;
   if (library.error !== undefined) return [`${prefixHeading} — unavailable (${library.error})`];
   const lines = [
-    `${prefixHeading} — ${libraryCount(library, filtered, offset)}${library.invalid > 0 ? `, ${library.invalid} invalid files` : ""}`,
+    `${prefixHeading} — ${libraryCount(library, filtered, offset)}${library.invalid > 0 ? `, ${library.invalid} invalid files` : ""} · index ${formatIndexCapacity(library.indexUsage, indexLimit)}`,
   ];
   if (library.entries.length === 0) {
     if (library.totalEntries === 0) lines.push("(empty)");
@@ -600,7 +609,11 @@ function renderLibraryLines(
   return lines;
 }
 
-function renderListing(details: ListMemoriesDetails, dataDir: string): string[] {
+function renderListing(
+  details: ListMemoriesDetails,
+  dataDir: string,
+  indexLimit: number,
+): string[] {
   if (details.libraries.length === 0) return details.message === "" ? [] : [details.message];
   const filters = details.filters;
   const filtered = filtersEntries(filters);
@@ -622,11 +635,12 @@ function renderListing(details: ListMemoriesDetails, dataDir: string): string[] 
         filters.offset,
         dataDir,
         filters.includeBody,
+        indexLimit,
       ),
     );
   }
   if (sharedLibraries.length > 0) {
-    lines.push("## shared");
+    lines.push("## domains/shared");
     for (const library of sharedLibraries) {
       lines.push(
         ...renderLibraryLines(
@@ -636,6 +650,7 @@ function renderListing(details: ListMemoriesDetails, dataDir: string): string[] 
           filters.offset,
           dataDir,
           filters.includeBody,
+          indexLimit,
           library.location,
         ),
       );
@@ -645,11 +660,12 @@ function renderListing(details: ListMemoriesDetails, dataDir: string): string[] 
     lines.push(
       ...renderLibraryLines(
         selfLibrary,
-        "## self",
+        "## domains/self",
         filtered,
         filters.offset,
         dataDir,
         filters.includeBody,
+        indexLimit,
       ),
     );
   }

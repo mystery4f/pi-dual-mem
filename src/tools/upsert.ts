@@ -9,6 +9,7 @@
  */
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { formatIndexCapacity } from "../capacity.js";
 import type { ChangeLog } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
@@ -320,7 +321,7 @@ async function performUpsert(
       result.value.action === "unchanged"
         ? "Already saved; no changes written."
         : "This change takes effect in a new session or after compaction.";
-    const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${describeLocation(location)} (${params.category}). Index usage ${result.value.indexUsage} characters. ${suffix}${logNote}`;
+    const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${describeLocation(location)} (${params.category}). Index usage ${formatIndexCapacity(result.value.indexUsage, store.indexLimit)}. ${suffix}${logNote}`;
     await options.onChanged?.(ctx).catch(() => {});
     return {
       content: [{ type: "text", text: message }],

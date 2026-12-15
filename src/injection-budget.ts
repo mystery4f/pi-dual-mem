@@ -64,7 +64,7 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     dropped[index] = (dropped[index] ?? 0) + 1;
   }
   const selfBlock: DomainBlock = {
-    heading: "## self",
+    heading: "## domains/self",
     lines: renderEntryIndexLines(kept[1] ?? []),
   };
   // An empty domain stays in the Active domains index and gets no block, so

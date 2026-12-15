@@ -10,7 +10,7 @@ _避免_: 记忆项、memory item、记录。
 
 ## 记忆列表（memory list）
 
-`dual_mem_list_memories` 返回的只读清单：按 `global → shared → self` 分组，每条一行 `- [type] name — description · created ... · updated ... · file ...`（`updated` 同 `created` 时省略；无效文件列为 `! invalid ...`），支持 scope/domain/category、多词 AND 的 query（带命中字段与正文片段）、sort、limit/offset 与 includeBody；卡片默认直接列出同一份紧凑清单，不含正文，除非 `includeBody`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`。
+`dual_mem_list_memories` 返回的只读清单：按 `## global → ## domains/shared → ## domains/self` 分组，每条一行 `- [type] name — description · created ... · updated ... · file ...`（`updated` 同 `created` 时省略；无效文件列为 `! invalid ...`；每库头部带 index 用量），支持 scope/domain/category、多词 AND 的 query（带命中字段与正文片段）、sort、limit/offset 与 includeBody；卡片默认直接列出同一份紧凑清单，不含正文，除非 `includeBody`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`。
 
 _避免_: 记忆目录、memory table、entries dump.
 

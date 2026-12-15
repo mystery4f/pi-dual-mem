@@ -134,7 +134,7 @@ describe("/dual-mem show", () => {
     expect(message).toContain("## global");
     expect(message).toContain("- pnpm — use pnpm");
     expect(message).toContain("</dual-mem-memory>");
-    expect(message).not.toContain("## self");
+    expect(message).not.toContain("## domains/self");
     expect(message).not.toContain("Global memory");
     expect(message).not.toContain("This project");
   });
@@ -165,8 +165,8 @@ describe("/dual-mem show", () => {
     const message = await runCommand(fake, ctx, "show");
     expect(message).toContain("<dual-mem-memory dir=");
     const globalAt = message.indexOf("## global");
-    const sharedAt = message.indexOf("## shared");
-    const selfAt = message.indexOf("## self");
+    const sharedAt = message.indexOf("## domains/shared");
+    const selfAt = message.indexOf("## domains/self");
     expect(globalAt).toBeGreaterThanOrEqual(0);
     expect(sharedAt).toBeGreaterThan(globalAt);
     expect(selfAt).toBeGreaterThan(sharedAt);

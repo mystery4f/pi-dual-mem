@@ -213,6 +213,7 @@ describe("dual_mem_list_domains", () => {
     const text = textOf(result);
     expect(text).toContain("active   pi-plugin [built-in] — Building pi extensions (1 entries)");
     expect(text).toContain("inactive rust — Rust services (0 entries)");
+    expect(text).toContain("index 0 / 12,000 characters (0%)");
     expect(text).toContain("activated in this project: pi-plugin");
   });
 

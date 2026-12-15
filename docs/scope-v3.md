@@ -76,20 +76,20 @@
 ### 注入与快照
 
 - 固定 section 从三段改为三段：`dual-mem-global`、`dual-mem-domains`、`dual-mem-guidance`；不再设置 `dual-mem-project`。
-- `dual-mem-domains` 的内容按「`Active domains` 索引 → `## shared`（共享域按激活顺序，每域 `### <域名>`，空域不出块）→ `## self`」拼接，每块是索引行（不是全文）：
+- `dual-mem-domains` 的内容按「`Active domains` 索引 → `## domains/shared`（共享域按激活顺序，每域 `### <域名>`，空域不出块）→ `## domains/self`」拼接，每块是索引行（不是全文）：
 
 ```text
 Active domains:
 - this project — the current repository's own memory
 - pi-plugin — Building pi extensions and plugins
 
-## shared
+## domains/shared
 ### pi-plugin
 
 convention:
 - 对外名字一律带插件名前缀 — 工具下划线、命令连字符
 
-## self
+## domains/self
 
 architecture:
 - 快照按会话冻结 — 压缩后重建，写入不改当前快照
@@ -97,7 +97,7 @@ architecture:
 
 索引行格式：分类标题行 `category:`（不加粗），每条 `- name — description`（description 缺省取正文首句）；`^…^` 是指向条目文件的 wikilink 式记号，仅作展示。
 
-- `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明；没有说明时只写域名，例如内置域）；空共享域只出现在索引里，不产生条目块，自身域为空时不产生 `## self` 块，这样即使域是空的，模型也知道可以往哪里写。
+- `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明；没有说明时只写域名，例如内置域）；空共享域只出现在索引里，不产生条目块，自身域为空时不产生 `## domains/self` 块，这样即使域是空的，模型也知道可以往哪里写。
 - 没有任何共享域时省略索引；自身域也为空时整个 section 为空、照旧不渲染空 section。
 - 共享域的说明来自 `domainDefinitions`，随注入给模型看，作为写入路由的依据；内置域没有自带说明，同名用户定义可补上。
 - 条目顺序仍按分类固定顺序（ADR-0002），标签中和的规则扩展到 `dual-mem-domains`。
@@ -114,14 +114,15 @@ architecture:
 | `dual_mem_read` | `scope?`、`domain?` 都省略时返回索引（与注入同文本）加各库路径与条数；带 `name` 时返回该条完整正文，精确命中优先、唯一子串次之，0 条或多条列候选拒绝 |
 | `dual_mem_move` | `from` / `to` 取 `"global"`、`"self"` 或共享域名；跨库两阶段写入语义不变（ADR-0010） |
 | `dual_mem_create_domain` | `name`、`description`；写用户级 `pi-dual-mem.domainDefinitions`，返回定义与库路径 |
-| `dual_mem_list_domains` | 无必填参数；返回已定义域、是否被当前项目激活、条目数 |
-| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（仅 `scope: "domain"` 可用，省略或 `"self"` 为自身域）、`category?`（六分类过滤）、`query?`（空格分词 AND，不区分大小写，匹配名称/描述/正文并带命中的字段与正文片段）、`sort?`（`default` / `relevance` / `created` / `updated` / `name`，带 query 时默认 `relevance`）、`limit?`（每库默认 50）、`offset?`（默认 0）、`includeBody?`（默认 false，返回完整正文）；输出按 `global → shared → self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里，每条一行 `- [type] name — description · created ... [· updated ...] · file ...`，无效文件列 `! invalid ...`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`，分页标 `showing a-b of N` 并提示剩余条目的 `offset`；非法参数给教学式错误 |
+| `dual_mem_list_domains` | 无必填参数；返回已定义域、是否被当前项目激活、条目数与索引用量 |
+| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（仅 `scope: "domain"` 可用，省略或 `"self"` 为自身域）、`category?`（六分类过滤）、`query?`（空格分词 AND，不区分大小写，匹配名称/描述/正文并带命中的字段与正文片段）、`sort?`（`default` / `relevance` / `created` / `updated` / `name`，带 query 时默认 `relevance`）、`limit?`（每库默认 50）、`offset?`（默认 0）、`includeBody?`（默认 false，返回完整正文）；输出按 `global → shared → self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里，每条一行 `- [type] name — description · created ... [· updated ...] · file ...`，无效文件列 `! invalid ...`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`，分页标 `showing a-b of N` 并提示剩余条目的 `offset`，每库头部带 `index X / L characters (P%)`；非法参数给教学式错误 |
 
+- `dual_mem_read`、`dual_mem_upsert`、`dual_mem_list_domains`、`dual_mem_list_memories` 的输出都带库用量 `X / L characters (P%)`：90% 起追加 near-full 提示，100% 追加 full 提示与 `/dual-mem audit` 候选；模型据此判断容量，不把动态百分比写进系统提示快照。
 - 工具描述与参数说明全英文（项目规则）；`domain` 参数说明必须写清「省略即当前项目自身域」，并指向注入里的域说明。
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
 - `/dual-mem status`：全局库一行；每个激活域一行（路径、条目数、索引用量与百分比、备份路径）；未知域与坏定义在此点名。
 - `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
-- `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；参数非法时列出已知域。
+- `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## domains/shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## domains/self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
 - 编辑器上方一行 widget（`pi-dual-mem-status`）显示 `mem G <全局百分比> · S <自身域百分比>[ · D <激活域合计百分比>]  │  domains  ● self  ● <共享域>`；标签与分隔符用灰色，用量百分比低于 70% 绿、70–89% 琥珀、90% 及以上红；footer 状态栏不再写本插件状态；激活域合计 = 各域用量之和 ÷ 各域上限之和。
 
@@ -166,7 +167,7 @@ architecture:
 | 旧 `projects/<项目键>/MEMORY.md` 首次打开后出现 `domains/self/<项目键>/entries/*.md`，条数不变、每条正文含原行全文、原文件留 `.bak` | `test/unit/domain-store.test.ts` |
 | 新旧目录同时存在时用 `domains/self/`、给警告、旧目录不动 | `test/unit/domain-store.test.ts` |
 | `dual_mem_upsert` 省略 `domain` 写自身域；写 `domain: "pi-plugin"` 落共享域；未知域名拒绝并列出可选域，文件不变 | `test/unit/tool.test.ts` |
-| `dual_mem_read` 省略 scope 返回全局与全部激活域，每块带路径与用量 | `test/unit/tool.test.ts` |
+| `dual_mem_read` 省略 scope 返回全局与全部激活域，每块带路径、条数与索引用量 | `test/unit/tool.test.ts` |
 | `dual_mem_move` 支持 global / self / 共享域两两搬移；目标写失败源不动，删源失败回滚目标 | `test/unit/tool.test.ts` |
 | 索引超 `indexCharLimit` 时写入被拒（收缩放行）；注入总额超 `injectionCharLimit` 时按 modified 最旧截断并带标记，全局与自身域永不丢；正文超 4,000 / 描述超 200 拒绝写入，文件不变 | `test/unit/entry-store.test.ts`、`test/unit/injection-budget.test.ts` |
 | 卡片首行显示 `global` / `domain:self` / `domain:<name>`，80/120 列不越界 | `test/integration/render.test.ts` |
@@ -183,7 +184,7 @@ architecture:
 | 仓库内（向上找到 `.git`）自动激活 `git`；仓库根有 Maven/Gradle 构建文件自动激活 `java`；仓库根有 `tsconfig.json` 或 `typescript` 依赖自动激活 `typescript`；嵌套子目录里的构建文件或 tsconfig 不算 | `test/unit/builtin-domains.test.ts` |
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
-| `dual_mem_list_memories` 支持 scope/domain/category/多词 query 筛选、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
+| `dual_mem_list_memories` 支持 scope/domain/category/多词 query 筛选、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；每库头部带 index 用量；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
 | 编辑器上方 widget 显示 `mem G`/`S`/`D` 百分比与当前会话的 `● self`、各激活共享域彩色徽标，百分比按 70%/90% 阈值变色且标签为灰色；footer 状态栏无本插件状态 | `test/integration/command.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
 

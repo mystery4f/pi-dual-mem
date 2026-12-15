@@ -116,6 +116,7 @@ describe("dual_mem_read", () => {
     expect(text).toContain("[architecture] uses vitest");
     expect(text).toContain("[convention] prefix names");
     expect(text).toContain("entries");
+    expect(text).toMatch(/index [\d,]+ \/ 12,000 characters \(0%\)/);
     const details = result?.details as {
       libraries: Array<{ location: string; entries: unknown[] }>;
     };
@@ -183,6 +184,23 @@ describe("dual_mem_read", () => {
       'Unknown domain "no-such"',
     );
   });
+
+  it("reports a full index instead of hiding the limit", async () => {
+    const { root, dataDir, fake } = await setup({ indexCharLimit: 10 });
+    await seedEntry(dataDir, "global", "tight", "gotcha", "body");
+    const read = fake.tools.get("dual_mem_read");
+    const result = await read?.execute(
+      "read-full",
+      { scope: "global" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toMatch(
+      /index [\d,]+ \/ 10 characters \(100%, full; merge or delete entries first; \/dual-mem audit lists candidates\)/,
+    );
+  });
 });
 
 describe("dual_mem_upsert", () => {
@@ -210,6 +228,7 @@ describe("dual_mem_upsert", () => {
     const text = textOf(result as { content: Array<{ type: string; text?: string }> });
     expect(text).toContain("domain self");
     expect(text).toContain("takes effect in a new session");
+    expect(text).toMatch(/Index usage [\d,]+ \/ 12,000 characters \(0%\)/);
   });
 
   it("writes to a declared shared domain by name", async () => {

@@ -120,12 +120,13 @@ describe("dual_mem_list_memories", () => {
     const text = textOf(result);
     expect(text).toContain("<dual-mem-memory ");
     expect(text).toContain("</dual-mem-memory>");
-    expect(text.indexOf("## global")).toBeLessThan(text.indexOf("## shared"));
-    expect(text.indexOf("## shared")).toBeLessThan(text.indexOf("### pi-plugin"));
-    expect(text.indexOf("### pi-plugin")).toBeLessThan(text.indexOf("## self"));
+    expect(text.indexOf("## global")).toBeLessThan(text.indexOf("## domains/shared"));
+    expect(text.indexOf("## domains/shared")).toBeLessThan(text.indexOf("### pi-plugin"));
+    expect(text.indexOf("### pi-plugin")).toBeLessThan(text.indexOf("## domains/self"));
     expect(text).toContain("## global — 1 entry");
+    expect(text).toMatch(/## global — 1 entry · index [\d,]+ \/ 12,000 characters \(0%\)/);
     expect(text).toContain("### pi-plugin — 1 entry");
-    expect(text).toContain("## self — 1 entry");
+    expect(text).toContain("## domains/self — 1 entry");
     expect(text).toContain(
       "- [preference] use pnpm — Use pnpm everywhere · created 2026-01-02 03:04 · updated 2026-02-03 04:05 · file global/entries/use-pnpm.md",
     );
@@ -258,7 +259,7 @@ describe("dual_mem_list_memories", () => {
     const sharedOnly = await run({ scope: "domain", domain: "pi-plugin" });
     expect(sharedOnly.locations).toEqual(["pi-plugin"]);
     expect(sharedOnly.names).toEqual(["prefix names"]);
-    expect(sharedOnly.text).toContain("## shared");
+    expect(sharedOnly.text).toContain("## domains/shared");
     expect(sharedOnly.text).toContain("### pi-plugin — 1 entry");
 
     const conventionOnly = await run({ category: "convention" });
@@ -416,7 +417,7 @@ describe("dual_mem_list_memories", () => {
       undefined,
       createFakeContext({ cwd: root }),
     );
-    expect(textOf(capped)).toContain("## self — showing 1-50 of 51 entries");
+    expect(textOf(capped)).toContain("## domains/self — showing 1-50 of 51 entries");
     const cappedDetails = capped?.details as {
       filters: { limit: number };
       libraries: Array<{ entries: unknown[]; matchedEntries: number }>;
