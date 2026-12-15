@@ -7,6 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
@@ -252,22 +253,46 @@ async function showEntries(
     ctx.ui.notify(`Unknown library "${target}". Use all, global, self, or a domain name.`, "info");
     return;
   }
-  const lines: string[] = [];
-  for (const report of selected) {
-    if (lines.length > 0) lines.push("");
-    lines.push(highlight(`${report.label} (${report.store.dir})`));
-    lines.push("");
-    if (report.error !== undefined) {
-      lines.push(`unavailable: ${report.error}`);
-      continue;
-    }
-    if (report.entries.length === 0) {
-      lines.push("(empty)");
-      continue;
-    }
-    lines.push(...groupEntryLines(report.entries));
+  const globalReport = selected.find((report) => report.location === "global");
+  const selfReport = selected.find((report) => report.location === "self");
+  const sharedReports = selected.filter(
+    (report) => report.location !== "global" && report.location !== "self",
+  );
+  const dataDir = options.ensureConfig?.()?.dataDir ?? selected[0]?.store.dir ?? "";
+  const sections: string[] = [];
+  if (globalReport !== undefined) sections.push(`## global\n\n${renderReportBody(globalReport)}`);
+  if (sharedReports.length > 0) {
+    const domains = sharedReports.map(
+      (report) => `### ${report.location}\n\n${renderReportBody(report)}`,
+    );
+    sections.push(`## shared\n${domains.join("\n\n")}`);
   }
-  ctx.ui.notify(lines.join("\n"), "info");
+  if (selfReport !== undefined) sections.push(`## self\n\n${renderReportBody(selfReport)}`);
+  const message = [
+    `<dual-mem-memory dir="${displayMemoryPath(dataDir)}">`,
+    "",
+    sections.join("\n\n"),
+    "</dual-mem-memory>",
+  ].join("\n");
+  ctx.ui.notify(message, "info");
+}
+
+function renderReportBody(report: LibraryReport): string {
+  if (report.error !== undefined) return `unavailable: ${report.error}`;
+  if (report.entries.length === 0) return "(empty)";
+  return groupEntryLines(report.entries).join("\n");
+}
+
+/**
+ * Shorten the user's home directory to `~` and use forward slashes so the
+ * wrapper tag shows a portable path.
+ */
+export function displayMemoryPath(dir: string, home: string = homedir()): string {
+  const normalized = dir.replaceAll("\\", "/");
+  const homePosix = home.replaceAll("\\", "/").replace(/\/+$/, "");
+  if (normalized === homePosix) return "~";
+  if (normalized.startsWith(`${homePosix}/`)) return `~/${normalized.slice(homePosix.length + 1)}`;
+  return normalized;
 }
 
 async function showLog(
@@ -388,17 +413,7 @@ function describeLibrary(location: MemoryLocation, description?: string): string
 function formatEntryLine(entry: EntryRecord): string {
   const created = formatDate(entry.createdAt) ?? "unknown";
   const updated = formatDate(entry.modifiedAt) ?? created;
-  return `- ${indexDetail(entry)}  · created ${created} · updated ${updated}`;
-}
-
-/**
- * `ctx.ui.notify` wraps the whole message in the dim colour, so a library header
- * inside a multi-library report looks like every other line. Bold plus an accent
- * foreground makes it stand out; codes are closed with 22;39 so the dim wrapper
- * still applies to the lines below.
- */
-function highlight(text: string): string {
-  return `\x1b[1;38;5;75m${text}\x1b[22;39m`;
+  return `- ${indexDetail(entry)}\n  created ${created} · updated ${updated}`;
 }
 
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [

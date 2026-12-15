@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { displayMemoryPath } from "../../src/commands/memory.js";
 import { memorySections, renderSectionsForPrompt } from "../../src/injection.js";
 import { MEMORY_CATEGORIES, parseMemory } from "../../src/memory.js";
 
@@ -43,5 +44,19 @@ describe("renderSectionsForPrompt", () => {
     expect(rendered.startsWith("<dual-mem-domains>")).toBe(true);
     expect(rendered).not.toContain("<dual-mem-global>");
     expect(rendered).toContain("</dual-mem-domains>\n\n<dual-mem-guidance>");
+  });
+});
+
+describe("displayMemoryPath", () => {
+  it("shortens the home prefix and uses forward slashes", () => {
+    const home = "C:\\Users\\Administrator";
+    expect(displayMemoryPath("C:\\Users\\Administrator\\.pi\\agent\\dual-mem", home)).toBe(
+      "~/.pi/agent/dual-mem",
+    );
+    expect(displayMemoryPath("/home/me/.pi/agent/dual-mem", "/home/me")).toBe(
+      "~/.pi/agent/dual-mem",
+    );
+    expect(displayMemoryPath("/tmp/dual-mem", "/home/me")).toBe("/tmp/dual-mem");
+    expect(displayMemoryPath("/home/me", "/home/me")).toBe("~");
   });
 });

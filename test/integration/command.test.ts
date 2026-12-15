@@ -26,11 +26,11 @@ afterEach(async () => {
   roots.length = 0;
 });
 
-async function setup() {
+async function setup(config: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-command-"));
   roots.push(root);
   const dataDir = join(root, "data");
-  const { agentDir } = await seedUserConfig(root, { dataDir });
+  const { agentDir } = await seedUserConfig(root, { dataDir, ...config });
   const fake = createFakePi();
   piDualMemExtension(fake.api, { agentDir, cwd: root });
   const ctx = createFakeContext({ cwd: root, sessionId: "command-session" });
@@ -124,9 +124,50 @@ describe("/dual-mem show", () => {
     });
 
     const message = await runCommand(fake, ctx, "show global");
-    expect(message).toContain("Global memory");
+    expect(message).toContain("<dual-mem-memory dir=");
+    expect(message).toContain("## global");
     expect(message).toContain("- pnpm — use pnpm");
+    expect(message).toContain("</dual-mem-memory>");
+    expect(message).not.toContain("## self");
+    expect(message).not.toContain("Global memory");
     expect(message).not.toContain("This project");
+  });
+
+  it("groups global, shared and self in order and marks empty domains", async () => {
+    const { fake, ctx } = await setup({
+      domainDefinitions: { rust: "Rust services" },
+      defaultDomains: ["rust", "git"],
+    });
+    await upsertEntry(fake, ctx, "show-g", {
+      scope: "global",
+      category: "preference",
+      name: "pnpm",
+      content: "use pnpm",
+    });
+    await upsertEntry(fake, ctx, "show-s", {
+      category: "architecture",
+      name: "vitest",
+      content: "uses vitest",
+    });
+    await upsertEntry(fake, ctx, "show-r", {
+      scope: "domain",
+      domain: "rust",
+      category: "gotcha",
+      name: "cargo",
+      content: "cargo build",
+    });
+    const message = await runCommand(fake, ctx, "show");
+    expect(message).toContain("<dual-mem-memory dir=");
+    const globalAt = message.indexOf("## global");
+    const sharedAt = message.indexOf("## shared");
+    const selfAt = message.indexOf("## self");
+    expect(globalAt).toBeGreaterThanOrEqual(0);
+    expect(sharedAt).toBeGreaterThan(globalAt);
+    expect(selfAt).toBeGreaterThan(sharedAt);
+    expect(message).toContain("### rust\n\n**gotcha:**\n- cargo — cargo build");
+    expect(message).toContain("### git\n\n(empty)");
+    expect(message).not.toContain("### global");
+    expect(message).not.toContain("### self");
   });
 
   it("prints usage for an unknown target", async () => {
@@ -188,6 +229,7 @@ describe("changes, undo and dates", () => {
     const show = await runCommand(fake, ctx, "show global");
     expect(show).toContain("created ");
     expect(show).toContain("updated ");
+    expect(show).toMatch(/^ {2}created .+ · updated .+$/m);
 
     const log = await runCommand(fake, ctx, "log 5");
     expect(log).toContain("upsert");
