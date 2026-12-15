@@ -10,6 +10,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+
+const ESC = String.fromCharCode(27);
+function stripAnsi(text: string): string {
+  return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
+}
+
 import { SCHEMA_URL } from "../../src/config.js";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
@@ -209,7 +215,10 @@ describe("status widget", () => {
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
     const line = sessionCtx.testUi.widgets.get("pi-dual-mem-status")?.join("\n");
     expect(line).toBeDefined();
-    expect(line).toMatch(/mem G [1-9]\d*% · S 0%/);
+    const plain = stripAnsi(line ?? "");
+    expect(plain).toMatch(/mem G [1-9]\d*% · S 0%/);
+    expect(line).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
+    expect(line).toMatch(/\d+%/);
     expect(line).toContain("● self");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
@@ -222,7 +231,8 @@ describe("status widget", () => {
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-domains-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
     const line = sessionCtx.testUi.widgets.get("pi-dual-mem-status")?.join("\n") ?? "";
-    expect(line).toMatch(/mem G \d+% · S \d+% · D \d+%/);
+    const plain = stripAnsi(line);
+    expect(plain).toMatch(/mem G \d+% · S \d+% · D \d+%/);
     expect(line).toContain("● self");
     expect(line).toContain("● pi-plugin");
     expect(line).toContain("\x1b[38;2;");

@@ -123,7 +123,7 @@ architecture:
 - `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
 - `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
-- 编辑器上方一行 widget（`pi-dual-mem-status`）显示 `mem G <全局百分比> · S <自身域百分比>[ · D <激活域合计百分比>]  │  domains  ● self  ● <共享域>`；footer 状态栏不再写本插件状态；激活域合计 = 各域用量之和 ÷ 各域上限之和。
+- 编辑器上方一行 widget（`pi-dual-mem-status`）显示 `mem G <全局百分比> · S <自身域百分比>[ · D <激活域合计百分比>]  │  domains  ● self  ● <共享域>`；标签与分隔符用灰色，用量百分比低于 70% 绿、70–89% 琥珀、90% 及以上红；footer 状态栏不再写本插件状态；激活域合计 = 各域用量之和 ÷ 各域上限之和。
 
 ### 迁移与兼容
 
@@ -184,7 +184,7 @@ architecture:
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
 | `dual_mem_list_memories` 支持 scope/domain/category/多词 query 筛选、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
-| 编辑器上方 widget 显示 `mem G`/`S`/`D` 百分比与当前会话的 `● self`、各激活共享域彩色徽标；footer 状态栏无本插件状态 | `test/integration/command.test.ts` |
+| 编辑器上方 widget 显示 `mem G`/`S`/`D` 百分比与当前会话的 `● self`、各激活共享域彩色徽标，百分比按 70%/90% 阈值变色且标签为灰色；footer 状态栏无本插件状态 | `test/integration/command.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
 
 ## 切片顺序（签字后建票）

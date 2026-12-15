@@ -227,16 +227,26 @@ async function buildStatus(
       (location) => location !== "global" && location !== "self",
     );
     const shared = sharedLocations.map((location) => usageByLocation.get(location) ?? 0);
-    const parts = [`mem G ${global}%`, `S ${self}%`];
+    const parts = [styleUsage("mem G", global), styleUsage("S", self)];
     if (shared.length > 0) {
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
-      parts.push(`D ${percentOf(usageSum, indexLimit * shared.length)}%`);
+      parts.push(styleUsage("D", percentOf(usageSum, indexLimit * shared.length)));
     }
-    const separator = "\x1b[38;2;118;129;134m│\x1b[0m";
-    return `${parts.join(" · ")}  ${separator}  ${renderDomainBadges(libraries.map((library) => library.location))}`;
+    const separator = `\x1b[${MUTED_COLOR}m│\x1b[0m`;
+    const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
+    return `${parts.join(` ${dot} `)}  ${separator}  ${renderDomainBadges(libraries.map((library) => library.location))}`;
   } catch {
     return "memory unavailable";
   }
+}
+
+const MUTED_COLOR = "38;2;118;129;134";
+
+/** Muted label with a usage percentage colored green, amber or red at 70% and 90%. */
+function styleUsage(label: string, percent: number): string {
+  const color =
+    percent >= 90 ? "38;2;224;108;108" : percent >= 70 ? "38;2;222;141;90" : "38;2;104;183;141";
+  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[${color}m${percent}%\x1b[0m`;
 }
 
 const DOMAIN_BADGE_COLORS = [
@@ -254,7 +264,7 @@ function renderDomainBadges(locations: readonly string[]): string {
     const color = DOMAIN_BADGE_COLORS[index % DOMAIN_BADGE_COLORS.length] ?? "38;2;167;152;215";
     badges.push(`\x1b[${color}m● ${name}\x1b[0m`);
   });
-  return `\x1b[38;2;118;129;134mdomains\x1b[0m  ${badges.join("  ")}`;
+  return `\x1b[${MUTED_COLOR}mdomains\x1b[0m  ${badges.join("  ")}`;
 }
 
 function percentOf(usage: number, limit: number): number {
