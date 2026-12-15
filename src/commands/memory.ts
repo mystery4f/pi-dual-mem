@@ -7,13 +7,14 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import { addDomainDefinition } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
+import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
@@ -268,7 +269,11 @@ async function showEntries(
     );
     sections.push(`## domains/shared\n${domains.join("\n\n")}`);
   }
-  if (selfReport !== undefined) sections.push(`## domains/self\n\n${renderReportBody(selfReport)}`);
+  if (selfReport !== undefined) {
+    const selfPath = relative(dataDir, selfReport.store.dir).replaceAll("\\", "/");
+    const heading = renderDomainHeading(SELF_DOMAIN_HEADING, selfPath);
+    sections.push(`${heading}\n\n${renderReportBody(selfReport)}`);
+  }
   const message = [
     `<dual-mem-memory dir="${displayMemoryPath(dataDir)}">`,
     "",

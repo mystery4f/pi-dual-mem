@@ -93,12 +93,14 @@ convention:
 - 对外名字一律带插件名前缀 — 工具下划线、命令连字符
 
 ## domains/self
+> <dataDir>/domains/self/<编码后的项目键>/entries
 
 architecture:
 - 快照按会话冻结 — 压缩后重建，写入不改当前快照
 ```
 
 索引行格式：分类标题行 `category:`（不加粗），每条 `- name — description`（description 缺省取正文首句）；`^…^` 是指向条目文件的 wikilink 式记号，仅作展示。
+- 自身域标题下紧跟一行 `> <实际 entries 目录>`，直接把编码后的项目键与绝对路径交给模型，省去从 remote / 项目键反推；共享域路径由域名固定推导，不加这行。
 
 - `dual-mem-domains` 开头先列一个 `Active domains` 索引：自身域一行，每个共享域一行（域名 + 说明；没有说明时只写域名，例如内置域）；空共享域只出现在索引里，不产生条目块，自身域为空时不产生 `## domains/self` 块，这样即使域是空的，模型也知道可以往哪里写。
 - 没有任何共享域时省略索引；自身域也为空时整个 section 为空、照旧不渲染空 section。
@@ -125,7 +127,7 @@ architecture:
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
 - `/dual-mem status`：全局库一行；每个激活域一行（路径、条目数、索引用量与百分比、备份路径）；未知域与坏定义在此点名。
 - `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
-- `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## domains/shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## domains/self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；参数非法时列出已知域。
+- `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## domains/shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## domains/self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；`## domains/self` 下补一行相对路径 `> domains/self/<键>/entries`，不再重复绝对路径；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
 - 编辑器上方一行 widget（`pi-dual-mem-status`）显示 `mem G <全局百分比> · S <自身域百分比>[ · D <激活域合计百分比>]  │  domains  ● self  ● <共享域>`；标签与分隔符用灰色，用量百分比低于 70% 绿、70–89% 琥珀、90% 及以上红；footer 状态栏不再写本插件状态；激活域合计 = 各域用量之和 ÷ 各域上限之和。
 

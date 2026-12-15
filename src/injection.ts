@@ -8,6 +8,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
+import { renderDomainHeading } from "./domain-heading.js";
 import type { EntryRecord } from "./entry-file.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 
@@ -35,6 +36,8 @@ const CLOSING_TAG_PATTERN = new RegExp(`<\\s*/\\s*(${CONTENT_SECTIONS.join("|")}
 export interface DomainBlock {
   /** Heading line: `## domains/self` or `### <name>`. */
   readonly heading: string;
+  /** Absolute entry directory shown under the heading, when known. */
+  readonly path?: string;
   /** Index lines of the block, already neutralized. */
   readonly lines: readonly string[];
 }
@@ -93,12 +96,18 @@ export function renderDomainsSection(input: DomainsSectionInput): string {
   }
   const blocks = input.shared
     .filter((block) => block.lines.length > 0)
-    .map((block) => [block.heading, "", ...block.lines].join("\n"));
+    .map((block) => renderDomainBlock(block));
   if (blocks.length > 0) parts.push(`## domains/shared\n${blocks.join("\n\n")}`);
-  if (input.self.lines.length > 0) {
-    parts.push(`${input.self.heading}\n\n${input.self.lines.join("\n")}`);
-  }
+  if (input.self.lines.length > 0) parts.push(renderDomainBlock(input.self));
   return parts.join("\n\n");
+}
+
+function renderDomainBlock(block: DomainBlock): string {
+  const heading = renderDomainHeading(
+    block.heading,
+    block.path === undefined ? undefined : neutralizeClosingTags(block.path),
+  );
+  return [heading, "", ...block.lines].join("\n");
 }
 
 /** Index lines for entry records (entry-file stores) in injection order. */

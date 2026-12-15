@@ -149,6 +149,11 @@ describe("domains section injection", () => {
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
     expect(domains).toContain("## domains/self");
+    const selfPathMatch = domains.match(/## domains\/self\n> ([^\n]+)/);
+    expect(selfPathMatch).not.toBeNull();
+    const selfPath = selfPathMatch?.[1] ?? "";
+    expect(selfPath).not.toBe("");
+    expect(await realpath(selfPath)).toBe(await realpath(selfDir));
     expect(domains).toContain(
       "architecture:\n- uses vitest — uses vitest with a single unit config",
     );

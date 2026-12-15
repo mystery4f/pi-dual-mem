@@ -170,6 +170,7 @@ describe("/dual-mem show", () => {
     expect(globalAt).toBeGreaterThanOrEqual(0);
     expect(sharedAt).toBeGreaterThan(globalAt);
     expect(selfAt).toBeGreaterThan(sharedAt);
+    expect(message).toMatch(/## domains\/self\n> domains\/self\/[^\n]+\/entries/);
     expect(message).toContain("### rust\n\ngotcha:\n- cargo — cargo build");
     expect(message).toContain("### git\n\n(empty)");
     expect(message).not.toContain("### global");

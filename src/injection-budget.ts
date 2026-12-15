@@ -7,6 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SELF_DOMAIN_HEADING } from "./domain-heading.js";
 import type { DomainLayout } from "./domain-store.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
@@ -18,6 +19,8 @@ export interface PendingSections {
   readonly readable: boolean;
   readonly global: EntryRecord[];
   readonly self: EntryRecord[];
+  /** Absolute entry directory of the self domain, shown in the injected block. */
+  readonly selfPath?: string;
   readonly shared: {
     readonly name: string;
     readonly description?: string;
@@ -64,7 +67,8 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     dropped[index] = (dropped[index] ?? 0) + 1;
   }
   const selfBlock: DomainBlock = {
-    heading: "## domains/self",
+    heading: SELF_DOMAIN_HEADING,
+    ...(state.selfPath === undefined ? {} : { path: state.selfPath }),
     lines: renderEntryIndexLines(kept[1] ?? []),
   };
   // An empty domain stays in the Active domains index and gets no block, so
@@ -113,8 +117,10 @@ export async function collectSections(
   const self: EntryRecord[] = [];
   const shared: PendingSections["shared"][number][] = [];
   let readable = true;
+  let selfPath: string | undefined;
   try {
     const resolved = await layout.resolve(ctx.cwd);
+    selfPath = resolved.self.dir;
     self.push(...(await resolved.self.read()).entries);
     for (const item of resolved.shared) {
       shared.push({
@@ -126,5 +132,5 @@ export async function collectSections(
   } catch {
     readable = false;
   }
-  return { readable, global, self, shared };
+  return { readable, global, self, selfPath, shared };
 }
