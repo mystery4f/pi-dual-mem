@@ -8,7 +8,7 @@
  */
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { ChangeLog } from "../changes.js";
+import { type ChangeLog, changeOriginFor, changeTargetFor } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { moveEntryBetween } from "../entry-move.js";
@@ -262,20 +262,13 @@ async function performMove(
     if (options.changeLog !== undefined) {
       try {
         await options.changeLog.append({
-          scope: "domain",
-          ...(from === "global"
-            ? { scope: "global" as const }
-            : from === "self"
-              ? {}
-              : { domain: from }),
+          ...changeOriginFor(from),
           operation: "move",
           oldContent: result.value.entry.body,
           newContent: result.value.entry.body,
           oldCategory: result.value.entry.type,
           newCategory: result.value.entry.type,
-          ...(to === "global"
-            ? { targetScope: "global" as const }
-            : { targetScope: "domain" as const, targetDomain: to }),
+          ...changeTargetFor(to),
           name: result.value.entry.name,
           oldDescription: result.value.entry.description ?? null,
           newDescription: result.value.entry.description ?? null,

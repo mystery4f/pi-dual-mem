@@ -90,7 +90,7 @@ export class DomainStores {
             resolved.shared.length > 0
               ? resolved.shared.map((entry) => entry.name).join(", ")
               : "(none)"
-          }. Omit the domain to write to this project's own domain (self).`,
+          }. Omit the domain to write to this project's own domain (self). To activate a shared domain, add its name to the "domains" list in the project's .pi/pi-dual-mem.json, then start a new session or run /dual-mem refresh; dual_mem_list_domains shows defined domains and their activation state.`,
         ),
       };
     }

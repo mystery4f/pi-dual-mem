@@ -33,7 +33,9 @@ function writePackage(dir: string, manifest: unknown): void {
 describe("built-in domains", () => {
   it("derives the guidance examples from the built-in domain list", () => {
     const names = BUILT_IN_DOMAINS.map((domain) => domain.name).join(", ");
-    expect(MEMORY_GUIDANCE).toContain(`use an existing shared domain such as ${names}.`);
+    expect(MEMORY_GUIDANCE).toContain(
+      `use an existing shared domain such as ${names} when it is active in this project.`,
+    );
   });
   it("ships a name and detection for every built-in domain, without a description", () => {
     expect(BUILT_IN_DOMAINS.map((domain) => domain.name)).toEqual([

@@ -180,9 +180,10 @@ describe("dual_mem_read", () => {
       createFakeContext({ cwd: root }),
     );
     expect(result?.isError).toBe(true);
-    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      'Unknown domain "no-such"',
-    );
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain('Unknown domain "no-such"');
+    expect(text).toContain(".pi/pi-dual-mem.json");
+    expect(text).toContain("dual_mem_list_domains");
   });
 
   it("reports a full index instead of hiding the limit", async () => {
@@ -255,6 +256,43 @@ describe("dual_mem_upsert", () => {
     expect(files.some((file) => file.endsWith(".md"))).toBe(true);
   });
 
+  it("picks up a project domain activated mid-session on the next tool call", async () => {
+    const { root, dataDir, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const first = await upsert?.execute(
+      "reload-0",
+      {
+        scope: "global",
+        category: "preference",
+        name: "seed",
+        content: "seed fact",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(first?.isError).toBeFalsy();
+
+    await declareDomain(root, "git");
+    const result = await upsert?.execute(
+      "reload-1",
+      {
+        scope: "domain",
+        domain: "git",
+        category: "convention",
+        name: "commit style",
+        content: "Use conventional commits",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    const files = await readdir(join(dataDir, "domains", "shared", "git", "entries"));
+    expect(files.some((file) => file.endsWith(".md"))).toBe(true);
+  });
+
   it("writes to global with scope global", async () => {
     const { root, dataDir, fake } = await setup();
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -292,9 +330,10 @@ describe("dual_mem_upsert", () => {
       createFakeContext({ cwd: root }),
     );
     expect(result?.isError).toBe(true);
-    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      'Unknown domain "no-such"',
-    );
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain('Unknown domain "no-such"');
+    expect(text).toContain(".pi/pi-dual-mem.json");
+    expect(text).toContain("dual_mem_list_domains");
     await expect(readFile(join(dataDir, "domains", "shared"), "utf8")).rejects.toThrow();
   });
 
@@ -350,6 +389,26 @@ describe("dual_mem_upsert", () => {
     expect(files).toHaveLength(1);
     const content = await readFile(join(entriesDir, files[0] ?? ""), "utf8");
     expect(content).toContain("second body");
+  });
+
+  it("records a global upsert with scope global and no domain field", async () => {
+    const { root, dataDir, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    await fake.tools
+      .get("dual_mem_upsert")
+      ?.execute(
+        "log-global-1",
+        { scope: "global", category: "preference", name: "global log", content: "global log fact" },
+        undefined,
+        undefined,
+        ctx,
+      );
+    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { scope?: string; domain?: string; operation?: string });
+    expect(records.at(-1)).toMatchObject({ scope: "global", operation: "upsert" });
+    expect(records.at(-1)?.domain).toBeUndefined();
   });
 });
 
@@ -426,6 +485,12 @@ describe("dual_mem_delete", () => {
       file.endsWith(".md"),
     );
     expect(files).toHaveLength(0);
+    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { scope?: string; domain?: string; operation?: string });
+    expect(records.at(-1)).toMatchObject({ scope: "global", operation: "delete" });
+    expect(records.at(-1)?.domain).toBeUndefined();
   });
 });
 

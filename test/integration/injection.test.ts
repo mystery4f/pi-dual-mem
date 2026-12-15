@@ -125,6 +125,23 @@ describe("global memory injection", () => {
       fake.entries.filter((entry) => entry.customType === "pi-dual-mem:snapshot"),
     ).toHaveLength(1);
   });
+
+  it("describes the v3 write contract, activation path and detail routing in guidance", async () => {
+    const { fake } = await setup();
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ sessionId: "session-guidance" }),
+    );
+    const guidance = event.systemPromptOptions.sections["dual-mem-guidance"] ?? "";
+    expect(guidance).not.toContain("replaces");
+    expect(guidance).toContain("using the same name and library");
+    expect(guidance).toContain('add its name to the "domains" array');
+    expect(guidance).toContain("declared but inactive domain is rejected");
+    expect(guidance).toContain("memory-detail or notes layer");
+    expect(guidance).toContain("repository docs");
+  });
 });
 
 describe("domains section injection", () => {

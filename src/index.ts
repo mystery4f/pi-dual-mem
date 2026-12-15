@@ -43,7 +43,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let config: DualMemConfig = loadConfig();
   let configLoaded = false;
   const agentDir = options.agentDir ?? getAgentDir();
-  const configCwd = options.cwd ?? process.cwd();
+  let configCwd = options.cwd ?? process.cwd();
 
   const changeLog = new ChangeLog(config.dataDir);
   const pendingWrites = new PendingWrites();
@@ -65,9 +65,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     indexLimit: config.indexCharLimit,
   });
 
+  let configSignature = "";
   const applyConfig = (next: DualMemConfig): void => {
     config = next;
     configLoaded = true;
+    configSignature = JSON.stringify(next);
     changeLog.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
@@ -88,10 +90,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     });
   };
   const ensureConfig = (): DualMemConfig => {
-    if (!configLoaded) applyConfig(loadConfig({ agentDir, cwd: configCwd }));
+    const next = loadConfig({ agentDir, cwd: configCwd });
+    if (!configLoaded || JSON.stringify(next) !== configSignature) applyConfig(next);
     return config;
   };
   const refreshConfig = (cwd: string): DualMemConfig => {
+    configCwd = cwd;
     applyConfig(loadConfig({ agentDir, cwd }));
     return config;
   };

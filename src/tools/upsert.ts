@@ -10,7 +10,7 @@
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { formatIndexCapacity } from "../capacity.js";
-import type { ChangeLog } from "../changes.js";
+import { type ChangeLog, changeOriginFor } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryStore } from "../entry-store.js";
@@ -301,8 +301,7 @@ async function performUpsert(
     if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
       try {
         await options.changeLog.append({
-          scope: "domain",
-          ...(location === "self" ? {} : { domain: location }),
+          ...changeOriginFor(location),
           operation: "upsert",
           oldContent: result.value.previous?.body ?? null,
           newContent: result.value.entry.body,

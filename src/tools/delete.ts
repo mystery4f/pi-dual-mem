@@ -7,7 +7,7 @@
  */
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { ChangeLog } from "../changes.js";
+import { type ChangeLog, changeOriginFor } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryStore } from "../entry-store.js";
@@ -227,8 +227,7 @@ async function performDelete(
     if (options.changeLog !== undefined) {
       try {
         await options.changeLog.append({
-          scope: "domain",
-          ...(location === "self" ? {} : { domain: location }),
+          ...changeOriginFor(location),
           operation: "delete",
           oldContent: result.value.deleted.body,
           newContent: null,

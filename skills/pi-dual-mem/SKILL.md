@@ -41,7 +41,7 @@ Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at t
 | `dataDir` | `<agentDir>/dual-mem` | Root directory; `~` expands to the user's home and `~/x` is `x` under home |
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 ## Entry details
-An entry is a summary: what is true, where it lives, or what to do next. Detail that does not fit the body limit goes into a second entry of the same domain, not a note file — v3 has no notes; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read.
+An entry is a summary: what is true, where it lives, or what to do next; the body holds that atomic fact up to the 4,000-character limit. v3 has no separate memory-detail or `notes/` layer (ADR-0016 abolished it). Long details (commands, logs, tables, long lists, steps, design rationale) belong in repository docs such as ADRs, scope docs or README, not in memory; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read. Split independent atomic facts into separate entries only when each is a memory-worthy summary.
 ## How the self-domain key is named
 The key comes from the current repository's git remotes. The plugin sorts remotes by name and takes the first usable URL:
 - A URL is normalized to `host[:port]/path`, dropping credentials and a trailing `.git`, for example `github.com/owner/repo`.

@@ -43,6 +43,22 @@ export interface ChangeRecord {
 
 export type ChangeInput = Omit<ChangeRecord, "id" | "timestamp">;
 
+/** Change-log scope and optional domain for a source library. */
+export function changeOriginFor(location: string): { scope: MemoryScope; domain?: string } {
+  if (location === "global") return { scope: "global" };
+  if (location === "self") return { scope: "domain" };
+  return { scope: "domain", domain: location };
+}
+
+/** Change-log destination fields for a move target library. */
+export function changeTargetFor(location: string): {
+  targetScope: MemoryScope;
+  targetDomain?: string;
+} {
+  if (location === "global") return { targetScope: "global" };
+  if (location === "self") return { targetScope: "domain" };
+  return { targetScope: "domain", targetDomain: location };
+}
 export class ChangeLog {
   filePath: string;
 
