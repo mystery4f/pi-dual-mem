@@ -46,7 +46,7 @@ _避免_: 领域声明、domain config、域注册。
 
 ## 内置域（built-in domain）
 
-定义随插件发布的共享域，不写进 `domainDefinitions`，由识别规则自动激活。目前只有 `pi-plugin`：仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home（`<home>/.pi`）时激活；同名用户定义覆盖内置说明（ADR-0018）。
+定义随插件发布的共享域，不写进 `domainDefinitions`，由识别规则自动激活。现有四个：`pi-plugin`（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git`（cwd 位于带 `.git` 的仓库内）、`java`（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript`（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置说明（ADR-0018）。
 
 _避免_: 默认域、系统域、内置库。
 

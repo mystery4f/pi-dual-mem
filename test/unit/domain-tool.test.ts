@@ -216,7 +216,7 @@ describe("dual_mem_list_domains", () => {
     expect(text).toContain("activated in this project: pi-plugin");
   });
 
-  it("lists the built-in pi-plugin definition on a fresh project", async () => {
+  it("lists the built-in domain definitions on a fresh project", async () => {
     const { fake } = await setup();
     const tool = fake.tools.get("dual_mem_list_domains");
     const result = await tool?.execute(
@@ -227,8 +227,11 @@ describe("dual_mem_list_domains", () => {
       createFakeContext({ cwd: root }),
     );
     const text = textOf(result);
-    expect(text).toContain("domains defined: 1");
+    expect(text).toContain("domains defined: 4");
+    expect(text).toContain("inactive git — ");
+    expect(text).toContain("inactive java — ");
     expect(text).toContain("inactive pi-plugin — Building pi extensions");
+    expect(text).toContain("inactive typescript — ");
     expect(text).toContain("activated in this project: (none)");
   });
 });

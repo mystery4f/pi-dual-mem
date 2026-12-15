@@ -149,7 +149,7 @@ describe("/dual-mem argument completion", () => {
     );
     expect(values("sh")).toEqual(["show"]);
     expect(values("show ")).toEqual(expect.arrayContaining(["all", "global", "self"]));
-    expect(values("show g")).toEqual(["global"]);
+    expect(values("show g")).toEqual(["global", "git"]);
     expect(values("domain ")).toEqual(["new"]);
     expect(values("zz")).toEqual([]);
   });

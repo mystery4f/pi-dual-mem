@@ -194,9 +194,10 @@ describe("loadConfig files", () => {
     );
     const config = loadConfig({ agentDir, cwd: join(root, "src") });
     expect(config.domainDefinitions["pi-plugin"]?.name).toBe("pi-plugin");
-    expect(config.activeDomains).toEqual(["pi-plugin"]);
+    expect(config.activeDomains).toEqual(["pi-plugin", "git"]);
     expect(config.detectedDomains).toEqual([
       { name: "pi-plugin", reason: "package.json pi manifest" },
+      { name: "git", reason: "git repository" },
     ]);
   });
 

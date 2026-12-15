@@ -1,10 +1,10 @@
 /**
  * Built-in shared domains: a definition that ships with the plugin, so no
  * `domainDefinitions` entry is needed, and a detection that activates the
- * domain without a project declaration. `pi-plugin` is the only entry today.
- * It activates in a pi package checkout (root `package.json` with a `pi`
- * resource manifest) and inside the pi home (`<home>/.pi`), the two places
- * where plugin, prompt and tool work happens.
+ * domain without a project declaration. `pi-plugin` activates in a pi package
+ * checkout (root `package.json` with a `pi` resource manifest) or inside the
+ * pi home (`<home>/.pi`); `git` activates in any repository checkout; `java`
+ * and `typescript` activate on their build and config files at the repo root.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -34,12 +34,39 @@ export interface BuiltInDomain {
 /** Resource fields pi accepts under the `pi` key (dist/core/pi-manifest.js). */
 const PI_RESOURCE_FIELDS = ["extensions", "skills", "prompts", "themes"] as const;
 
+/** Root files that mark a Java project; the first match becomes the status reason. */
+const JAVA_BUILD_FILES = [
+  "pom.xml",
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+] as const;
+
+/** package.json sections whose dependencies mark a TypeScript project. */
+const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies"] as const;
+
 export const BUILT_IN_DOMAINS: readonly BuiltInDomain[] = [
   {
     name: "pi-plugin",
     description:
       "Building pi extensions: plugin structure, tool and command registration, prompt sections, UI, packaging and release.",
     detect: detectPiPlugin,
+  },
+  {
+    name: "git",
+    description: "Git workflow, repository hygiene and version control conventions.",
+    detect: detectGit,
+  },
+  {
+    name: "java",
+    description: "Java development: build tools, JVM conventions and project layout.",
+    detect: detectJava,
+  },
+  {
+    name: "typescript",
+    description: "TypeScript development: types, tooling and coding conventions.",
+    detect: detectTypeScript,
   },
 ];
 
@@ -60,35 +87,75 @@ function detectPiPlugin(context: DetectionContext): string | undefined {
   return undefined;
 }
 
+/** `git`: any checkout whose root carries a `.git` marker. */
+function detectGit(context: DetectionContext): string | undefined {
+  if (context.cwd === undefined) return undefined;
+  return findRepositoryRoot(context.cwd) === undefined ? undefined : "git repository";
+}
+
+/** `java`: a Maven or Gradle build file at the repository root. */
+function detectJava(context: DetectionContext): string | undefined {
+  if (context.cwd === undefined) return undefined;
+  const root = repositoryRoot(context.cwd);
+  return JAVA_BUILD_FILES.find((file) => existsSync(join(root, file)));
+}
+
+/** `typescript`: a root `tsconfig.json` or a root package that depends on typescript. */
+function detectTypeScript(context: DetectionContext): string | undefined {
+  if (context.cwd === undefined) return undefined;
+  const root = repositoryRoot(context.cwd);
+  if (existsSync(join(root, "tsconfig.json"))) return "tsconfig.json";
+  if (hasDependency(join(root, "package.json"), "typescript")) {
+    return "package.json typescript dependency";
+  }
+  return undefined;
+}
+
 /** True when the repository root declares pi resources in its `pi` manifest. */
 export function isPiPackage(cwd: string): boolean {
   return hasPiResourceManifest(join(repositoryRoot(cwd), "package.json"));
 }
 
-/** The repository root: the first ancestor with `.git`, else `cwd` itself. */
-function repositoryRoot(cwd: string): string {
-  const start = resolve(cwd);
-  let dir = start;
+/** The first ancestor with `.git`, or undefined when cwd is not in a repository. */
+function findRepositoryRoot(cwd: string): string | undefined {
+  let dir = resolve(cwd);
   for (;;) {
     if (existsSync(join(dir, ".git"))) return dir;
     const parent = dirname(dir);
-    if (parent === dir) return start;
+    if (parent === dir) return undefined;
     dir = parent;
   }
 }
 
-function hasPiResourceManifest(packageJsonPath: string): boolean {
-  let manifest: unknown;
+/** The repository root: the first ancestor with `.git`, else `cwd` itself. */
+function repositoryRoot(cwd: string): string {
+  return findRepositoryRoot(cwd) ?? resolve(cwd);
+}
+
+function readPackageJson(packageJsonPath: string): unknown {
   try {
-    manifest = JSON.parse(stripBom(readFileSync(packageJsonPath, "utf8")));
+    return JSON.parse(stripBom(readFileSync(packageJsonPath, "utf8")));
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+function hasPiResourceManifest(packageJsonPath: string): boolean {
+  const manifest = readPackageJson(packageJsonPath);
   if (!isRecord(manifest) || !isRecord(manifest.pi)) return false;
   const pi = manifest.pi;
   return PI_RESOURCE_FIELDS.some((field) => {
     const entries = pi[field];
     return Array.isArray(entries) && entries.every((entry) => typeof entry === "string");
+  });
+}
+
+function hasDependency(packageJsonPath: string, dependency: string): boolean {
+  const manifest = readPackageJson(packageJsonPath);
+  if (!isRecord(manifest)) return false;
+  return DEPENDENCY_FIELDS.some((field) => {
+    const dependencies = manifest[field];
+    return isRecord(dependencies) && Object.hasOwn(dependencies, dependency);
   });
 }
 

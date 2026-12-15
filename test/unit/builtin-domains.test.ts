@@ -1,7 +1,8 @@
 /**
- * Built-in domain detection: the pi-plugin domain activates in a pi package
- * checkout (root `package.json` with a `pi` resource manifest) or inside the
- * pi home (`<home>/.pi`), and nowhere else.
+ * Built-in domain detection: `pi-plugin` activates in a pi package checkout
+ * (root `package.json` with a `pi` resource manifest) or inside the pi home
+ * (`<home>/.pi`); `git`, `java` and `typescript` activate on repository and
+ * root build/config markers.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -10,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BUILT_IN_DOMAINS, detectBuiltInDomains, isPiPackage } from "../../src/builtin-domains.js";
+import { MEMORY_GUIDANCE } from "../../src/injection.js";
 
 const roots: string[] = [];
 
@@ -29,9 +31,20 @@ function writePackage(dir: string, manifest: unknown): void {
 }
 
 describe("built-in domains", () => {
-  it("ships a non-empty description for pi-plugin", () => {
-    const domain = BUILT_IN_DOMAINS.find((candidate) => candidate.name === "pi-plugin");
-    expect(domain?.description).toContain("pi extensions");
+  it("derives the guidance examples from the built-in domain list", () => {
+    const names = BUILT_IN_DOMAINS.map((domain) => domain.name).join(", ");
+    expect(MEMORY_GUIDANCE).toContain(`use an existing shared domain such as ${names}.`);
+  });
+  it("ships a description for every built-in domain", () => {
+    expect(BUILT_IN_DOMAINS.map((domain) => domain.name)).toEqual([
+      "pi-plugin",
+      "git",
+      "java",
+      "typescript",
+    ]);
+    const piPlugin = BUILT_IN_DOMAINS.find((candidate) => candidate.name === "pi-plugin");
+    expect(piPlugin?.description).toContain("pi extensions");
+    for (const domain of BUILT_IN_DOMAINS) expect(domain.description.length).toBeGreaterThan(0);
   });
 
   it("activates pi-plugin in a repository whose package.json declares pi resources", () => {
@@ -40,6 +53,7 @@ describe("built-in domains", () => {
     writePackage(root, { name: "x", pi: { extensions: ["./index.ts"] } });
     expect(detectBuiltInDomains({ cwd: root, agentDir: join(root, "other", "agent") })).toEqual([
       { name: "pi-plugin", reason: "package.json pi manifest" },
+      { name: "git", reason: "git repository" },
     ]);
   });
 
@@ -51,6 +65,7 @@ describe("built-in domains", () => {
     mkdirSync(nested, { recursive: true });
     expect(detectBuiltInDomains({ cwd: nested, agentDir: undefined })).toEqual([
       { name: "pi-plugin", reason: "package.json pi manifest" },
+      { name: "git", reason: "git repository" },
     ]);
   });
 
@@ -113,5 +128,90 @@ describe("built-in domains", () => {
 
   it("does not activate when nothing is known about the project", () => {
     expect(detectBuiltInDomains({ cwd: undefined, agentDir: undefined })).toEqual([]);
+  });
+
+  it("activates git when a repository root carries .git", () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    const nested = join(root, "src");
+    mkdirSync(nested, { recursive: true });
+    expect(detectBuiltInDomains({ cwd: nested, agentDir: undefined })).toEqual([
+      { name: "git", reason: "git repository" },
+    ]);
+  });
+
+  it("does not activate git in a plain directory", () => {
+    const root = tempRoot();
+    expect(detectBuiltInDomains({ cwd: root, agentDir: undefined })).toEqual([]);
+  });
+
+  it("activates java on a root Maven or Gradle build file", () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, "pom.xml"), "<project/>", "utf8");
+    expect(detectBuiltInDomains({ cwd: join(root, "service"), agentDir: undefined })).toEqual([
+      { name: "git", reason: "git repository" },
+      { name: "java", reason: "pom.xml" },
+    ]);
+    for (const file of [
+      "build.gradle",
+      "build.gradle.kts",
+      "settings.gradle",
+      "settings.gradle.kts",
+    ]) {
+      const gradleRoot = tempRoot();
+      writeFileSync(join(gradleRoot, file), "", "utf8");
+      expect(detectBuiltInDomains({ cwd: gradleRoot, agentDir: undefined })).toEqual([
+        { name: "java", reason: file },
+      ]);
+    }
+  });
+
+  it("does not activate java on a nested build file without a root build file", () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    const nested = join(root, "service");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "pom.xml"), "<project/>", "utf8");
+    expect(detectBuiltInDomains({ cwd: nested, agentDir: undefined })).toEqual([
+      { name: "git", reason: "git repository" },
+    ]);
+  });
+
+  it("activates typescript on a root tsconfig.json", () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    writeFileSync(join(root, "tsconfig.json"), "{}", "utf8");
+    expect(detectBuiltInDomains({ cwd: join(root, "src"), agentDir: undefined })).toEqual([
+      { name: "git", reason: "git repository" },
+      { name: "typescript", reason: "tsconfig.json" },
+    ]);
+  });
+
+  it("activates typescript when package.json depends on typescript", () => {
+    const root = tempRoot();
+    writePackage(root, { name: "x", devDependencies: { typescript: "^5.0.0" } });
+    expect(detectBuiltInDomains({ cwd: root, agentDir: undefined })).toEqual([
+      { name: "typescript", reason: "package.json typescript dependency" },
+    ]);
+  });
+
+  it("does not activate typescript for a package without typescript", () => {
+    const root = tempRoot();
+    writePackage(root, { name: "x", dependencies: { react: "^18.0.0" } });
+    expect(detectBuiltInDomains({ cwd: root, agentDir: undefined })).toEqual([]);
+    writeFileSync(join(root, "package.json"), "{ not json", "utf8");
+    expect(detectBuiltInDomains({ cwd: root, agentDir: undefined })).toEqual([]);
+  });
+
+  it("ignores a nested tsconfig.json at the repository root", () => {
+    const root = tempRoot();
+    mkdirSync(join(root, ".git"));
+    const nested = join(root, "packages", "web");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "tsconfig.json"), "{}", "utf8");
+    expect(detectBuiltInDomains({ cwd: nested, agentDir: undefined })).toEqual([
+      { name: "git", reason: "git repository" },
+    ]);
   });
 });

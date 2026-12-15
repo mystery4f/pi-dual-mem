@@ -56,8 +56,12 @@
 - 激活列表重复项去重；顺序保留第一次出现的位置。
 - 删除一个域定义不会删除磁盘上的 `MEMORY.md`，只是不再注入；文件保留供恢复。
 - 域的定义与激活都不进仓库记忆库的文件系统之外：定义在设置、内容在数据目录。
-- 内置域：定义随插件发布（`pi-plugin` 一条，说明为英文），无需写进 `domainDefinitions`；用户写了同名定义则覆盖内置说明。
-- 自动激活条件（ADR-0018）：仓库根（向上第一个含 `.git` 的目录，没有 `.git` 时取 cwd）的 `package.json` 中 `pi` 清单声明了 `extensions` / `skills` / `prompts` / `themes` 任一字符串数组字段；或 cwd 位于 pi home（`<home>/.pi`，即 `agentDir` 的上一级且该级目录名为 `.pi`）。
+- 内置域：定义随插件发布（`pi-plugin`、`git`、`java`、`typescript` 四条，说明为英文），无需写进 `domainDefinitions`；用户写了同名定义则覆盖内置说明。
+- 自动激活条件（ADR-0018；仓库根 = 从 cwd 向上第一个含 `.git` 的目录，没有 `.git` 时取 cwd）：
+  - `pi-plugin`：仓库根 `package.json` 中 `pi` 清单声明了 `extensions` / `skills` / `prompts` / `themes` 任一字符串数组字段；或 cwd 位于 pi home（`<home>/.pi`，即 `agentDir` 的上一级且该级目录名为 `.pi`）。
+  - `git`：cwd 向上找到含 `.git` 的目录（位于 git 仓库内）。
+  - `java`：仓库根有 `pom.xml`、`build.gradle`、`build.gradle.kts`、`settings.gradle`、`settings.gradle.kts` 之一。
+  - `typescript`：仓库根有 `tsconfig.json`，或仓库根 `package.json` 的 `dependencies` / `devDependencies` / `peerDependencies` 含 `typescript`。
 - 自动激活的域去重后追加在显式列表末尾，不改变显式项顺序；不设关闭开关；`/dual-mem status` 在对应域行标 `(auto: <原因>)`。
 
 ### 建域与录入
@@ -139,7 +143,7 @@
 
 | 暂缓项 | 解锁条件 |
 |---|---|
-| 更多内置域（除 `pi-plugin` 外） | 出现跨仓库通用的域且能用稳定的仓库特征区分，不误伤普通仓库 |
+| 更多内置域（除 `pi-plugin`、`git`、`java`、`typescript` 外） | 出现跨仓库通用的域且能用稳定的仓库特征区分，不误伤普通仓库 |
 | 注入预算的轮换淘汰（按 modified 丢最旧索引行以外的策略） | 12,000 / 库与 30,000 合计在真实使用中同时被打满 |
 | 每域独立容量与写入策略 | 某个域经常被另一个域的容量策略误伤 |
 | 域定义的跨机器同步 | 用户提出明确需求且愿意处理冲突 |
@@ -167,6 +171,7 @@
 | 旧 `changes.jsonl` 的 `scope: "project"` 可撤销；新记录带 `domain` | `test/integration/undo-scope.test.ts` |
 | 注入文本对 `</dual-mem-domains>` 中和，`List<T>` 与 `2>&1` 保留 | `test/integration/injection.test.ts` |
 | 仓库根 `package.json` 的 `pi` 资源清单或 cwd 在 `~/.pi` 内时 `pi-plugin` 自动激活；非插件仓库不激活；显式列表顺序保留、自动域追加末尾；用户定义覆盖内置说明 | `test/unit/builtin-domains.test.ts`、`test/unit/config.test.ts` |
+| 仓库内（向上找到 `.git`）自动激活 `git`；仓库根有 Maven/Gradle 构建文件自动激活 `java`；仓库根有 `tsconfig.json` 或 `typescript` 依赖自动激活 `typescript`；嵌套子目录里的构建文件或 tsconfig 不算 | `test/unit/builtin-domains.test.ts` |
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
