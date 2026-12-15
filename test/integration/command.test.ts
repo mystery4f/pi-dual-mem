@@ -95,6 +95,17 @@ describe("/dual-mem status", () => {
     expect(message).toContain("invalid files: 1");
     expect(message).toContain("snapshot: global 1 (1 behind disk)");
   });
+
+  it("marks a domain activated by detection with its reason", async () => {
+    const { root, fake, ctx } = await setup();
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ pi: { extensions: ["./index.ts"] } }),
+      "utf8",
+    );
+    const message = await runCommand(fake, ctx, "status");
+    expect(message).toContain("Domain pi-plugin (auto: package.json pi manifest)");
+  });
 });
 
 describe("/dual-mem show", () => {

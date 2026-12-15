@@ -69,14 +69,18 @@ export function applyInjectionBudget(state: PendingSections, limit: number): Sna
     heading: `## this project (${state.project})`,
     lines: renderEntryIndexLines(kept[1] ?? []),
   };
-  const sharedBlocks: DomainBlock[] = state.shared.map((domain, offset) => {
+  // An empty domain stays in the Active domains index and gets no block, so
+  // activating a domain never injects bare headings (scope-v3, empty domains).
+  const sharedBlocks: DomainBlock[] = [];
+  state.shared.forEach((domain, offset) => {
     const count = dropped[offset + 2] ?? 0;
     const lines = renderEntryIndexLines(kept[offset + 2] ?? []);
     if (count > 0) lines.push(droppedMarker(count));
-    return {
+    if (lines.length === 0) return;
+    sharedBlocks.push({
       heading: `## domain ${domain.name} — ${domain.description}`,
       lines,
-    };
+    });
   });
   const domains = state.readable
     ? renderDomainsSection({

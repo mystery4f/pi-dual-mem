@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { BUILT_IN_DOMAINS, type DetectedDomain, detectBuiltInDomains } from "./builtin-domains.js";
 import type { MemoryScope } from "./memory.js";
 
 /** The key this plugin owns inside pi's settings document. */
@@ -37,6 +38,8 @@ export interface DualMemConfig {
   readonly defaultDomains: readonly string[];
   /** The effective activation list after the project settings replaced defaultDomains. */
   readonly activeDomains: readonly string[];
+  /** Domains a built-in detection activated, with the reason the status command shows. */
+  readonly detectedDomains: readonly DetectedDomain[];
   /** Human-readable problems found while resolving settings; the defaults stay in force. */
   readonly warnings: readonly string[];
 }
@@ -99,6 +102,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     domainDefinitions,
     defaultDomains,
     activeDomains,
+    detectedDomains: [],
     warnings,
   };
 }
@@ -339,9 +343,36 @@ export function loadConfig(input: LoadConfigInput = {}): DualMemConfig {
     values.dataDir === undefined && input.agentDir !== undefined
       ? { dataDir: join(input.agentDir, "dual-mem"), ...values }
       : values;
-  const config = resolveConfig(seeded);
+  const config = withBuiltInDomains(
+    resolveConfig(seeded),
+    detectBuiltInDomains({ cwd: input.cwd, agentDir: input.agentDir }),
+  );
   if (warnings.length === 0) return config;
   return { ...config, warnings: [...warnings, ...config.warnings] };
+}
+
+/**
+ * Seed the built-in definitions and append every detected domain to the
+ * activation list. Explicit entries keep their order (it is the injection
+ * order); detected ones go last, so a project list is never silently
+ * reordered.
+ */
+function withBuiltInDomains(
+  config: DualMemConfig,
+  detected: readonly DetectedDomain[],
+): DualMemConfig {
+  const definitions: Record<string, DomainDefinition> = {};
+  for (const domain of BUILT_IN_DOMAINS) {
+    definitions[domain.name] = { name: domain.name, description: domain.description };
+  }
+  for (const [name, definition] of Object.entries(config.domainDefinitions)) {
+    definitions[name] = definition;
+  }
+  const activeDomains = [...config.activeDomains];
+  for (const domain of detected) {
+    if (!activeDomains.includes(domain.name)) activeDomains.push(domain.name);
+  }
+  return { ...config, domainDefinitions: definitions, activeDomains, detectedDomains: detected };
 }
 
 /**

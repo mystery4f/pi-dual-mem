@@ -300,3 +300,17 @@ describe("EntryStore index budget", () => {
     expect(shrink.ok).toBe(true);
   });
 });
+
+describe("EntryStore with an absent directory", () => {
+  it("reads an absent directory as an empty library", async () => {
+    const state = await store.read();
+    expect(state.entries).toEqual([]);
+    expect(state.indexUsage).toBe(0);
+  });
+
+  it("creates the directory on the first write", async () => {
+    const result = await store.upsert({ name: "first", type: "gotcha", body: "written first" });
+    expect(result.ok).toBe(true);
+    expect((await readdir(dir)).filter((file) => file.endsWith(".md"))).toHaveLength(1);
+  });
+});

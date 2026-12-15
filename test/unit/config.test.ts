@@ -184,4 +184,37 @@ describe("loadConfig files", () => {
     );
     expect(legacySettingsWarning({})).toBeUndefined();
   });
+
+  it("seeds the built-in pi-plugin definition and activates it in a pi plugin checkout", async () => {
+    await mkdir(join(root, ".git"));
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ name: "x", pi: { extensions: ["./index.ts"] } }),
+      "utf8",
+    );
+    const config = loadConfig({ agentDir, cwd: join(root, "src") });
+    expect(config.domainDefinitions["pi-plugin"]?.name).toBe("pi-plugin");
+    expect(config.activeDomains).toEqual(["pi-plugin"]);
+    expect(config.detectedDomains).toEqual([
+      { name: "pi-plugin", reason: "package.json pi manifest" },
+    ]);
+  });
+
+  it("keeps explicit domains first and appends a detected one", async () => {
+    await writeUser({ defaultDomains: ["git"] });
+    await mkdir(join(root, ".git"));
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ pi: { skills: ["./skills"] } }),
+      "utf8",
+    );
+    const config = loadConfig({ agentDir, cwd: root });
+    expect(config.activeDomains).toEqual(["git", "pi-plugin"]);
+  });
+
+  it("lets a user definition replace the built-in description", async () => {
+    await writeUser({ domainDefinitions: { "pi-plugin": "My own words" } });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.domainDefinitions["pi-plugin"]?.description).toBe("My own words");
+  });
 });

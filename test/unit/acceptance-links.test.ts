@@ -4,7 +4,7 @@
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { findMissing, scopedFiles } from "../../scripts/check-acceptance-links.mjs";
 
@@ -41,7 +41,7 @@ describe("acceptance link check", () => {
       "docs/scope-v10.md": "`test/unit/here.test.ts`",
       "docs/adr/0016-x.md": "`test/unit/here.test.ts`",
     });
-    expect(scopedFiles(root).map((path) => path.slice(root.length + 1))).toEqual([
+    expect(scopedFiles(root).map((path) => relative(root, path).replaceAll("\\", "/"))).toEqual([
       "docs/scope-v10.md",
       "docs/adr/0016-x.md",
     ]);

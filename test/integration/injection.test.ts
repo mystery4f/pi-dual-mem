@@ -195,6 +195,50 @@ describe("domains section injection", () => {
     );
   });
 
+  it("activates pi-plugin from the repository pi manifest without any settings", async () => {
+    const { fake, root } = await setup();
+    await writeFile(
+      join(root, "package.json"),
+      JSON.stringify({ pi: { extensions: ["./index.ts"] } }),
+      "utf8",
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-h" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain("Active domains:");
+    expect(domains).toContain("- pi-plugin — Building pi extensions");
+    expect(domains).not.toContain("## domain pi-plugin");
+  });
+
+  it("keeps an active domain with no entries in the Active domains index only", async () => {
+    const { fake, root } = await setup({
+      domainDefinitions: { "pi-plugin": "Building pi extensions and plugins" },
+      defaultDomains: ["pi-plugin"],
+    });
+    await writeEntry(
+      join(root, "data", "domains", "self", selfDirName(root), "entries"),
+      "self-entry",
+      "self entry",
+      "gotcha",
+      "only the self domain",
+    );
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ cwd: root, sessionId: "session-i" }),
+    );
+    const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
+    expect(domains).toContain("Active domains:");
+    expect(domains).toContain("- pi-plugin — Building pi extensions and plugins");
+    expect(domains).not.toContain("## domain pi-plugin");
+    expect(domains).toContain("## this project");
+  });
+
   it("omits the Active domains index when no shared domain is active", async () => {
     const { fake, root } = await setup();
     await writeEntry(

@@ -202,11 +202,15 @@ async function showStatus(
 ): Promise<void> {
   const config = options.ensureConfig?.();
   const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
+  const detected = new Map(
+    (config?.detectedDomains ?? []).map((domain) => [domain.name, domain.reason]),
+  );
   const reports = await readLibraryReports(ctx, options);
   const snapshot = await options.snapshots.ensure(ctx);
   const lines: string[] = ["pi-dual-mem status", ""];
   for (const report of reports) {
-    lines.push(report.label);
+    const reason = detected.get(report.location);
+    lines.push(reason === undefined ? report.label : `${report.label} (auto: ${reason})`);
     if (report.error !== undefined) {
       lines.push(`  unavailable: ${report.error}`);
       continue;
