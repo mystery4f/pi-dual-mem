@@ -97,16 +97,16 @@ export class DomainStores {
     return { ok: true, value: { location, store: shared.store } };
   }
 
-  /** Every library a read-with-no-scope call should list: global, self, then active shared domains. */
+  /** Every library a read-with-no-scope call should list: global, active shared domains, then self. */
   async resolveAll(ctx: ExtensionContext): Promise<ResolvedLocation[]> {
     const resolved = await this.layout.resolve(ctx.cwd);
     return [
       { location: "global", store: this.globalStore() },
-      { location: "self", store: resolved.self },
       ...resolved.shared.map((shared) => ({
         location: shared.name as MemoryLocation,
         store: shared.store,
       })),
+      { location: "self", store: resolved.self },
     ];
   }
 

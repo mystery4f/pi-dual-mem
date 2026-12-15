@@ -121,8 +121,8 @@ describe("dual_mem_read", () => {
     };
     expect(details.libraries.map((library) => library.location)).toEqual([
       "global",
-      "self",
       "pi-plugin",
+      "self",
     ]);
     expect(details.libraries[0]?.entries).toHaveLength(1);
   });

@@ -1,7 +1,7 @@
 /**
  * `dual_mem_list_memories`: list entries across the global library and active
  * domains with category, description, created and updated timestamps, and
- * source file, with scope, domain, category and text filters.
+ * source file, with filters, sorting, pagination and body inclusion.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -95,14 +95,18 @@ async function seedThreeEntries(dataDir: string) {
   return { globalFile };
 }
 
+function defaultSettings(projectKey: string) {
+  return {
+    projectKey,
+    domainDefinitions: { "pi-plugin": "Building pi extensions" },
+    defaultDomains: ["pi-plugin"],
+  };
+}
+
 describe("dual_mem_list_memories", () => {
-  it("lists entries from global, self and active domains with timestamps", async () => {
-    const { root, dataDir, fake } = await setup({
-      projectKey: "local",
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
-    });
-    const { globalFile } = await seedThreeEntries(dataDir);
+  it("lists entries in global → shared → self order with compact lines", async () => {
+    const { root, dataDir, fake } = await setup(defaultSettings("local"));
+    await seedThreeEntries(dataDir);
 
     const tool = fake.tools.get("dual_mem_list_memories");
     expect(tool?.renderShell).toBe("self");
@@ -114,24 +118,39 @@ describe("dual_mem_list_memories", () => {
       createFakeContext({ cwd: root }),
     );
     const text = textOf(result);
-    expect(text).toContain("Global memory");
-    expect(text).toContain("This project (self domain)");
-    expect(text).toContain("Domain pi-plugin");
+    expect(text).toContain("<dual-mem-memory ");
+    expect(text).toContain("</dual-mem-memory>");
+    expect(text.indexOf("## global")).toBeLessThan(text.indexOf("## shared"));
+    expect(text.indexOf("## shared")).toBeLessThan(text.indexOf("### pi-plugin"));
+    expect(text.indexOf("### pi-plugin")).toBeLessThan(text.indexOf("## self"));
+    expect(text).toContain("## global — 1 entry");
+    expect(text).toContain("### pi-plugin — 1 entry");
+    expect(text).toContain("## self — 1 entry");
     expect(text).toContain(
-      "- [preference] use pnpm — Use pnpm everywhere (created 2026-01-02 03:04 · updated 2026-02-03 04:05)",
+      "- [preference] use pnpm — Use pnpm everywhere · created 2026-01-02 03:04 · updated 2026-02-03 04:05 · file global/entries/use-pnpm.md",
     );
     expect(text).toContain(
-      "- [architecture] uses vitest — Vitest runs the tests (created 2026-03-04 05:06 · updated 2026-03-05 06:07)",
+      "- [architecture] uses vitest — Vitest runs the tests · created 2026-03-04 05:06 · updated 2026-03-05 06:07 · file domains/self/local/entries/uses-vitest.md",
     );
     expect(text).toContain(
-      "- [convention] prefix names — Prefix external names with the plugin name (created 2026-04-05 06:07 · updated 2026-04-06 07:08)",
+      "- [convention] prefix names — Prefix external names with the plugin name · created 2026-04-05 06:07 · updated 2026-04-06 07:08 · file domains/shared/pi-plugin/entries/prefix-names.md",
     );
+    expect(text).not.toContain("<entry");
 
     const details = result?.details as {
       ok: boolean;
+      filters: {
+        sort: string;
+        limit: number;
+        offset: number;
+        includeBody: boolean;
+      };
       libraries: Array<{
         location: string;
         path: string;
+        totalEntries: number;
+        matchedEntries: number;
+        invalidFiles: unknown[];
         entries: Array<{
           location: string;
           name: string;
@@ -144,11 +163,22 @@ describe("dual_mem_list_memories", () => {
       }>;
     };
     expect(details.ok).toBe(true);
+    expect(details.filters).toMatchObject({
+      sort: "default",
+      limit: 50,
+      offset: 0,
+      includeBody: false,
+    });
     expect(details.libraries.map((library) => library.location)).toEqual([
       "global",
-      "self",
       "pi-plugin",
+      "self",
     ]);
+    expect(details.libraries[0]).toMatchObject({
+      totalEntries: 1,
+      matchedEntries: 1,
+      invalidFiles: [],
+    });
     expect(details.libraries[0]?.entries[0]).toEqual({
       location: "global",
       name: "use pnpm",
@@ -156,16 +186,12 @@ describe("dual_mem_list_memories", () => {
       description: "Use pnpm everywhere",
       createdAt: "2026-01-02T03:04:00.000Z",
       modifiedAt: "2026-02-03T04:05:00.000Z",
-      file: globalFile,
+      file: join(dataDir, "global", "entries", "use-pnpm.md"),
     });
   });
 
-  it("renders entries directly in the collapsed card with file paths", async () => {
-    const { root, dataDir, fake } = await setup({
-      projectKey: "local",
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
-    });
+  it("renders the same compact listing in the collapsed card and full paths expanded", async () => {
+    const { root, dataDir, fake } = await setup(defaultSettings("local"));
     const { globalFile } = await seedThreeEntries(dataDir);
     const tool = fake.tools.get("dual_mem_list_memories");
     const result = await tool?.execute(
@@ -178,27 +204,33 @@ describe("dual_mem_list_memories", () => {
     const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
     const render = tool?.renderResult;
     if (render === undefined) throw new Error("dual_mem_list_memories has no renderResult");
-    const component = render(
+    const collapsed = render(
       { content: [], details: result?.details } as never,
       { expanded: false, isPartial: false } as never,
       theme,
       { expanded: false, args: {} } as never,
     );
-    const card = [...component.render(120)].join("\n");
+    const card = [...collapsed.render(120)].join("\n");
     expect(card).toContain("dual_mem_list_memories");
     expect(card).toContain("[global]");
+    expect(card).toContain("## global — 1 entry");
     expect(card).toContain("- [preference] use pnpm — Use pnpm everywhere");
-    expect(card).toContain("created 2026-01-02 03:04 · updated 2026-02-03 04:05");
-    expect(card).toContain(`file: ${globalFile}`);
+    expect(card).toContain("global/entries/use-pnpm.md");
     expect(card).not.toContain("uses vitest");
+    expect(card).not.toContain(globalFile);
+
+    const expanded = render(
+      { content: [], details: result?.details } as never,
+      { expanded: true, isPartial: false } as never,
+      theme,
+      { expanded: true, args: {} } as never,
+    );
+    const expandedCard = [...expanded.render(120)].join("\n");
+    expect(expandedCard).toContain(`global: ${join(dataDir, "global", "entries")}`);
   });
 
-  it("filters by scope, domain, category and query", async () => {
-    const { root, dataDir, fake } = await setup({
-      projectKey: "local",
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
-    });
+  it("filters by scope, domain, category, multi-term query and shows match hints", async () => {
+    const { root, dataDir, fake } = await setup(defaultSettings("local"));
     await seedThreeEntries(dataDir);
     const tool = fake.tools.get("dual_mem_list_memories");
     const run = async (params: Record<string, unknown>) => {
@@ -226,26 +258,38 @@ describe("dual_mem_list_memories", () => {
     const sharedOnly = await run({ scope: "domain", domain: "pi-plugin" });
     expect(sharedOnly.locations).toEqual(["pi-plugin"]);
     expect(sharedOnly.names).toEqual(["prefix names"]);
+    expect(sharedOnly.text).toContain("## shared");
+    expect(sharedOnly.text).toContain("### pi-plugin — 1 entry");
 
     const conventionOnly = await run({ category: "convention" });
+    expect(conventionOnly.locations).toEqual(["global", "pi-plugin", "self"]);
     expect(conventionOnly.names).toEqual(["prefix names"]);
+    expect(conventionOnly.text).toContain("0 of 1 entry");
+    expect(conventionOnly.text).toContain("(no matches)");
 
     const query = await run({ query: "VITEST" });
     expect(query.names).toEqual(["uses vitest"]);
     expect(query.text).toContain("1 of 1 entry");
     expect(query.text).toContain("0 of 1 entry");
     expect(query.text).toContain("(no matches)");
+    expect(query.text).toContain("match name,description");
+
+    const multiTerm = await run({ query: "uses test/" });
+    expect(multiTerm.names).toEqual(["uses vitest"]);
+    expect(multiTerm.text).toContain("match name,body");
+    expect(multiTerm.text).toContain("Tests live under test/");
+
+    const noMatch = await run({ query: "uses missingterm" });
+    expect(noMatch.names).toEqual([]);
 
     const combined = await run({ category: "convention", query: "plugin" });
     expect(combined.names).toEqual(["prefix names"]);
+    expect(combined.text).toContain('category="convention"');
+    expect(combined.text).toContain('query="plugin"');
   });
 
-  it("reports matched of total when filters match nothing", async () => {
-    const { root, dataDir, fake } = await setup({
-      projectKey: "local",
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
-    });
+  it("reports matched of total when filters match nothing in every library", async () => {
+    const { root, dataDir, fake } = await setup(defaultSettings("local"));
     await seedThreeEntries(dataDir);
     const tool = fake.tools.get("dual_mem_list_memories");
     const result = await tool?.execute(
@@ -260,25 +304,251 @@ describe("dual_mem_list_memories", () => {
     expect(text).toContain("(no matches)");
     expect(text).not.toContain("(empty)");
     const details = result?.details as {
-      libraries: Array<{ totalEntries: number; entries: unknown[] }>;
+      libraries: Array<{ totalEntries: number; matchedEntries: number; entries: unknown[] }>;
     };
     expect(details.libraries.every((library) => library.totalEntries === 1)).toBe(true);
+    expect(details.libraries.every((library) => library.matchedEntries === 0)).toBe(true);
     expect(details.libraries.every((library) => library.entries.length === 0)).toBe(true);
   });
 
-  it("rejects an unknown domain and marks empty libraries as (empty)", async () => {
-    const { root, fake } = await setup({ projectKey: "local" });
+  it("sorts by updated, created and name, with default order unchanged", async () => {
+    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    await seedEntry(dataDir, "global", {
+      name: "zeta",
+      type: "preference",
+      description: "zeta description",
+      created: "2026-01-01T00:00:00.000Z",
+      modified: "2026-04-01T00:00:00.000Z",
+      body: "zeta body",
+    });
+    await seedEntry(dataDir, "global", {
+      name: "alpha",
+      type: "preference",
+      description: "alpha description",
+      created: "2026-02-01T00:00:00.000Z",
+      modified: "2026-03-01T00:00:00.000Z",
+      body: "alpha body",
+    });
     const tool = fake.tools.get("dual_mem_list_memories");
-    const unknown = await tool?.execute(
-      "list-unknown",
-      { scope: "domain", domain: "no-such" },
+    const names = async (sort?: string) => {
+      const result = await tool?.execute(
+        "list-sort",
+        { scope: "global", ...(sort === undefined ? {} : { sort }) },
+        undefined,
+        undefined,
+        createFakeContext({ cwd: root }),
+      );
+      const details = result?.details as {
+        libraries: Array<{ entries: Array<{ name: string }> }>;
+      };
+      return details.libraries[0]?.entries.map((entry) => entry.name);
+    };
+    expect(await names()).toEqual(["zeta", "alpha"]);
+    expect(await names("created")).toEqual(["alpha", "zeta"]);
+    expect(await names("updated")).toEqual(["zeta", "alpha"]);
+    expect(await names("name")).toEqual(["alpha", "zeta"]);
+  });
+
+  it("paginates with limit and offset and caps the default page at 50", async () => {
+    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    await seedEntry(dataDir, "global", {
+      name: "zeta",
+      type: "preference",
+      description: "zeta",
+      created: "2026-01-01T00:00:00.000Z",
+      modified: "2026-01-01T00:00:00.000Z",
+      body: "zeta",
+    });
+    await seedEntry(dataDir, "global", {
+      name: "alpha",
+      type: "preference",
+      description: "alpha",
+      created: "2026-02-01T00:00:00.000Z",
+      modified: "2026-02-01T00:00:00.000Z",
+      body: "alpha",
+    });
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const page = await tool?.execute(
+      "list-page",
+      { scope: "global", limit: 1, offset: 0 },
       undefined,
       undefined,
       createFakeContext({ cwd: root }),
     );
+    const pageText = textOf(page);
+    expect(pageText).toContain("## global — showing 1-1 of 2 entries");
+    expect(pageText).toContain("… 1 more entry (offset 1)");
+    const pageDetails = page?.details as {
+      libraries: Array<{
+        totalEntries: number;
+        matchedEntries: number;
+        entries: Array<{ name: string }>;
+      }>;
+    };
+    expect(pageDetails.libraries[0]).toMatchObject({
+      totalEntries: 2,
+      matchedEntries: 2,
+    });
+    expect(pageDetails.libraries[0]?.entries.map((entry) => entry.name)).toEqual(["zeta"]);
+    const next = await tool?.execute(
+      "list-page-2",
+      { scope: "global", limit: 1, offset: 1 },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(textOf(next)).toContain("## global — showing 2-2 of 2 entries");
+
+    for (let index = 0; index < 51; index += 1) {
+      await seedEntry(dataDir, "self/local", {
+        name: `entry-${String(index).padStart(2, "0")}`,
+        type: "gotcha",
+        description: `entry ${index}`,
+        created: "2026-01-01T00:00:00.000Z",
+        modified: "2026-01-01T00:00:00.000Z",
+        body: `body ${index}`,
+      });
+    }
+    const capped = await tool?.execute(
+      "list-cap",
+      { scope: "domain", domain: "self" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(textOf(capped)).toContain("## self — showing 1-50 of 51 entries");
+    const cappedDetails = capped?.details as {
+      filters: { limit: number };
+      libraries: Array<{ entries: unknown[]; matchedEntries: number }>;
+    };
+    expect(cappedDetails.filters.limit).toBe(50);
+    expect(cappedDetails.libraries[0]?.matchedEntries).toBe(51);
+    expect(cappedDetails.libraries[0]?.entries).toHaveLength(50);
+  });
+
+  it("includes full bodies only when includeBody is set", async () => {
+    const { root, dataDir, fake } = await setup(defaultSettings("local"));
+    await seedThreeEntries(dataDir);
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const without = await tool?.execute(
+      "list-no-body",
+      { scope: "domain", domain: "self" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(textOf(without)).not.toContain("body:");
+    const withoutDetails = without?.details as {
+      libraries: Array<{ entries: Array<{ body?: string }> }>;
+    };
+    expect(withoutDetails.libraries[0]?.entries[0]?.body).toBeUndefined();
+
+    const withBody = await tool?.execute(
+      "list-body",
+      { scope: "domain", domain: "self", includeBody: true },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    const text = textOf(withBody);
+    expect(text).toContain("body:");
+    expect(text).toContain("Tests live under test/.");
+    const details = withBody?.details as {
+      filters: { includeBody: boolean };
+      libraries: Array<{ entries: Array<{ body?: string }> }>;
+    };
+    expect(details.filters.includeBody).toBe(true);
+    expect(details.libraries[0]?.entries[0]?.body).toBe("Tests live under test/.");
+  });
+
+  it("reports invalid entry files in details and the compact listing", async () => {
+    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    await seedEntry(dataDir, "global", {
+      name: "use pnpm",
+      type: "preference",
+      description: "Use pnpm everywhere",
+      created: "2026-01-02T03:04:00.000Z",
+      modified: "2026-02-03T04:05:00.000Z",
+      body: "Run pnpm install in every repo.",
+    });
+    const entriesDir = join(dataDir, "global", "entries");
+    await mkdir(entriesDir, { recursive: true });
+    const brokenFile = join(entriesDir, "broken.md");
+    await writeFile(brokenFile, "not frontmatter\n", "utf8");
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const result = await tool?.execute(
+      "list-invalid",
+      { scope: "global" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    const text = textOf(result);
+    expect(text).toContain("## global — 1 entry, 1 invalid files");
+    expect(text).toContain(
+      '! invalid global/entries/broken.md: entry files must start with a "---" frontmatter block',
+    );
+    const details = result?.details as {
+      libraries: Array<{
+        invalid: number;
+        invalidFiles: Array<{ file: string; reason: string }>;
+      }>;
+    };
+    expect(details.libraries[0]?.invalid).toBe(1);
+    expect(details.libraries[0]?.invalidFiles[0]).toEqual({
+      file: brokenFile,
+      reason: 'entry files must start with a "---" frontmatter block',
+    });
+  });
+
+  it("rejects invalid parameter combinations with teaching errors", async () => {
+    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    await seedThreeEntries(dataDir);
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const run = (params: Record<string, unknown>) =>
+      tool?.execute(
+        "list-invalid-params",
+        params,
+        undefined,
+        undefined,
+        createFakeContext({ cwd: root }),
+      );
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [
+        { scope: "global", domain: "pi-plugin" },
+        'Pass scope: "domain" to use the domain parameter, or omit domain.',
+      ],
+      [
+        { domain: "pi-plugin" },
+        'Pass scope: "domain" to use the domain parameter, or omit domain.',
+      ],
+      [{ scope: "domain", domain: "   " }, "Domain name is empty."],
+      [
+        { category: "bogus" },
+        'Invalid category "bogus". Use one of: preference, architecture, decision, convention, gotcha, workflow.',
+      ],
+      [{ query: "   " }, "Query cannot be empty; omit query to list every entry."],
+      [
+        { sort: "bogus" },
+        'Invalid sort "bogus". Use one of: default, relevance, created, updated, name.',
+      ],
+      [{ limit: 0 }, "limit must be a positive integer."],
+      [{ offset: -1 }, "offset must be a non-negative integer."],
+    ];
+    for (const [params, message] of cases) {
+      const result = await run(params);
+      expect(result?.isError).toBe(true);
+      expect(textOf(result)).toContain(message);
+    }
+
+    const unknown = await run({ scope: "domain", domain: "no-such" });
     expect(unknown?.isError).toBe(true);
     expect(textOf(unknown)).toContain('Unknown domain "no-such"');
+  });
 
+  it("marks empty libraries as (empty) and renders domain badges in cards", async () => {
+    const { root, fake } = await setup({ projectKey: "local" });
+    const tool = fake.tools.get("dual_mem_list_memories");
     const empty = await tool?.execute(
       "list-empty",
       {},
@@ -291,5 +561,21 @@ describe("dual_mem_list_memories", () => {
     const details = empty?.details as { libraries: Array<{ entries: unknown[] }> };
     expect(details.libraries).toHaveLength(2);
     expect(details.libraries.every((library) => library.entries.length === 0)).toBe(true);
+
+    const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;
+    const renderCall = tool?.renderCall;
+    if (renderCall === undefined) throw new Error("dual_mem_list_memories has no renderCall");
+    const omitted = renderCall({}, theme, { expanded: false } as never);
+    expect([...omitted.render(120)].join("\n")).toContain("[all]");
+    const self = renderCall({ scope: "domain" }, theme, { expanded: false } as never);
+    expect([...self.render(120)].join("\n")).toContain("[domain:self]");
+    const shared = renderCall(
+      { scope: "domain", domain: "pi-plugin", category: "convention" },
+      theme,
+      { expanded: false } as never,
+    );
+    const sharedCard = [...shared.render(120)].join("\n");
+    expect(sharedCard).toContain("[domain:pi-plugin]");
+    expect(sharedCard).toContain("[convention]");
   });
 });

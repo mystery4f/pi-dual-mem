@@ -115,7 +115,7 @@ architecture:
 | `dual_mem_move` | `from` / `to` 取 `"global"`、`"self"` 或共享域名；跨库两阶段写入语义不变（ADR-0010） |
 | `dual_mem_create_domain` | `name`、`description`；写用户级 `pi-dual-mem.domainDefinitions`，返回定义与库路径 |
 | `dual_mem_list_domains` | 无必填参数；返回已定义域、是否被当前项目激活、条目数 |
-| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（规则同 `dual_mem_read`）、`category?`（六分类过滤）、`query?`（按名称/描述/正文不区分大小写子串）；返回各库条目元数据（分类、`name`、`description`、`created`、`updated`、源文件路径），卡片默认直接列出条目；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`；正文仍用 `dual_mem_read` 按名读取 |
+| `dual_mem_list_memories` | 可选 `scope`（`global` / `domain`，省略列全部激活库）、`domain?`（仅 `scope: "domain"` 可用，省略或 `"self"` 为自身域）、`category?`（六分类过滤）、`query?`（空格分词 AND，不区分大小写，匹配名称/描述/正文并带命中的字段与正文片段）、`sort?`（`default` / `relevance` / `created` / `updated` / `name`，带 query 时默认 `relevance`）、`limit?`（每库默认 50）、`offset?`（默认 0）、`includeBody?`（默认 false，返回完整正文）；输出按 `global → shared → self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里，每条一行 `- [type] name — description · created ... [· updated ...] · file ...`，无效文件列 `! invalid ...`；有筛选时计数写 `matched of total`，过滤零命中标 `(no matches)`，空库标 `(empty)`，分页标 `showing a-b of N` 并提示剩余条目的 `offset`；非法参数给教学式错误 |
 
 - 工具描述与参数说明全英文（项目规则）；`domain` 参数说明必须写清「省略即当前项目自身域」，并指向注入里的域说明。
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
@@ -123,7 +123,7 @@ architecture:
 - `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
 - `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
-- 状态栏显示 `mem G <全局百分比> · D <激活域合计百分比>`；激活域合计 = 各域用量之和 ÷ 各域上限之和。
+- 状态栏显示 `mem G <全局百分比> · S <自身域百分比>`，有激活共享域时追加 ` · D <激活域合计百分比>`，后接彩色圆点域徽标列出当前会话的域（`● self` 与每个共享域）；激活域合计 = 各域用量之和 ÷ 各域上限之和。
 
 ### 迁移与兼容
 
@@ -183,7 +183,8 @@ architecture:
 | 仓库内（向上找到 `.git`）自动激活 `git`；仓库根有 Maven/Gradle 构建文件自动激活 `java`；仓库根有 `tsconfig.json` 或 `typescript` 依赖自动激活 `typescript`；嵌套子目录里的构建文件或 tsconfig 不算 | `test/unit/builtin-domains.test.ts` |
 | 激活但为空的域只出现在 `Active domains` 索引、不产生条目标题块；库目录缺失读为空库、首次写入才建目录 | `test/integration/injection.test.ts`、`test/unit/entry-store.test.ts` |
 | `/dual-mem status` 对自动激活的域标注原因 `(auto: package.json pi manifest)` | `test/integration/command.test.ts` |
-| `dual_mem_list_memories` 支持 scope/domain/category/query 筛选，卡片默认列出条目含分类、描述、创建/更新与文件路径；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；未知域拒绝 | `test/unit/list-memories.test.ts` |
+| `dual_mem_list_memories` 支持 scope/domain/category/多词 query 筛选、sort、limit/offset 分页与 includeBody，输出紧凑 `- ...` 行并统一模型文本与卡片折叠态（展开态补库路径）；有筛选时显示 `matched of total`，过滤零命中与空库分别标 `(no matches)` / `(empty)`；无效条目文件与非法参数给教学式错误 | `test/unit/list-memories.test.ts` |
+| 状态栏按全局→共享→自身显示百分比，并列出当前会话的 `● self` 与各激活共享域彩色徽标 | `test/integration/command.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
 
 ## 切片顺序（签字后建票）
@@ -217,3 +218,5 @@ architecture:
 - 就地改写本文件并标注二签，不开 v4 文档：接受。
 - `/dual-mem audit` 只读报告四判据：接受。
 - `notes/` 词条与实现废除：明细并入条目正文；全局库自然同样只有条目文件。
+
+- 2026-12-15 追加：`dual_mem_list_memories` 改为紧凑行式输出（`- ...`）并统一模型文本/卡片渲染；新增 sort、limit/offset、includeBody、多词 query/命中片段、参数校验与无效文件诊断；库顺序统一 `global → shared → self`；状态栏追加当前会话域徽标：接受。

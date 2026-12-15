@@ -218,19 +218,42 @@ async function buildStatus(
   try {
     const libraries = await domainStores.resolveAll(ctx);
     const states = await Promise.all(libraries.map(async (library) => library.store.read()));
-    const usage = states.map((state) => state.indexUsage);
-    const global = percentOf(usage[0] ?? 0, indexLimit);
-    const self = percentOf(usage[1] ?? 0, indexLimit);
-    const domains = usage.slice(2);
+    const usageByLocation = new Map(
+      libraries.map((library, index) => [library.location, states[index]?.indexUsage ?? 0]),
+    );
+    const global = percentOf(usageByLocation.get("global") ?? 0, indexLimit);
+    const self = percentOf(usageByLocation.get("self") ?? 0, indexLimit);
+    const sharedLocations = [...usageByLocation.keys()].filter(
+      (location) => location !== "global" && location !== "self",
+    );
+    const shared = sharedLocations.map((location) => usageByLocation.get(location) ?? 0);
     const parts = [`mem G ${global}%`, `S ${self}%`];
-    if (domains.length > 0) {
-      const usageSum = domains.reduce((sum, value) => sum + value, 0);
-      parts.push(`D ${percentOf(usageSum, indexLimit * domains.length)}%`);
+    if (shared.length > 0) {
+      const usageSum = shared.reduce((sum, value) => sum + value, 0);
+      parts.push(`D ${percentOf(usageSum, indexLimit * shared.length)}%`);
     }
-    return parts.join(" · ");
+    return `${parts.join(" · ")}${renderDomainBadges(libraries.map((library) => library.location))}`;
   } catch {
     return "memory unavailable";
   }
+}
+
+const DOMAIN_BADGE_COLORS = [
+  "38;2;167;152;215",
+  "38;2;105;173;208",
+  "38;2;222;141;90",
+  "38;2;93;179;186",
+];
+
+/** Colored status-bar badges for self and every active shared domain of this session. */
+function renderDomainBadges(locations: readonly string[]): string {
+  const badges = ["\x1b[38;2;104;183;141m● self\x1b[0m"];
+  const shared = locations.filter((location) => location !== "global" && location !== "self");
+  shared.forEach((name, index) => {
+    const color = DOMAIN_BADGE_COLORS[index % DOMAIN_BADGE_COLORS.length] ?? "38;2;167;152;215";
+    badges.push(`\x1b[${color}m● ${name}\x1b[0m`);
+  });
+  return `  \x1b[38;2;118;129;134m│\x1b[0m  ${badges.join(" ")}`;
 }
 
 function percentOf(usage: number, limit: number): number {

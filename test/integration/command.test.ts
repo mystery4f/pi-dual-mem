@@ -213,6 +213,23 @@ describe("status bar", () => {
     expect(status).toBeDefined();
     expect(status).toMatch(/mem G [1-9]\d*% · S 0%/);
     expect(status).toContain("S 0");
+    expect(status).toContain("● self");
+  });
+  it("shows active shared domains as colored badges in the status bar", async () => {
+    const { root, fake } = await setup({
+      projectKey: "local",
+      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      defaultDomains: ["pi-plugin"],
+    });
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-domains-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const status = [...sessionCtx.testUi.statuses.values()].find((value) =>
+      value?.startsWith("mem "),
+    );
+    expect(status).toBeDefined();
+    expect(status).toContain("● self");
+    expect(status).toContain("● pi-plugin");
+    expect(status).toContain("\x1b[38;2;");
   });
 });
 

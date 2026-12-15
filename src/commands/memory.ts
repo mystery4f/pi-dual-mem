@@ -7,13 +7,13 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import { DEFAULT_INDEX_CHAR_LIMIT, type DualMemConfig } from "../config.js";
 import { addDomainDefinition } from "../config-writer.js";
+import { displayMemoryPath } from "../display-path.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
@@ -284,17 +284,7 @@ function renderReportBody(report: LibraryReport): string {
   return groupEntryLines(report.entries).join("\n");
 }
 
-/**
- * Shorten the user's home directory to `~` and use forward slashes so the
- * wrapper tag shows a portable path.
- */
-export function displayMemoryPath(dir: string, home: string = homedir()): string {
-  const normalized = dir.replaceAll("\\", "/");
-  const homePosix = home.replaceAll("\\", "/").replace(/\/+$/, "");
-  if (normalized === homePosix) return "~";
-  if (normalized.startsWith(`${homePosix}/`)) return `~/${normalized.slice(homePosix.length + 1)}`;
-  return normalized;
-}
+export { displayMemoryPath };
 
 async function showLog(
   ctx: ExtensionCommandContext,

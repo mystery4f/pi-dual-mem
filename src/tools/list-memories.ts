@@ -1,22 +1,40 @@
 /**
  * `dual_mem_list_memories`: list memory entries in the global library and
- * active domains with their metadata: category, name, description, created
- * and updated timestamps, and the entry file path. Filters narrow by library,
- * category, or a case-insensitive text match. Bodies stay out of the listing;
- * read one with `dual_mem_read` by name.
+ * active domains. Filters narrow by library, category, sort order, or a
+ * multi-term text query across name, description, and body. Bodies stay out
+ * of the listing unless `includeBody` is set; read one with `dual_mem_read`.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+import { isAbsolute, relative } from "node:path";
 import type { ExtensionContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { DualMemConfig } from "../config.js";
+import { displayMemoryPath } from "../display-path.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { defaultDescription } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import { MemoryCard } from "../ui/memory-card.js";
+
+const DEFAULT_LIST_LIMIT = 50;
+const SORTS = ["default", "relevance", "created", "updated", "name"] as const;
+const MATCH_FIELDS = ["name", "description", "body"] as const;
+const FIELD_WEIGHTS: Readonly<Record<(typeof MATCH_FIELDS)[number], number>> = {
+  name: 3,
+  description: 2,
+  body: 1,
+};
+
+export type MemoryListSort = (typeof SORTS)[number];
+export type ListedMemoryMatchField = (typeof MATCH_FIELDS)[number];
+
+export interface ListedMemoryMatch {
+  readonly fields: ListedMemoryMatchField[];
+  readonly snippet?: string;
+}
 
 export interface ListedMemory {
   readonly location: MemoryLocation;
@@ -26,6 +44,13 @@ export interface ListedMemory {
   readonly createdAt?: string;
   readonly modifiedAt?: string;
   readonly file: string;
+  readonly match?: ListedMemoryMatch;
+  readonly body?: string;
+}
+
+export interface ListedMemoryInvalidFile {
+  readonly file: string;
+  readonly reason: string;
 }
 
 export interface MemoryListLibrary {
@@ -33,7 +58,9 @@ export interface MemoryListLibrary {
   readonly path: string;
   readonly entries: ListedMemory[];
   readonly totalEntries: number;
+  readonly matchedEntries: number;
   readonly invalid: number;
+  readonly invalidFiles: ListedMemoryInvalidFile[];
   readonly error?: string;
 }
 
@@ -42,6 +69,10 @@ export interface ListMemoriesFilters {
   readonly domain?: string;
   readonly category?: MemoryCategory;
   readonly query?: string;
+  readonly sort: MemoryListSort;
+  readonly limit: number;
+  readonly offset: number;
+  readonly includeBody: boolean;
 }
 
 export interface ListMemoriesDetails {
@@ -62,14 +93,42 @@ type ListMemoriesParams = {
   domain?: string;
   category?: MemoryCategory;
   query?: string;
+  sort?: MemoryListSort;
+  limit?: number;
+  offset?: number;
+  includeBody?: boolean;
 };
 
+interface NormalizedParams {
+  readonly scope?: "global" | "domain";
+  readonly domain?: string;
+  readonly category?: MemoryCategory;
+  readonly query?: string;
+  readonly terms: string[];
+  readonly sort: MemoryListSort;
+  readonly limit: number;
+  readonly offset: number;
+  readonly includeBody: boolean;
+}
+
+type ParsedParams =
+  | { readonly ok: true; readonly params: NormalizedParams; readonly filters: ListMemoriesFilters }
+  | { readonly ok: false; readonly message: string; readonly filters: ListMemoriesFilters };
+
 const DOMAIN_DESCRIPTION =
-  'Which domain to list. Omit or pass "self" for the current project\'s own domain; pass a shared domain name for that domain. Used when scope is "domain".';
+  'Which domain to list. Omit or pass "self" for the current project\'s own domain; pass a shared domain name for that domain. Used only when scope is "domain".';
 
 const CategorySchema = Type.Union(
   MEMORY_CATEGORIES.map((category) => Type.Literal(category)),
   { description: "Only list entries of this category." },
+);
+
+const SortSchema = Type.Union(
+  SORTS.map((sort) => Type.Literal(sort)),
+  {
+    description:
+      'Order entries: "relevance" (default when query is set), "created" or "updated" (newest first), "name" (ascending), or "default" (injection order).',
+  },
 );
 
 const Parameters = Type.Object({
@@ -84,7 +143,25 @@ const Parameters = Type.Object({
   query: Type.Optional(
     Type.String({
       description:
-        "Only list entries whose name, description, or body contains this text (case-insensitive).",
+        "Only list entries whose name, description, or body contains every whitespace-separated term (case-insensitive). Matched fields and a body snippet are included.",
+    }),
+  ),
+  sort: Type.Optional(SortSchema),
+  limit: Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      description: `Maximum entries per library after filtering and sorting (default ${DEFAULT_LIST_LIMIT}).`,
+    }),
+  ),
+  offset: Type.Optional(
+    Type.Integer({
+      minimum: 0,
+      description: "Number of matched entries to skip per library (default 0).",
+    }),
+  ),
+  includeBody: Type.Optional(
+    Type.Boolean({
+      description: "Include each listed entry's full body (default false).",
     }),
   ),
 });
@@ -94,7 +171,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
     name: "dual_mem_list_memories",
     label: "List memories",
     description:
-      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file. Optionally filter by scope/domain, category, or a case-insensitive text query. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
+      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file. Filter by scope/domain, category, or a multi-term case-insensitive query; sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
     parameters: Parameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -137,8 +214,10 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           : filters.scope === "global"
             ? "global"
             : filters.domain?.trim() || "self";
-      const summary = renderCardLines(details);
+      const dataDir = options.ensureConfig?.()?.dataDir ?? "";
+      const summary = renderListing(details, dataDir);
       if (failed && summary.length === 0) summary.push(details.message);
+      const expandedDetails = renderExpandedDetails(details, dataDir);
       return new MemoryCard(
         {
           toolName: "dual_mem_list_memories",
@@ -147,6 +226,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           status: failed ? "error" : "success",
           statusText: failed ? "List failed" : "Listed",
           summary,
+          expandedDetails,
           expanded: renderOptions.expanded,
         },
         theme,
@@ -163,14 +243,17 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
       details: ListMemoriesDetails;
       isError?: boolean;
     }> {
-      options.ensureConfig?.();
-      const params = rawParams ?? {};
-      const filters: ListMemoriesFilters = {
-        ...(params.scope === undefined ? {} : { scope: params.scope }),
-        ...(params.domain === undefined ? {} : { domain: params.domain }),
-        ...(params.category === undefined ? {} : { category: params.category }),
-        ...(params.query === undefined ? {} : { query: params.query }),
-      };
+      const parsed = parseParams(rawParams ?? {});
+      if (!parsed.ok) {
+        return {
+          content: [{ type: "text", text: parsed.message }],
+          details: { ok: false, libraries: [], message: parsed.message, filters: parsed.filters },
+          isError: true,
+        };
+      }
+      const { params, filters } = parsed;
+      const config = options.ensureConfig?.();
+      const dataDir = config?.dataDir ?? "";
       const selected = await selectLibraries(options.domainStores, ctx, params);
       if ("error" in selected) {
         return {
@@ -179,22 +262,20 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           isError: true,
         };
       }
-      const needle = params.query?.trim().toLowerCase() ?? "";
       const libraries: MemoryListLibrary[] = [];
       for (const { location, store } of selected) {
         try {
           const state = await store.read();
-          const entries: ListedMemory[] = [];
+          const matched: Array<{ entry: ListedMemory; score: number; order: number }> = [];
+          let order = 0;
           for (const entry of state.entries) {
+            order += 1;
             if (params.category !== undefined && entry.type !== params.category) continue;
             const description = entry.description ?? defaultDescription(entry.body);
-            if (
-              needle !== "" &&
-              !`${entry.name}\n${description}\n${entry.body}`.toLowerCase().includes(needle)
-            )
-              continue;
+            const match = matchQuery(entry.name, description, entry.body, params.terms);
+            if (match === undefined) continue;
             const file = (entry as typeof entry & { file: string }).file;
-            entries.push({
+            const listed: ListedMemory = {
               location,
               name: entry.name,
               type: entry.type,
@@ -202,14 +283,23 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
               ...(entry.createdAt === undefined ? {} : { createdAt: entry.createdAt }),
               ...(entry.modifiedAt === undefined ? {} : { modifiedAt: entry.modifiedAt }),
               file,
-            });
+              ...(match.fields.length === 0 ? {} : { match: match.match }),
+              ...(params.includeBody ? { body: entry.body } : {}),
+            };
+            matched.push({ entry: listed, score: match.score, order });
           }
+          const sorted = sortMatched(matched, params.sort);
+          const page = sorted
+            .slice(params.offset, params.offset + params.limit)
+            .map((item) => item.entry);
           libraries.push({
             location,
             path: state.path,
-            entries,
+            entries: page,
             totalEntries: state.entries.length,
+            matchedEntries: sorted.length,
             invalid: state.invalid.length,
+            invalidFiles: state.invalid.map((item) => ({ file: item.file, reason: item.reason })),
           });
         } catch (error) {
           libraries.push({
@@ -217,13 +307,16 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             path: store.dir,
             entries: [],
             totalEntries: 0,
+            matchedEntries: 0,
             invalid: 0,
+            invalidFiles: [],
             error: `Cannot read ${store.dir}: ${String(error)}`,
           });
         }
       }
-      const filtered = filtersEntries(filters);
-      const message = libraries.map((library) => renderLibrary(library, filtered)).join("\n\n");
+      const message = renderListing({ ok: true, libraries, message: "", filters }, dataDir).join(
+        "\n",
+      );
       const hasUsableLibrary = libraries.some((library) => library.error === undefined);
       return {
         content: [{ type: "text", text: message }],
@@ -234,85 +327,352 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
   };
 }
 
+function parseParams(raw: ListMemoriesParams): ParsedParams {
+  const defaultFilters: ListMemoriesFilters = {
+    sort: "default",
+    limit: DEFAULT_LIST_LIMIT,
+    offset: 0,
+    includeBody: false,
+  };
+  const fail = (message: string): ParsedParams => ({ ok: false, message, filters: defaultFilters });
+  const scope = raw.scope;
+  if (scope !== undefined && scope !== "global" && scope !== "domain") {
+    return fail(
+      `Invalid scope "${String(scope)}". Use "global" or "domain", or omit scope to list every library.`,
+    );
+  }
+  if (raw.domain !== undefined && typeof raw.domain !== "string") {
+    return fail("domain must be a string.");
+  }
+  if (raw.domain !== undefined && scope !== "domain") {
+    return fail('Pass scope: "domain" to use the domain parameter, or omit domain.');
+  }
+  if (raw.domain !== undefined && raw.domain.trim() === "") {
+    return fail('Domain name is empty. Pass "self" or a shared domain name.');
+  }
+  if (raw.category !== undefined && !MEMORY_CATEGORIES.includes(raw.category)) {
+    return fail(
+      `Invalid category "${String(raw.category)}". Use one of: ${MEMORY_CATEGORIES.join(", ")}.`,
+    );
+  }
+  if (raw.query !== undefined && typeof raw.query !== "string") {
+    return fail("query must be a string.");
+  }
+  const query = raw.query?.trim();
+  if (raw.query !== undefined && query === "") {
+    return fail("Query cannot be empty; omit query to list every entry.");
+  }
+  if (raw.sort !== undefined && !SORTS.includes(raw.sort)) {
+    return fail(`Invalid sort "${String(raw.sort)}". Use one of: ${SORTS.join(", ")}.`);
+  }
+  if (
+    raw.limit !== undefined &&
+    (typeof raw.limit !== "number" || !Number.isInteger(raw.limit) || raw.limit < 1)
+  ) {
+    return fail("limit must be a positive integer.");
+  }
+  if (
+    raw.offset !== undefined &&
+    (typeof raw.offset !== "number" || !Number.isInteger(raw.offset) || raw.offset < 0)
+  ) {
+    return fail("offset must be a non-negative integer.");
+  }
+  if (raw.includeBody !== undefined && typeof raw.includeBody !== "boolean") {
+    return fail("includeBody must be true or false.");
+  }
+  const domain = scope === "domain" ? raw.domain?.trim() || "self" : undefined;
+  const terms = query === undefined ? [] : query.toLowerCase().split(/\s+/).filter(Boolean);
+  const sort = raw.sort ?? (terms.length > 0 ? "relevance" : "default");
+  const limit = raw.limit ?? DEFAULT_LIST_LIMIT;
+  const offset = raw.offset ?? 0;
+  const includeBody = raw.includeBody ?? false;
+  const filters: ListMemoriesFilters = {
+    ...(scope === undefined ? {} : { scope }),
+    ...(domain === undefined ? {} : { domain }),
+    ...(raw.category === undefined ? {} : { category: raw.category }),
+    ...(query === undefined ? {} : { query }),
+    sort,
+    limit,
+    offset,
+    includeBody,
+  };
+  const params: NormalizedParams = {
+    ...(scope === undefined ? {} : { scope }),
+    ...(domain === undefined ? {} : { domain }),
+    ...(raw.category === undefined ? {} : { category: raw.category }),
+    ...(query === undefined ? {} : { query }),
+    terms,
+    sort,
+    limit,
+    offset,
+    includeBody,
+  };
+  return { ok: true, params, filters };
+}
+
 async function selectLibraries(
   domainStores: DomainStores,
   ctx: ExtensionContext,
-  params: ListMemoriesParams,
+  params: NormalizedParams,
 ): Promise<Array<{ location: MemoryLocation; store: EntryStore }> | { error: string }> {
   if (params.scope === undefined) return domainStores.resolveAll(ctx);
-  const location: MemoryLocation =
-    params.scope === "global" ? "global" : params.domain?.trim() || "self";
+  const location: MemoryLocation = params.scope === "global" ? "global" : (params.domain ?? "self");
   const resolved = await domainStores.resolve(ctx, location);
   if (!resolved.ok) return { error: resolved.message };
   return [{ location, store: resolved.value.store }];
 }
 
-function locationLabel(location: MemoryLocation): string {
-  return location === "global"
-    ? "Global memory"
-    : location === "self"
-      ? "This project (self domain)"
-      : `Domain ${location}`;
+function matchQuery(
+  name: string,
+  description: string,
+  body: string,
+  terms: readonly string[],
+): { fields: ListedMemoryMatchField[]; match: ListedMemoryMatch; score: number } | undefined {
+  if (terms.length === 0) return { fields: [], match: { fields: [] }, score: 0 };
+  const texts: Readonly<Record<ListedMemoryMatchField, string>> = {
+    name: name.toLowerCase(),
+    description: description.toLowerCase(),
+    body: body.toLowerCase(),
+  };
+  for (const term of terms) {
+    if (!MATCH_FIELDS.some((field) => texts[field].includes(term))) return undefined;
+  }
+  const fields: ListedMemoryMatchField[] = [];
+  let score = 0;
+  for (const field of MATCH_FIELDS) {
+    let matched = false;
+    for (const term of terms) {
+      if (texts[field].includes(term)) {
+        matched = true;
+        score += FIELD_WEIGHTS[field];
+      }
+    }
+    if (matched) fields.push(field);
+  }
+  const snippet = fields.includes("body") ? makeSnippet(body, terms) : undefined;
+  return {
+    fields,
+    match: { fields, ...(snippet === undefined ? {} : { snippet }) },
+    score,
+  };
+}
+
+function makeSnippet(body: string, terms: readonly string[]): string | undefined {
+  const lower = body.toLowerCase();
+  let first = -1;
+  let matchedLength = 0;
+  for (const term of terms) {
+    const index = lower.indexOf(term);
+    if (index === -1) continue;
+    if (first === -1 || index < first) {
+      first = index;
+      matchedLength = term.length;
+    }
+  }
+  if (first === -1) return undefined;
+  const start = Math.max(0, first - 40);
+  const end = Math.min(body.length, first + matchedLength + 60);
+  let snippet = body.slice(start, end).replace(/\s+/g, " ").trim();
+  if (start > 0) snippet = `…${snippet}`;
+  if (end < body.length) snippet = `${snippet}…`;
+  return snippet.length > 120 ? `${snippet.slice(0, 119)}…` : snippet;
+}
+
+function sortMatched<T extends { entry: ListedMemory; score: number; order: number }>(
+  items: readonly T[],
+  sort: MemoryListSort,
+): T[] {
+  const sorted = [...items];
+  if (sort === "default") return sorted.sort((left, right) => left.order - right.order);
+  if (sort === "relevance") {
+    return sorted.sort((left, right) => {
+      if (right.score !== left.score) return right.score - left.score;
+      return left.order - right.order;
+    });
+  }
+  if (sort === "created" || sort === "updated") {
+    return sorted.sort((left, right) => {
+      const leftTime = sortTime(left.entry, sort);
+      const rightTime = sortTime(right.entry, sort);
+      if (rightTime !== leftTime) return rightTime - leftTime;
+      return left.order - right.order;
+    });
+  }
+  return sorted.sort((left, right) => {
+    const leftName = left.entry.name.toLowerCase();
+    const rightName = right.entry.name.toLowerCase();
+    if (leftName !== rightName) return leftName < rightName ? -1 : 1;
+    const original =
+      left.entry.name < right.entry.name ? -1 : left.entry.name > right.entry.name ? 1 : 0;
+    if (original !== 0) return original;
+    return left.order - right.order;
+  });
+}
+
+function sortTime(entry: ListedMemory, sort: "created" | "updated"): number {
+  const raw = sort === "created" ? entry.createdAt : (entry.modifiedAt ?? entry.createdAt);
+  if (raw === undefined) return 0;
+  const parsed = Date.parse(raw);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function filtersEntries(filters: ListMemoriesFilters): boolean {
-  return filters.category !== undefined || (filters.query?.trim() ?? "") !== "";
+  return filters.category !== undefined || (filters.query ?? "") !== "";
 }
 
-function libraryHeader(library: MemoryListLibrary, filtered: boolean): string {
-  const matched = library.entries.length;
+function entryDisplayPath(file: string, dataDir: string): string {
+  if (dataDir === "") return displayMemoryPath(file);
+  const rel = relative(dataDir, file).replaceAll("\\", "/");
+  if (rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)) return rel;
+  return displayMemoryPath(file);
+}
+
+function libraryCount(library: MemoryListLibrary, filtered: boolean, offset: number): string {
   const total = library.totalEntries;
-  const count =
-    total === 0
-      ? "0 entries"
-      : filtered
-        ? `${matched} of ${total} ${total === 1 ? "entry" : "entries"}`
-        : `${total} ${total === 1 ? "entry" : "entries"}`;
-  const invalid = library.invalid > 0 ? `, ${library.invalid} invalid files` : "";
-  return `${locationLabel(library.location)} (${library.path}) — ${count}${invalid}`;
+  const matched = library.matchedEntries;
+  const shown = library.entries.length;
+  const word = total === 1 ? "entry" : "entries";
+  if (total === 0) return "0 entries";
+  if (filtered) {
+    if (shown === matched && offset === 0) return `${matched} of ${total} ${word}`;
+    if (shown === 0) return `0 of ${matched} matched (${total} total)`;
+    return `showing ${offset + 1}-${offset + shown} of ${matched} matched (${total} total)`;
+  }
+  if (shown === total && offset === 0) return `${total} ${word}`;
+  if (shown === 0) return `showing 0 of ${total} ${word}`;
+  return `showing ${offset + 1}-${offset + shown} of ${total} ${word}`;
 }
 
-function renderLibrary(library: MemoryListLibrary, filtered: boolean): string {
-  const label = locationLabel(library.location);
-  if (library.error !== undefined) return `${label}: unavailable (${library.error})`;
-  const body =
-    library.entries.length === 0
-      ? library.totalEntries > 0
-        ? "(no matches)"
-        : "(empty)"
-      : library.entries.map(renderEntry).join("\n");
-  return `${libraryHeader(library, filtered)}\n${body}`;
-}
-
-function renderEntry(entry: ListedMemory): string {
+function renderEntryLine(entry: ListedMemory, dataDir: string, includeBody: boolean): string[] {
   const created = formatDate(entry.createdAt) ?? entry.createdAt ?? "unknown";
-  const updated = formatDate(entry.modifiedAt) ?? entry.modifiedAt ?? created;
-  return `- [${entry.type}] ${entry.name} — ${entry.description} (created ${created} · updated ${updated})`;
+  const updatedRaw = entry.modifiedAt;
+  const parts = [`- [${entry.type}] ${entry.name} — ${entry.description}`, `created ${created}`];
+  if (updatedRaw !== undefined) {
+    const updated = formatDate(updatedRaw) ?? updatedRaw;
+    if (updated !== created) parts.push(`updated ${updated}`);
+  }
+  parts.push(`file ${entryDisplayPath(entry.file, dataDir)}`);
+  if (entry.match !== undefined && entry.match.fields.length > 0) {
+    parts.push(`match ${entry.match.fields.join(",")}`);
+    if (!includeBody && entry.match.snippet !== undefined) parts.push(`“${entry.match.snippet}”`);
+  }
+  const lines = [parts.join(" · ")];
+  if (includeBody && entry.body !== undefined) {
+    if (entry.body === "") lines.push("  body: (empty)");
+    else {
+      lines.push("  body:");
+      for (const bodyLine of entry.body.split("\n")) lines.push(`    ${bodyLine}`);
+    }
+  }
+  return lines;
 }
 
-function renderCardLines(details: ListMemoriesDetails): string[] {
-  const lines: string[] = [];
-  const filtered = filtersEntries(details.filters);
-  if (details.filters.query !== undefined && details.filters.query.trim() !== "")
-    lines.push(`Query: ${details.filters.query.trim()}`);
-  details.libraries.forEach((library, index) => {
-    if (index > 0) lines.push("");
-    if (library.error !== undefined) {
-      lines.push(`${library.location}: unavailable (${library.error})`);
-      return;
+function renderLibraryLines(
+  library: MemoryListLibrary,
+  prefix: "## global" | "## self" | "shared",
+  filtered: boolean,
+  offset: number,
+  dataDir: string,
+  includeBody: boolean,
+  sharedName?: string,
+): string[] {
+  const prefixHeading = prefix === "shared" ? `### ${sharedName ?? ""}` : prefix;
+  if (library.error !== undefined) return [`${prefixHeading} — unavailable (${library.error})`];
+  const lines = [
+    `${prefixHeading} — ${libraryCount(library, filtered, offset)}${library.invalid > 0 ? `, ${library.invalid} invalid files` : ""}`,
+  ];
+  if (library.entries.length === 0) {
+    if (library.totalEntries === 0) lines.push("(empty)");
+    else if (library.matchedEntries === 0) lines.push("(no matches)");
+    else lines.push("(no entries at this offset)");
+  } else {
+    for (const entry of library.entries)
+      lines.push(...renderEntryLine(entry, dataDir, includeBody));
+    const shown = offset + library.entries.length;
+    if (shown < library.matchedEntries) {
+      const remaining = library.matchedEntries - shown;
+      lines.push(`… ${remaining} more ${remaining === 1 ? "entry" : "entries"} (offset ${shown})`);
     }
-    lines.push(libraryHeader(library, filtered));
-    if (library.entries.length === 0) {
-      lines.push(library.totalEntries > 0 ? "(no matches)" : "(empty)");
-      return;
-    }
-    for (const entry of library.entries) {
-      const created = formatDate(entry.createdAt) ?? entry.createdAt ?? "unknown";
-      const updated = formatDate(entry.modifiedAt) ?? entry.modifiedAt ?? created;
-      lines.push(`- [${entry.type}] ${entry.name} — ${entry.description}`);
-      lines.push(`  created ${created} · updated ${updated}`);
-      lines.push(`  file: ${entry.file}`);
-    }
-  });
+  }
+  for (const invalid of library.invalidFiles) {
+    lines.push(`! invalid ${entryDisplayPath(invalid.file, dataDir)}: ${invalid.reason}`);
+  }
   return lines;
+}
+
+function renderListing(details: ListMemoriesDetails, dataDir: string): string[] {
+  if (details.libraries.length === 0) return details.message === "" ? [] : [details.message];
+  const filters = details.filters;
+  const filtered = filtersEntries(filters);
+  const attrs = [`dir="${escapeAttribute(displayMemoryPath(dataDir))}"`];
+  if (filters.category !== undefined) attrs.push(`category="${escapeAttribute(filters.category)}"`);
+  if (filters.query !== undefined) attrs.push(`query="${escapeAttribute(filters.query)}"`);
+  const lines = [`<dual-mem-memory ${attrs.join(" ")}>`];
+  const globalLibrary = details.libraries.find((library) => library.location === "global");
+  const sharedLibraries = details.libraries.filter(
+    (library) => library.location !== "global" && library.location !== "self",
+  );
+  const selfLibrary = details.libraries.find((library) => library.location === "self");
+  if (globalLibrary !== undefined) {
+    lines.push(
+      ...renderLibraryLines(
+        globalLibrary,
+        "## global",
+        filtered,
+        filters.offset,
+        dataDir,
+        filters.includeBody,
+      ),
+    );
+  }
+  if (sharedLibraries.length > 0) {
+    lines.push("## shared");
+    for (const library of sharedLibraries) {
+      lines.push(
+        ...renderLibraryLines(
+          library,
+          "shared",
+          filtered,
+          filters.offset,
+          dataDir,
+          filters.includeBody,
+          library.location,
+        ),
+      );
+    }
+  }
+  if (selfLibrary !== undefined) {
+    lines.push(
+      ...renderLibraryLines(
+        selfLibrary,
+        "## self",
+        filtered,
+        filters.offset,
+        dataDir,
+        filters.includeBody,
+      ),
+    );
+  }
+  lines.push("</dual-mem-memory>");
+  return lines;
+}
+
+function renderExpandedDetails(details: ListMemoriesDetails, dataDir: string): string[] {
+  const lines: string[] = [];
+  for (const library of details.libraries) {
+    if (library.error !== undefined) continue;
+    lines.push(`${library.location}: ${library.path}`);
+    for (const invalid of library.invalidFiles) {
+      lines.push(`invalid: ${entryDisplayPath(invalid.file, dataDir)} (${invalid.reason})`);
+    }
+  }
+  return lines;
+}
+
+function escapeAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
 }

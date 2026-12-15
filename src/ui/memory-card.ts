@@ -32,11 +32,20 @@ export interface MemoryCardOptions {
   readonly expanded?: boolean;
 }
 
-const SCOPE_COLORS: Readonly<Record<string, ThemeColor>> = {
-  global: "accent",
-  project: "success",
-  both: "muted",
-};
+export function scopeBadge(scope: string): string {
+  return scope
+    .split("→")
+    .map((part) =>
+      part === "global" || part === "all" || part.startsWith("domain:") ? part : `domain:${part}`,
+    )
+    .join("→");
+}
+
+function scopeColor(badge: string): ThemeColor {
+  if (badge === "global") return "accent";
+  if (badge === "all") return "muted";
+  return "success";
+}
 
 const CATEGORY_COLORS: Readonly<Record<string, ThemeColor>> = {
   preference: "accent",
@@ -90,8 +99,8 @@ export class MemoryCard implements Component {
   private renderTitle(): string {
     const badges: string[] = [];
     if (this.options.scope !== undefined) {
-      const color = SCOPE_COLORS[this.options.scope] ?? "muted";
-      badges.push(this.theme.fg(color, `[${this.options.scope}]`));
+      const badge = scopeBadge(this.options.scope);
+      badges.push(this.theme.fg(scopeColor(badge), `[${badge}]`));
     }
     if (this.options.matchLabel !== undefined) {
       badges.push(this.theme.fg("muted", `[${this.options.matchLabel}]`));

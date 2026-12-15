@@ -99,7 +99,7 @@ describe("dual_mem tool cards", () => {
         80,
       ),
     );
-    expect(omitted).toContain("[self]");
+    expect(omitted).toContain("[domain:self]");
 
     const shared = text(
       renderCall(
@@ -114,14 +114,14 @@ describe("dual_mem tool cards", () => {
         80,
       ),
     );
-    expect(shared).toContain("[pi-plugin]");
-    expect(shared).not.toContain("[self]");
+    expect(shared).toContain("[domain:pi-plugin]");
+    expect(shared).not.toContain("[domain:self]");
   });
 
   it("renders delete with the location badge and adds the deleted category on success", () => {
     const call = text(renderCall(deleteTool, { domain: "pi-plugin", name: "report API 202" }, 80));
     expect(call).toContain("dual_mem_delete");
-    expect(call).toContain("[pi-plugin]");
+    expect(call).toContain("[domain:pi-plugin]");
     expect(call).toContain("Name match");
 
     const result = text(
