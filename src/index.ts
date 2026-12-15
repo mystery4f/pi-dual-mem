@@ -28,6 +28,7 @@ import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
 
 const STATUS_KEY = "pi-dual-mem";
+const DOMAINS_WIDGET_KEY = "pi-dual-mem-domains";
 
 export interface ExtensionOptions {
   /** pi agent directory holding `pi-dual-mem.json`; defaults to pi's own agent dir. */
@@ -103,8 +104,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
 
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
-    const status = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
+    const { status, domains } = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
     ctx.ui.setStatus(STATUS_KEY, status);
+    ctx.ui.setWidget(DOMAINS_WIDGET_KEY, domains === undefined ? undefined : [domains], {
+      placement: "aboveEditor",
+    });
   };
 
   pi.on("session_start", async (_event, ctx) => {
@@ -214,7 +218,7 @@ async function buildStatus(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   indexLimit: number,
-): Promise<string> {
+): Promise<{ status: string; domains?: string }> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
     const states = await Promise.all(libraries.map(async (library) => library.store.read()));
@@ -232,9 +236,12 @@ async function buildStatus(
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
       parts.push(`D ${percentOf(usageSum, indexLimit * shared.length)}%`);
     }
-    return `${parts.join(" · ")}${renderDomainBadges(libraries.map((library) => library.location))}`;
+    return {
+      status: parts.join(" · "),
+      domains: renderDomainBadges(libraries.map((library) => library.location)),
+    };
   } catch {
-    return "memory unavailable";
+    return { status: "memory unavailable" };
   }
 }
 
@@ -245,7 +252,7 @@ const DOMAIN_BADGE_COLORS = [
   "38;2;93;179;186",
 ];
 
-/** Colored status-bar badges for self and every active shared domain of this session. */
+/** One widget line above the editor naming this session's self and active shared domains. */
 function renderDomainBadges(locations: readonly string[]): string {
   const badges = ["\x1b[38;2;104;183;141m● self\x1b[0m"];
   const shared = locations.filter((location) => location !== "global" && location !== "self");
@@ -253,7 +260,7 @@ function renderDomainBadges(locations: readonly string[]): string {
     const color = DOMAIN_BADGE_COLORS[index % DOMAIN_BADGE_COLORS.length] ?? "38;2;167;152;215";
     badges.push(`\x1b[${color}m● ${name}\x1b[0m`);
   });
-  return `  \x1b[38;2;118;129;134m│\x1b[0m  ${badges.join(" ")}`;
+  return `\x1b[38;2;118;129;134mdomains\x1b[0m  ${badges.join("  ")}`;
 }
 
 function percentOf(usage: number, limit: number): number {

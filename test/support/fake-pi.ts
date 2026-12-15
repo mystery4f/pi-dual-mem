@@ -107,8 +107,10 @@ function applyFrozenPrompt(payload: unknown, result: unknown): void {
 export interface FakeUi {
   readonly notifications: Array<{ message: string; type?: "info" | "warning" | "error" }>;
   readonly statuses: Map<string, string | undefined>;
+  readonly widgets: Map<string, string[] | undefined>;
   notify(message: string, type?: "info" | "warning" | "error"): void;
   setStatus(key: string, text: string | undefined): void;
+  setWidget(key: string, content: string[] | undefined, options?: { placement?: string }): void;
 }
 
 export type FakeContext = ExtensionToolContext & { readonly testUi: FakeUi };
@@ -124,14 +126,19 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const branch = options.branch ?? [];
   const notifications: Array<{ message: string; type?: "info" | "warning" | "error" }> = [];
   const statuses = new Map<string, string | undefined>();
+  const widgets = new Map<string, string[] | undefined>();
   const testUi: FakeUi = {
     notifications,
     statuses,
+    widgets,
     notify(message, type) {
       notifications.push({ message, type });
     },
     setStatus(key, text) {
       statuses.set(key, text);
+    },
+    setWidget(key, content) {
+      widgets.set(key, content);
     },
   };
   return {

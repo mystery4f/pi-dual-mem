@@ -213,9 +213,11 @@ describe("status bar", () => {
     expect(status).toBeDefined();
     expect(status).toMatch(/mem G [1-9]\d*% · S 0%/);
     expect(status).toContain("S 0");
-    expect(status).toContain("● self");
+    expect(status).not.toContain("● self");
+    const domains = sessionCtx.testUi.widgets.get("pi-dual-mem-domains");
+    expect(domains?.join("\n")).toContain("● self");
   });
-  it("shows active shared domains as colored badges in the status bar", async () => {
+  it("shows active shared domains as colored badges above the editor", async () => {
     const { root, fake } = await setup({
       projectKey: "local",
       domainDefinitions: { "pi-plugin": "Building pi extensions" },
@@ -227,9 +229,12 @@ describe("status bar", () => {
       value?.startsWith("mem "),
     );
     expect(status).toBeDefined();
-    expect(status).toContain("● self");
-    expect(status).toContain("● pi-plugin");
-    expect(status).toContain("\x1b[38;2;");
+    expect(status).not.toContain("●");
+    const domains = sessionCtx.testUi.widgets.get("pi-dual-mem-domains");
+    const line = domains?.join("\n") ?? "";
+    expect(line).toContain("● self");
+    expect(line).toContain("● pi-plugin");
+    expect(line).toContain("\x1b[38;2;");
   });
 });
 
