@@ -45,9 +45,10 @@
 
 ### 整理器二：模型整理（可选，默认关）
 
-- 开关：用户级 `<agentDir>/pi-dual-mem.json` 的扁平键 `curate.model = { provider, id }`；不填或 null 就是关，关着就零调用。项目级 `.pi/pi-dual-mem.json` 不能设置该键。
-- 触发：只在 `session_compact` 之后跑一次。输入是压缩摘要加最近若干条用户消息（有条数与字符上限），不读别的会话的转录。
-- 输出：模型按库里同一套规则给出候选 JSON（含 `scope`、`domain`、`category`、`name`、`description`、`content`）；插件校验形状、长度、作用域，再做与规则整理相同的去重和容量预检。解析失败只警告，不产生候选。
+- 开关：用户级 `<agentDir>/pi-dual-mem.json` 的扁平键 `curate.model = { provider, id }`；不填或 null 就是关，关着就零调用。项目级 `.pi/pi-dual-mem.json` 不能设置该键。设置值不合法时启动 warning 并回退为 null；不自动换用别的模型。
+- 触发：只在 `session_compact` 之后跑一次；每次压缩恰好一次模型调用，失败只 warning，不阻塞会话。
+- 输入与隐私：只读当前会话的状态——压缩摘要最多 6,000 字符，加上最多 5 条最近用户消息、合计最多 4,000 字符（每条最多 1,000 字符），只取 user 消息的文本块，忽略助手回复、工具结果、自定义消息、图片和其他会话文件。输入会发给所配置的 provider/model（可能是远程服务），因此开启前确认该隐私边界；候选只存在会话内的待确认队列，确认前不写库，也不发送给其他模型或 wiki。
+- 输出：模型必须返回单个 JSON 对象 `{"candidates":[{"scope":"global"|"domain","domain":"...","category":"...","name":"...","description":"...","content":"..."}]}`；插件严格校验 JSON 形状、scope/domain（共享域必须是已定义且已激活）、category（七类之一）、name≤120、description≤200、content≤4,000，并拒绝多余字段。任一条不合法则整次输出作废、0 条候选并 warning。合法候选再走与规则整理相同的去重和容量预检，进入待确认队列并标 `source: "model"`。
 
 ### 命令与设置
 

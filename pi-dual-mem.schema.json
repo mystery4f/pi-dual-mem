@@ -94,7 +94,23 @@
       "type": "integer",
       "minimum": 1,
       "default": 5,
-      "description": "Maximum number of queued heuristic curation candidates; user settings only. Default 5."
+      "description": "Maximum number of queued curation candidates (heuristic and model); user settings only. Default 5."
+    },
+    "curate.model": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "id"],
+          "properties": {
+            "provider": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 }
+          }
+        }
+      ],
+      "default": null,
+      "description": "Optional model curation after session compaction, as { provider, id }; null or absent disables it with zero model calls. The model receives a bounded input: the compaction summary (max 6000 chars) plus up to 5 recent user messages from the current session (max 4000 chars total, 1000 each), never other session files, assistant replies or tool results. That text is sent to the configured provider, which may be remote; candidates stay in the session-local pending queue until confirmed. User settings only."
     },
     "writePolicy": {
       "type": "object",

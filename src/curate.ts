@@ -22,7 +22,7 @@ import {
 import type { EntryStore } from "./entry-store.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 import { foldToSingleLine, type MemoryCategory } from "./memory.js";
-import type { PendingToolResult, PendingWrites } from "./pending.js";
+import type { PendingSource, PendingToolResult, PendingWrites } from "./pending.js";
 import { resolveActiveDomains } from "./session-domains.js";
 
 export interface CurateProposal {
@@ -374,15 +374,18 @@ function locationLabel(location: MemoryLocation): string {
       : `domain ${location}`;
 }
 
-export interface RunCurationOptions {
+export interface CurationBaseOptions {
   readonly ctx: ExtensionContext;
-  readonly prompt: string;
   readonly config: DualMemConfig;
   readonly sessionDomains?: readonly string[];
   readonly domainStores: DomainStores;
   readonly pendingWrites: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
+}
+
+export interface RunCurationOptions extends CurationBaseOptions {
+  readonly prompt: string;
 }
 
 export interface RunCurationResult {
@@ -393,7 +396,7 @@ function performCandidateWrite(
   store: EntryStore,
   location: MemoryLocation,
   proposal: CurateProposal,
-  options: RunCurationOptions,
+  options: CurationBaseOptions,
 ): Promise<PendingToolResult> {
   const label = locationLabel(location);
   return (async () => {
@@ -475,24 +478,21 @@ function performCandidateWrite(
   })();
 }
 
-export async function runHeuristicCuration(
-  options: RunCurationOptions,
+export async function queueCurateProposal(
+  options: CurationBaseOptions,
+  proposal: CurateProposal,
+  source: PendingSource,
 ): Promise<RunCurationResult> {
   const { ctx, config } = options;
-  if (!(config.curate?.heuristics ?? DEFAULT_CURATE_HEURISTICS)) return {};
-  const activeDomains = resolveActiveDomains(config, options.sessionDomains);
-  const definedDomains = Object.keys(config.domainDefinitions);
-  const proposal = analyzeUserPrompt({
-    prompt: options.prompt,
-    activeDomains,
-    definedDomains,
-    descriptionLimit: config.descriptionCharLimit,
-  });
-  if (proposal === undefined) return {};
   const location: MemoryLocation =
     proposal.scope === "global" ? "global" : (proposal.domain ?? "self");
   const resolved = await options.domainStores.resolve(ctx, location);
-  if (!resolved.ok) return {};
+  if (!resolved.ok) {
+    if (source === "model") {
+      ctx.ui.notify(`[pi-dual-mem] Model curation skipped: ${resolved.message}`, "warning");
+    }
+    return {};
+  }
   const store = resolved.value.store;
   const state = await store.read();
   const label = locationLabel(location);
@@ -550,7 +550,7 @@ export async function runHeuristicCuration(
     scope: proposal.scope,
     operation: "upsert",
     description: pendingDescription,
-    source: "heuristic",
+    source,
     evidence: proposal.evidence,
     execute: () => performCandidateWrite(store, location, proposal, options),
   });
@@ -572,9 +572,26 @@ export async function runHeuristicCuration(
         description: proposal.description,
         content: proposal.content,
         evidence: proposal.evidence,
-        source: "heuristic",
+        source,
         warnings,
       },
     },
   };
+}
+
+export async function runHeuristicCuration(
+  options: RunCurationOptions,
+): Promise<RunCurationResult> {
+  const { config } = options;
+  if (!(config.curate?.heuristics ?? DEFAULT_CURATE_HEURISTICS)) return {};
+  const activeDomains = resolveActiveDomains(config, options.sessionDomains);
+  const definedDomains = Object.keys(config.domainDefinitions);
+  const proposal = analyzeUserPrompt({
+    prompt: options.prompt,
+    activeDomains,
+    definedDomains,
+    descriptionLimit: config.descriptionCharLimit,
+  });
+  if (proposal === undefined) return {};
+  return queueCurateProposal(options, proposal, "heuristic");
 }

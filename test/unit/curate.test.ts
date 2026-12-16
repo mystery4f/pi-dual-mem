@@ -128,22 +128,47 @@ describe("heuristic memory curation matcher", () => {
 describe("curate config", () => {
   it("uses defaults when keys are missing", () => {
     const config = resolveConfig({});
-    expect(config.curate).toEqual({ heuristics: true, maxPending: 5 });
+    expect(config.curate).toEqual({ heuristics: true, maxPending: 5, model: null });
   });
 
   it("reads valid curate keys", () => {
-    const config = resolveConfig({ "curate.heuristics": false, "curate.maxPending": 3 });
-    expect(config.curate).toEqual({ heuristics: false, maxPending: 3 });
+    const config = resolveConfig({
+      "curate.heuristics": false,
+      "curate.maxPending": 3,
+      "curate.model": { provider: "anthropic", id: "claude-haiku" },
+    });
+    expect(config.curate).toEqual({
+      heuristics: false,
+      maxPending: 3,
+      model: { provider: "anthropic", id: "claude-haiku" },
+    });
+  });
+
+  it("accepts null curate.model and warns on invalid values", () => {
+    expect(resolveConfig({ "curate.model": null }).curate?.model).toBeNull();
+    for (const bad of [
+      { provider: "", id: "model" },
+      { provider: "openai", id: 5 },
+      { provider: "openai" },
+      { provider: "openai", id: "model", extra: true },
+      "openai/model",
+    ]) {
+      const config = resolveConfig({ "curate.model": bad });
+      expect(config.curate?.model).toBeNull();
+      expect(config.warnings.some((warning) => warning.includes("curate.model"))).toBe(true);
+    }
   });
 
   it("warns and falls back to defaults for invalid curate keys", () => {
     const config = resolveConfig({
       "curate.heuristics": "yes",
       "curate.maxPending": 0,
+      "curate.model": { provider: "", id: "" },
     });
-    expect(config.curate).toEqual({ heuristics: true, maxPending: 5 });
+    expect(config.curate).toEqual({ heuristics: true, maxPending: 5, model: null });
     expect(config.warnings.some((warning) => warning.includes("curate.heuristics"))).toBe(true);
     expect(config.warnings.some((warning) => warning.includes("curate.maxPending"))).toBe(true);
+    expect(config.warnings.some((warning) => warning.includes("curate.model"))).toBe(true);
   });
 
   it("ignores curate keys in a project config file", async () => {

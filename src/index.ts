@@ -11,7 +11,13 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { indexCapacity } from "./capacity.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
-import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath } from "./config.js";
+import {
+  type CurateModelConfig,
+  type DualMemConfig,
+  legacySettingsWarning,
+  loadConfig,
+  userConfigPath,
+} from "./config.js";
 import { runHeuristicCuration } from "./curate.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
@@ -19,6 +25,11 @@ import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudget, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
+import {
+  createPiModelCurationProvider,
+  type ModelCurationProvider,
+  runModelCuration,
+} from "./model-curate.js";
 import { PendingWrites } from "./pending.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
@@ -38,6 +49,11 @@ export interface ExtensionOptions {
   readonly agentDir?: string;
   /** Project root read for `.pi/pi-dual-mem.json`; defaults to the process cwd. */
   readonly cwd?: string;
+  /** Test seam for model curation; defaults to pi's model registry provider. */
+  readonly createModelProvider?: (
+    ctx: ExtensionContext,
+    config: CurateModelConfig,
+  ) => ModelCurationProvider;
 }
 
 export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionOptions = {}): void {
@@ -210,10 +226,36 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (curationMessage !== undefined) return { message: curationMessage };
   });
 
-  pi.on("session_compact", async (_event, ctx) => {
+  pi.on("session_compact", async (event, ctx) => {
     ensureConfig();
     await snapshots.refresh(ctx);
     await refreshStatus(ctx).catch(() => {});
+    const modelConfig = config.curate?.model ?? null;
+    if (modelConfig === null) return;
+    try {
+      const provider = (options.createModelProvider ?? createPiModelCurationProvider)(
+        ctx,
+        modelConfig,
+      );
+      await runModelCuration({
+        ctx,
+        event,
+        config,
+        sessionDomains,
+        domainStores,
+        pendingWrites,
+        changeLog,
+        provider,
+        onChanged: async (currentCtx) => {
+          await refreshStatus(currentCtx);
+        },
+      });
+    } catch (error) {
+      ctx.ui.notify(
+        `[pi-dual-mem] Model curation failed: ${error instanceof Error ? error.message : String(error)}`,
+        "warning",
+      );
+    }
   });
 
   pi.on("session_tree", async (_event, ctx) => {

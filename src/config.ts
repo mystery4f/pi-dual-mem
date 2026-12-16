@@ -23,9 +23,15 @@ export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
 export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
 
+export interface CurateModelConfig {
+  readonly provider: string;
+  readonly id: string;
+}
+
 export interface CurateConfig {
   readonly heuristics: boolean;
   readonly maxPending: number;
+  readonly model: CurateModelConfig | null;
 }
 
 export interface DomainDefinition {
@@ -330,7 +336,26 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
     "curate.maxPending",
     warnings,
   );
-  return { heuristics, maxPending };
+  const model = resolveCurateModel(values["curate.model"], warnings);
+  return { heuristics, maxPending, model };
+}
+
+function resolveCurateModel(value: unknown, warnings: string[]): CurateModelConfig | null {
+  if (value === undefined || value === null) return null;
+  if (
+    !isRecord(value) ||
+    typeof value.provider !== "string" ||
+    value.provider.trim() === "" ||
+    typeof value.id !== "string" ||
+    value.id.trim() === "" ||
+    Object.keys(value).some((key) => key !== "provider" && key !== "id")
+  ) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "curate.model": expected null or an object with non-empty "provider" and "id" strings, got ${describe(value)}; using null.`,
+    );
+    return null;
+  }
+  return { provider: value.provider.trim(), id: value.id.trim() };
 }
 function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConfig {
   const result: Record<MemoryScope, WritePolicy> = {
