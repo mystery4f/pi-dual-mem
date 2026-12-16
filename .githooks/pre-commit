@@ -17,10 +17,10 @@
 
 set -e
 
-# git hands a hook GIT_INDEX_FILE and GIT_PREFIX pointing at the committing worktree, and a
-# nested worktree resolves both against its own root; drop them so `git worktree` sees a
-# plain repository.
-unset GIT_INDEX_FILE GIT_PREFIX
+# git hands a hook GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and GIT_PREFIX pointing at
+# the committing worktree; a nested worktree resolves them against its own root, so
+# drop them and let git discover the repository and index from the hook's cwd.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
 
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
