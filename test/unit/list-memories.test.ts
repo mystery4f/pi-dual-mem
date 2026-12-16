@@ -580,7 +580,7 @@ describe("dual_mem_list_memories", () => {
       [{ scope: "domain", domain: "   " }, "Domain name is empty."],
       [
         { category: "bogus" },
-        'Invalid category "bogus". Use one of: preference, architecture, decision, convention, gotcha, workflow.',
+        'Invalid category "bogus". Use one of: preference, architecture, decision, convention, gotcha, workflow, user-profile.',
       ],
       [{ query: "   " }, "Query cannot be empty; omit query to list every entry."],
       [

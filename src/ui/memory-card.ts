@@ -54,6 +54,7 @@ const CATEGORY_COLORS: Readonly<Record<string, ThemeColor>> = {
   convention: "success",
   gotcha: "error",
   workflow: "muted",
+  "user-profile": "mdHeading",
 };
 
 const STATUS_COLORS: Readonly<Record<MemoryCardStatus, ThemeColor>> = {

@@ -74,7 +74,7 @@ const UpsertParameters = Type.Object({
     MEMORY_CATEGORIES.map((category) => Type.Literal(category)),
     {
       description:
-        "Memory category: preference (personal preference), architecture (stack and architecture), decision (stage decisions and decision pointers), convention (code style and conventions), gotcha (bugs and pitfalls), workflow (build, deploy, or test commands).",
+        "Memory category: preference (personal preference), architecture (stack and architecture), decision (stage decisions and decision pointers), convention (code style and conventions), gotcha (bugs and pitfalls), workflow (build, deploy, or test commands), user-profile (distilled user profile: preferences and stable patterns).",
     },
   ),
   name: Type.String({

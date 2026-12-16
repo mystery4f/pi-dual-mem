@@ -17,7 +17,7 @@ The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`
 | Global | `~/.pi/agent/dual-mem/global/entries/` (default dataDir) |
 | Self domain | `~/.pi/agent/dual-mem/domains/self/<encoded project key>/entries/` |
 | Shared domain | `~/.pi/agent/dual-mem/domains/shared/<domain name>/entries/` |
-One entry is one Markdown file. Frontmatter holds `name` (≤120 characters; a label, so sentence punctuation at its end is dropped), `type` (`preference`/`architecture`/`decision`/`convention`/`gotcha`/`workflow`), `description` (≤200), `created`, `modified`; the body is at most 4,000 characters. The file name is a slug of the name and never matters. Writes leave `entries/.index.md`, a generated digest per directory; never edit it. Legacy `MEMORY.md` files stay on disk but are not read; `dataDir/projects/` is renamed to `domains/self/` on first use.
+One entry is one Markdown file. Frontmatter holds `name` (≤120 characters; a label, so sentence punctuation at its end is dropped), `type` (`preference`/`architecture`/`decision`/`convention`/`gotcha`/`workflow`/`user-profile`), `description` (≤200), `created`, `modified`; the body is at most 4,000 characters. The file name is a slug of the name and never matters. Writes leave `entries/.index.md`, a generated digest per directory; never edit it. Legacy `MEMORY.md` files stay on disk but are not read; `dataDir/projects/` is renamed to `domains/self/` on first use.
 ## Domains
 - Domain names match `^[a-z][a-z0-9-]{0,63}$`; `self` and `global` are reserved.
 - A shared domain must be **defined** before use: `domainDefinitions` in the user config maps a name to a one-line description, at most 200 characters. `dual_mem_create_domain` adds one definition and nothing else; it never edits a project config. Built-in domains ship with the plugin without a description, so no entry is needed; a user definition of the same name replaces the built-in definition and supplies a description.
@@ -42,6 +42,7 @@ Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at t
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 ## Entry details
 An entry is a summary: what is true, where it lives, or what to do next; the body holds that atomic fact up to the 4,000-character limit. v3 has no separate memory-detail or `notes/` layer (ADR-0016 abolished it). Long details (commands, logs, tables, long lists, steps, design rationale) belong in repository docs such as ADRs, scope docs or README, not in memory; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read. Split independent atomic facts into separate entries only when each is a memory-worthy summary.
+- `user-profile` entries are distilled profiles of the user (preferences, habits and stable patterns), not logs of single events.
 ## How the self-domain key is named
 The key comes from the current repository's git remotes. The plugin sorts remotes by name and takes the first usable URL:
 - A URL is normalized to `host[:port]/path`, dropping credentials and a trailing `.git`, for example `github.com/owner/repo`.
@@ -66,5 +67,5 @@ A manual `projectKey` overrides the derived key; `projectAliases` maps a derived
 - Load failure: the message includes `E_MEMORY_UNAVAILABLE` and the path; check write permission and UTF-8 without BOM.
 - Rules or entries missing from the model's prompt while `/dual-mem status` looks healthy: prove it on the wire. `npm run probe:load` loads the package through pi's real loader and exits non-zero when the extension was dropped; `npm run probe:wire -- <label> <package>...` sends two prompts to a local stub and prints each request's top-level tags (bodies under `.tmp/wire/`); `npm run probe:scan -- <session.jsonl> [last]` lists what a recorded session carried.
 ## Editing one entry by hand
-- One file per entry under the store's `entries/`; keep the frontmatter keys, `type` one of the six values, and the body under the limit. Do not create a file named `.index.md`.
+- One file per entry under the store's `entries/`; keep the frontmatter keys, `type` one of the seven values, and the body under the limit. Do not create a file named `.index.md`.
 - After saving, run `/dual-mem show <domain>` or `node scripts/list-memories.mjs` to confirm. New content enters the prompt at the next session, compaction, or `/dual-mem refresh`; `dual_mem_read` sees it immediately.

@@ -206,11 +206,18 @@ describe("EntryStore.read", () => {
       body: "b3",
       createdAt: "2026-01-03T00:00:00.000Z",
     });
+    await store.upsert({
+      name: "a profile",
+      type: "user-profile",
+      body: "b4",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    });
     const state = await store.read();
     expect(state.entries.map((entry) => entry.name)).toEqual([
       "a preference",
       "early gotcha",
       "late gotcha",
+      "a profile",
     ]);
   });
 

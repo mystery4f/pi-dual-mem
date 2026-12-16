@@ -23,7 +23,7 @@ import {
   slugForName,
   trimTrailingBreaks,
 } from "./entry-file.js";
-import { isMemoryCategory, type MemoryCategory } from "./memory.js";
+import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import { entryMatchesSubstring } from "./search.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
 
@@ -314,13 +314,11 @@ function foldSingleLine(text: string): string {
 
 /** Entries in injection order: category order first, then creation, then name. */
 export function sortEntryRecords<T extends EntryRecord>(entries: readonly T[]): T[] {
-  const order = new Map(
-    (["preference", "architecture", "decision", "convention", "gotcha", "workflow"] as const).map(
-      (category, index) => [category, index],
-    ),
-  );
+  const order = new Map(MEMORY_CATEGORIES.map((category, index) => [category, index]));
   return [...entries].sort((left, right) => {
-    const categoryOrder = (order.get(left.type) ?? 6) - (order.get(right.type) ?? 6);
+    const categoryOrder =
+      (order.get(left.type) ?? MEMORY_CATEGORIES.length) -
+      (order.get(right.type) ?? MEMORY_CATEGORIES.length);
     if (categoryOrder !== 0) return categoryOrder;
     const created = compare(left.createdAt ?? "", right.createdAt ?? "");
     if (created !== 0) return created;

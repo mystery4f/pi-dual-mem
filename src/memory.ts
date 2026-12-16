@@ -13,6 +13,7 @@ export const MEMORY_CATEGORIES = [
   "convention",
   "gotcha",
   "workflow",
+  "user-profile",
 ] as const;
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
 

@@ -9,13 +9,14 @@ import {
 import { MEMORY_CATEGORIES, parseMemory } from "../../src/memory.js";
 
 describe("parseMemory", () => {
-  it("parses all six categories", () => {
+  it("parses every category", () => {
     const text = MEMORY_CATEGORIES.map((category, index) => `- [${category}] value ${index}`).join(
       "\n",
     );
     const parsed = parseMemory(text);
     expect(parsed.invalid).toEqual([]);
     expect(parsed.entries.map((entry) => entry.category)).toEqual([...MEMORY_CATEGORIES]);
+    expect(MEMORY_CATEGORIES).toContain("user-profile");
   });
 
   it("treats CRLF and BOM like LF", () => {

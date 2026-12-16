@@ -16,13 +16,13 @@ _避免_: 记忆目录、memory table、entries dump.
 
 ## 记忆分类（category）
 
-条目的类型标签，只允许六个值：`preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`。分类写在条目 frontmatter 的 `type` 字段里，索引与注入按这个固定顺序分组。
+条目的类型标签，只允许七个值：`preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`、`user-profile`。分类写在条目 frontmatter 的 `type` 字段里，索引与注入按这个固定顺序分组。`user-profile` 专收归纳提炼后的用户画像：把反复观察到的偏好、习惯与稳定规律合并成画像，而不是记录单次事件；与 `preference` 并存。
 
 _避免_: 类型、type、标签。
 
 ## 全局记忆（global memory）
 
-只收绝对通用内容的记忆库：用户偏好与通用规范，在任何项目、任何机器、任何时候都成立；不收日志（带日期的事件、提交、测量值、单机状态）。存储在 `global/entries/`，只发索引。
+只收绝对通用内容的记忆库：用户画像、偏好与通用规范，在任何项目、任何机器、任何时候都成立；不收日志（带日期的事件、提交、测量值、单机状态）。存储在 `global/entries/`，只发索引。
 
 _避免_: 用户记忆、user memory、通用库。
 

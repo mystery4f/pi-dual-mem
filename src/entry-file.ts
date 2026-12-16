@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import {
   foldToSingleLine,
   isMemoryCategory,
+  MEMORY_CATEGORIES,
   type MemoryCategory,
   normalizeLineEndings,
   stripBom,
@@ -84,7 +85,7 @@ export function parseEntryFile(
     return {
       invalid: {
         file,
-        reason: `unknown type "${type}" (expected one of preference, architecture, decision, convention, gotcha, workflow)`,
+        reason: `unknown type "${type}" (expected one of ${MEMORY_CATEGORIES.join(", ")})`,
       },
     };
   }
