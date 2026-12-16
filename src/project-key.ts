@@ -1,6 +1,7 @@
 /**
- * Project identity: a stable key derived from the first git remote in name
- * order, falling back to the real absolute path. The key is then encoded into
+ * Project identity: a stable key derived from the `origin` git remote when
+ * usable, otherwise the first usable git remote in name order, falling back
+ * to the real absolute path. The key is then encoded into
  * one safe directory name so two clones of the same repository share a store.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -93,9 +94,11 @@ async function readRemotes(root: string): Promise<RemoteEntry[]> {
       const url = match[2] ?? "";
       if (name !== "" && url !== "") remotes.push({ name, url });
     }
-    return remotes.sort((left, right) =>
-      left.name < right.name ? -1 : left.name > right.name ? 1 : 0,
-    );
+    return remotes.sort((left, right) => {
+      if (left.name === "origin" && right.name !== "origin") return -1;
+      if (right.name === "origin" && left.name !== "origin") return 1;
+      return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
+    });
   } catch {
     return [];
   }

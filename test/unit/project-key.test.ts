@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   encodeProjectKey,
@@ -8,6 +10,15 @@ import {
   resolveProjectIdentity,
   resolveProjectKey,
 } from "../../src/project-key.js";
+
+const execFileAsync = promisify(execFile);
+
+async function initRepo(dir: string, remotes: Record<string, string>): Promise<void> {
+  await execFileAsync("git", ["init", "-q", dir], { windowsHide: true });
+  for (const [name, url] of Object.entries(remotes)) {
+    await execFileAsync("git", ["-C", dir, "remote", "add", name, url], { windowsHide: true });
+  }
+}
 
 describe("normalizeRemoteUrl", () => {
   it("normalizes https, http, ssh, git and scp remotes", () => {
@@ -106,6 +117,37 @@ describe("resolveProjectIdentity", () => {
       expect(identity.source).toBe("local");
       expect(identity.key).toBe(`local/${absolute}`);
       expect(identity.key).not.toContain("//");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  it("prefers origin over a remote whose name sorts first", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      await initRepo(dir, {
+        fork: "https://github.com/mystery4f/FlClash.git",
+        origin: "https://github.com/concord-net/FlClash.git",
+      });
+      const identity = await resolveProjectIdentity(dir);
+      expect(identity.source).toBe("remote");
+      expect(identity.remoteName).toBe("origin");
+      expect(identity.key).toBe("github.com/concord-net/FlClash");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("falls back to the first remote in name order when origin is absent", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      await initRepo(dir, {
+        fork: "https://github.com/mystery4f/FlClash.git",
+        upstream: "https://github.com/concord-net/FlClash.git",
+      });
+      const identity = await resolveProjectIdentity(dir);
+      expect(identity.source).toBe("remote");
+      expect(identity.remoteName).toBe("fork");
+      expect(identity.key).toBe("github.com/mystery4f/FlClash");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
