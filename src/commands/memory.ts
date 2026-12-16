@@ -1,5 +1,5 @@
 /**
- * `/dual-mem` command: status, show, domain new, refresh, log, undo and confirm.
+ * `/dual-mem` command: status, show, domain new, refresh, log, undo, confirm and reject.
  * the human-facing view of every memory library; show prints one library's
  * entries with their sidecar timestamps; the write commands expose the
  * append-only change history.
@@ -24,7 +24,7 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
-import type { PendingWrites } from "../pending.js";
+import { formatPendingSummary, type PendingWrites } from "../pending.js";
 import {
   persistSessionDomains,
   readSessionDomains,
@@ -64,7 +64,7 @@ interface LibraryReport {
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
   pi.registerCommand("dual-mem", {
     description:
-      "Show domain memory status, entries, refresh, log, undo, or confirm a pending write",
+      "Show domain memory status, entries, refresh, log, undo, confirm or reject a pending write",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       const parts = prefix.split(/\s+/);
       const trailing = /\s$/.test(prefix);
@@ -122,8 +122,12 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await confirm(ctx, options, parts[1] ?? "");
         return;
       }
+      if (action === "reject" && parts.length === 2) {
+        await rejectPending(ctx, options, parts[1] ?? "");
+        return;
+      }
       ctx.ui.notify(
-        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
+        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id>",
         "info",
       );
     },
@@ -307,6 +311,7 @@ async function showStatus(
       lines.push(`  invalid files: ${report.invalid}`);
     }
   }
+  lines.push(formatPendingSummary(options.pendingWrites?.list() ?? []));
   const snapshotGlobal = countSnapshotEntries(snapshot.global);
   const snapshotDomains = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
   const globalCount = reports[0]?.entries.length ?? 0;
@@ -441,6 +446,23 @@ async function confirm(
   ctx.ui.notify(text, result.isError === true ? "error" : "info");
 }
 
+async function rejectPending(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  id: string,
+): Promise<void> {
+  if (options.pendingWrites === undefined) {
+    ctx.ui.notify("No pending write queue is configured.", "warning");
+    return;
+  }
+  const pending = options.pendingWrites.reject(id);
+  if (pending === undefined) {
+    ctx.ui.notify(`Unknown pending write: ${id}.`, "warning");
+    return;
+  }
+  ctx.ui.notify(`Rejected pending write ${pending.id}; nothing was written.`, "info");
+}
+
 async function readLibraryReports(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
@@ -522,6 +544,7 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   { value: "log", label: "log", description: "Recent change-log records" },
   { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
   { value: "confirm", label: "confirm", description: "Apply one pending write by id" },
+  { value: "reject", label: "reject", description: "Discard one pending write by id" },
   {
     value: "domain",
     label: "domain",
