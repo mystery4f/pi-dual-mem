@@ -25,6 +25,7 @@ import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { formatPendingSummary, type PendingWrites } from "../pending.js";
+import type { ProvenanceStore } from "../provenance.js";
 import {
   persistSessionDomains,
   readSessionDomains,
@@ -39,6 +40,7 @@ export interface MemoryCommandOptions {
   readonly domainStores: DomainStores;
   readonly snapshots: SnapshotService;
   readonly usage?: UsageStore;
+  readonly provenance?: ProvenanceStore;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
@@ -374,6 +376,13 @@ async function showStatus(
     );
   }
   lines.push(`usage file: ${options.usage?.path ?? join(config?.dataDir ?? "", "usage.json")}`);
+  if (options.provenance !== undefined) {
+    const provenanceState = await options.provenance.read();
+    lines.push(`provenance file: ${provenanceState.path}`);
+    if (!provenanceState.ok) {
+      lines.push(`provenance unavailable: ${provenanceState.message ?? provenanceState.path}`);
+    }
+  }
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
@@ -461,7 +470,7 @@ async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions)
   }
   const outcome = await undoLastChange(
     options.changeLog,
-    { domainStores: options.domainStores },
+    { domainStores: options.domainStores, provenance: options.provenance },
     ctx,
   );
   if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});

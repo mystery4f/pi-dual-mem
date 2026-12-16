@@ -14,6 +14,7 @@ import type { EntryStore } from "../entry-store.js";
 import { resolveLocation } from "../location.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
+import type { ProvenanceStore } from "../provenance.js";
 import { firstLine, MemoryCard } from "../ui/memory-card.js";
 import type { UsageTracker } from "../usage.js";
 
@@ -36,6 +37,7 @@ export interface DeleteToolOptions {
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly usage?: UsageTracker;
+  readonly provenance?: ProvenanceStore;
 }
 
 type DeleteParams = { scope?: "global" | "domain"; domain?: string; name?: string; query?: string };
@@ -225,6 +227,7 @@ async function performDelete(
       const prefix = byName ? "" : "";
       return failure(location, `${prefix}${result.message}`, result.candidates);
     }
+    await options.provenance?.remove({ dir: store.dir, name: result.value.deleted.name });
     let logNote = "";
     if (options.changeLog !== undefined) {
       try {

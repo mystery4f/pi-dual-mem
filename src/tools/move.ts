@@ -14,8 +14,8 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { moveEntryBetween } from "../entry-move.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
+import type { ProvenanceStore } from "../provenance.js";
 import { firstLine, MemoryCard } from "../ui/memory-card.js";
-
 import type { UsageTracker } from "../usage.js";
 export interface MoveToolDetails {
   readonly ok: boolean;
@@ -38,6 +38,7 @@ export interface MoveToolOptions {
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly usage?: UsageTracker;
+  readonly provenance?: ProvenanceStore;
 }
 
 type MoveParams = { from: MemoryLocation; to: MemoryLocation; name?: string; query?: string };
@@ -260,6 +261,10 @@ async function performMove(
         result.candidates,
       );
     }
+    await options.provenance?.move(
+      { dir: sourceStore.dir, name: result.value.entry.name },
+      { dir: targetStore.dir, name: result.value.entry.name },
+    );
     let logNote = "";
     if (options.changeLog !== undefined) {
       try {

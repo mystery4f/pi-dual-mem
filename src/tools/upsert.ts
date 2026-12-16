@@ -18,6 +18,7 @@ import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
+import type { ProvenanceStore } from "../provenance.js";
 import { firstLine, MemoryCard } from "../ui/memory-card.js";
 
 export interface UpsertToolDetails {
@@ -42,6 +43,7 @@ export interface UpsertToolOptions {
   readonly ensureConfig?: () => void;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
+  readonly provenance?: ProvenanceStore;
 }
 
 type UpsertParams = {
@@ -221,14 +223,14 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         );
       }
 
-      const perform = (): Promise<UpsertResult> =>
-        performUpsert(resolved.value.store, location, params, options, ctx);
+      const perform = (source: "upsert" | "confirm"): Promise<UpsertResult> =>
+        performUpsert(resolved.value.store, location, params, options, ctx, source);
       if (policy === "confirm") {
         const pending = options.pendingWrites?.add({
           scope: policyScopeFor(location),
           operation: "upsert",
           description: `upsert ${params.category}: ${params.name}`,
-          execute: perform,
+          execute: () => perform("confirm"),
         });
         if (pending === undefined) {
           return failureResult(
@@ -255,7 +257,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         };
       }
 
-      return perform();
+      return perform("upsert");
     },
   };
 }
@@ -278,6 +280,7 @@ async function performUpsert(
   params: UpsertParams,
   options: UpsertToolOptions,
   ctx: ExtensionToolContext,
+  source: "upsert" | "confirm",
 ): Promise<UpsertResult> {
   const category = params.category as MemoryCategory;
   try {
@@ -297,6 +300,11 @@ async function performUpsert(
         params.content,
       );
     }
+    await options.provenance?.record(
+      { dir: store.dir, name: result.value.entry.name },
+      "manual",
+      source,
+    );
     let logNote = "";
     if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
       try {

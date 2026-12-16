@@ -21,6 +21,7 @@ import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
+import { ProvenanceStore } from "./provenance.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
@@ -52,6 +53,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let sessionDomains: readonly string[] | undefined;
   const changeLog = new ChangeLog(config.dataDir);
   const usage = new UsageStore(config.dataDir);
+  const provenance = new ProvenanceStore(config.dataDir);
   const pendingWrites = new PendingWrites();
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
@@ -78,6 +80,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     configSignature = JSON.stringify(next);
     changeLog.configure(next.dataDir);
     usage.configure(next.dataDir);
+    provenance.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -258,6 +261,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(
     createUpsertTool({
       domainStores,
+      provenance,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
@@ -266,6 +270,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     createDeleteTool({
       domainStores,
       usage,
+      provenance,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
@@ -274,6 +279,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     createMoveTool({
       domainStores,
       usage,
+      provenance,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
@@ -291,6 +297,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   registerMemoryCommand(pi, {
     domainStores,
     usage,
+    provenance,
     snapshots,
     changeLog,
     pendingWrites,
