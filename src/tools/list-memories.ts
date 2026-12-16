@@ -15,6 +15,7 @@ import {
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   type DualMemConfig,
+  type SemanticProviderConfig,
 } from "../config.js";
 import { displayMemoryPath } from "../display-path.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
@@ -23,6 +24,14 @@ import type { EntryStore } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import { searchTerms } from "../search.js";
+import {
+  cosineSimilarity,
+  createCommandSemanticProvider,
+  entrySemanticText,
+  SEMANTIC_MIN_SIMILARITY,
+  type SemanticSearchProvider,
+  validateSemanticVectors,
+} from "../semantic-search.js";
 import { MemoryCard } from "../ui/memory-card.js";
 
 const DEFAULT_LIST_LIMIT = 50;
@@ -40,6 +49,7 @@ export type ListedMemoryMatchField = (typeof MATCH_FIELDS)[number];
 export interface ListedMemoryMatch {
   readonly fields: ListedMemoryMatchField[];
   readonly snippet?: string;
+  readonly semantic?: boolean;
 }
 
 export interface ListedMemory {
@@ -94,12 +104,14 @@ export interface ListMemoriesDetails {
   readonly libraries: MemoryListLibrary[];
   readonly message: string;
   readonly filters: ListMemoriesFilters;
+  readonly warning?: string;
 }
 
 export interface ListMemoriesOptions {
   readonly domainStores: DomainStores;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
+  readonly createSemanticProvider?: (config: SemanticProviderConfig) => SemanticSearchProvider;
 }
 
 type ListMemoriesParams = {
@@ -279,7 +291,14 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           isError: true,
         };
       }
-      const libraries: MemoryListLibrary[] = [];
+      const loaded: Array<{
+        location: MemoryLocation;
+        store: EntryStore;
+        state: Awaited<ReturnType<EntryStore["read"]>>;
+        prepared: PreparedEntry[];
+      }> = [];
+      const readFailures: Array<{ location: MemoryLocation; store: EntryStore; error: string }> =
+        [];
       for (const { location, store } of selected) {
         try {
           const state = await store.read();
@@ -302,39 +321,58 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
               order,
             });
           }
-          const idf = buildIdf(prepared, params.terms);
-          const matched: Array<{ entry: ListedMemory; score: number; order: number }> = [];
-          for (const item of prepared) {
-            const match = matchQuery(item, params.terms, idf);
-            if (match === undefined) continue;
-            const listed: ListedMemory = {
-              location,
-              name: item.entry.name,
-              type: item.entry.type,
-              description: item.description,
-              ...(item.entry.createdAt === undefined ? {} : { createdAt: item.entry.createdAt }),
-              ...(item.entry.modifiedAt === undefined ? {} : { modifiedAt: item.entry.modifiedAt }),
-              file: item.entry.file,
-              ...(match.fields.length === 0 ? {} : { match: match.match }),
-              ...(params.includeBody ? { body: item.entry.body } : {}),
-            };
-            matched.push({ entry: listed, score: match.score, order: item.order });
-          }
-          const sorted = sortMatched(matched, params.sort);
-          const page = sorted
-            .slice(params.offset, params.offset + params.limit)
-            .map((item) => item.entry);
-          libraries.push({
-            location,
-            path: state.path,
-            entries: page,
-            totalEntries: state.entries.length,
-            matchedEntries: sorted.length,
-            indexUsage: state.indexUsage,
-            invalid: state.invalid.length,
-            invalidFiles: state.invalid.map((item) => ({ file: item.file, reason: item.reason })),
-          });
+          loaded.push({ location, store, state, prepared });
         } catch (error) {
+          readFailures.push({
+            location,
+            store,
+            error: `Cannot read ${store.dir}: ${String(error)}`,
+          });
+        }
+      }
+
+      const semanticScores = new Map<PreparedEntry, number>();
+      let semanticWarning: string | undefined;
+      const semanticProviderConfig = config?.semantic?.provider ?? null;
+      if (
+        params.query !== undefined &&
+        semanticProviderConfig !== null &&
+        params.terms.length > 0
+      ) {
+        const allPrepared = loaded.flatMap((item) => item.prepared);
+        if (allPrepared.length > 0) {
+          try {
+            const createProvider = options.createSemanticProvider ?? createCommandSemanticProvider;
+            const provider = createProvider(semanticProviderConfig);
+            const texts = [
+              params.query,
+              ...allPrepared.map((item) => entrySemanticText(item.entry)),
+            ];
+            const vectors = validateSemanticVectors(await provider.embed(texts), texts.length);
+            const queryVector = vectors[0];
+            if (queryVector === undefined) {
+              throw new Error("semantic provider returned no query vector");
+            }
+            for (const [index, prepared] of allPrepared.entries()) {
+              const entryVector = vectors[index + 1];
+              if (entryVector === undefined) continue;
+              const similarity = cosineSimilarity(queryVector, entryVector);
+              if (similarity >= SEMANTIC_MIN_SIMILARITY) {
+                semanticScores.set(prepared, similarity);
+              }
+            }
+          } catch (error) {
+            semanticWarning = `Semantic search unavailable: ${error instanceof Error ? error.message : String(error)}; falling back to lexical search.`;
+          }
+        }
+      }
+
+      const libraries: MemoryListLibrary[] = [];
+      for (const { location, store } of selected) {
+        const failure = readFailures.find(
+          (item) => item.location === location && item.store === store,
+        );
+        if (failure !== undefined) {
           libraries.push({
             location,
             path: store.dir,
@@ -344,19 +382,84 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             indexUsage: 0,
             invalid: 0,
             invalidFiles: [],
-            error: `Cannot read ${store.dir}: ${String(error)}`,
+            error: failure.error,
           });
+          continue;
         }
+        const library = loaded.find((item) => item.location === location && item.store === store);
+        if (library === undefined) continue;
+        const { state, prepared } = library;
+        const idf = buildIdf(prepared, params.terms);
+        const matched: Array<{
+          entry: ListedMemory;
+          score: number;
+          order: number;
+          lexical: boolean;
+        }> = [];
+        for (const item of prepared) {
+          const lexical = matchQuery(item, params.terms, idf);
+          const similarity = semanticScores.get(item);
+          const semantic = similarity !== undefined;
+          if (lexical === undefined && !semantic) continue;
+          const match: ListedMemoryMatch | undefined =
+            lexical !== undefined
+              ? { ...lexical.match, ...(semantic ? { semantic: true } : {}) }
+              : semantic
+                ? { fields: [], semantic: true }
+                : undefined;
+          const listed: ListedMemory = {
+            location,
+            name: item.entry.name,
+            type: item.entry.type,
+            description: item.description,
+            ...(item.entry.createdAt === undefined ? {} : { createdAt: item.entry.createdAt }),
+            ...(item.entry.modifiedAt === undefined ? {} : { modifiedAt: item.entry.modifiedAt }),
+            file: item.entry.file,
+            ...(match === undefined || (match.fields.length === 0 && match.semantic !== true)
+              ? {}
+              : { match }),
+            ...(params.includeBody ? { body: item.entry.body } : {}),
+          };
+          const score =
+            lexical !== undefined ? lexical.score + (similarity ?? 0) * 0.1 : (similarity ?? 0);
+          matched.push({ entry: listed, score, order: item.order, lexical: lexical !== undefined });
+        }
+        const sorted = sortMatched(matched, params.sort);
+        const page = sorted
+          .slice(params.offset, params.offset + params.limit)
+          .map((item) => item.entry);
+        libraries.push({
+          location,
+          path: state.path,
+          entries: page,
+          totalEntries: state.entries.length,
+          matchedEntries: sorted.length,
+          indexUsage: state.indexUsage,
+          invalid: state.invalid.length,
+          invalidFiles: state.invalid.map((item) => ({ file: item.file, reason: item.reason })),
+        });
       }
       const message = renderListing(
-        { ok: true, libraries, message: "", filters },
+        {
+          ok: true,
+          libraries,
+          message: "",
+          filters,
+          ...(semanticWarning === undefined ? {} : { warning: semanticWarning }),
+        },
         dataDir,
         config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT,
       ).join("\n");
       const hasUsableLibrary = libraries.some((library) => library.error === undefined);
       return {
         content: [{ type: "text", text: message }],
-        details: { ok: hasUsableLibrary, libraries, message, filters },
+        details: {
+          ok: hasUsableLibrary,
+          libraries,
+          message,
+          filters,
+          ...(semanticWarning === undefined ? {} : { warning: semanticWarning }),
+        },
         ...(hasUsableLibrary ? {} : { isError: true }),
       };
     },
@@ -522,14 +625,14 @@ function makeSnippet(body: string, terms: readonly string[]): string | undefined
   return snippet.length > 120 ? `${snippet.slice(0, 119)}…` : snippet;
 }
 
-function sortMatched<T extends { entry: ListedMemory; score: number; order: number }>(
-  items: readonly T[],
-  sort: MemoryListSort,
-): T[] {
+function sortMatched<
+  T extends { entry: ListedMemory; score: number; order: number; lexical?: boolean },
+>(items: readonly T[], sort: MemoryListSort): T[] {
   const sorted = [...items];
   if (sort === "default") return sorted.sort((left, right) => left.order - right.order);
   if (sort === "relevance") {
     return sorted.sort((left, right) => {
+      if (left.lexical !== right.lexical) return left.lexical ? -1 : 1;
       if (right.score !== left.score) return right.score - left.score;
       return left.order - right.order;
     });
@@ -596,8 +699,13 @@ function renderEntryLine(entry: ListedMemory, dataDir: string, includeBody: bool
     if (updated !== created) parts.push(`updated ${updated}`);
   }
   parts.push(`file ${entryDisplayPath(entry.file, dataDir)}`);
-  if (entry.match !== undefined && entry.match.fields.length > 0) {
-    parts.push(`match ${entry.match.fields.join(",")}`);
+  if (
+    entry.match !== undefined &&
+    (entry.match.fields.length > 0 || entry.match.semantic === true)
+  ) {
+    const matchParts: string[] = [...entry.match.fields];
+    if (entry.match.semantic === true) matchParts.push("semantic");
+    parts.push(`match ${matchParts.join(",")}`);
     if (!includeBody && entry.match.snippet !== undefined) parts.push(`“${entry.match.snippet}”`);
   }
   const lines = [parts.join(" · ")];
@@ -657,6 +765,7 @@ function renderListing(
   if (filters.category !== undefined) attrs.push(`category="${escapeAttribute(filters.category)}"`);
   if (filters.query !== undefined) attrs.push(`query="${escapeAttribute(filters.query)}"`);
   const lines = [`<dual-mem-memory ${attrs.join(" ")}>`];
+  if (details.warning !== undefined) lines.push(`! ${details.warning}`);
   const globalLibrary = details.libraries.find((library) => library.location === "global");
   const sharedLibraries = details.libraries.filter(
     (library) => library.location !== "global" && library.location !== "self",

@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, list-memories."
+description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic.provider, list-memories."
 metadata:
   author: mystery4f
-  version: "2.1"
+  version: "2.2"
 created: 2026-12-12T23:57
-updated: 2026-12-16T21:15
+updated: 2026-12-16T22:59
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
@@ -42,6 +42,7 @@ Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at t
 | `curate.heuristics` | `true` | Rule-based memory curation: proposes candidates with zero model calls; `false` disables it. User-level `<agentDir>/pi-dual-mem.json` only |
 | `curate.model` | `null` | Optional model curation as `{ provider, id }`; absent or null disables it and produces zero model calls; when enabled it runs at most once after `session_compact` |
 | `curate.maxPending` | `5` | Positive integer cap on queued curation candidates; candidates live in the session-local pending queue |
+| `semantic.provider` | `null` | Optional semantic search command `{ command, args? }` for `dual_mem_list_memories` queries; absent or null disables it with zero spawns. The command gets `{"texts":[...]}` on stdin and returns a JSON array of equal-length numeric vectors; query + filtered entries' name, description and body are sent to it only when configured. Failures warn and fall back to lexical search. User-level only |
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 ## Entry details
 An entry is a summary: what is true, where it lives, or what to do next; the body holds that atomic fact up to the 4,000-character limit. v3 has no separate memory-detail or `notes/` layer (ADR-0016 abolished it). Long details (commands, logs, tables, long lists, steps, design rationale) belong in repository docs such as ADRs, scope docs or README, not in memory; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read. Split independent atomic facts into separate entries only when each is a memory-worthy summary.
@@ -67,6 +68,7 @@ A manual `projectKey` overrides the derived key; `projectAliases` maps a derived
 - No rule-based candidates: check `curate.heuristics` in `<agentDir>/pi-dual-mem.json` (the project `.pi/pi-dual-mem.json` cannot set `curate.*`), then whether the sentence was user-authored with a cue word and was not a question, quoted line, path, or fenced code; secret-like sentences are skipped by design, and a duplicate lists the replaceable entry instead of adding a candidate.
 - Model curation not running: `curate.model` must be `{ provider, id }` in the user-level `<agentDir>/pi-dual-mem.json`; absent or null means zero calls. It runs at most once after `session_compact`; invalid settings warn at startup and fall back to null. The model receives only the compaction summary (≤6,000 chars) and up to 5 recent user messages of this session (≤4,000 chars total, each ≤1,000), sent to the configured provider; invalid JSON/shape, inactive domains, wrong lengths, or provider failures warn and create no candidates.
 - After confirming a candidate, the new entry file is visible immediately to `dual_mem_read`; its index line reaches the model at the next session, compaction, or `/dual-mem refresh`. Check `/dual-mem log [n]` for the recorded write.
+- Semantic search not active or failing: set user-level `semantic.provider: { command, args? }` in `<agentDir>/pi-dual-mem.json`; absent or null means zero provider spawns. It runs only for queries with non-empty terms when a provider is configured; invalid config warns at startup and falls back to null. The command receives the query and every category-filtered candidate entry's name/description/body (bodies truncated by the configured entry limit) on stdin as `{"texts":[...]}` and must print a JSON array of equal-length numeric vectors on stdout within 30 seconds; errors or invalid shape show `! Semantic search unavailable:` and return lexical results. No persistent vector cache exists; changing a provider cannot make a disabled run differ from lexical, and fresh-prompt evaluation remains a pending acceptance check. See `docs/semantic-search.md`.
 - A `confirm` write is only pending in the current process; after a restart its id no longer exists and the write must be issued again.
 - File not found: check `dataDir`, then the three directories above; for a self domain also check that the current directory's git remote matches the one used when the entry was written.
 - Written entry not visible to the model: the session uses a frozen snapshot; open a new session, compact, or run `/dual-mem refresh`. `dual_mem_read` always reads disk.

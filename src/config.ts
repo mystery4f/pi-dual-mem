@@ -34,6 +34,15 @@ export interface CurateConfig {
   readonly model: CurateModelConfig | null;
 }
 
+export interface SemanticProviderConfig {
+  readonly command: string;
+  readonly args?: readonly string[];
+}
+
+export interface SemanticConfig {
+  readonly provider: SemanticProviderConfig | null;
+}
+
 export interface DomainDefinition {
   readonly name: string;
   readonly description?: string;
@@ -52,6 +61,7 @@ export interface DualMemConfig {
   readonly entryBodyCharLimit: number;
   readonly descriptionCharLimit: number;
   readonly curate?: CurateConfig;
+  readonly semantic?: SemanticConfig;
   readonly dataDir: string;
   readonly writePolicy: WritePolicyConfig;
   readonly projectKey: string | undefined;
@@ -108,6 +118,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
   const domainDetectors = resolveDomainDetectors(values.domainDetectors, warnings);
   const curate = resolveCurateConfig(values, warnings);
+  const semantic = resolveSemanticConfig(values, warnings);
   const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
   // pi merges global and project settings; a project-level "domains" array
   // replaces the global defaultDomains wholesale (deepMerge keeps arrays intact).
@@ -126,6 +137,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     projectKey,
     writePolicy,
     curate,
+    semantic,
     projectAliases,
     domainDefinitions,
     domainDetectors,
@@ -356,6 +368,34 @@ function resolveCurateModel(value: unknown, warnings: string[]): CurateModelConf
     return null;
   }
   return { provider: value.provider.trim(), id: value.id.trim() };
+}
+
+function resolveSemanticConfig(
+  values: Record<string, unknown>,
+  warnings: string[],
+): SemanticConfig {
+  const value = values["semantic.provider"];
+  if (value === undefined || value === null) return { provider: null };
+  if (
+    !isRecord(value) ||
+    typeof value.command !== "string" ||
+    value.command.trim() === "" ||
+    Object.keys(value).some((key) => key !== "command" && key !== "args") ||
+    (value.args !== undefined &&
+      (!Array.isArray(value.args) || value.args.some((arg) => typeof arg !== "string")))
+  ) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "semantic.provider": expected null or an object with a non-empty "command" string and an optional "args" string array, got ${describe(value)}; using null.`,
+    );
+    return { provider: null };
+  }
+  const args = value.args as readonly string[] | undefined;
+  return {
+    provider: {
+      command: value.command.trim(),
+      ...(args === undefined ? {} : { args: [...args] }),
+    },
+  };
 }
 function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConfig {
   const result: Record<MemoryScope, WritePolicy> = {
