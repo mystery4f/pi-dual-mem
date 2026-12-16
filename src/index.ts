@@ -293,8 +293,9 @@ async function buildStatus(
     const separator = `\x1b[${MUTED_COLOR}m│\x1b[0m`;
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
     const badges = renderDomainBadges(libraries.map((library) => library.location));
+    const domainCount = libraries.filter((library) => library.location !== "global").length;
     return {
-      collapsed: countParts.join(` ${dot} `),
+      collapsed: `${countParts.join(` ${dot} `)}  ${separator}  ${styleCount("domains", domainCount)}`,
       expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}`,
     };
   } catch {

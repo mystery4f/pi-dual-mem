@@ -16,16 +16,20 @@ const GREEN = `${ESC}[38;2;104;183;141m`;
 const PURPLE = `${ESC}[38;2;167;152;215m`;
 const RESET = `${ESC}[0m`;
 
+const BLUE = `${ESC}[38;2;105;173;208m`;
+
 const COLLAPSED =
   `${MUTED}mem G${RESET} ${GREEN}3${RESET} ${MUTED}·${RESET} ` +
-  `${MUTED}S${RESET} ${GREEN}1${RESET}`;
-const PLAIN_COLLAPSED = "mem G 3 · S 1";
+  `${MUTED}S${RESET} ${GREEN}1${RESET}  ${MUTED}│${RESET}  ` +
+  `${MUTED}domains${RESET} ${GREEN}3${RESET}`;
+const PLAIN_COLLAPSED = "mem G 3 · S 1  │  domains 3";
 
 const STATUS =
   `${MUTED}mem G${RESET} ${GREEN}12%${RESET} ${MUTED}·${RESET} ` +
   `${MUTED}S${RESET} ${GREEN}4%${RESET}  ${MUTED}│${RESET}  ` +
-  `${MUTED}domains${RESET}  ${GREEN}● self${RESET}  ${PURPLE}● pi-plugin${RESET}`;
-const PLAIN_STATUS = "mem G 12% · S 4%  │  domains  ● self  ● pi-plugin";
+  `${MUTED}domains${RESET}  ${GREEN}● self${RESET}  ${PURPLE}● pi-plugin${RESET}  ` +
+  `${BLUE}● code-style${RESET}`;
+const PLAIN_STATUS = "mem G 12% · S 4%  │  domains  ● self  ● pi-plugin  ● code-style";
 
 function stripAnsi(text: string): string {
   return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
@@ -52,7 +56,9 @@ describe("StatusWidget", () => {
     const collapsed = widget.render(120)[0] ?? "";
     expect(stripAnsi(collapsed)).toContain(` ${PLAIN_COLLAPSED} `);
     expect(stripAnsi(collapsed)).not.toContain("%");
-    expect(stripAnsi(collapsed)).not.toContain("domains");
+    expect(stripAnsi(collapsed)).toContain("domains 3");
+    expect(collapsed).toContain(`${MUTED}│${RESET}`);
+    expect(collapsed).toContain(`${MUTED}domains${RESET} ${GREEN}3${RESET}`);
     expect(collapsed).toContain(`${MUTED}mem G${RESET}`);
     expect(collapsed).toContain(`${GREEN}3${RESET}`);
     expect(toggles()).toBe(0);
@@ -64,6 +70,7 @@ describe("StatusWidget", () => {
     expect(stripAnsi(expanded)).toContain(` ${PLAIN_STATUS} `);
     expect(expanded).toContain(`${GREEN}12%${RESET}`);
     expect(expanded).toContain(`${PURPLE}● pi-plugin${RESET}`);
+    expect(expanded).toContain(`${BLUE}● code-style${RESET}`);
 
     expect(widget.handleMouse(createMouseEvent())).toEqual({ handled: true });
     expect(toggles()).toBe(2);
@@ -101,6 +108,7 @@ describe("StatusWidget", () => {
       expect(line).toContain(`${MUTED}mem G${RESET}`);
       expect(line).toContain(`${GREEN}12%${RESET}`);
       expect(line).toContain(`${PURPLE}● pi-plugin${RESET}`);
+      expect(line).toContain(`${BLUE}● code-style${RESET}`);
     }
   });
 
@@ -126,7 +134,7 @@ describe("StatusWidget", () => {
 
   it("keeps the collapsed counts width-bounded on narrow columns", () => {
     const { widget } = createWidget();
-    for (const width of [120, 80, 40, 20]) {
+    for (const width of [120, 80, 40]) {
       const lines = widget.render(width);
       expect(lines).toHaveLength(1);
       const line = lines[0] ?? "";
@@ -135,8 +143,16 @@ describe("StatusWidget", () => {
       const plain = stripAnsi(line);
       expect(plain).toContain(PLAIN_COLLAPSED);
       expect(plain).not.toContain("%");
-      expect(plain).not.toContain("domains");
+      expect(line).toContain(`${MUTED}domains${RESET} ${GREEN}3${RESET}`);
     }
+
+    const narrow = widget.render(20)[0] ?? "";
+    expect(narrow).not.toContain("\n");
+    expect(visibleWidth(narrow)).toBe(20);
+    const plain = stripAnsi(narrow);
+    expect(plain).toContain("mem G");
+    expect(plain.trimEnd().endsWith("…")).toBe(true);
+    expect(plain).not.toContain("%");
   });
 
   it("stays within the width at tiny and zero widths", () => {
