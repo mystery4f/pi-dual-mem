@@ -96,6 +96,22 @@
       "default": 5,
       "description": "Maximum number of queued heuristic curation candidates; user settings only. Default 5."
     },
+    "semantic.provider": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["command"],
+          "properties": {
+            "command": { "type": "string", "minLength": 1 },
+            "args": { "type": "array", "items": { "type": "string" } }
+          }
+        }
+      ],
+      "default": null,
+      "description": "Optional semantic search provider for dual_mem_list_memories, as { command, args? }; null or absent disables it with zero provider spawns and uses lexical search only. The command receives {\"texts\":[...]} on stdin and must print a JSON array of equal-length numeric vectors on stdout; execFile without a shell, 30s timeout, and failures fall back to lexical search with a warning. The query and every category-filtered candidate entry's name, description and body are sent to the command only for a query when a provider is configured; the plugin itself makes no network calls or downloads models. User settings only."
+    },
     "writePolicy": {
       "type": "object",
       "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes.",

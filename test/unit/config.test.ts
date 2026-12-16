@@ -119,6 +119,35 @@ describe("resolveConfig", () => {
     expect(isValidDomainName(`a${"b".repeat(64)}`)).toBe(false);
     expect(isValidDomainName(`a${"b".repeat(63)}`)).toBe(true);
   });
+
+  it("defaults to no semantic provider", () => {
+    const config = resolveConfig({});
+    expect(config.semantic).toEqual({ provider: null });
+    expect(config.warnings).toEqual([]);
+  });
+
+  it("reads a semantic provider command and string args", () => {
+    const config = resolveConfig({
+      "semantic.provider": { command: "node", args: ["embed.js"] },
+    });
+    expect(config.semantic).toEqual({
+      provider: { command: "node", args: ["embed.js"] },
+    });
+    expect(config.warnings).toEqual([]);
+  });
+
+  it("warns and falls back to null for invalid semantic providers", () => {
+    for (const value of [
+      { command: "" },
+      { command: "node", args: [1] },
+      { command: "node", extra: true },
+      "node",
+    ]) {
+      const config = resolveConfig({ "semantic.provider": value });
+      expect(config.semantic).toEqual({ provider: null });
+      expect(config.warnings.some((warning) => warning.includes("semantic.provider"))).toBe(true);
+    }
+  });
 });
 
 describe("loadConfig files", () => {

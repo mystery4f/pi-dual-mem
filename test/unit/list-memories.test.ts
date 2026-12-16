@@ -633,4 +633,90 @@ describe("dual_mem_list_memories", () => {
     expect(sharedCard).toContain("[domain:pi-plugin]");
     expect(sharedCard).toContain("[convention]");
   });
+
+  it("finds semantic-only matches and marks them as semantic", async () => {
+    const script =
+      "let input='';process.stdin.on('data', d => input += d).on('end', () => {const { texts } = JSON.parse(input);const vectors = texts.map((text) => [String(text).toLowerCase().includes('feline') || String(text).toLowerCase().includes('cat') ? 1 : 0, 0]);process.stdout.write(JSON.stringify(vectors));});";
+    const { root, dataDir, fake } = await setup({
+      ...defaultSettings("local"),
+      "semantic.provider": { command: process.execPath, args: ["-e", script] },
+    });
+    await seedEntry(dataDir, "global", {
+      name: "cat-care",
+      type: "preference",
+      description: "cat care notes",
+      created: "2026-01-02T03:04:00.000Z",
+      modified: "2026-01-02T03:04:00.000Z",
+      body: "Keep the cat indoors.",
+    });
+    await seedEntry(dataDir, "global", {
+      name: "database-index",
+      type: "architecture",
+      description: "database index notes",
+      created: "2026-01-03T03:04:00.000Z",
+      modified: "2026-01-03T03:04:00.000Z",
+      body: "Use an index for queries.",
+    });
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const result = await tool?.execute(
+      "list-semantic-only",
+      { scope: "global", query: "feline" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    const text = textOf(result);
+    expect(text).toContain("cat-care");
+    expect(text).not.toContain("database-index");
+    expect(text).toContain("match semantic");
+    const details = result?.details as {
+      libraries: Array<{
+        matchedEntries: number;
+        entries: Array<{ name: string; match?: { semantic?: boolean } }>;
+      }>;
+    };
+    expect(details.libraries[0]?.matchedEntries).toBe(1);
+    expect(details.libraries[0]?.entries[0]?.match?.semantic).toBe(true);
+
+    const lexicalAndSemantic = await tool?.execute(
+      "list-semantic-both",
+      { scope: "global", query: "cat" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(textOf(lexicalAndSemantic)).toContain("match name,description,body,semantic");
+  });
+
+  it("falls back to lexical results with a warning when the provider fails", async () => {
+    const { root, dataDir, fake } = await setup({
+      ...defaultSettings("local"),
+      "semantic.provider": { command: "/definitely/not/a/real/semantic-provider" },
+    });
+    await seedEntry(dataDir, "global", {
+      name: "cat-care",
+      type: "preference",
+      description: "cat care notes",
+      created: "2026-01-02T03:04:00.000Z",
+      modified: "2026-01-02T03:04:00.000Z",
+      body: "Keep the cat indoors.",
+    });
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const result = await tool?.execute(
+      "list-semantic-fallback",
+      { scope: "global", query: "cat" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    const text = textOf(result);
+    expect(text).toContain("cat-care");
+    expect(text).toContain("! Semantic search unavailable:");
+    const details = result?.details as {
+      warning?: string;
+      libraries: Array<{ matchedEntries: number }>;
+    };
+    expect(details.warning).toContain("falling back to lexical search");
+    expect(details.libraries[0]?.matchedEntries).toBe(1);
+  });
 });
