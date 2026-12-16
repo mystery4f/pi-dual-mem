@@ -97,6 +97,9 @@
 | `/dual-mem reject <id>` 之后队列里没有它，库没有变化 | `test/integration/command.test.ts` |
 | `curate.model` 不填时，整场会话模型调用数为 0 | `test/integration/curate-model.test.ts` |
 | 填了模型时每次压缩恰好 1 次调用，输入有上限；模型输出不合法时 0 条候选且有警告 | `test/integration/curate-model.test.ts` |
+| 规则整理在标注样本集上达到文档记录的精确率/召回率阈值 | `test/unit/curation-eval.test.ts`、`eval/curation/holdout.jsonl`、`docs/eval-curation.md` |
+| 确定性回放夹具验证候选队列与确认/拒绝落盘决策，且不调用模型 | `test/integration/curation-replay.test.ts`、`eval/curation/replay.json` |
+| holdout 刷新流程与基线记录可查 | `docs/eval-curation.md`、`scripts/eval-curation.mjs` |
 | 没有候选的会话，注入文本与 v3 交付版逐字节相同 | `test/integration/injection.test.ts` |
 | `npm run verify` 全绿，英文门禁通过 | `scripts/check-english.mjs` |
 
