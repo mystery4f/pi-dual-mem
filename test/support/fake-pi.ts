@@ -109,6 +109,18 @@ export interface FakeTheme {
   bold(text: string): string;
 }
 
+export interface FakeWidgetComponent {
+  render(width: number): readonly string[];
+  invalidate(): void;
+}
+
+export type FakeWidgetContent =
+  | string[]
+  | ((tui: unknown, theme: FakeTheme) => FakeWidgetComponent & { dispose?(): void })
+  | undefined;
+
+const DEFAULT_WIDGET_WIDTH = 120;
+
 export interface FakeKeybindings {
   matches(data: string, binding: string): boolean;
 }
@@ -117,10 +129,11 @@ export interface FakeUi {
   readonly notifications: Array<{ message: string; type?: "info" | "warning" | "error" }>;
   readonly statuses: Map<string, string | undefined>;
   readonly widgets: Map<string, string[] | undefined>;
+  readonly widgetComponents: Map<string, FakeWidgetComponent | undefined>;
   readonly customComponents: unknown[];
   notify(message: string, type?: "info" | "warning" | "error"): void;
   setStatus(key: string, text: string | undefined): void;
-  setWidget(key: string, content: string[] | undefined, options?: { placement?: string }): void;
+  setWidget(key: string, content: FakeWidgetContent, options?: { placement?: string }): void;
   custom<T>(
     factory: (
       tui: unknown,
@@ -146,6 +159,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const notifications: Array<{ message: string; type?: "info" | "warning" | "error" }> = [];
   const statuses = new Map<string, string | undefined>();
   const widgets = new Map<string, string[] | undefined>();
+  const widgetComponents = new Map<string, FakeWidgetComponent | undefined>();
   const customComponents: unknown[] = [];
   const fakeTheme: FakeTheme = {
     fg: (_color, text) => text,
@@ -164,6 +178,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     notifications,
     statuses,
     widgets,
+    widgetComponents,
     notify(message, type) {
       notifications.push({ message, type });
     },
@@ -171,6 +186,13 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       statuses.set(key, text);
     },
     setWidget(key, content) {
+      if (typeof content === "function") {
+        const component = content(undefined, fakeTheme);
+        widgetComponents.set(key, component);
+        widgets.set(key, [...component.render(DEFAULT_WIDGET_WIDTH)]);
+        return;
+      }
+      widgetComponents.delete(key);
       widgets.set(key, content);
     },
     customComponents,

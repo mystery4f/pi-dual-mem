@@ -28,6 +28,7 @@ import { createListMemoriesTool } from "./tools/list-memories.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
+import { StatusWidget } from "./ui/status-widget.js";
 
 const STATUS_WIDGET_KEY = "pi-dual-mem-status";
 
@@ -114,7 +115,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
     const status = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
-    ctx.ui.setWidget(STATUS_WIDGET_KEY, [status], { placement: "aboveEditor" });
+    ctx.ui.setWidget(STATUS_WIDGET_KEY, () => new StatusWidget(status), {
+      placement: "aboveEditor",
+    });
   };
 
   pi.on("session_start", async (_event, ctx) => {

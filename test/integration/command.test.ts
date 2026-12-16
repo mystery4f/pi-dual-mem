@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it } from "vitest";
 
 const ESC = String.fromCharCode(27);
@@ -276,6 +277,41 @@ describe("status widget", () => {
     expect(line).toContain("● self");
     expect(line).toContain("● pi-plugin");
     expect(line).toContain("\x1b[38;2;");
+    expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
+  });
+  it("renders a single width-bounded line at 120, 80, 40 and 20 columns", async () => {
+    const { root, fake } = await setup({
+      projectKey: "local",
+      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      defaultDomains: ["pi-plugin"],
+    });
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-width-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+
+    for (const width of [120, 80, 40, 20]) {
+      const lines = component.render(width);
+      expect(lines).toHaveLength(1);
+      const line = lines[0] ?? "";
+      expect(line).not.toContain("\n");
+      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(stripAnsi(line)).toContain("mem G");
+      expect(line).toContain(`${ESC}[38;2;`);
+    }
+
+    for (const width of [120, 80]) {
+      const plain = stripAnsi(component.render(width)[0] ?? "");
+      expect(plain).toContain("● self");
+      expect(plain).toContain("● pi-plugin");
+      expect(plain).not.toContain("…");
+    }
+
+    for (const width of [40, 20]) {
+      const line = component.render(width)[0] ?? "";
+      expect(stripAnsi(line).trimEnd().endsWith("…")).toBe(true);
+    }
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
 });
