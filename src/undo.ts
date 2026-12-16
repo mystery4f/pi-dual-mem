@@ -12,6 +12,7 @@ import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import { moveEntryBetween } from "./entry-move.js";
 import type { EntryStore } from "./entry-store.js";
 import { isMemoryCategory } from "./memory.js";
+import type { ProvenanceStore } from "./provenance.js";
 import type { MemoryFailureCode } from "./store.js";
 
 export interface UndoOutcome {
@@ -22,6 +23,7 @@ export interface UndoOutcome {
 
 export interface UndoStores {
   readonly domainStores: DomainStores;
+  readonly provenance?: ProvenanceStore;
 }
 
 /** The store location a change record names ("global", "self", or a shared domain). */
@@ -118,9 +120,9 @@ async function reverse(
   if (record.operation === "upsert") {
     if (record.oldContent === null) {
       const deleted = await sourceStore.delete(record.name);
-      return deleted.ok
-        ? { ok: true, message: "The added entry was removed." }
-        : { ok: false, message: deleted.message, code: deleted.code };
+      if (!deleted.ok) return { ok: false, message: deleted.message, code: deleted.code };
+      await stores.provenance?.remove({ dir: sourceStore.dir, name: record.name });
+      return { ok: true, message: "The added entry was removed." };
     }
     if (record.oldCategory === null || !isMemoryCategory(record.oldCategory)) {
       return { ok: false, message: "The old entry has no valid category." };
@@ -133,9 +135,13 @@ async function reverse(
         ? {}
         : { description: record.oldDescription }),
     });
-    return restored.ok
-      ? { ok: true, message: "The previous entry was restored." }
-      : { ok: false, message: restored.message, code: restored.code };
+    if (!restored.ok) return { ok: false, message: restored.message, code: restored.code };
+    await stores.provenance?.record(
+      { dir: sourceStore.dir, name: record.name },
+      "manual",
+      "legacy",
+    );
+    return { ok: true, message: "The previous entry was restored." };
   }
 
   if (record.operation === "delete") {
@@ -153,9 +159,13 @@ async function reverse(
         ? {}
         : { description: record.oldDescription }),
     });
-    return restored.ok
-      ? { ok: true, message: "The deleted entry was restored." }
-      : { ok: false, message: restored.message, code: restored.code };
+    if (!restored.ok) return { ok: false, message: restored.message, code: restored.code };
+    await stores.provenance?.record(
+      { dir: sourceStore.dir, name: record.name },
+      "manual",
+      "legacy",
+    );
+    return { ok: true, message: "The deleted entry was restored." };
   }
 
   if (record.operation === "move") {
@@ -166,12 +176,15 @@ async function reverse(
       return { ok: false, message: targetResolved.message };
     }
     const moved = await moveEntryBetween(targetResolved.value.store, sourceStore, record.name);
-    return moved.ok
-      ? {
-          ok: true,
-          message: `The entry was moved back to ${describeLocation(recordLocation(record))}.`,
-        }
-      : { ok: false, message: moved.message, code: moved.code };
+    if (!moved.ok) return { ok: false, message: moved.message, code: moved.code };
+    await stores.provenance?.move(
+      { dir: targetResolved.value.store.dir, name: record.name },
+      { dir: sourceStore.dir, name: record.name },
+    );
+    return {
+      ok: true,
+      message: `The entry was moved back to ${describeLocation(recordLocation(record))}.`,
+    };
   }
 
   // This branch is unreachable for records accepted by ChangeLog, but keeping
