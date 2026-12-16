@@ -25,6 +25,7 @@ import { indexLine } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import { entryMatchesSubstring } from "../search.js";
 import { MemoryCard } from "../ui/memory-card.js";
+import type { UsageTracker } from "../usage.js";
 
 export interface ReadLibrarySummary {
   readonly location: MemoryLocation;
@@ -48,6 +49,7 @@ export interface ReadToolOptions {
   readonly domainStores: DomainStores;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
+  readonly usage?: UsageTracker;
 }
 
 type ReadParams = {
@@ -192,6 +194,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           libraries,
           params.name,
           config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT,
+          options.usage,
         );
       }
       const summaries: ReadLibrarySummary[] = [];
@@ -200,14 +203,19 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           location === "global" || location === "self"
             ? undefined
             : config?.domainDefinitions[location]?.description;
-        summaries.push(
-          await readLibrary(
-            location,
-            store,
-            description,
-            config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT,
-          ),
+        const summary = await readLibrary(
+          location,
+          store,
+          description,
+          config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT,
         );
+        summaries.push(summary);
+        if (summary.error === undefined && summary.entries.length > 0) {
+          await options.usage?.recordLists(
+            store.dir,
+            summary.entries.map((entry) => entry.name),
+          );
+        }
       }
       const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
       const sections = summaries.map((library) => renderLibrary(library, descriptionLimit));
@@ -241,6 +249,7 @@ async function readByName(
   libraries: Array<{ location: MemoryLocation; store: EntryStore }>,
   needle: string,
   descriptionLimit: number,
+  usage: UsageTracker | undefined,
 ): Promise<{
   content: Array<{ type: "text"; text: string }>;
   details: ReadToolDetails;
@@ -255,16 +264,25 @@ async function readByName(
       isError: true,
     };
   }
-  const exact: { location: MemoryLocation; entry: EntryRecord & { file: string } }[] = [];
-  const partial: { location: MemoryLocation; entry: EntryRecord & { file: string } }[] = [];
+  const exact: {
+    location: MemoryLocation;
+    entry: EntryRecord & { file: string };
+    dir: string;
+  }[] = [];
+  const partial: {
+    location: MemoryLocation;
+    entry: EntryRecord & { file: string };
+    dir: string;
+  }[] = [];
   const errors: string[] = [];
   for (const { location, store } of libraries) {
     try {
       const state = await store.read();
       for (const entry of state.entries) {
         const withFile = entry as EntryRecord & { file: string };
-        if (entry.name === query) exact.push({ location, entry: withFile });
-        else if (entryMatchesSubstring(entry, query)) partial.push({ location, entry: withFile });
+        if (entry.name === query) exact.push({ location, entry: withFile, dir: store.dir });
+        else if (entryMatchesSubstring(entry, query))
+          partial.push({ location, entry: withFile, dir: store.dir });
       }
     } catch (error) {
       errors.push(`${location}: ${String(error)}`);
@@ -303,6 +321,7 @@ async function readByName(
       isError: true,
     };
   }
+  await usage?.recordRead(match.dir, match.entry.name);
   const body = [
     `Found in ${match.location} (${match.entry.file}).`,
     indexLine(match.entry, descriptionLimit),

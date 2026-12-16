@@ -25,12 +25,14 @@ export interface PendingSections {
   readonly readable: boolean;
   readonly warnings?: readonly string[];
   readonly global: EntryRecord[];
+  readonly globalPath?: string;
   readonly self: EntryRecord[];
   /** Absolute entry directory of the self domain, shown in the injected block. */
   readonly selfPath?: string;
   readonly shared: {
     readonly name: string;
     readonly description?: string;
+    readonly path?: string;
     readonly entries: EntryRecord[];
   }[];
 }
@@ -48,11 +50,16 @@ function sectionSize(
   return dropped === 0 ? size : size + 1 + droppedMarker(dropped).length;
 }
 
-export function applyInjectionBudget(
+export interface BudgetedInjection {
+  readonly content: SnapshotContent;
+  readonly kept: readonly (readonly EntryRecord[])[];
+}
+
+export function applyInjectionBudgetWithKept(
   state: PendingSections,
   limit: number,
   descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
-): SnapshotContent {
+): BudgetedInjection {
   const kept: EntryRecord[][] = [
     [...state.global],
     [...state.self],
@@ -133,7 +140,15 @@ export function applyInjectionBudget(
     overLimitBy,
     unreadable: warnings,
   };
-  return { global, domains, budget };
+  return { content: { global, domains, budget }, kept };
+}
+
+export function applyInjectionBudget(
+  state: PendingSections,
+  limit: number,
+  descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+): SnapshotContent {
+  return applyInjectionBudgetWithKept(state, limit, descriptionLimit).content;
 }
 
 function warningText(error: unknown): string {
@@ -147,11 +162,13 @@ export async function collectSections(
 ): Promise<PendingSections> {
   const warnings: string[] = [];
   let global: EntryRecord[] = [];
+  let globalPath: string | undefined;
   try {
     const resolved = await domainStores.resolve(ctx, "global");
     if (!resolved.ok) {
       warnings.push(`global: ${resolved.message}`);
     } else {
+      globalPath = resolved.value.store.dir;
       try {
         global = (await resolved.value.store.read()).entries;
       } catch (error) {
@@ -177,6 +194,7 @@ export async function collectSections(
         shared.push({
           name: item.name,
           description: layout.definedDomain(item.name)?.description,
+          path: item.store.dir,
           entries: (await item.store.read()).entries,
         });
       } catch (error) {
@@ -190,6 +208,7 @@ export async function collectSections(
     readable: warnings.length === 0,
     warnings,
     global,
+    ...(globalPath === undefined ? {} : { globalPath }),
     self,
     selfPath,
     shared,

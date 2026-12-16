@@ -16,6 +16,7 @@ import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
 import { firstLine, MemoryCard } from "../ui/memory-card.js";
 
+import type { UsageTracker } from "../usage.js";
 export interface MoveToolDetails {
   readonly ok: boolean;
   readonly from: MemoryLocation;
@@ -36,6 +37,7 @@ export interface MoveToolOptions {
   readonly ensureConfig?: () => void;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
+  readonly usage?: UsageTracker;
 }
 
 type MoveParams = { from: MemoryLocation; to: MemoryLocation; name?: string; query?: string };
@@ -279,6 +281,7 @@ async function performMove(
         logNote = " The change log could not be written.";
       }
     }
+    await options.usage?.moveEntry(sourceStore.dir, targetStore.dir, result.value.entry.name);
     const message = `Moved ${describeLocation(from)} → ${describeLocation(to)}: ${result.value.entry.name} (${result.value.entry.type}). This change takes effect in a new session or after compaction.${logNote}`;
     await options.onChanged?.(ctx).catch(() => {});
     return {

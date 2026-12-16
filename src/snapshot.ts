@@ -6,6 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { UsageEntryTarget } from "./usage.js";
 
 export const SNAPSHOT_CUSTOM_TYPE = "pi-dual-mem:snapshot";
 
@@ -24,6 +25,11 @@ export interface SnapshotContent {
   readonly budget?: InjectionBudgetState;
 }
 
+export interface SnapshotCaptureResult {
+  readonly content: SnapshotContent;
+  readonly injected?: readonly UsageEntryTarget[];
+}
+
 export interface MemorySnapshot extends SnapshotContent {
   readonly sessionId: string;
   readonly createdAt: string;
@@ -31,13 +37,22 @@ export interface MemorySnapshot extends SnapshotContent {
   readonly project?: string;
 }
 
+export interface SnapshotCaptureOptions {
+  /** Set false for a human-facing status peek that must not alter usage counters. */
+  readonly recordUsage?: boolean;
+}
 export class SnapshotService {
   private current: MemorySnapshot | undefined;
   private activeSessionId: string | undefined;
 
   constructor(
     private readonly pi: ExtensionAPI,
-    private readonly capture: (ctx: ExtensionContext) => Promise<SnapshotContent>,
+    private readonly capture: (
+      ctx: ExtensionContext,
+    ) => Promise<SnapshotContent | SnapshotCaptureResult>,
+    private readonly onSnapshotCreated?: (
+      injected: readonly UsageEntryTarget[],
+    ) => void | Promise<void>,
   ) {}
 
   reset(): void {
@@ -49,7 +64,10 @@ export class SnapshotService {
     return this.current;
   }
 
-  async ensure(ctx: ExtensionContext): Promise<MemorySnapshot> {
+  async ensure(
+    ctx: ExtensionContext,
+    options: SnapshotCaptureOptions = {},
+  ): Promise<MemorySnapshot> {
     const sessionId = ctx.sessionManager.getSessionId();
     if (this.current !== undefined && this.activeSessionId === sessionId) return this.current;
     const branch = ctx.sessionManager.getBranch();
@@ -62,11 +80,16 @@ export class SnapshotService {
       this.activeSessionId = sessionId;
       return existing;
     }
-    return this.refresh(ctx);
+    return this.refresh(ctx, options);
   }
 
-  async refresh(ctx: ExtensionContext): Promise<MemorySnapshot> {
-    const content = await this.capture(ctx);
+  async refresh(
+    ctx: ExtensionContext,
+    options: SnapshotCaptureOptions = {},
+  ): Promise<MemorySnapshot> {
+    const captured = await this.capture(ctx);
+    const content = "content" in captured ? captured.content : captured;
+    const injected = "content" in captured ? captured.injected : undefined;
     const sessionId = ctx.sessionManager.getSessionId();
     const snapshot: MemorySnapshot = {
       sessionId,
@@ -74,6 +97,13 @@ export class SnapshotService {
       ...content,
     };
     this.pi.appendEntry(SNAPSHOT_CUSTOM_TYPE, snapshot);
+    if (options.recordUsage !== false && injected !== undefined && injected.length > 0) {
+      try {
+        await this.onSnapshotCreated?.(injected);
+      } catch {
+        // Usage counters are best-effort and must never break snapshot creation.
+      }
+    }
     this.current = snapshot;
     this.activeSessionId = sessionId;
     return snapshot;

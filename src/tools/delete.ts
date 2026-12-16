@@ -15,6 +15,7 @@ import { resolveLocation } from "../location.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
 import { firstLine, MemoryCard } from "../ui/memory-card.js";
+import type { UsageTracker } from "../usage.js";
 
 export interface DeleteToolDetails {
   readonly ok: boolean;
@@ -34,6 +35,7 @@ export interface DeleteToolOptions {
   readonly ensureConfig?: () => void;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
+  readonly usage?: UsageTracker;
 }
 
 type DeleteParams = { scope?: "global" | "domain"; domain?: string; name?: string; query?: string };
@@ -242,6 +244,7 @@ async function performDelete(
         logNote = " The change log could not be written.";
       }
     }
+    await options.usage?.deleteEntry(store.dir, result.value.deleted.name);
     const message = `Deleted from ${describeLocation(location)}: ${result.value.deleted.name}. This change takes effect in a new session or after compaction.${logNote}`;
     await options.onChanged?.(ctx).catch(() => {});
     return {
