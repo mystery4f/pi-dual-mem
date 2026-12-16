@@ -1,0 +1,391 @@
+{
+  "generatedBy": "free-mini (group/free-mini, thinking low), tags only; fixture authored as a fresh holdout distinct from curation holdout.jsonl",
+  "tagVocabulary": [
+    "package-manager",
+    "dependency",
+    "installation",
+    "git",
+    "commit",
+    "testing",
+    "merge",
+    "memory",
+    "capacity",
+    "budget",
+    "curation",
+    "confirmation",
+    "backup",
+    "configuration",
+    "network",
+    "proxy",
+    "security",
+    "credentials",
+    "database",
+    "timeout",
+    "notes",
+    "journal",
+    "process",
+    "screenshot",
+    "desktop",
+    "wayland",
+    "keyboard",
+    "privacy",
+    "python",
+    "java"
+  ],
+  "entries": [
+    {
+      "name": "pnpm-preference",
+      "type": "preference",
+      "description": "Use pnpm for package installs",
+      "body": "Always install JavaScript dependencies with pnpm and keep pnpm-lock.yaml.",
+      "tags": [
+        "package-manager",
+        "dependency"
+      ]
+    },
+    {
+      "name": "commit-english",
+      "type": "convention",
+      "description": "Conventional commits use English messages",
+      "body": "Write commit messages in English with Conventional Commits prefixes.",
+      "tags": [
+        "git",
+        "commit"
+      ]
+    },
+    {
+      "name": "test-before-merge",
+      "type": "convention",
+      "description": "Run tests before merging",
+      "body": "Run the test suite before merging any branch and read each exit code.",
+      "tags": [
+        "testing",
+        "merge"
+      ]
+    },
+    {
+      "name": "memory-budget",
+      "type": "architecture",
+      "description": "Memory index char budget",
+      "body": "Index lines share a 12,000 character budget per library; activated domains use 30,000 total.",
+      "tags": [
+        "memory",
+        "budget"
+      ]
+    },
+    {
+      "name": "curation-confirm",
+      "type": "workflow",
+      "description": "Curation candidates require confirmation",
+      "body": "Pending curation candidates wait for /dual-mem confirm before becoming entries.",
+      "tags": [
+        "curation",
+        "confirmation"
+      ]
+    },
+    {
+      "name": "proxy-local",
+      "type": "convention",
+      "description": "Use local proxy for blocked hosts",
+      "body": "Route slow foreign hosts through http://127.0.0.1:7890 and retry once.",
+      "tags": [
+        "network",
+        "proxy"
+      ]
+    },
+    {
+      "name": "niri-config",
+      "type": "architecture",
+      "description": "Niri shortcuts live in binds.kdl",
+      "body": "Edit ~/.config/niri/dms/binds.kdl then run niri validate.",
+      "tags": [
+        "configuration",
+        "keyboard"
+      ]
+    },
+    {
+      "name": "backup-before-edit",
+      "type": "convention",
+      "description": "Back up config files before editing",
+      "body": "Copy a config file to a timestamped backup and compare sha256 before changing it.",
+      "tags": [
+        "backup",
+        "configuration"
+      ]
+    },
+    {
+      "name": "python-spaces",
+      "type": "convention",
+      "description": "Python uses four spaces",
+      "body": "Format Python with ruff and four spaces instead of tabs.",
+      "tags": [
+        "python",
+        "process"
+      ]
+    },
+    {
+      "name": "java-author",
+      "type": "convention",
+      "description": "Java files carry dongcheng.xie author",
+      "body": "For kf repositories add @author dongcheng.xie to new Java classes.",
+      "tags": [
+        "java",
+        "process"
+      ]
+    },
+    {
+      "name": "wiki-embedding",
+      "type": "architecture",
+      "description": "Wiki embeddings use SiliconFlow key",
+      "body": "Set SILICONFLOW_API_KEY for llm-wiki embedding backfill.",
+      "tags": [
+        "credentials",
+        "configuration"
+      ]
+    },
+    {
+      "name": "privacy-keys",
+      "type": "convention",
+      "description": "Never commit API keys",
+      "body": "Keep API keys in local environment files and never paste them into Git repositories.",
+      "tags": [
+        "privacy",
+        "credentials"
+      ]
+    },
+    {
+      "name": "sql-timeout",
+      "type": "convention",
+      "description": "SQL queries use short timeout",
+      "body": "Set statement_timeout to five seconds for ad-hoc MySQL queries.",
+      "tags": [
+        "database",
+        "timeout"
+      ]
+    },
+    {
+      "name": "weekly-notes",
+      "type": "preference",
+      "description": "Weekly notes go to docs/weekly-log",
+      "body": "Write Friday review notes under docs/weekly-log in the Obsidian vault.",
+      "tags": [
+        "notes",
+        "journal"
+      ]
+    },
+    {
+      "name": "process-kill",
+      "type": "preference",
+      "description": "Ask before stopping running apps",
+      "body": "Tell the user before killing a running application or game process.",
+      "tags": [
+        "process",
+        "confirmation"
+      ]
+    },
+    {
+      "name": "screenshot-path",
+      "type": "preference",
+      "description": "Screenshots save under ~/Pictures/Screenshots",
+      "body": "Save screenshots to ~/Pictures/Screenshots with date prefixes.",
+      "tags": [
+        "screenshot",
+        "configuration"
+      ]
+    }
+  ],
+  "queries": [
+    {
+      "id": "zh-01",
+      "kind": "zh",
+      "query": "依赖包管理工具用什么",
+      "expected": [
+        "pnpm-preference"
+      ],
+      "tags": [
+        "package-manager",
+        "dependency"
+      ]
+    },
+    {
+      "id": "zh-02",
+      "kind": "zh",
+      "query": "记忆容量上限怎么分配",
+      "expected": [
+        "memory-budget"
+      ],
+      "tags": [
+        "memory",
+        "capacity"
+      ]
+    },
+    {
+      "id": "zh-03",
+      "kind": "zh",
+      "query": "提交信息用什么语言写",
+      "expected": [
+        "commit-english"
+      ],
+      "tags": [
+        "commit",
+        "git"
+      ]
+    },
+    {
+      "id": "zh-04",
+      "kind": "zh",
+      "query": "改配置文件前要做什么",
+      "expected": [
+        "backup-before-edit"
+      ],
+      "tags": [
+        "configuration",
+        "backup"
+      ]
+    },
+    {
+      "id": "en-01",
+      "kind": "en",
+      "query": "How do I install dependencies with pnpm?",
+      "expected": [
+        "pnpm-preference"
+      ],
+      "tags": [
+        "package-manager",
+        "dependency"
+      ]
+    },
+    {
+      "id": "en-02",
+      "kind": "en",
+      "query": "Which command runs tests before merge?",
+      "expected": [
+        "test-before-merge"
+      ],
+      "tags": [
+        "testing",
+        "merge"
+      ]
+    },
+    {
+      "id": "en-03",
+      "kind": "en",
+      "query": "Where should weekly journal notes live?",
+      "expected": [
+        "weekly-notes"
+      ],
+      "tags": [
+        "notes",
+        "journal"
+      ]
+    },
+    {
+      "id": "en-04",
+      "kind": "en",
+      "query": "What author header belongs on new Java classes?",
+      "expected": [
+        "java-author"
+      ],
+      "tags": [
+        "java",
+        "process"
+      ]
+    },
+    {
+      "id": "ns-01",
+      "kind": "no-shared",
+      "query": "What executable downloads third-party libraries?",
+      "expected": [
+        "pnpm-preference"
+      ],
+      "tags": [
+        "package-manager",
+        "dependency"
+      ]
+    },
+    {
+      "id": "ns-02",
+      "kind": "no-shared",
+      "query": "What ceiling constrains displayed symbol counts?",
+      "expected": [
+        "memory-budget"
+      ],
+      "tags": [
+        "capacity",
+        "budget"
+      ]
+    },
+    {
+      "id": "ns-03",
+      "kind": "no-shared",
+      "query": "Which storage keeps authentication credentials unpublished?",
+      "expected": [
+        "privacy-keys"
+      ],
+      "tags": [
+        "credentials",
+        "security"
+      ]
+    },
+    {
+      "id": "ns-04",
+      "kind": "no-shared",
+      "query": "Which folder stores viewing images?",
+      "expected": [
+        "screenshot-path"
+      ],
+      "tags": [
+        "screenshot",
+        "desktop"
+      ]
+    },
+    {
+      "id": "mix-01",
+      "kind": "mixed",
+      "query": "dual-mem 的预算限制怎么算",
+      "expected": [
+        "memory-budget"
+      ],
+      "tags": [
+        "memory",
+        "budget"
+      ]
+    },
+    {
+      "id": "mix-02",
+      "kind": "mixed",
+      "query": "niri 快捷键在哪个文件改",
+      "expected": [
+        "niri-config"
+      ],
+      "tags": [
+        "configuration",
+        "keyboard"
+      ]
+    },
+    {
+      "id": "mix-03",
+      "kind": "mixed",
+      "query": "pi-dual-mem pending 候选怎么确认",
+      "expected": [
+        "curation-confirm"
+      ],
+      "tags": [
+        "curation",
+        "confirmation"
+      ]
+    },
+    {
+      "id": "mix-04",
+      "kind": "mixed",
+      "query": "SiliconFlow embedding key 配置在哪",
+      "expected": [
+        "wiki-embedding"
+      ],
+      "tags": [
+        "credentials",
+        "configuration"
+      ]
+    }
+  ]
+}
