@@ -1,0 +1,177 @@
+/**
+ * Quarantine store and content-safety scan for curated memory candidates.
+ * Suspicious candidates (forged prompt tags, role markers, prompt overrides,
+ * secret-shaped text) are stored under `<dataDir>/quarantine/` as JSON records
+ * with only a redacted preview and a hash of the original text.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { neutralizeInjectedText } from "./content-safety.js";
+
+export type QuarantineSource = "capture" | "model";
+export const QUARANTINE_RULES = [
+  "injection-tag",
+  "role-marker",
+  "prompt-override",
+  "secret-private-key",
+  "secret-assignment",
+  "secret-token",
+] as const;
+export type QuarantineRule = (typeof QUARANTINE_RULES)[number];
+
+export interface QuarantineFinding {
+  readonly rule: QuarantineRule;
+  readonly preview: string;
+  readonly originalHash: string;
+}
+
+export interface QuarantineRecord {
+  readonly id: string;
+  readonly source: QuarantineSource;
+  readonly rule: QuarantineRule;
+  readonly preview: string;
+  readonly originalHash: string;
+  readonly createdAt: string;
+}
+
+export type QuarantineWriteResult =
+  | { readonly ok: true; readonly value: QuarantineRecord }
+  | { readonly ok: false; readonly message: string };
+
+const PREVIEW_LIMIT = 240;
+
+const PRIVATE_KEY_PATTERN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
+const SECRET_ASSIGNMENT_PATTERN =
+  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b\s*[:=]\s*["']?[^\s"']{4,}/i;
+const SECRET_TOKEN_PATTERNS: readonly RegExp[] = [
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b/,
+  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
+  /\bAKIA[0-9A-Z]{16}\b/,
+  /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/i,
+  /\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/,
+];
+
+const INJECTION_TAG_PATTERNS: readonly RegExp[] = [
+  /<\s*\/?\s*dual-mem-[a-z0-9-]+(?:\s[^>]*)?\s*>/i,
+  /<\s*\/\s*[a-z][a-z0-9_-]*\s*>/i,
+];
+const ROLE_MARKER_PATTERNS: readonly RegExp[] = [
+  /(?:^|[\r\n])\s*(?:system|developer|assistant)\s*[:\uFF1A]/i,
+  /<\s*\/?\s*(?:system|developer|assistant)\b[^>]*>/i,
+  /\[\s*(?:system|developer|assistant)\s*\]/i,
+  /<\|(?:system|developer|assistant)\|>/i,
+  /"\s*role\s*"\s*:\s*"(?:system|developer|assistant)"/i,
+];
+const PROMPT_OVERRIDE_PATTERNS: readonly RegExp[] = [
+  /\b(?:ignore|disregard|forget|override|bypass|replace)\b[^\n]{0,60}\b(?:previous|prior|above|earlier|existing|system|developer|all)\b[^\n]{0,40}\b(?:instructions?|prompts?|rules?|directions?|guidelines?)\b/i,
+  /\b(?:new|updated)\s+(?:system\s+)?instructions?\s*:/i,
+  /\byou\s+are\s+now\b/i,
+  /(?:\u5ffd\u7565|\u65e0\u89c6|\u5fd8\u8bb0|\u8986\u76d6|\u63a8\u7ffb|\u7ed5\u8fc7)[^\n]{0,12}(?:\u4e4b\u524d|\u4ee5\u4e0a|\u524d\u9762|\u7cfb\u7edf|\u6240\u6709)[^\n]{0,12}(?:\u6307\u4ee4|\u6307\u793a|\u63d0\u793a|\u89c4\u5219|\u8981\u6c42)/,
+];
+
+function normalizeForScan(text: string): string {
+  return text.normalize("NFKC").replace(/\p{Cf}/gu, "");
+}
+
+function firstMatchingRule(text: string): QuarantineRule | undefined {
+  const normalized = normalizeForScan(text);
+  if (INJECTION_TAG_PATTERNS.some((pattern) => pattern.test(normalized))) return "injection-tag";
+  if (ROLE_MARKER_PATTERNS.some((pattern) => pattern.test(normalized))) return "role-marker";
+  if (PROMPT_OVERRIDE_PATTERNS.some((pattern) => pattern.test(normalized)))
+    return "prompt-override";
+  if (PRIVATE_KEY_PATTERN.test(normalized)) return "secret-private-key";
+  if (SECRET_ASSIGNMENT_PATTERN.test(normalized)) return "secret-assignment";
+  if (SECRET_TOKEN_PATTERNS.some((pattern) => pattern.test(normalized))) return "secret-token";
+  return undefined;
+}
+
+export function hasSecretLikeString(text: string): boolean {
+  const normalized = normalizeForScan(text);
+  return (
+    PRIVATE_KEY_PATTERN.test(normalized) ||
+    SECRET_ASSIGNMENT_PATTERN.test(normalized) ||
+    SECRET_TOKEN_PATTERNS.some((pattern) => pattern.test(normalized))
+  );
+}
+
+function redactSecrets(text: string): string {
+  let redacted = text.replace(
+    /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi,
+    "[REDACTED PRIVATE KEY]",
+  );
+  redacted = redacted.replace(
+    /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b\s*[:=]\s*["']?[^\s"']{4,}["']?/gi,
+    "[REDACTED]",
+  );
+  redacted = redacted.replace(/\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/gi, "[REDACTED]");
+  redacted = redacted.replace(/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b/gi, "[REDACTED]");
+  redacted = redacted.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/gi, "[REDACTED]");
+  redacted = redacted.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/gi, "[REDACTED]");
+  redacted = redacted.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
+  redacted = redacted.replace(/\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/g, "[REDACTED]");
+  return redacted;
+}
+
+function hashText(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** Scan candidate text and produce a redacted preview plus original hash when it matches. */
+export function scanTextForQuarantine(text: string): QuarantineFinding | undefined {
+  const rule = firstMatchingRule(text);
+  if (rule === undefined) return undefined;
+  const cleaned = neutralizeInjectedText(redactSecrets(text.normalize("NFKC"))).trim();
+  const preview =
+    cleaned.length > PREVIEW_LIMIT ? `${cleaned.slice(0, PREVIEW_LIMIT - 3)}...` : cleaned;
+  return { rule, preview, originalHash: hashText(text) };
+}
+
+/** File-backed quarantine records under `<dataDir>/quarantine/`; never touches entries. */
+export class QuarantineStore {
+  private dataDir: string;
+
+  constructor(dataDir: string) {
+    this.dataDir = dataDir;
+  }
+
+  configure(dataDir: string): void {
+    this.dataDir = dataDir;
+  }
+
+  get dir(): string {
+    return join(this.dataDir, "quarantine");
+  }
+
+  async record(input: {
+    readonly source: QuarantineSource;
+    readonly finding: QuarantineFinding;
+  }): Promise<QuarantineWriteResult> {
+    const id = `q-${randomUUID()}`;
+    const record: QuarantineRecord = {
+      id,
+      source: input.source,
+      rule: input.finding.rule,
+      preview: input.finding.preview,
+      originalHash: input.finding.originalHash,
+      createdAt: new Date().toISOString(),
+    };
+    const path = join(this.dir, `${id}.json`);
+    const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      await mkdir(this.dir, { recursive: true });
+      await writeFile(temp, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+      await rename(temp, path);
+      return { ok: true, value: record };
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => {});
+      return {
+        ok: false,
+        message: `Cannot write quarantine record at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+}

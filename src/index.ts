@@ -33,6 +33,7 @@ import {
 } from "./model-curate.js";
 import { PendingWrites } from "./pending.js";
 import { ProvenanceStore } from "./provenance.js";
+import { QuarantineStore } from "./quarantine.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
@@ -70,6 +71,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const changeLog = new ChangeLog(config.dataDir);
   const usage = new UsageStore(config.dataDir);
   const provenance = new ProvenanceStore(config.dataDir);
+  const quarantine = new QuarantineStore(config.dataDir);
   const pendingWrites = new PendingWrites();
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
@@ -97,6 +99,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     changeLog.configure(next.dataDir);
     usage.configure(next.dataDir);
     provenance.configure(next.dataDir);
+    quarantine.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -216,6 +219,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           domainStores,
           pendingWrites,
           changeLog,
+          provenance,
+          quarantine,
           onChanged: async (currentCtx) => {
             await refreshStatus(currentCtx);
           },
@@ -268,6 +273,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         domainStores,
         pendingWrites,
         changeLog,
+        provenance,
+        quarantine,
         provider,
         onChanged: async (currentCtx) => {
           await refreshStatus(currentCtx);

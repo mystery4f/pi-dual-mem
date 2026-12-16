@@ -22,7 +22,14 @@ import {
 import type { EntryStore } from "./entry-store.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 import { foldToSingleLine, type MemoryCategory } from "./memory.js";
-import type { PendingSource, PendingToolResult, PendingWrites } from "./pending.js";
+import type {
+  PendingProvenance,
+  PendingSource,
+  PendingToolResult,
+  PendingWrites,
+} from "./pending.js";
+import type { ProvenanceStore } from "./provenance.js";
+import { hasSecretLikeString, QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import { resolveActiveDomains } from "./session-domains.js";
 
 export interface CurateProposal {
@@ -129,17 +136,6 @@ const CJK_ROUTE_VERBS = [
 const SHARED_DOMAIN_WORD = "\u5171\u4eab\u57df";
 const DOMAIN_WORD = "\u57df";
 
-const SECRET_PATTERNS: readonly RegExp[] = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|token|secret|password|passwd|pwd)\b\s*[:=]\s*["']?[^\s"']{4,}/i,
-  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b/,
-  /\bgh[pousr]_[A-Za-z0-9]{20,}\b/,
-  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/i,
-  /\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/,
-];
-
 function normalizeWidth(text: string): string {
   let result = "";
   for (const char of text) {
@@ -160,9 +156,7 @@ export function normalizeForMatch(text: string): string {
   return normalizeForChecks(text).trim();
 }
 
-export function hasSecretLikeString(text: string): boolean {
-  return SECRET_PATTERNS.some((pattern) => pattern.test(text));
-}
+export { hasSecretLikeString };
 
 function visiblePromptLines(prompt: string): string[] {
   const lines: string[] = [];
@@ -382,6 +376,8 @@ export interface CurationBaseOptions {
   readonly pendingWrites: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
+  readonly provenance?: ProvenanceStore;
+  readonly quarantine?: QuarantineStore;
 }
 
 export interface RunCurationOptions extends CurationBaseOptions {
@@ -397,6 +393,7 @@ function performCandidateWrite(
   location: MemoryLocation,
   proposal: CurateProposal,
   options: CurationBaseOptions,
+  source: PendingSource,
 ): Promise<PendingToolResult> {
   const label = locationLabel(location);
   return (async () => {
@@ -421,6 +418,11 @@ function performCandidateWrite(
           isError: true,
         };
       }
+      await options.provenance?.record(
+        { dir: store.dir, name: result.value.entry.name },
+        "manual",
+        source === "model" ? "curate-model" : "curate-heuristic",
+      );
       let logNote = "";
       if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
         try {
@@ -484,6 +486,26 @@ export async function queueCurateProposal(
   source: PendingSource,
 ): Promise<RunCurationResult> {
   const { ctx, config } = options;
+  const pendingProvenance: PendingProvenance = source === "model" ? "model" : "capture";
+  const finding = scanTextForQuarantine(
+    [proposal.name, proposal.description, proposal.content, proposal.evidence].join("\n"),
+  );
+  if (finding !== undefined) {
+    const quarantine = options.quarantine ?? new QuarantineStore(config.dataDir);
+    const stored = await quarantine.record({ source: pendingProvenance, finding });
+    if (stored.ok) {
+      ctx.ui.notify(
+        `[pi-dual-mem] Curated memory candidate quarantined as ${stored.value.id} (${finding.rule}); not added to pending.`,
+        "warning",
+      );
+    } else {
+      ctx.ui.notify(
+        `[pi-dual-mem] Curated memory candidate rejected (${finding.rule}); quarantine write failed: ${stored.message}`,
+        "warning",
+      );
+    }
+    return {};
+  }
   const location: MemoryLocation =
     proposal.scope === "global" ? "global" : (proposal.domain ?? "self");
   const resolved = await options.domainStores.resolve(ctx, location);
@@ -552,9 +574,11 @@ export async function queueCurateProposal(
     description: pendingDescription,
     source,
     evidence: proposal.evidence,
-    execute: () => performCandidateWrite(store, location, proposal, options),
+    provenance: pendingProvenance,
+    proposalOnly: true,
+    execute: () => performCandidateWrite(store, location, proposal, options, source),
   });
-  const base = `Curated memory candidate ${pending.id} for ${label} (${proposal.category}): ${proposal.name}. Confirm with /dual-mem confirm ${pending.id} or reject with /dual-mem reject ${pending.id}.`;
+  const base = `Curated memory candidate ${pending.id} for ${label} (${proposal.category}, ${pendingProvenance}): ${proposal.name}. Proposal only; confirm with /dual-mem confirm ${pending.id} or reject with /dual-mem reject ${pending.id}.`;
   const text = warnings.length > 0 ? `${base} ${warnings.join(" ")}` : base;
   ctx.ui.notify(`[pi-dual-mem] ${text}`, warnings.length > 0 ? "warning" : "info");
   return {
@@ -573,6 +597,8 @@ export async function queueCurateProposal(
         content: proposal.content,
         evidence: proposal.evidence,
         source,
+        provenance: pendingProvenance,
+        proposalOnly: true,
         warnings,
       },
     },
