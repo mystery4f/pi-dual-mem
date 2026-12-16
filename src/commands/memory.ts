@@ -25,7 +25,13 @@ import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import type { PendingWrites } from "../pending.js";
+import {
+  persistSessionDomains,
+  readSessionDomains,
+  resolveActiveDomains,
+} from "../session-domains.js";
 import type { SnapshotService } from "../snapshot.js";
+import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
 import { undoLastChange } from "../undo.js";
 
 export interface MemoryCommandOptions {
@@ -38,6 +44,11 @@ export interface MemoryCommandOptions {
   readonly ensureConfig?: () => DualMemConfig;
   /** The user config file `/dual-mem domain new` writes to. */
   readonly userConfigPath?: string;
+  /** Apply a session-level domain selection and refresh the live layout. */
+  readonly onSessionDomainsChanged?: (
+    domains: readonly string[],
+    ctx: ExtensionCommandContext,
+  ) => Promise<void> | void;
 }
 
 interface LibraryReport {
@@ -82,6 +93,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         ctx.ui.notify("Memory snapshot refreshed; it takes effect in the next turn.", "info");
         return;
       }
+      if (action === "domains" && parts.length <= 1) {
+        await selectSessionDomains(pi, ctx, options);
+        return;
+      }
       if (action === "show" && parts.length <= 2) {
         const target = parts[1] ?? "all";
         await showEntries(ctx, options, target);
@@ -108,11 +123,44 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
+        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id>",
         "info",
       );
     },
   });
+}
+
+async function selectSessionDomains(
+  pi: ExtensionAPI,
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  const config = options.ensureConfig?.();
+  if (config === undefined) {
+    ctx.ui.notify("Domain settings are unavailable; no changes were made.", "warning");
+    return;
+  }
+  const current = readSessionDomains(
+    ctx.sessionManager.getBranch(),
+    ctx.sessionManager.getSessionId(),
+  );
+  const items = buildDomainSelectorItems(config, current);
+  const selected = await ctx.ui.custom<readonly string[] | null>(
+    (_tui, theme, keybindings, done) => new DomainSelector(theme, keybindings, items, done),
+  );
+  if (selected === null) {
+    ctx.ui.notify("Domain selection cancelled; no changes were made.", "info");
+    return;
+  }
+  const active = resolveActiveDomains(config, selected);
+  persistSessionDomains(pi, ctx, active);
+  await options.onSessionDomainsChanged?.(active, ctx);
+  await options.snapshots.refresh(ctx);
+  await options.onChanged?.(ctx);
+  ctx.ui.notify(
+    `Session domains updated: ${active.length === 0 ? "none" : active.join(", ")}. It takes effect in the next turn.`,
+    "info",
+  );
 }
 
 async function createDomain(
@@ -464,6 +512,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Per-library characters, tokens and entry counts",
   },
   { value: "show", label: "show", description: "List entries: all | global | self | <domain>" },
+  {
+    value: "domains",
+    label: "domains",
+    description: "Choose active shared domains for this session",
+  },
   { value: "audit", label: "audit", description: "Check stores for inconsistent files" },
   { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
   { value: "log", label: "log", description: "Recent change-log records" },

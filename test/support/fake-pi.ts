@@ -104,13 +104,32 @@ function applyFrozenPrompt(payload: unknown, result: unknown): void {
     .systemPromptOptions;
   if (options !== undefined) options.forceSystemPrompt = systemPrompt;
 }
+export interface FakeTheme {
+  fg(color: string, text: string): string;
+  bold(text: string): string;
+}
+
+export interface FakeKeybindings {
+  matches(data: string, binding: string): boolean;
+}
+
 export interface FakeUi {
   readonly notifications: Array<{ message: string; type?: "info" | "warning" | "error" }>;
   readonly statuses: Map<string, string | undefined>;
   readonly widgets: Map<string, string[] | undefined>;
+  readonly customComponents: unknown[];
   notify(message: string, type?: "info" | "warning" | "error"): void;
   setStatus(key: string, text: string | undefined): void;
   setWidget(key: string, content: string[] | undefined, options?: { placement?: string }): void;
+  custom<T>(
+    factory: (
+      tui: unknown,
+      theme: FakeTheme,
+      keybindings: FakeKeybindings,
+      done: (result: T) => void,
+    ) => unknown,
+    options?: unknown,
+  ): Promise<T>;
 }
 
 export type FakeContext = ExtensionToolContext & { readonly testUi: FakeUi };
@@ -127,6 +146,20 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const notifications: Array<{ message: string; type?: "info" | "warning" | "error" }> = [];
   const statuses = new Map<string, string | undefined>();
   const widgets = new Map<string, string[] | undefined>();
+  const customComponents: unknown[] = [];
+  const fakeTheme: FakeTheme = {
+    fg: (_color, text) => text,
+    bold: (text) => text,
+  };
+  const keybindings: Record<string, readonly string[]> = {
+    "tui.select.up": ["up", "\x1b[A"],
+    "tui.select.down": ["down", "\x1b[B"],
+    "tui.select.confirm": ["enter", "\r", "\n"],
+    "tui.select.cancel": ["escape", "\x1b", "\x03"],
+  };
+  const fakeKeybindings: FakeKeybindings = {
+    matches: (data, binding) => (keybindings[binding] ?? []).includes(data),
+  };
   const testUi: FakeUi = {
     notifications,
     statuses,
@@ -139,6 +172,37 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     },
     setWidget(key, content) {
       widgets.set(key, content);
+    },
+    customComponents,
+    custom<T>(
+      factory: (
+        tui: unknown,
+        theme: FakeTheme,
+        keybindings: FakeKeybindings,
+        done: (result: T) => void,
+      ) => unknown,
+      _options?: unknown,
+    ): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
+        try {
+          const component = factory(undefined, fakeTheme, fakeKeybindings, (result) =>
+            resolve(result),
+          );
+          if (
+            component !== null &&
+            typeof component === "object" &&
+            typeof (component as { then?: unknown }).then === "function"
+          ) {
+            Promise.resolve(component).then((resolved) => {
+              customComponents.push(resolved);
+            }, reject);
+          } else {
+            customComponents.push(component);
+          }
+        } catch (error) {
+          reject(error);
+        }
+      });
     },
   };
   return {

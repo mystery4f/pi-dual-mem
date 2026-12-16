@@ -223,7 +223,16 @@ describe("/dual-mem argument completion", () => {
     const values = (prefix: string): string[] =>
       (command.getArgumentCompletions(prefix) ?? []).map((item) => item.value);
     expect(values("")).toEqual(
-      expect.arrayContaining(["status", "show", "domain", "refresh", "log", "undo", "confirm"]),
+      expect.arrayContaining([
+        "status",
+        "show",
+        "domains",
+        "domain",
+        "refresh",
+        "log",
+        "undo",
+        "confirm",
+      ]),
     );
     expect(values("sh")).toEqual(["show"]);
     expect(values("show ")).toEqual(expect.arrayContaining(["all", "global", "self"]));

@@ -19,6 +19,7 @@ import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./
 import { applyInjectionBudget, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
+import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
 import { createDeleteTool } from "./tools/delete.js";
@@ -44,7 +45,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let configLoaded = false;
   const agentDir = options.agentDir ?? getAgentDir();
   let configCwd = options.cwd ?? process.cwd();
-
+  let sessionDomains: readonly string[] | undefined;
   const changeLog = new ChangeLog(config.dataDir);
   const pendingWrites = new PendingWrites();
   const domainLayout = new DomainLayout({
@@ -77,7 +78,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       descriptionLimit: next.descriptionCharLimit,
       indexLimit: next.indexCharLimit,
       keyOptions: { projectKey: next.projectKey, aliases: next.projectAliases },
-      activeDomains: next.activeDomains,
+      activeDomains: resolveActiveDomains(next, sessionDomains),
       definedDomains: next.domainDefinitions,
     });
     domainStores.configure({
@@ -117,6 +118,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
 
   pi.on("session_start", async (_event, ctx) => {
+    sessionDomains = readSessionDomains(
+      ctx.sessionManager.getBranch(),
+      ctx.sessionManager.getSessionId(),
+    );
     const activeConfig = refreshConfig(ctx.cwd);
     for (const warning of activeConfig.warnings) {
       ctx.ui.notify(`[pi-dual-mem] ${warning}`, "warning");
@@ -165,6 +170,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
 
   pi.on("session_tree", async (_event, ctx) => {
     ensureConfig();
+    sessionDomains = readSessionDomains(
+      ctx.sessionManager.getBranch(),
+      ctx.sessionManager.getSessionId(),
+    );
+    applyConfig(config);
     // Navigating the tree can switch branches; the next turn must select the
     // snapshot stored on the new branch instead of reusing the cache.
     snapshots.reset();
@@ -216,6 +226,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     onChanged: refreshStatus,
     ensureConfig,
     userConfigPath: userConfigPath(agentDir),
+    onSessionDomainsChanged: async (domains, _ctx) => {
+      ensureConfig();
+      sessionDomains = domains;
+      applyConfig(config);
+    },
   });
 }
 
