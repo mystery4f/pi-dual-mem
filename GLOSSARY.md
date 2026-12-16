@@ -131,6 +131,12 @@ _避免_: 自动记忆、后台记忆提取、自动学习。
 
 _避免_: 工具 UI、面板、悬浮层、原始 JSON 参数块。
 
+## 编辑器上方 widget（aboveEditor widget）
+
+Pi TUI 中挂在输入框上方的常驻小部件，用 `ctx.ui.setWidget(id, lines, { placement: "aboveEditor" })` 注册；本插件用它显示 `mem G/S/D` 用量与激活域（id 为 `pi-dual-mem-status`），不属于底部 footer 或 statusbar。
+
+_避免_: 状态栏、statusbar、顶部状态条。
+
 ## 改动日志（change log）
 
 `dataDir` 根目录下只追加的 `changes.jsonl`，逐条记录成功写入的 scope、操作、旧内容与新内容；`/dual-mem undo` 通过它反向执行，但不会删除或改写已有记录（ADR-0010）。
