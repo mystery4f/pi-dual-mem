@@ -2,10 +2,14 @@
  * In-session queue for writes held by a `confirm` policy. A pending write
  * carries the exact operation closure, so `/dual-mem confirm <id>` applies the
  * same validation, capacity check and change logging as an immediate write.
+ * Curation candidates reuse the same queue and add a source and the triggering
+ * evidence sentence.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { MemoryScope } from "./memory.js";
+
+export type PendingSource = "heuristic" | "model";
 
 export interface PendingToolResult {
   readonly content: Array<{ type: "text"; text: string }>;
@@ -19,6 +23,10 @@ export interface PendingWrite {
   readonly operation: "upsert" | "delete" | "move";
   readonly description: string;
   readonly createdAt: string;
+  /** Where a curation candidate came from; absent on confirm-policy tool writes. */
+  readonly source?: PendingSource;
+  /** The user's sentence that triggered a curation candidate. */
+  readonly evidence?: string;
   readonly execute: () => Promise<PendingToolResult>;
 }
 
@@ -43,6 +51,12 @@ export class PendingWrites {
     return pending;
   }
 
+  reject(id: string): PendingWrite | undefined {
+    const pending = this.pending.get(id);
+    if (pending !== undefined) this.pending.delete(id);
+    return pending;
+  }
+
   list(): PendingWrite[] {
     return [...this.pending.values()];
   }
@@ -50,4 +64,20 @@ export class PendingWrites {
   clear(): void {
     this.pending.clear();
   }
+}
+
+/** One status line: total pending count and a per-source breakdown. */
+export function formatPendingSummary(pending: readonly PendingWrite[]): string {
+  if (pending.length === 0) return "pending: 0";
+  const counts = new Map<string, number>();
+  for (const item of pending) {
+    const key = item.source ?? "unspecified";
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  const parts: string[] = [];
+  for (const key of ["heuristic", "model", "unspecified"]) {
+    const count = counts.get(key);
+    if (count !== undefined) parts.push(`${key} ${count}`);
+  }
+  return `pending: ${pending.length} (${parts.join(", ")})`;
 }

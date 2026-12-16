@@ -69,6 +69,20 @@ async function upsertEntry(
     throw new Error(`upsert failed: ${JSON.stringify(result.details)}`);
   }
 }
+async function snapshotData(dataDir: string): Promise<Map<string, string>> {
+  const files = new Map<string, string>();
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => null);
+    if (entries === null) return;
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.isFile()) files.set(path, (await readFile(path)).toString("base64"));
+    }
+  };
+  await walk(dataDir);
+  return files;
+}
 
 describe("/dual-mem status", () => {
   it("prints every library, entry counts, invalid files and snapshot lag", async () => {
@@ -234,6 +248,7 @@ describe("/dual-mem argument completion", () => {
         "log",
         "undo",
         "confirm",
+        "reject",
       ]),
     );
     expect(values("sh")).toEqual(["show"]);
@@ -561,5 +576,48 @@ describe("/dual-mem audit", () => {
     const audit = await runCommand(fake, ctx, "audit");
     expect(audit).toContain("over the 12000-character limit");
     expect(audit).toContain("merge or delete entries first");
+  });
+});
+
+describe("/dual-mem pending queue", () => {
+  it("rejects a pending write without touching any memory library", async () => {
+    const { dataDir, fake, ctx } = await setup({ writePolicy: { global: "confirm" } });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "reject-1",
+      { scope: "global", category: "preference", name: "pnpm", content: "use pnpm" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const details = result?.details as { pendingId?: string };
+    expect(details.pendingId).toMatch(/^pending-\d+$/);
+    const before = await snapshotData(dataDir);
+
+    const message = await runCommand(fake, ctx, `reject ${details.pendingId ?? ""}`);
+    expect(message).toContain(`Rejected pending write ${details.pendingId}`);
+    const after = await snapshotData(dataDir);
+    expect([...after.entries()]).toEqual([...before.entries()]);
+
+    const confirm = await runCommand(fake, ctx, `confirm ${details.pendingId ?? ""}`);
+    expect(confirm).toContain("Unknown pending write");
+  });
+
+  it("returns a clear error for an unknown pending id", async () => {
+    const { fake, ctx } = await setup();
+    const message = await runCommand(fake, ctx, "reject pending-99");
+    expect(message).toContain("Unknown pending write: pending-99.");
+    expect(ctx.testUi.notifications.at(-1)?.type).toBe("warning");
+  });
+
+  it("shows the pending count and per-source breakdown in status", async () => {
+    const { fake, ctx } = await setup({ writePolicy: { global: "confirm" } });
+    expect(await runCommand(fake, ctx, "status")).toContain("pending: 0");
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const params = { scope: "global", category: "preference", name: "pnpm", content: "use pnpm" };
+    await upsert?.execute("pending-1", params, undefined, undefined, ctx);
+    await upsert?.execute("pending-2", params, undefined, undefined, ctx);
+    const message = await runCommand(fake, ctx, "status");
+    expect(message).toContain("pending: 2 (unspecified 2)");
   });
 });
