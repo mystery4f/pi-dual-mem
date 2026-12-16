@@ -58,3 +58,12 @@
 - 整理入口接入：heuristic/model 候选写入 pending 前做 quarantine 扫描；pending 记录来源。
 - 命令与展示：read/audit/status 来源行；`/dual-mem quarantine` 子命令；技能文档同步。
 - 测试与文档：上述单测、隔离泄漏回归、ADR 链接验收。
+
+## 验收链接
+
+- `test/unit/provenance.test.ts` — 来源侧车读写、锁与原子替换、重置、move/delete 归属。
+- `test/unit/quarantine.test.ts` — 隔离记录存储、读取校验与内容扫描规则。
+- `test/integration/provenance.test.ts` — upsert/confirm/move/delete/undo 归属传播、损坏侧车 fail closed 与 `/dual-mem status` 输出。
+- `test/integration/provenance-acceptance.test.ts` — 来源标签展示、pending proposal-only、注入门禁、`/dual-mem quarantine` 命令与秘密脱敏回归。
+- `test/integration/curate-quarantine.test.ts` — heuristic/model 候选来源、注入形状与秘密形状候选隔离、无泄漏回归。
+- `test/integration/injection.test.ts` — 注入快照与预算回归（手动来源条目）。
