@@ -15,9 +15,10 @@ import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath }
 import { runHeuristicCuration } from "./curate.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
+import type { EntryRecord } from "./entry-file.js";
 import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
-import { applyInjectionBudget, collectSections } from "./injection-budget.js";
+import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites } from "./pending.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
@@ -30,6 +31,7 @@ import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
 import { StatusWidget } from "./ui/status-widget.js";
+import { type UsageEntryTarget, UsageStore } from "./usage.js";
 
 const STATUS_WIDGET_KEY = "pi-dual-mem-status";
 
@@ -49,6 +51,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let configCwd = options.cwd ?? process.cwd();
   let sessionDomains: readonly string[] | undefined;
   const changeLog = new ChangeLog(config.dataDir);
+  const usage = new UsageStore(config.dataDir);
   const pendingWrites = new PendingWrites();
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
@@ -74,6 +77,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     configLoaded = true;
     configSignature = JSON.stringify(next);
     changeLog.configure(next.dataDir);
+    usage.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -103,15 +107,31 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     return config;
   };
 
-  const snapshots = new SnapshotService(pi, async (ctx: ExtensionContext) => {
-    const activeConfig = ensureConfig();
-    const sections = await collectSections(domainLayout, domainStores, ctx);
-    return applyInjectionBudget(
-      sections,
-      activeConfig.injectionCharLimit,
-      activeConfig.descriptionCharLimit,
-    );
-  });
+  const snapshots = new SnapshotService(
+    pi,
+    async (ctx: ExtensionContext) => {
+      const activeConfig = ensureConfig();
+      const sections = await collectSections(domainLayout, domainStores, ctx);
+      const budgeted = applyInjectionBudgetWithKept(
+        sections,
+        activeConfig.injectionCharLimit,
+        activeConfig.descriptionCharLimit,
+      );
+      const injected: UsageEntryTarget[] = [];
+      const add = (entries: readonly EntryRecord[] | undefined, dir: string | undefined): void => {
+        if (dir === undefined || entries === undefined) return;
+        for (const entry of entries) injected.push({ dir, name: entry.name });
+      };
+      add(budgeted.kept[0], sections.globalPath);
+      add(budgeted.kept[1], sections.selfPath);
+      for (const [offset, domain] of sections.shared.entries())
+        add(budgeted.kept[offset + 2], domain.path);
+      return { content: budgeted.content, injected };
+    },
+    async (injected) => {
+      await usage.recordInjections(injected);
+    },
+  );
 
   const statusExpanded = new Map<string, boolean>();
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
@@ -245,6 +265,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(
     createDeleteTool({
       domainStores,
+      usage,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
@@ -252,11 +273,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(
     createMoveTool({
       domainStores,
+      usage,
       onChanged: refreshStatus,
       ...writeOptions,
     }),
   );
-  pi.registerTool(createReadTool({ domainStores, ensureConfig }));
+  pi.registerTool(createReadTool({ domainStores, ensureConfig, usage }));
   pi.registerTool(
     createCreateDomainTool({
       ensureConfig,
@@ -265,9 +287,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     }),
   );
   pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
-  pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig }));
+  pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig, usage }));
   registerMemoryCommand(pi, {
     domainStores,
+    usage,
     snapshots,
     changeLog,
     pendingWrites,

@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic.provider, list-memories."
+description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic.provider, list-memories, usage counters, status reset."
 metadata:
   author: mystery4f
-  version: "2.2"
+  version: "2.3"
 created: 2026-12-12T23:57
-updated: 2026-12-16T22:59
+updated: 2026-12-17T02:02
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
@@ -54,7 +54,8 @@ The key comes from the current repository's git remotes. The plugin prefers `ori
 - The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
 A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key and applies once.
 ## Commands and scripts
-- `/dual-mem status` — paths, entry counts, percent of each limit, pending ids (including curation candidates with their source), and how many entries the session snapshot is behind disk.
+- `/dual-mem status` — paths, entry counts, percent of each limit, pending ids (including curation candidates with their source), per-library usage counters (`injections`, `reads`, `lists`, `never read`), snapshot lag, and usage file path.
+- `/dual-mem status reset` — delete the usage counter sidecar `<dataDir>/usage.json`; human commands such as `status`, `show`, `audit` and `log` do not count as usage.
 - `dual_mem_list_memories` — browse active libraries as compact one-line entries; filter by scope/domain/category and ranked query (Latin tokens and CJK bigrams matched as substrings in name, description, or body; each term adds ln(1 + N / df) × field weight name 3, description 2, body 1; matched fields and snippets are shown), sort, paginate with limit/offset, pass includeBody for full bodies, and read each library's index usage; a widget above the editor shows `mem G/S/D` usage percentages (muted labels, green below 70%, amber 70-89%, red 90%+) plus the session's self domain and active shared domains as colored badges.
 - `/dual-mem show [global|self|<domain>]` — entries grouped as `## global` / `## domains/shared` / `## domains/self`; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
 - `/dual-mem refresh` — take a new snapshot; `/dual-mem confirm <id> [global|self|<domain>]` — apply a `confirm`-policy write or curation candidate, optionally overriding the target library; `/dual-mem reject <id>` — drop a pending curation candidate without changing any library.

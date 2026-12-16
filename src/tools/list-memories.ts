@@ -33,6 +33,7 @@ import {
   validateSemanticVectors,
 } from "../semantic-search.js";
 import { MemoryCard } from "../ui/memory-card.js";
+import type { UsageTracker } from "../usage.js";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SORTS = ["default", "relevance", "created", "updated", "name"] as const;
@@ -112,6 +113,7 @@ export interface ListMemoriesOptions {
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
   readonly createSemanticProvider?: (config: SemanticProviderConfig) => SemanticSearchProvider;
+  readonly usage?: UsageTracker;
 }
 
 type ListMemoriesParams = {
@@ -438,6 +440,12 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
           invalid: state.invalid.length,
           invalidFiles: state.invalid.map((item) => ({ file: item.file, reason: item.reason })),
         });
+        if (page.length > 0) {
+          await options.usage?.recordLists(
+            store.dir,
+            page.map((entry) => entry.name),
+          );
+        }
       }
       const message = renderListing(
         {

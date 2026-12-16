@@ -33,10 +33,12 @@ import {
 import type { SnapshotService } from "../snapshot.js";
 import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
 import { undoLastChange } from "../undo.js";
+import { type UsageStore, usageKey } from "../usage.js";
 
 export interface MemoryCommandOptions {
   readonly domainStores: DomainStores;
   readonly snapshots: SnapshotService;
+  readonly usage?: UsageStore;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
@@ -88,6 +90,22 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showStatus(ctx, options);
         return;
       }
+      if (action === "status" && parts[1] === "reset" && parts.length === 2) {
+        if (options.usage === undefined) {
+          ctx.ui.notify("Usage counters are unavailable.", "warning");
+          return;
+        }
+        try {
+          await options.usage.reset();
+          ctx.ui.notify(`Deleted usage counters: ${options.usage.path}`, "info");
+        } catch (error) {
+          ctx.ui.notify(
+            `Could not reset usage counters: ${error instanceof Error ? error.message : String(error)}`,
+            "error",
+          );
+        }
+        return;
+      }
       if (action === "refresh" && parts.length <= 1) {
         await options.snapshots.refresh(ctx);
         ctx.ui.notify("Memory snapshot refreshed; it takes effect in the next turn.", "info");
@@ -127,7 +145,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id>",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id>",
         "info",
       );
     },
@@ -278,8 +296,10 @@ async function showStatus(
     (config?.detectedDomains ?? []).map((domain) => [domain.name, domain.reason]),
   );
   const reports = await readLibraryReports(ctx, options);
-  const snapshot = await options.snapshots.ensure(ctx);
+  const snapshot = await options.snapshots.ensure(ctx, { recordUsage: false });
   const lines: string[] = ["pi-dual-mem status", ""];
+  const usageEntries = (await options.usage?.read())?.entries ?? {};
+  const usageDataDir = config?.dataDir ?? "";
   for (const report of reports) {
     const reason = detected.get(report.location);
     lines.push(reason === undefined ? report.label : `${report.label} (auto: ${reason})`);
@@ -289,6 +309,26 @@ async function showStatus(
     }
     lines.push(`  dir: ${report.store.dir}`);
     lines.push(`  entries: ${report.entries.length}`);
+    const keys = report.entries.map((entry) =>
+      usageKey(usageDataDir, report.store.dir, entry.name),
+    );
+    let injections = 0;
+    let reads = 0;
+    let lists = 0;
+    let neverRead = 0;
+    for (const key of keys) {
+      const counters = usageEntries[key];
+      const entryInjections = counters?.injections ?? 0;
+      const entryReads = counters?.reads ?? 0;
+      const entryLists = counters?.lists ?? 0;
+      injections += entryInjections;
+      reads += entryReads;
+      lists += entryLists;
+      if (entryReads === 0 && entryLists === 0) neverRead += 1;
+    }
+    lines.push(
+      `  counters: injections ${injections} · reads ${reads} · lists ${lists} · never read ${neverRead}`,
+    );
     const indexText = renderEntryIndexBlock(report.entries, descriptionLimit);
     const capacity = indexCapacity(report.indexUsage, indexLimit);
     const overBy = Math.max(0, report.indexUsage - indexLimit);
@@ -333,6 +373,7 @@ async function showStatus(
       `budget: legacy snapshot (${used} characters; hidden and over-limit state unavailable)`,
     );
   }
+  lines.push(`usage file: ${options.usage?.path ?? join(config?.dataDir ?? "", "usage.json")}`);
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
