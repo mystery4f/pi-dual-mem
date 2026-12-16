@@ -133,7 +133,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     pi,
     async (ctx: ExtensionContext) => {
       const activeConfig = ensureConfig();
-      const sections = await collectSections(domainLayout, domainStores, ctx);
+      const sections = await collectSections(domainLayout, domainStores, ctx, provenance);
       const budgeted = applyInjectionBudgetWithKept(
         sections,
         activeConfig.injectionCharLimit,
@@ -333,7 +333,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ...writeOptions,
     }),
   );
-  pi.registerTool(createReadTool({ domainStores, ensureConfig, usage }));
+  pi.registerTool(createReadTool({ domainStores, ensureConfig, usage, provenance }));
   pi.registerTool(
     createCreateDomainTool({
       ensureConfig,
@@ -342,11 +342,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     }),
   );
   pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
-  pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig, usage }));
+  pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig, usage, provenance }));
   registerMemoryCommand(pi, {
     domainStores,
     usage,
     provenance,
+    quarantine,
     snapshots,
     changeLog,
     pendingWrites,

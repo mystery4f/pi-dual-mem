@@ -23,6 +23,12 @@ import { defaultDescription, type EntryRecord } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
+import {
+  effectiveProvenance,
+  type ProvenanceLevel,
+  type ProvenanceStore,
+  provenanceLabel,
+} from "../provenance.js";
 import { searchTerms } from "../search.js";
 import {
   cosineSimilarity,
@@ -63,6 +69,7 @@ export interface ListedMemory {
   readonly file: string;
   readonly match?: ListedMemoryMatch;
   readonly body?: string;
+  readonly provenance?: ProvenanceLevel;
 }
 
 interface PreparedEntry {
@@ -70,6 +77,7 @@ interface PreparedEntry {
   readonly description: string;
   readonly fields: Readonly<Record<ListedMemoryMatchField, string>>;
   readonly order: number;
+  readonly provenance?: ProvenanceLevel;
 }
 
 export interface ListedMemoryInvalidFile {
@@ -114,6 +122,7 @@ export interface ListMemoriesOptions {
   readonly ensureConfig?: () => DualMemConfig;
   readonly createSemanticProvider?: (config: SemanticProviderConfig) => SemanticSearchProvider;
   readonly usage?: UsageTracker;
+  readonly provenance?: ProvenanceStore;
 }
 
 type ListMemoriesParams = {
@@ -299,6 +308,8 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
         state: Awaited<ReturnType<EntryStore["read"]>>;
         prepared: PreparedEntry[];
       }> = [];
+      const provenance = options.provenance;
+      const provenanceState = provenance === undefined ? undefined : await provenance.read();
       const readFailures: Array<{ location: MemoryLocation; store: EntryStore; error: string }> =
         [];
       for (const { location, store } of selected) {
@@ -312,6 +323,12 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             const description =
               entry.description ?? defaultDescription(entry.body, descriptionLimit);
             const withFile = entry as EntryRecord & { file: string };
+            const provenanceLevel = effectiveProvenance(
+              provenanceState,
+              provenance === undefined ? undefined : (dir, name) => provenance.keyFor(dir, name),
+              store.dir,
+              entry.name,
+            );
             prepared.push({
               entry: withFile,
               description,
@@ -321,6 +338,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
                 body: entry.body.toLowerCase(),
               },
               order,
+              ...(provenanceLevel === undefined ? {} : { provenance: provenanceLevel }),
             });
           }
           loaded.push({ location, store, state, prepared });
@@ -421,6 +439,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
               ? {}
               : { match }),
             ...(params.includeBody ? { body: item.entry.body } : {}),
+            ...(item.provenance === undefined ? {} : { provenance: item.provenance }),
           };
           const score =
             lexical !== undefined ? lexical.score + (similarity ?? 0) * 0.1 : (similarity ?? 0);
@@ -701,7 +720,12 @@ function libraryCount(library: MemoryListLibrary, filtered: boolean, offset: num
 function renderEntryLine(entry: ListedMemory, dataDir: string, includeBody: boolean): string[] {
   const created = formatDate(entry.createdAt) ?? entry.createdAt ?? "unknown";
   const updatedRaw = entry.modifiedAt;
-  const parts = [`- [${entry.type}] ${entry.name} — ${entry.description}`, `created ${created}`];
+  const provenanceTag =
+    entry.provenance === undefined ? "" : ` ${provenanceLabel(entry.provenance)}`;
+  const parts = [
+    `- [${entry.type}] ${entry.name}${provenanceTag} — ${entry.description}`,
+    `created ${created}`,
+  ];
   if (updatedRaw !== undefined) {
     const updated = formatDate(updatedRaw) ?? updatedRaw;
     if (updated !== created) parts.push(`updated ${updated}`);

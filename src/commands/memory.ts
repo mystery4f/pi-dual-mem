@@ -24,8 +24,15 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
-import { formatPendingSummary, type PendingWrites } from "../pending.js";
-import type { ProvenanceStore } from "../provenance.js";
+import { formatPendingDetails, formatPendingSummary, type PendingWrites } from "../pending.js";
+import {
+  effectiveProvenance,
+  type ProvenanceLevel,
+  type ProvenanceStore,
+  provenanceCounts,
+  provenanceLabel,
+} from "../provenance.js";
+import type { QuarantineStore } from "../quarantine.js";
 import {
   persistSessionDomains,
   readSessionDomains,
@@ -41,6 +48,7 @@ export interface MemoryCommandOptions {
   readonly snapshots: SnapshotService;
   readonly usage?: UsageStore;
   readonly provenance?: ProvenanceStore;
+  readonly quarantine?: QuarantineStore;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
@@ -62,6 +70,7 @@ interface LibraryReport {
   readonly entries: readonly EntryRecord[];
   readonly indexUsage: number;
   readonly invalid: number;
+  readonly provenance?: Readonly<Record<string, ProvenanceLevel>>;
   readonly error?: string;
 }
 
@@ -146,8 +155,12 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await rejectPending(ctx, options, parts[1] ?? "");
         return;
       }
+      if (action === "quarantine") {
+        await handleQuarantine(ctx, options, parts.slice(1));
+        return;
+      }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id>",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem quarantine [list|show|delete] [id]",
         "info",
       );
     },
@@ -246,6 +259,8 @@ async function audit(ctx: ExtensionCommandContext, options: MemoryCommandOptions
       );
     }
     for (const entry of report.entries) {
+      const level = report.provenance?.[entry.name];
+      const label = level === undefined ? "" : ` ${provenanceLabel(level)}`;
       const reasons: string[] = [];
       if (/docs[\\/](adr|scope)/.test(entry.body)) {
         reasons.push(
@@ -266,10 +281,10 @@ async function audit(ctx: ExtensionCommandContext, options: MemoryCommandOptions
       }
       const key = entry.name.toLowerCase().replace(/\s+/g, " ").trim();
       const siblings = byName.get(key) ?? [];
-      siblings.push(`${report.location}: ${entry.name}`);
+      siblings.push(`${report.location}: ${entry.name}${label}`);
       byName.set(key, siblings);
       if (reasons.length > 0) {
-        findings.push(`- [${report.location}] ${entry.name} — ${reasons.join("; ")}`);
+        findings.push(`- [${report.location}] ${entry.name}${label} — ${reasons.join("; ")}`);
       }
     }
   }
@@ -311,6 +326,14 @@ async function showStatus(
     }
     lines.push(`  dir: ${report.store.dir}`);
     lines.push(`  entries: ${report.entries.length}`);
+    if (report.provenance !== undefined) {
+      const counts = provenanceCounts(
+        report.entries.map((entry) => report.provenance?.[entry.name] ?? "capture"),
+      );
+      lines.push(
+        `  provenance: manual ${counts.manual} · model ${counts.model} · capture ${counts.capture}`,
+      );
+    }
     const keys = report.entries.map((entry) =>
       usageKey(usageDataDir, report.store.dir, entry.name),
     );
@@ -353,7 +376,9 @@ async function showStatus(
       lines.push(`  invalid files: ${report.invalid}`);
     }
   }
-  lines.push(formatPendingSummary(options.pendingWrites?.list() ?? []));
+  const pendingList = options.pendingWrites?.list() ?? [];
+  lines.push(formatPendingSummary(pendingList));
+  lines.push(...formatPendingDetails(pendingList));
   const snapshotGlobal = countSnapshotEntries(snapshot.global);
   const snapshotDomains = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
   const globalCount = reports[0]?.entries.length ?? 0;
@@ -384,6 +409,69 @@ async function showStatus(
     }
   }
   ctx.ui.notify(lines.join("\n"), "info");
+}
+
+async function handleQuarantine(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  parts: readonly string[],
+): Promise<void> {
+  const store = options.quarantine;
+  if (store === undefined) {
+    ctx.ui.notify("Quarantine is not configured.", "warning");
+    return;
+  }
+  const subcommand = parts[0] ?? "list";
+  if (subcommand === "list" && parts.length <= 1) {
+    const listed = await store.list();
+    if (!listed.ok) {
+      ctx.ui.notify(listed.message, "warning");
+      return;
+    }
+    const lines = [`quarantine: ${listed.records.length}`];
+    for (const record of listed.records) {
+      lines.push(
+        `- ${record.id} · ${record.source} · ${record.rule} · ${record.createdAt} · ${record.preview}`,
+      );
+    }
+    ctx.ui.notify(lines.join("\n"), "info");
+    return;
+  }
+  if (subcommand === "show" && parts.length === 2) {
+    const id = parts[1] ?? "";
+    const found = await store.get(id);
+    if (!found.ok) {
+      ctx.ui.notify(found.message, "warning");
+      return;
+    }
+    const record = found.record;
+    ctx.ui.notify(
+      [
+        `quarantine record ${record.id}`,
+        `source: ${record.source}`,
+        `rule: ${record.rule}`,
+        `created: ${record.createdAt}`,
+        `original hash: ${record.originalHash}`,
+        `preview: ${record.preview}`,
+      ].join("\n"),
+      "info",
+    );
+    return;
+  }
+  if (subcommand === "delete" && parts.length === 2) {
+    const id = parts[1] ?? "";
+    const removed = await store.delete(id);
+    if (!removed.ok) {
+      ctx.ui.notify(removed.message, "warning");
+      return;
+    }
+    ctx.ui.notify(`Deleted quarantine record ${id}; entries were not changed.`, "info");
+    return;
+  }
+  ctx.ui.notify(
+    "Usage: /dual-mem quarantine | /dual-mem quarantine show <id> | /dual-mem quarantine delete <id>",
+    "info",
+  );
 }
 
 async function showEntries(
@@ -436,7 +524,7 @@ async function showEntries(
 function renderReportBody(report: LibraryReport, descriptionLimit: number): string {
   if (report.error !== undefined) return `unavailable: ${report.error}`;
   if (report.entries.length === 0) return "(empty)";
-  return groupEntryLines(report.entries, descriptionLimit).join("\n");
+  return groupEntryLines(report.entries, descriptionLimit, report.provenance).join("\n");
 }
 
 export { displayMemoryPath };
@@ -534,6 +622,8 @@ async function readLibraryReports(
     ];
   }
   const config = options.ensureConfig?.();
+  const provenance = options.provenance;
+  const provenanceState = provenance === undefined ? undefined : await provenance.read();
   const reports: LibraryReport[] = [];
   for (const library of resolved) {
     const label = describeLibrary(
@@ -542,6 +632,18 @@ async function readLibraryReports(
     );
     try {
       const state = await library.store.read();
+      const levels: Record<string, ProvenanceLevel> = {};
+      if (provenance !== undefined) {
+        for (const entry of state.entries) {
+          const level = effectiveProvenance(
+            provenanceState,
+            (dir, name) => provenance.keyFor(dir, name),
+            library.store.dir,
+            entry.name,
+          );
+          if (level !== undefined) levels[entry.name] = level;
+        }
+      }
       reports.push({
         location: library.location,
         label,
@@ -549,6 +651,7 @@ async function readLibraryReports(
         entries: state.entries,
         indexUsage: state.indexUsage,
         invalid: state.invalid.length,
+        ...(provenance === undefined ? {} : { provenance: levels }),
       });
     } catch (error) {
       reports.push({
@@ -573,8 +676,13 @@ function describeLibrary(location: MemoryLocation, description?: string): string
     : `Domain ${location} — ${description}`;
 }
 
-function formatEntryLine(entry: EntryRecord, descriptionLimit: number): string {
-  return `- ${indexDetail(entry, descriptionLimit)}`;
+function formatEntryLine(
+  entry: EntryRecord,
+  descriptionLimit: number,
+  level?: ProvenanceLevel,
+): string {
+  const label = level === undefined ? "" : ` ${provenanceLabel(level)}`;
+  return `- ${indexDetail(entry, descriptionLimit)}${label}`;
 }
 
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
@@ -600,8 +708,12 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     label: "domain",
     description: "Manage domains: domain new <name> <description>",
   },
+  {
+    value: "quarantine",
+    label: "quarantine",
+    description: "Review quarantined candidates: list | show <id> | delete <id>",
+  },
 ];
-
 function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
   const config = options.ensureConfig?.();
   const names = Object.keys(config?.domainDefinitions ?? {});
@@ -614,7 +726,11 @@ function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
 }
 
 /** Entries grouped under a `type:` heading, a blank line between groups. */
-function groupEntryLines(entries: readonly EntryRecord[], descriptionLimit: number): string[] {
+function groupEntryLines(
+  entries: readonly EntryRecord[],
+  descriptionLimit: number,
+  provenance?: Readonly<Record<string, ProvenanceLevel>>,
+): string[] {
   const lines: string[] = [];
   let current: string | undefined;
   for (const entry of entries) {
@@ -623,7 +739,7 @@ function groupEntryLines(entries: readonly EntryRecord[], descriptionLimit: numb
       lines.push(`${entry.type}:`);
       current = entry.type;
     }
-    lines.push(formatEntryLine(entry, descriptionLimit));
+    lines.push(formatEntryLine(entry, descriptionLimit, provenance?.[entry.name]));
   }
   return lines;
 }

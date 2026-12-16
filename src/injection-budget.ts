@@ -19,6 +19,7 @@ import {
   renderDomainsSection,
   renderEntryIndexLines,
 } from "./injection.js";
+import { effectiveProvenance, type ProvenanceStore } from "./provenance.js";
 import type { InjectionBudgetState, SnapshotContent } from "./snapshot.js";
 
 export interface PendingSections {
@@ -155,12 +156,32 @@ function warningText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function provenanceFiltered(
+  entries: readonly EntryRecord[],
+  provenance: ProvenanceStore | undefined,
+  state: Awaited<ReturnType<ProvenanceStore["read"]>> | undefined,
+  entriesDir: string,
+): EntryRecord[] {
+  if (provenance === undefined) return [...entries];
+  return entries.filter(
+    (entry) =>
+      effectiveProvenance(
+        state,
+        (dir, name) => provenance.keyFor(dir, name),
+        entriesDir,
+        entry.name,
+      ) === "manual",
+  );
+}
+
 export async function collectSections(
   layout: DomainLayout,
   domainStores: DomainStores,
   ctx: ExtensionContext,
+  provenance?: ProvenanceStore,
 ): Promise<PendingSections> {
   const warnings: string[] = [];
+  const provenanceState = provenance === undefined ? undefined : await provenance.read();
   let global: EntryRecord[] = [];
   let globalPath: string | undefined;
   try {
@@ -170,7 +191,12 @@ export async function collectSections(
     } else {
       globalPath = resolved.value.store.dir;
       try {
-        global = (await resolved.value.store.read()).entries;
+        global = provenanceFiltered(
+          (await resolved.value.store.read()).entries,
+          provenance,
+          provenanceState,
+          globalPath,
+        );
       } catch (error) {
         warnings.push(`global: ${warningText(error)}`);
       }
@@ -185,7 +211,14 @@ export async function collectSections(
     const resolved = await layout.resolve(ctx.cwd);
     selfPath = resolved.self.dir;
     try {
-      self.push(...(await resolved.self.read()).entries);
+      self.push(
+        ...provenanceFiltered(
+          (await resolved.self.read()).entries,
+          provenance,
+          provenanceState,
+          resolved.self.dir,
+        ),
+      );
     } catch (error) {
       warnings.push(`self: ${warningText(error)}`);
     }
@@ -195,7 +228,12 @@ export async function collectSections(
           name: item.name,
           description: layout.definedDomain(item.name)?.description,
           path: item.store.dir,
-          entries: (await item.store.read()).entries,
+          entries: provenanceFiltered(
+            (await item.store.read()).entries,
+            provenance,
+            provenanceState,
+            item.store.dir,
+          ),
         });
       } catch (error) {
         warnings.push(`domain ${item.name}: ${warningText(error)}`);

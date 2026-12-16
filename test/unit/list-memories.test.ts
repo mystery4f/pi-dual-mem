@@ -128,13 +128,13 @@ describe("dual_mem_list_memories", () => {
     expect(text).toContain("### pi-plugin — 1 entry");
     expect(text).toContain("## domains/self — 1 entry");
     expect(text).toContain(
-      "- [preference] use pnpm — Use pnpm everywhere · created 2026-01-02 03:04 · updated 2026-02-03 04:05 · file global/entries/use-pnpm.md",
+      "- [preference] use pnpm [capture] — Use pnpm everywhere · created 2026-01-02 03:04 · updated 2026-02-03 04:05 · file global/entries/use-pnpm.md",
     );
     expect(text).toContain(
-      "- [architecture] uses vitest — Vitest runs the tests · created 2026-03-04 05:06 · updated 2026-03-05 06:07 · file domains/self/local/entries/uses-vitest.md",
+      "- [architecture] uses vitest [capture] — Vitest runs the tests · created 2026-03-04 05:06 · updated 2026-03-05 06:07 · file domains/self/local/entries/uses-vitest.md",
     );
     expect(text).toContain(
-      "- [convention] prefix names — Prefix external names with the plugin name · created 2026-04-05 06:07 · updated 2026-04-06 07:08 · file domains/shared/pi-plugin/entries/prefix-names.md",
+      "- [convention] prefix names [capture] — Prefix external names with the plugin name · created 2026-04-05 06:07 · updated 2026-04-06 07:08 · file domains/shared/pi-plugin/entries/prefix-names.md",
     );
     expect(text).not.toContain("<entry");
 
@@ -188,6 +188,7 @@ describe("dual_mem_list_memories", () => {
       createdAt: "2026-01-02T03:04:00.000Z",
       modifiedAt: "2026-02-03T04:05:00.000Z",
       file: join(dataDir, "global", "entries", "use-pnpm.md"),
+      provenance: "capture",
     });
   });
 
@@ -215,7 +216,7 @@ describe("dual_mem_list_memories", () => {
     expect(card).toContain("dual_mem_list_memories");
     expect(card).toContain("[global]");
     expect(card).toContain("## global — 1 entry");
-    expect(card).toContain("- [preference] use pnpm — Use pnpm everywhere");
+    expect(card).toContain("- [preference] use pnpm [capture] — Use pnpm everywhere");
     expect(card).toContain("global/entries/use-pnpm.md");
     expect(card).not.toContain("uses vitest");
     expect(card).not.toContain(globalFile);

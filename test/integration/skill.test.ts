@@ -99,6 +99,15 @@ describe("companion skill", () => {
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, firstCtx);
     await fake.emit("before_agent_start", createBeforeAgentStartEvent(), firstCtx);
 
+    const tool = fake.tools.get("dual_mem_upsert");
+    expect(tool).toBeDefined();
+    await tool?.execute(
+      "call-1",
+      { scope: "global", category: "preference", name: "by hand", content: "created by tool" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root, sessionId: "first-session" }),
+    );
     await writeMemory(
       join(dataDir, "global", "entries", "by-hand.md"),
       "---\nname: by hand\ntype: preference\ncreated: 2026-12-14T10:00:00.000Z\n---\n\nwritten by hand\n",

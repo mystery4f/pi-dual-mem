@@ -7,7 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { neutralizeInjectedText } from "./content-safety.js";
 
@@ -174,4 +174,123 @@ export class QuarantineStore {
       };
     }
   }
+
+  async list(): Promise<
+    | { readonly ok: true; readonly records: QuarantineRecord[] }
+    | { readonly ok: false; readonly message: string }
+  > {
+    let names: string[];
+    try {
+      const entries = await readdir(this.dir, { withFileTypes: true });
+      names = entries
+        .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+        .map((entry) => entry.name);
+    } catch (error) {
+      if (isMissingPathError(error)) return { ok: true, records: [] };
+      return {
+        ok: false,
+        message: `Cannot read quarantine directory at ${this.dir}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    const records: QuarantineRecord[] = [];
+    for (const name of names) {
+      const id = name.slice(0, -".json".length);
+      if (!isQuarantineId(id)) continue;
+      const path = join(this.dir, name);
+      try {
+        const parsed = parseQuarantineRecord(JSON.parse(await readFile(path, "utf8")));
+        if (parsed !== undefined) records.push(parsed);
+      } catch {
+        // Ignore corrupt quarantine files so one bad record cannot hide the rest.
+      }
+    }
+    records.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    return { ok: true, records };
+  }
+
+  async get(
+    id: string,
+  ): Promise<
+    | { readonly ok: true; readonly record: QuarantineRecord }
+    | { readonly ok: false; readonly message: string }
+  > {
+    if (!isQuarantineId(id)) {
+      return { ok: false, message: `Unknown quarantine record: ${id}.` };
+    }
+    const path = join(this.dir, `${id}.json`);
+    try {
+      const parsed = parseQuarantineRecord(JSON.parse(await readFile(path, "utf8")));
+      if (parsed === undefined || parsed.id !== id) {
+        return { ok: false, message: `Corrupt quarantine record: ${id}.` };
+      }
+      return { ok: true, record: parsed };
+    } catch (error) {
+      if (isMissingPathError(error)) {
+        return { ok: false, message: `Unknown quarantine record: ${id}.` };
+      }
+      return {
+        ok: false,
+        message: `Cannot read quarantine record ${id}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+
+  async delete(
+    id: string,
+  ): Promise<{ readonly ok: true } | { readonly ok: false; readonly message: string }> {
+    if (!isQuarantineId(id)) {
+      return { ok: false, message: `Unknown quarantine record: ${id}.` };
+    }
+    const path = join(this.dir, `${id}.json`);
+    try {
+      await rm(path);
+      return { ok: true };
+    } catch (error) {
+      if (isMissingPathError(error)) {
+        return { ok: false, message: `Unknown quarantine record: ${id}.` };
+      }
+      return {
+        ok: false,
+        message: `Cannot delete quarantine record ${id}: ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+  }
+}
+
+function isMissingPathError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "ENOENT"
+  );
+}
+
+function isQuarantineId(id: string): boolean {
+  return /^q-[A-Za-z0-9-]+$/.test(id) && !id.includes("..");
+}
+
+function parseQuarantineRecord(value: unknown): QuarantineRecord | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.id !== "string" ||
+    typeof record.source !== "string" ||
+    (record.source !== "capture" && record.source !== "model") ||
+    typeof record.rule !== "string" ||
+    !(QUARANTINE_RULES as readonly string[]).includes(record.rule) ||
+    typeof record.preview !== "string" ||
+    typeof record.originalHash !== "string" ||
+    typeof record.createdAt !== "string"
+  ) {
+    return undefined;
+  }
+  return {
+    id: record.id,
+    source: record.source,
+    rule: record.rule as QuarantineRule,
+    preview: record.preview,
+    originalHash: record.originalHash,
+    createdAt: record.createdAt,
+  };
 }

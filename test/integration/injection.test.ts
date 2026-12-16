@@ -7,9 +7,10 @@
  */
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { ProvenanceStore } from "../../src/provenance.js";
 import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
@@ -59,6 +60,11 @@ async function writeEntry(
     .filter((line) => line !== null)
     .join("\n");
   await writeFile(join(dir, `${slug}.md`), `${frontmatter}\n${body}\n`, "utf8");
+  const dataDir =
+    basename(dirname(dir)) === "global"
+      ? dirname(dirname(dir))
+      : dirname(dirname(dirname(dirname(dir))));
+  await new ProvenanceStore(dataDir).record({ dir, name }, "manual", "upsert");
 }
 
 /** The encoded self-domain key for a temp root, mirroring encodeProjectKey. */
