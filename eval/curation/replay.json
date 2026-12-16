@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "description": "Deterministic replay fixtures for heuristic curation and promotion decisions. No model calls are allowed.",
+  "cases": [
+    {
+      "id": "confirm-new-self-convention",
+      "description": "A clear self-domain convention is queued, then promoted only after confirm.",
+      "config": {},
+      "seed": [],
+      "steps": [
+        { "type": "prompt", "text": "以后都别用 pnpm", "expect": { "queued": true } },
+        { "type": "command", "args": "confirm pending-1", "expect": { "type": "info", "messageContains": ["Saved in domain self (convention)"] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 1,
+        "writtenContains": ["以后都别用 pnpm"],
+        "changesContains": ["\"operation\":\"upsert\"", "\"scope\":\"domain\""]
+      }
+    },
+    {
+      "id": "reject-new-self-convention",
+      "description": "A queued candidate can be rejected without writing an entry.",
+      "config": {},
+      "seed": [],
+      "steps": [
+        { "type": "prompt", "text": "以后都别用 pnpm", "expect": { "queued": true } },
+        { "type": "command", "args": "reject pending-1", "expect": { "messageContains": ["Rejected pending write"] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 0,
+        "changesExists": false
+      }
+    },
+    {
+      "id": "duplicate-existing-entry",
+      "description": "A repeated sentence is routed to the replaceable-entry path instead of a duplicate candidate.",
+      "config": {},
+      "seed": [
+        { "scope": "domain", "category": "convention", "name": "pnpm", "content": "以后都别用 pnpm", "description": "以后都别用 pnpm" }
+      ],
+      "steps": [
+        { "type": "prompt", "text": "以后都别用 pnpm", "expect": { "queued": false, "notificationContains": ["pnpm", "replace"] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 1
+      }
+    },
+    {
+      "id": "route-shared-domain-confirm",
+      "description": "An active shared domain is routed and written after confirm.",
+      "config": {
+        "domainDefinitions": { "frontend": "frontend conventions" },
+        "defaultDomains": ["frontend"]
+      },
+      "seed": [],
+      "steps": [
+        { "type": "prompt", "text": "记住，以后都别用 pnpm，记进 frontend", "expect": { "queued": true } },
+        { "type": "command", "args": "confirm pending-1", "expect": { "type": "info", "messageContains": ["Saved in domain frontend (convention)"] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 1,
+        "filesContain": ["domains/shared/frontend/entries"],
+        "writtenContains": ["以后都别用 pnpm"],
+        "changesContains": ["\"operation\":\"upsert\"", "\"scope\":\"domain\""]
+      }
+    },
+    {
+      "id": "negative-question",
+      "description": "A plain question must not produce a candidate or a write.",
+      "config": {},
+      "seed": [],
+      "steps": [
+        { "type": "prompt", "text": "今天中午吃什么？", "expect": { "queued": false, "notificationContains": [] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 0,
+        "changesExists": false
+      }
+    },
+    {
+      "id": "inactive-shared-domain-dropped",
+      "description": "A named domain that is defined but not active is dropped.",
+      "config": {
+        "domainDefinitions": { "frontend": "frontend conventions", "backend": "backend conventions" },
+        "defaultDomains": ["frontend"]
+      },
+      "seed": [],
+      "steps": [
+        { "type": "prompt", "text": "记住，以后都别用 pnpm，记进 backend", "expect": { "queued": false, "notificationContains": [] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 0,
+        "changesExists": false
+      }
+    },
+    {
+      "id": "task-scoped-prompt-skipped",
+      "description": "A task-scoped request is skipped by the task-marker guard.",
+      "config": {},
+      "seed": [],
+      "steps": [
+        { "type": "prompt", "text": "这次先记住别用 pnpm。", "expect": { "queued": false, "notificationContains": [] } }
+      ],
+      "expect": {
+        "pending": 0,
+        "entryCount": 0,
+        "changesExists": false
+      }
+    }
+  ]
+}

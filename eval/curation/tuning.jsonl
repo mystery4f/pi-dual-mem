@@ -1,0 +1,5 @@
+{"id":"t-001","prompt":"以后都别用 pnpm","expected":{"scope":"domain","category":"convention","content":"以后都别用 pnpm"}}
+{"id":"t-002","prompt":"REMEMBER to use pnpm","expected":{"scope":"domain","category":"convention","content":"REMEMBER to use pnpm"}}
+{"id":"t-003","prompt":"记住，所有项目都别用 pnpm","expected":{"scope":"global","category":"convention","content":"记住，所有项目都别用 pnpm"}}
+{"id":"t-004","prompt":"记住，以后都别用 pnpm，记进 frontend","expected":{"scope":"domain","domain":"frontend","category":"convention","content":"记住，以后都别用 pnpm，记进 frontend"}}
+{"id":"t-005","prompt":"I prefer tabs over spaces","expected":{"scope":"domain","category":"preference","content":"I prefer tabs over spaces"}}

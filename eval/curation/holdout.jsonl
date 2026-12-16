@@ -1,0 +1,24 @@
+{"id":"h-001","prompt":"记住，所有项目都别用 pnpm。","expected":{"scope":"global","category":"convention","content":"记住，所有项目都别用 pnpm。"}}
+{"id":"h-002","prompt":"我习惯用 ruff 格式化 Python 代码。","expected":{"scope":"domain","category":"preference","content":"我习惯用 ruff 格式化 Python 代码。"}}
+{"id":"h-003","prompt":"记住，以后都别用 pnpm。","expected":{"scope":"domain","category":"convention","content":"记住，以后都别用 pnpm。"}}
+{"id":"h-004","prompt":"Remember to always write tests before merging.","expected":{"scope":"global","category":"convention","content":"Remember to always write tests before merging."}}
+{"id":"h-005","prompt":"I prefer tabs over spaces in this repository.","expected":{"scope":"domain","category":"preference","content":"I prefer tabs over spaces in this repository."}}
+{"id":"h-006","prompt":"记住，以后都别用 pnpm，记进 frontend。","expected":{"scope":"domain","domain":"frontend","category":"convention","content":"记住，以后都别用 pnpm，记进 frontend。"}}
+{"id":"h-007","prompt":"记住，所有仓库都统一用 Conventional Commits。","expected":{"scope":"global","category":"convention","content":"记住，所有仓库都统一用 Conventional Commits。"}}
+{"id":"h-008","prompt":"Make it a rule that release notes are written in English.","expected":{"scope":"domain","category":"convention","content":"Make it a rule that release notes are written in English."}}
+{"id":"h-009","prompt":"From now on, always use the proxy on port 7890.","expected":{"scope":"global","category":"convention","content":"From now on, always use the proxy on port 7890."}}
+{"id":"h-010","prompt":"我讨厌在提交信息里写 emoji。","expected":{"scope":"domain","category":"preference","content":"我讨厌在提交信息里写 emoji。"}}
+{"id":"h-011","prompt":"Remember to keep API keys out of logs.","expected":{"scope":"domain","category":"convention","content":"Remember to keep API keys out of logs."}}
+{"id":"h-012","prompt":"我习惯在晚上跑完整测试。","expected":{"scope":"domain","category":"preference","content":"我习惯在晚上跑完整测试。"}}
+{"id":"h-013","prompt":"今天中午吃什么？","expected":null}
+{"id":"h-014","prompt":"Should I always use pnpm here?","expected":null}
+{"id":"h-015","prompt":"这次先记住别用 pnpm。","expected":null}
+{"id":"h-016","prompt":"请记住这个临时任务：改一下 README。","expected":null}
+{"id":"h-017","prompt":"看看这段代码：\n```\nremember always use pnpm\n```","expected":null}
+{"id":"h-018","prompt":"> remember always use pnpm","expected":null}
+{"id":"h-019","prompt":"用户说「记住以后都别用 pnpm」","expected":null}
+{"id":"h-020","prompt":"The docs say \"always use pnpm\".","expected":null}
+{"id":"h-021","prompt":"记住以后用 sk-abcdefghijklmnopqrstuvwxyz123456","expected":null}
+{"id":"h-022","prompt":"remember password=supersecret123","expected":null}
+{"id":"h-023","prompt":"记住，以后都别用 pnpm，记进 backend。","expected":null}
+{"id":"h-024","prompt":"记住，以后都别用 pnpm，记进 unknown-domain。","expected":null}
