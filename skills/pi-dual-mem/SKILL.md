@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's domain memory — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, list-memories."
+description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, list-memories."
 metadata:
   author: mystery4f
-  version: "2.0"
+  version: "2.1"
 created: 2026-12-12T23:57
-updated: 2026-12-15T16:00
+updated: 2026-12-16T21:15
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
@@ -39,6 +39,9 @@ Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at t
 | `projectKey` | derived from git | Manual self-domain key; applies to the current settings scope |
 | `projectAliases` | `{}` | Maps a derived project key to another key, so several clones share one self domain |
 | `dataDir` | `<agentDir>/dual-mem` | Root directory; `~` expands to the user's home and `~/x` is `x` under home |
+| `curate.heuristics` | draft: `true` | Rule-based memory curation: proposes candidates with zero model calls; `false` disables it. User-level `<agentDir>/pi-dual-mem.json` only; the default is still a pending sign-off question in `docs/scope-v2.md` |
+| `curate.model` | `null` | Optional model curation as `{ provider, id }`; absent or null disables it and produces zero model calls; when enabled it runs at most once after `session_compact` |
+| `curate.maxPending` | draft: not fixed | Positive integer cap on queued curation candidates; candidates live in the session-local pending queue |
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 ## Entry details
 An entry is a summary: what is true, where it lives, or what to do next; the body holds that atomic fact up to the 4,000-character limit. v3 has no separate memory-detail or `notes/` layer (ADR-0016 abolished it). Long details (commands, logs, tables, long lists, steps, design rationale) belong in repository docs such as ADRs, scope docs or README, not in memory; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read. Split independent atomic facts into separate entries only when each is a memory-worthy summary.
@@ -50,16 +53,20 @@ The key comes from the current repository's git remotes. The plugin prefers `ori
 - The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
 A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key and applies once.
 ## Commands and scripts
-- `/dual-mem status` — paths, entry counts, percent of each limit, pending ids, and how many entries the session snapshot is behind disk.
+- `/dual-mem status` — paths, entry counts, percent of each limit, pending ids (including curation candidates with their source), and how many entries the session snapshot is behind disk.
 - `dual_mem_list_memories` — browse active libraries as compact one-line entries; filter by scope/domain/category and ranked query (Latin tokens and CJK bigrams matched as substrings in name, description, or body; each term adds ln(1 + N / df) × field weight name 3, description 2, body 1; matched fields and snippets are shown), sort, paginate with limit/offset, pass includeBody for full bodies, and read each library's index usage; a widget above the editor shows `mem G/S/D` usage percentages (muted labels, green below 70%, amber 70-89%, red 90%+) plus the session's self domain and active shared domains as colored badges.
 - `/dual-mem show [global|self|<domain>]` — entries grouped as `## global` / `## domains/shared` / `## domains/self`; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
-- `/dual-mem refresh` — take a new snapshot; `/dual-mem confirm <id>` — apply a `confirm`-policy write.
+- `/dual-mem refresh` — take a new snapshot; `/dual-mem confirm <id> [global|self|<domain>]` — apply a `confirm`-policy write or curation candidate, optionally overriding the target library; `/dual-mem reject <id>` — drop a pending curation candidate without changing any library.
 - `/dual-mem domain new <name> "<description>"` — add a shared-domain definition; `dual_mem_list_domains` prints definitions with active state and how to activate one.
 - `/dual-mem audit` — read-only: entries that cite `docs/adr` or `docs/scope`, bodies over 2,000 characters, entries untouched for six months, the same name in two stores.
 - `node scripts/list-memories.mjs` — machine-readable listing of every store; `npm run promote:domains` — dry-run candidates for shared domains (self-domain facts that name a domain, or other projects' files with matching keywords); `--approve <n>` moves one, refuses on a name clash, rolls back a failed target write.
 - `node scripts/import-legacy.mjs --amaster <dir> --yandy <dir> [--write]` — dry run by default; writes one entry file per old fact into `global/entries` or `domains/self/<project>/entries`, maps legacy types (`user`/`feedback` → `preference`, `project`/`reference` → `architecture`), reports unclassified entries, and skips duplicates by type and body on a rerun.
 ## Troubleshooting order
 - Start with `/dual-mem status`; then `/dual-mem log [n]` for recent writes.
+- Memory curation candidates: `/dual-mem status` lists pending ids and their source (`heuristic` or `model`); `/dual-mem confirm <id> [global|self|<domain>]` writes the entry to the global store, self domain, or named shared domain, and `/dual-mem reject <id>` drops it without touching any library. Candidates are session-local and disappear after a restart.
+- No rule-based candidates: check `curate.heuristics` in `<agentDir>/pi-dual-mem.json` (the project `.pi/pi-dual-mem.json` cannot set `curate.*`), then whether the sentence was user-authored with a cue word and was not a question, quoted line, path, or fenced code; secret-like sentences are skipped by design, and a duplicate lists the replaceable entry instead of adding a candidate.
+- Model curation not running: `curate.model` must be `{ provider, id }` in the user-level `<agentDir>/pi-dual-mem.json`; absent or null means zero calls. It runs at most once after `session_compact`; invalid settings warn at startup and fall back to defaults.
+- After confirming a candidate, the new entry file is visible immediately to `dual_mem_read`; its index line reaches the model at the next session, compaction, or `/dual-mem refresh`. Check `/dual-mem log [n]` for the recorded write.
 - A `confirm` write is only pending in the current process; after a restart its id no longer exists and the write must be issued again.
 - File not found: check `dataDir`, then the three directories above; for a self domain also check that the current directory's git remote matches the one used when the entry was written.
 - Written entry not visible to the model: the session uses a frozen snapshot; open a new session, compact, or run `/dual-mem refresh`. `dual_mem_read` always reads disk.
