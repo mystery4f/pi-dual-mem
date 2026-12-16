@@ -50,7 +50,10 @@
 - [[sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键]] — Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆]] — Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3]] — Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3 *(created: 2026-12-14)*
+- [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
+- [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
+- [[sources/pi-dual-mem-model-collector-config-and-process]] — pi-dual-mem model collector config and process constraints *(created: 2026-12-16)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
@@ -62,4 +65,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-14T13:35:26.126Z* | *Total pages: 53*
+*Last updated: 2026-12-16T07:50:51.315Z* | *Total pages: 56*

@@ -5,7 +5,9 @@
   "sources/legacy-memory-migration-curate": [],
   "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": [],
   "sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定": [],
-  "sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section": [],
+  "sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section": [
+    "sources/pi-better-helper-process-pattern"
+  ],
   "sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败": [
     "sources/prompt-injection-verify-on-the-wire",
     "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
@@ -76,11 +78,22 @@
     "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables"
   ],
   "sources/obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description": [],
-  "sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3": [],
+  "sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3": [
+    "sources/pi-dual-mem-model-collector-config-and-process"
+  ],
   "sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆": [],
   "sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键": [],
   "sources/obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3": [],
+  "sources/old-memory-plugins-background-not-daemon": [],
+  "sources/pi-better-helper-process-pattern": [
+    "sources/old-memory-plugins-background-not-daemon",
+    "sources/pi-dual-mem-model-collector-config-and-process"
+  ],
   "sources/pi-dual-mem-budget-keys-truth": [],
+  "sources/pi-dual-mem-model-collector-config-and-process": [
+    "sources/old-memory-plugins-background-not-daemon",
+    "sources/pi-better-helper-process-pattern"
+  ],
   "sources/pi-frozen-prompt-append-missing-sections": [],
   "sources/pre-commit-cannot-verify-split-commits": [],
   "sources/prompt-injection-verify-on-the-wire": [],

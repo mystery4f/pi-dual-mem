@@ -1,5 +1,11 @@
 # Wiki Update Log
 
+## 2026-12-16
+
+- **retro**: {"category":"architecture","slug":"old-memory-plugins-background-not-daemon","title":"Old memory plugins background tasks are in-process, not daemons"}
+- **retro**: {"category":"design","slug":"pi-dual-mem-model-collector-config-and-process","title":"pi-dual-mem model collector config and process constraints"}
+- **retro**: {"category":"architecture","slug":"pi-better-helper-process-pattern","title":"pi-better /better helper subprocess pattern"}
+
 ## 2026-12-14
 
 - **retro**: {"category":"tooling","slug":"hashline-wide-replace-deletes-neighbors","title":"hashline 大范围 replace 会静默吞掉相邻块"}

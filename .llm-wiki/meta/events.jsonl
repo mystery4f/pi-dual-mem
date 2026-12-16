@@ -52,3 +52,6 @@
 {"slug":"pi-dual-mem-budget-keys-truth","title":"pi-dual-mem 四个预算键中三个从未生效","category":"architecture","timestamp":"2026-12-14T13:02:36.289Z","kind":"retro"}
 {"slug":"pre-commit-cannot-verify-split-commits","title":"pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝","category":"devops","timestamp":"2026-12-14T13:02:40.335Z","kind":"retro"}
 {"slug":"hashline-wide-replace-deletes-neighbors","title":"hashline 大范围 replace 会静默吞掉相邻块","category":"tooling","timestamp":"2026-12-14T13:02:43.685Z","kind":"retro"}
+{"slug":"pi-better-helper-process-pattern","title":"pi-better /better helper subprocess pattern","category":"architecture","timestamp":"2026-12-16T07:45:23.122Z","kind":"retro"}
+{"slug":"pi-dual-mem-model-collector-config-and-process","title":"pi-dual-mem model collector config and process constraints","category":"design","timestamp":"2026-12-16T07:45:23.128Z","kind":"retro"}
+{"slug":"old-memory-plugins-background-not-daemon","title":"Old memory plugins background tasks are in-process, not daemons","category":"architecture","timestamp":"2026-12-16T07:50:51.278Z","kind":"retro"}

@@ -164,3 +164,12 @@
 ## [2026-12-14T13:02:43.685Z] retro
 - slug: "hashline-wide-replace-deletes-neighbors", title: "hashline 大范围 replace 会静默吞掉相邻块", category: "tooling"
 
+## [2026-12-16T07:45:23.122Z] retro
+- slug: "pi-better-helper-process-pattern", title: "pi-better /better helper subprocess pattern", category: "architecture"
+
+## [2026-12-16T07:45:23.128Z] retro
+- slug: "pi-dual-mem-model-collector-config-and-process", title: "pi-dual-mem model collector config and process constraints", category: "design"
+
+## [2026-12-16T07:50:51.278Z] retro
+- slug: "old-memory-plugins-background-not-daemon", title: "Old memory plugins background tasks are in-process, not daemons", category: "architecture"
+

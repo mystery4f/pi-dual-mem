@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-14T13:35:26.126Z",
+  "last_updated": "2026-12-16T07:50:51.315Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -755,6 +755,24 @@
       "created": "2026-12-14",
       "updated": "2026-12-14"
     },
+    "sources/old-memory-plugins-background-not-daemon": {
+      "type": "source",
+      "title": "Old memory plugins background tasks are in-process, not daemons",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "old-memory-plugins-background-not-daemon",
+      "created": "2026-12-16",
+      "updated": "2026-12-16"
+    },
+    "sources/pi-better-helper-process-pattern": {
+      "type": "source",
+      "title": "pi-better /better helper subprocess pattern",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "pi-better-helper-process-pattern",
+      "created": "2026-12-16",
+      "updated": "2026-12-16"
+    },
     "sources/pi-dual-mem-budget-keys-truth": {
       "type": "source",
       "title": "pi-dual-mem 四个预算键中三个从未生效",
@@ -763,6 +781,15 @@
       "slug": "pi-dual-mem-budget-keys-truth",
       "created": "2026-12-14",
       "updated": "2026-12-14"
+    },
+    "sources/pi-dual-mem-model-collector-config-and-process": {
+      "type": "source",
+      "title": "pi-dual-mem model collector config and process constraints",
+      "category": "design",
+      "status": "insight",
+      "slug": "pi-dual-mem-model-collector-config-and-process",
+      "created": "2026-12-16",
+      "updated": "2026-12-16"
     },
     "sources/pi-frozen-prompt-append-missing-sections": {
       "type": "source",
