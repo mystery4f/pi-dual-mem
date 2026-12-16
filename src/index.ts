@@ -112,12 +112,26 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     );
   });
 
+  const statusExpanded = new Map<string, boolean>();
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
     const status = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
-    ctx.ui.setWidget(STATUS_WIDGET_KEY, () => new StatusWidget(status), {
-      placement: "aboveEditor",
-    });
+    ctx.ui.setWidget(
+      STATUS_WIDGET_KEY,
+      (tui) =>
+        new StatusWidget({
+          collapsed: status.collapsed,
+          expanded: status.expanded,
+          isExpanded: () => statusExpanded.get(STATUS_WIDGET_KEY) === true,
+          onToggle: () => {
+            statusExpanded.set(STATUS_WIDGET_KEY, statusExpanded.get(STATUS_WIDGET_KEY) !== true);
+            tui.requestRender();
+          },
+        }),
+      {
+        placement: "aboveEditor",
+      },
+    );
   };
 
   pi.on("session_start", async (_event, ctx) => {
@@ -237,16 +251,24 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   });
 }
 
+interface StatusLines {
+  readonly collapsed: string;
+  readonly expanded: string;
+}
+
 async function buildStatus(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   indexLimit: number,
-): Promise<string> {
+): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
     const states = await Promise.all(libraries.map(async (library) => library.store.read()));
     const usageByLocation = new Map(
       libraries.map((library, index) => [library.location, states[index]?.indexUsage ?? 0]),
+    );
+    const countsByLocation = new Map(
+      libraries.map((library, index) => [library.location, states[index]?.entries.length ?? 0]),
     );
     const global = indexCapacity(usageByLocation.get("global") ?? 0, indexLimit).percent;
     const self = indexCapacity(usageByLocation.get("self") ?? 0, indexLimit).percent;
@@ -255,15 +277,28 @@ async function buildStatus(
     );
     const shared = sharedLocations.map((location) => usageByLocation.get(location) ?? 0);
     const parts = [styleUsage("mem G", global), styleUsage("S", self)];
+    const countParts = [
+      styleCount("mem G", countsByLocation.get("global") ?? 0),
+      styleCount("S", countsByLocation.get("self") ?? 0),
+    ];
     if (shared.length > 0) {
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
       parts.push(styleUsage("D", indexCapacity(usageSum, indexLimit * shared.length).percent));
+      const countSum = sharedLocations.reduce(
+        (sum, location) => sum + (countsByLocation.get(location) ?? 0),
+        0,
+      );
+      countParts.push(styleCount("D", countSum));
     }
     const separator = `\x1b[${MUTED_COLOR}m│\x1b[0m`;
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
-    return `${parts.join(` ${dot} `)}  ${separator}  ${renderDomainBadges(libraries.map((library) => library.location))}`;
+    const badges = renderDomainBadges(libraries.map((library) => library.location));
+    return {
+      collapsed: countParts.join(` ${dot} `),
+      expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}`,
+    };
   } catch {
-    return "memory unavailable";
+    return { collapsed: "memory unavailable", expanded: "memory unavailable" };
   }
 }
 
@@ -274,6 +309,11 @@ function styleUsage(label: string, percent: number): string {
   const color =
     percent >= 90 ? "38;2;224;108;108" : percent >= 70 ? "38;2;222;141;90" : "38;2;104;183;141";
   return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[${color}m${percent}%\x1b[0m`;
+}
+
+/** Muted label with a green entry count. */
+function styleCount(label: string, count: number): string {
+  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;104;183;141m${count}\x1b[0m`;
 }
 
 const DOMAIN_BADGE_COLORS = [

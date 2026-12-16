@@ -4,6 +4,7 @@ import type {
   ExtensionToolContext,
   ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import type { TuiMouseEvent, TuiMouseEventResult } from "@earendil-works/pi-tui";
 
 export interface CapturedEntry {
   customType: string;
@@ -112,13 +113,34 @@ export interface FakeTheme {
 export interface FakeWidgetComponent {
   render(width: number): readonly string[];
   invalidate(): void;
+  handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
+}
+
+export interface FakeTui {
+  requestRender(): void;
 }
 
 export type FakeWidgetContent =
   | string[]
-  | ((tui: unknown, theme: FakeTheme) => FakeWidgetComponent & { dispose?(): void })
+  | ((tui: FakeTui, theme: FakeTheme) => FakeWidgetComponent & { dispose?(): void })
   | undefined;
 
+export function createMouseEvent(overrides: Partial<TuiMouseEvent> = {}): TuiMouseEvent {
+  return {
+    type: "click",
+    button: "left",
+    x: 0,
+    y: 0,
+    screenX: 0,
+    screenY: 0,
+    width: 120,
+    height: 1,
+    shift: false,
+    alt: false,
+    ctrl: false,
+    ...overrides,
+  };
+}
 const DEFAULT_WIDGET_WIDTH = 120;
 
 export interface FakeKeybindings {
@@ -130,6 +152,7 @@ export interface FakeUi {
   readonly statuses: Map<string, string | undefined>;
   readonly widgets: Map<string, string[] | undefined>;
   readonly widgetComponents: Map<string, FakeWidgetComponent | undefined>;
+  readonly widgetRenderRequests: number;
   readonly customComponents: unknown[];
   notify(message: string, type?: "info" | "warning" | "error"): void;
   setStatus(key: string, text: string | undefined): void;
@@ -161,6 +184,12 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const widgets = new Map<string, string[] | undefined>();
   const widgetComponents = new Map<string, FakeWidgetComponent | undefined>();
   const customComponents: unknown[] = [];
+  let widgetRenderRequests = 0;
+  const fakeTui: FakeTui = {
+    requestRender: () => {
+      widgetRenderRequests += 1;
+    },
+  };
   const fakeTheme: FakeTheme = {
     fg: (_color, text) => text,
     bold: (text) => text,
@@ -179,6 +208,9 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     statuses,
     widgets,
     widgetComponents,
+    get widgetRenderRequests() {
+      return widgetRenderRequests;
+    },
     notify(message, type) {
       notifications.push({ message, type });
     },
@@ -187,7 +219,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     },
     setWidget(key, content) {
       if (typeof content === "function") {
-        const component = content(undefined, fakeTheme);
+        const component = content(fakeTui, fakeTheme);
         widgetComponents.set(key, component);
         widgets.set(key, [...component.render(DEFAULT_WIDGET_WIDTH)]);
         return;

@@ -24,6 +24,7 @@ import {
   createBeforeAgentStartEvent,
   createFakeContext,
   createFakePi,
+  createMouseEvent,
 } from "../support/fake-pi.js";
 
 const roots: string[] = [];
@@ -244,7 +245,7 @@ describe("/dual-mem argument completion", () => {
 });
 
 describe("status widget", () => {
-  it("shows each library's index usage and domain badges above the editor", async () => {
+  it("starts with entry counts and toggles the full status on left click", async () => {
     const { root, fake, ctx } = await setup();
     await upsertEntry(fake, ctx, "status-1", {
       scope: "global",
@@ -254,16 +255,33 @@ describe("status widget", () => {
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
-    const line = sessionCtx.testUi.widgets.get("pi-dual-mem-status")?.join("\n");
-    expect(line).toBeDefined();
-    const plain = stripAnsi(line ?? "");
-    expect(plain).toMatch(/mem G [1-9]\d*% · S 0%/);
-    expect(line).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
-    expect(line).toMatch(/\d+%/);
-    expect(line).toContain("● self");
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+
+    const collapsedLine = component.render(120).join("\n");
+    const collapsedPlain = stripAnsi(collapsedLine);
+    expect(collapsedPlain).toContain("mem G 1 · S 0");
+    expect(collapsedPlain).not.toContain("%");
+    expect(collapsedPlain).not.toContain("domains");
+    expect(collapsedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
+
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(sessionCtx.testUi.widgetRenderRequests).toBe(1);
+
+    const expandedLine = component.render(120).join("\n");
+    const expandedPlain = stripAnsi(expandedLine);
+    expect(expandedPlain).toMatch(/mem G [1-9]\d*% · S 0%/);
+    expect(expandedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
+    expect(expandedLine).toMatch(/\d+%/);
+    expect(expandedLine).toContain("● self");
+
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(sessionCtx.testUi.widgetRenderRequests).toBe(2);
+    expect(stripAnsi(component.render(120).join("\n"))).toContain("mem G 1 · S 0");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
-  it("shows active shared domains as colored badges on the same line", async () => {
+  it("shows active shared domains as colored badges once expanded", async () => {
     const { root, fake } = await setup({
       projectKey: "local",
       domainDefinitions: { "pi-plugin": "Building pi extensions" },
@@ -271,9 +289,20 @@ describe("status widget", () => {
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-domains-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
-    const line = sessionCtx.testUi.widgets.get("pi-dual-mem-status")?.join("\n") ?? "";
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+
+    const collapsedPlain = stripAnsi(component.render(120).join("\n"));
+    expect(collapsedPlain).toContain("mem G 0 · S 0 · D 0");
+    expect(collapsedPlain).not.toContain("domains");
+    expect(collapsedPlain).not.toContain("%");
+
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    const line = component.render(120).join("\n");
     const plain = stripAnsi(line);
     expect(plain).toMatch(/mem G \d+% · S \d+% · D \d+%/);
+    expect(plain).toContain("domains");
     expect(line).toContain("● self");
     expect(line).toContain("● pi-plugin");
     expect(line).toContain("\x1b[38;2;");
@@ -299,6 +328,19 @@ describe("status widget", () => {
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
       expect(stripAnsi(line)).toContain("mem G");
       expect(line).toContain(`${ESC}[38;2;`);
+      expect(stripAnsi(line)).not.toContain("%");
+    }
+
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    for (const width of [120, 80, 40, 20]) {
+      const lines = component.render(width);
+      expect(lines).toHaveLength(1);
+      const line = lines[0] ?? "";
+      expect(line).not.toContain("\n");
+      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(stripAnsi(line)).toContain("mem G");
+      expect(line).toContain(`${ESC}[38;2;`);
+      expect(stripAnsi(line)).toContain("%");
     }
 
     for (const width of [120, 80]) {
@@ -312,7 +354,38 @@ describe("status widget", () => {
       const line = component.render(width)[0] ?? "";
       expect(stripAnsi(line).trimEnd().endsWith("…")).toBe(true);
     }
+
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(stripAnsi(component.render(120)[0] ?? "")).not.toContain("%");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
+  });
+  it("keeps the expanded state when the widget is rebuilt by a refresh", async () => {
+    const { root, fake, ctx } = await setup();
+    await upsertEntry(fake, ctx, "status-refresh", {
+      scope: "global",
+      category: "preference",
+      name: "refresh",
+      content: "remember",
+    });
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-refresh-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const first = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(first).toBeDefined();
+    if (first === undefined) throw new Error("missing status widget component");
+    expect(first.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(stripAnsi(first.render(120)[0] ?? "")).toContain("%");
+
+    await fake.emit("session_start", { type: "session_start", reason: "resume" }, sessionCtx);
+    const rebuilt = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(rebuilt).toBeDefined();
+    if (rebuilt === undefined) throw new Error("missing status widget component");
+    expect(rebuilt).not.toBe(first);
+    const plain = stripAnsi(rebuilt.render(120)[0] ?? "");
+    expect(plain).toContain("%");
+    expect(plain).toContain("domains");
+
+    expect(rebuilt.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(stripAnsi(rebuilt.render(120)[0] ?? "")).not.toContain("%");
   });
 });
 
