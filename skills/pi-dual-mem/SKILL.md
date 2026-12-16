@@ -44,7 +44,7 @@ Invalid values never crash the plugin: at startup it warns about each invalid ke
 An entry is a summary: what is true, where it lives, or what to do next; the body holds that atomic fact up to the 4,000-character limit. v3 has no separate memory-detail or `notes/` layer (ADR-0016 abolished it). Long details (commands, logs, tables, long lists, steps, design rationale) belong in repository docs such as ADRs, scope docs or README, not in memory; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read. Split independent atomic facts into separate entries only when each is a memory-worthy summary.
 - `user-profile` entries are distilled profiles of the user (preferences, habits and stable patterns), not logs of single events.
 ## How the self-domain key is named
-The key comes from the current repository's git remotes. The plugin sorts remotes by name and takes the first usable URL:
+The key comes from the current repository's git remotes. The plugin prefers `origin` when it has a usable URL; otherwise it sorts the remotes by name and takes the first usable URL:
 - A URL is normalized to `host[:port]/path`, dropping credentials and a trailing `.git`, for example `github.com/owner/repo`.
 - With no usable remote, the key is `local/` plus the absolute path of the current directory without its leading separator; local-path remotes do not participate in naming.
 - The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
