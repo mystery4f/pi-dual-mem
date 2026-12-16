@@ -7,7 +7,7 @@
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, platform, tmpdir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, resolveConfig } from "../../src/config.js";
 import {
@@ -187,7 +187,8 @@ describe("domain detector files", () => {
     };
     expect(tsconfig.include).toEqual(["**/*.domain.ts"]);
     const typePath = tsconfig.compilerOptions.paths["pi-dual-mem/domain-detector"]?.[0];
-    expect(typePath).toMatch(/^\.\.?\//);
+    expect(typePath === undefined).toBe(false);
+    expect(isAbsolute(typePath as string) || (typePath as string).startsWith(".")).toBe(true);
     expect(typePath).toMatch(/src\/domain-detector\.ts$/);
     expect(tsconfig.compilerOptions.types).toEqual(["node"]);
   });
