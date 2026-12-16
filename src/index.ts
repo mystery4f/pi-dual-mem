@@ -12,6 +12,7 @@ import { indexCapacity } from "./capacity.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath } from "./config.js";
+import { runHeuristicCuration } from "./curate.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import { backupRootFor } from "./entry-store.js";
@@ -165,18 +166,48 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ...sections,
     };
     await refreshStatus(ctx).catch(() => {});
+    let curationMessage: Awaited<ReturnType<typeof runHeuristicCuration>>["message"];
+    if (event.messageType === "user") {
+      try {
+        const curation = await runHeuristicCuration({
+          ctx,
+          prompt: event.prompt,
+          config,
+          sessionDomains,
+          domainStores,
+          pendingWrites,
+          changeLog,
+          onChanged: async (currentCtx) => {
+            await refreshStatus(currentCtx);
+          },
+        });
+        curationMessage = curation.message;
+      } catch (error) {
+        ctx.ui.notify(
+          `[pi-dual-mem] Curation failed: ${error instanceof Error ? error.message : String(error)}`,
+          "warning",
+        );
+      }
+    }
     // A handler that ran before this extension may have returned { systemPrompt };
     // pi then freezes that text in forceSystemPrompt and later section changes are
     // not rendered. Append our sections to the frozen text and freeze it again.
     const frozen = event.systemPromptOptions.forceSystemPrompt;
-    if (typeof frozen !== "string") return;
-    // Append only what the frozen text lacks, so a second copy of this extension or an
-    // earlier handler that already rendered these sections does not duplicate them.
-    const rendered = renderSectionsForPrompt(sectionsMissingFrom(frozen, sections));
-    if (rendered === "") return;
-    return {
-      systemPrompt: frozen === "" ? rendered : `${frozen}\n\n${rendered}`,
-    };
+    let systemPrompt: string | undefined;
+    if (typeof frozen === "string") {
+      // Append only what the frozen text lacks, so a second copy of this extension or an
+      // earlier handler that already rendered these sections does not duplicate them.
+      const rendered = renderSectionsForPrompt(sectionsMissingFrom(frozen, sections));
+      if (rendered !== "") {
+        systemPrompt = frozen === "" ? rendered : `${frozen}\n\n${rendered}`;
+      }
+    }
+    if (systemPrompt !== undefined) {
+      return curationMessage === undefined
+        ? { systemPrompt }
+        : { systemPrompt, message: curationMessage };
+    }
+    if (curationMessage !== undefined) return { message: curationMessage };
   });
 
   pi.on("session_compact", async (_event, ctx) => {

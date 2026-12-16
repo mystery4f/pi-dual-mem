@@ -16,10 +16,17 @@ export const DEFAULT_INDEX_CHAR_LIMIT = 12_000;
 export const DEFAULT_INJECTION_CHAR_LIMIT = 30_000;
 export const DEFAULT_ENTRY_BODY_CHAR_LIMIT = 4_000;
 export const DEFAULT_DESCRIPTION_CHAR_LIMIT = 200;
+export const DEFAULT_CURATE_HEURISTICS = true;
+export const DEFAULT_CURATE_MAX_PENDING = 5;
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
 export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
+
+export interface CurateConfig {
+  readonly heuristics: boolean;
+  readonly maxPending: number;
+}
 
 export interface DomainDefinition {
   readonly name: string;
@@ -38,6 +45,7 @@ export interface DualMemConfig {
   readonly injectionCharLimit: number;
   readonly entryBodyCharLimit: number;
   readonly descriptionCharLimit: number;
+  readonly curate?: CurateConfig;
   readonly dataDir: string;
   readonly writePolicy: WritePolicyConfig;
   readonly projectKey: string | undefined;
@@ -93,6 +101,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const projectAliases = resolveProjectAliases(values.projectAliases, warnings);
   const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
   const domainDetectors = resolveDomainDetectors(values.domainDetectors, warnings);
+  const curate = resolveCurateConfig(values, warnings);
   const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
   // pi merges global and project settings; a project-level "domains" array
   // replaces the global defaultDomains wholesale (deepMerge keeps arrays intact).
@@ -110,6 +119,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     dataDir,
     projectKey,
     writePolicy,
+    curate,
     projectAliases,
     domainDefinitions,
     domainDetectors,
@@ -301,6 +311,26 @@ function resolvePositiveLimit(
     `Invalid pi-dual-mem setting "${key}": expected a positive integer, got ${describe(value)}; using ${fallback}.`,
   );
   return fallback;
+}
+
+function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]): CurateConfig {
+  let heuristics = DEFAULT_CURATE_HEURISTICS;
+  const rawHeuristics = values["curate.heuristics"];
+  if (rawHeuristics !== undefined) {
+    if (typeof rawHeuristics === "boolean") heuristics = rawHeuristics;
+    else {
+      warnings.push(
+        `Invalid pi-dual-mem setting "curate.heuristics": expected a boolean, got ${describe(rawHeuristics)}; using ${DEFAULT_CURATE_HEURISTICS}.`,
+      );
+    }
+  }
+  const maxPending = resolvePositiveLimit(
+    values["curate.maxPending"],
+    DEFAULT_CURATE_MAX_PENDING,
+    "curate.maxPending",
+    warnings,
+  );
+  return { heuristics, maxPending };
 }
 function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConfig {
   const result: Record<MemoryScope, WritePolicy> = {

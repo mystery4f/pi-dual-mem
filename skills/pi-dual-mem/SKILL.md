@@ -39,9 +39,9 @@ Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at t
 | `projectKey` | derived from git | Manual self-domain key; applies to the current settings scope |
 | `projectAliases` | `{}` | Maps a derived project key to another key, so several clones share one self domain |
 | `dataDir` | `<agentDir>/dual-mem` | Root directory; `~` expands to the user's home and `~/x` is `x` under home |
-| `curate.heuristics` | draft: `true` | Rule-based memory curation: proposes candidates with zero model calls; `false` disables it. User-level `<agentDir>/pi-dual-mem.json` only; the default is still a pending sign-off question in `docs/scope-v2.md` |
+| `curate.heuristics` | `true` | Rule-based memory curation: proposes candidates with zero model calls; `false` disables it. User-level `<agentDir>/pi-dual-mem.json` only |
 | `curate.model` | `null` | Optional model curation as `{ provider, id }`; absent or null disables it and produces zero model calls; when enabled it runs at most once after `session_compact` |
-| `curate.maxPending` | draft: not fixed | Positive integer cap on queued curation candidates; candidates live in the session-local pending queue |
+| `curate.maxPending` | `5` | Positive integer cap on queued curation candidates; candidates live in the session-local pending queue |
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 ## Entry details
 An entry is a summary: what is true, where it lives, or what to do next; the body holds that atomic fact up to the 4,000-character limit. v3 has no separate memory-detail or `notes/` layer (ADR-0016 abolished it). Long details (commands, logs, tables, long lists, steps, design rationale) belong in repository docs such as ADRs, scope docs or README, not in memory; a legacy `notes/<slug>.md` sits next to its old `MEMORY.md` and is not read. Split independent atomic facts into separate entries only when each is a memory-worthy summary.

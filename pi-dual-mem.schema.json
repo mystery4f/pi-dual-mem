@@ -85,6 +85,17 @@
       "minimum": 1,
       "description": "Character limit for one entry description. Default 200."
     },
+    "curate.heuristics": {
+      "type": "boolean",
+      "default": true,
+      "description": "Enable rule-based memory curation from user turns; user settings only. Default true."
+    },
+    "curate.maxPending": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 5,
+      "description": "Maximum number of queued heuristic curation candidates; user settings only. Default 5."
+    },
     "writePolicy": {
       "type": "object",
       "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes.",
