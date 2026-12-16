@@ -28,7 +28,7 @@
 ## Privacy and evaluation
 
 - Storage and search stay local; the plugin itself performs no network requests and downloads no models. The configured provider receives raw entry text and the query, so choose a local provider if that matters. A remote embedding endpoint would receive the same text.
-- Acceptance still needs a fresh-prompt evaluation with a held-out set of at least 15 prompts not used while designing the command shape; until that runs, semantic search remains opt-in and pending evaluation. The lexical baseline is issue #30's `scripts/eval-curation.mjs` holdout evaluation.
+- Fresh holdout evaluation: `docs/eval-semantic.md` (`eval/retrieval/semantic-holdout.json`, 16 queries across Chinese, English, no-shared-word and mixed groups; lexical recall@5 0.438 vs semantic + lexical 1.000, no-shared recall 0.000 vs 1.000; tags generated once with `group/free-mini` low). Semantic search remains opt-in and default lexical behavior is unchanged; run with `npm run eval:semantic`.
 
 ## Settings
 
