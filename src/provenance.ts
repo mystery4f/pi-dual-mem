@@ -134,6 +134,32 @@ export function provenanceLevel(
   return resolveProvenance(state, dataDir, entriesDir, name)?.level ?? "capture";
 }
 
+/** Level for one entry when a sidecar was loaded; undefined when provenance is not configured. */
+export function effectiveProvenance(
+  state: ProvenanceReadState | undefined,
+  keyFor: ((entriesDir: string, name: string) => string) | undefined,
+  entriesDir: string,
+  name: string,
+): ProvenanceLevel | undefined {
+  if (state === undefined || keyFor === undefined) return undefined;
+  if (!state.ok) return "capture";
+  return state.records[keyFor(entriesDir, name)]?.level ?? "capture";
+}
+
+/** Display label for an entry's trust level. */
+export function provenanceLabel(level: ProvenanceLevel): string {
+  return `[${level}]`;
+}
+
+/** Count entries by effective provenance; missing sidecar counts all entries as capture. */
+export function provenanceCounts(
+  levels: readonly ProvenanceLevel[],
+): Record<ProvenanceLevel, number> {
+  const counts: Record<ProvenanceLevel, number> = { manual: 0, model: 0, capture: 0 };
+  for (const level of levels) counts[level] += 1;
+  return counts;
+}
+
 async function writeAtomic(path: string, entries: Record<string, ProvenanceRecord>): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const sorted = Object.fromEntries(

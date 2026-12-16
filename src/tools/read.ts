@@ -23,6 +23,12 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryRecord } from "../entry-file.js";
 import { indexLine } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
+import {
+  effectiveProvenance,
+  type ProvenanceLevel,
+  type ProvenanceStore,
+  provenanceLabel,
+} from "../provenance.js";
 import { entryMatchesSubstring } from "../search.js";
 import { MemoryCard } from "../ui/memory-card.js";
 import type { UsageTracker } from "../usage.js";
@@ -35,6 +41,7 @@ export interface ReadLibrarySummary {
   readonly invalid: number;
   readonly indexUsage: number;
   readonly indexLimit: number;
+  readonly provenance?: Record<string, ProvenanceLevel>;
   readonly error?: string;
 }
 
@@ -42,7 +49,11 @@ export interface ReadToolDetails {
   readonly ok: boolean;
   readonly libraries: ReadLibrarySummary[];
   readonly message: string;
-  readonly found?: { location: MemoryLocation; entry: EntryRecord };
+  readonly found?: {
+    location: MemoryLocation;
+    entry: EntryRecord;
+    provenance?: ProvenanceLevel;
+  };
 }
 
 export interface ReadToolOptions {
@@ -50,6 +61,7 @@ export interface ReadToolOptions {
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
   readonly usage?: UsageTracker;
+  readonly provenance?: ProvenanceStore;
 }
 
 type ReadParams = {
@@ -180,6 +192,8 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       isError?: boolean;
     }> {
       const config = options.ensureConfig?.();
+      const provenance = options.provenance;
+      const provenanceState = provenance === undefined ? undefined : await provenance.read();
       const libraries = await selectLibraries(options.domainStores, ctx, params);
       if ("error" in libraries) {
         return {
@@ -195,8 +209,11 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           params.name,
           config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT,
           options.usage,
+          provenance,
+          provenanceState,
         );
       }
+
       const summaries: ReadLibrarySummary[] = [];
       for (const { location, store } of libraries) {
         const description =
@@ -208,6 +225,8 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
           store,
           description,
           config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT,
+          provenance,
+          provenanceState,
         );
         summaries.push(summary);
         if (summary.error === undefined && summary.entries.length > 0) {
@@ -250,11 +269,22 @@ async function readByName(
   needle: string,
   descriptionLimit: number,
   usage: UsageTracker | undefined,
+  provenance: ProvenanceStore | undefined,
+  provenanceState: Awaited<ReturnType<ProvenanceStore["read"]>> | undefined,
 ): Promise<{
   content: Array<{ type: "text"; text: string }>;
   details: ReadToolDetails;
   isError?: boolean;
 }> {
+  const levelFor = (dir: string, entry: EntryRecord): ProvenanceLevel | undefined =>
+    effectiveProvenance(
+      provenanceState,
+      provenance === undefined
+        ? undefined
+        : (entriesDir, name) => provenance.keyFor(entriesDir, name),
+      dir,
+      entry.name,
+    );
   const query = needle.trim();
   if (query === "") {
     const message = "Pass the entry name, or a substring to match it by.";
@@ -301,10 +331,11 @@ async function readByName(
     };
   }
   if (matches.length > 1) {
-    const list = matches.map(
-      (match, index) =>
-        `${index + 1}. [${match.location}] ${indexLine(match.entry, descriptionLimit)}`,
-    );
+    const list = matches.map((match, index) => {
+      const level = levelFor(match.dir, match.entry);
+      const tag = level === undefined ? "" : ` ${provenanceLabel(level)}`;
+      return `${index + 1}. [${match.location}] ${indexLine(match.entry, descriptionLimit)}${tag}`;
+    });
     const message = `"${query}" matches ${matches.length} entries. Use the exact entry name.\n${list.join("\n")}`;
     return {
       content: [{ type: "text", text: message }],
@@ -322,9 +353,11 @@ async function readByName(
     };
   }
   await usage?.recordRead(match.dir, match.entry.name);
+  const provenanceLevel = levelFor(match.dir, match.entry);
+  const provenanceTag = provenanceLevel === undefined ? "" : ` ${provenanceLabel(provenanceLevel)}`;
   const body = [
     `Found in ${match.location} (${match.entry.file}).`,
-    indexLine(match.entry, descriptionLimit),
+    `${indexLine(match.entry, descriptionLimit)}${provenanceTag}`,
     "",
     match.entry.body,
   ].join("\n");
@@ -334,7 +367,11 @@ async function readByName(
       ok: true,
       libraries: [],
       message: body,
-      found: { location: match.location, entry: match.entry },
+      found: {
+        location: match.location,
+        entry: match.entry,
+        ...(provenanceLevel === undefined ? {} : { provenance: provenanceLevel }),
+      },
     },
   };
 }
@@ -344,9 +381,23 @@ async function readLibrary(
   store: EntryStore,
   description: string | undefined,
   indexLimit: number,
+  provenance: ProvenanceStore | undefined,
+  provenanceState: Awaited<ReturnType<ProvenanceStore["read"]>> | undefined,
 ): Promise<ReadLibrarySummary> {
   try {
     const state = await store.read();
+    const levels: Record<string, ProvenanceLevel> = {};
+    if (provenance !== undefined) {
+      for (const entry of state.entries) {
+        const level = effectiveProvenance(
+          provenanceState,
+          (dir, name) => provenance.keyFor(dir, name),
+          store.dir,
+          entry.name,
+        );
+        if (level !== undefined) levels[entry.name] = level;
+      }
+    }
     return {
       location,
       path: state.path,
@@ -355,6 +406,7 @@ async function readLibrary(
       invalid: state.invalid.length,
       indexUsage: state.indexUsage,
       indexLimit,
+      ...(provenance === undefined ? {} : { provenance: levels }),
     };
   } catch (error) {
     return {
@@ -382,7 +434,13 @@ function renderLibrary(library: ReadLibrarySummary, descriptionLimit: number): s
   const body =
     library.entries.length === 0
       ? "(empty)"
-      : library.entries.map((entry) => indexLine(entry, descriptionLimit)).join("\n");
+      : library.entries
+          .map((entry) => {
+            const level = library.provenance?.[entry.name];
+            const tag = level === undefined ? "" : ` ${provenanceLabel(level)}`;
+            return `${indexLine(entry, descriptionLimit)}${tag}`;
+          })
+          .join("\n");
   const invalid =
     library.invalid > 0 ? `\nInvalid entry files: ${library.invalid} (run /dual-mem status)` : "";
   return `${header}\n${body}${invalid}`;

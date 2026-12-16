@@ -86,3 +86,14 @@ export function formatPendingSummary(pending: readonly PendingWrite[]): string {
   }
   return `pending: ${pending.length} (${parts.join(", ")})`;
 }
+
+/** One line per pending item with id, provenance and proposal-only marker. */
+export function formatPendingDetails(pending: readonly PendingWrite[]): string[] {
+  return pending.map((item) => {
+    const tags: string[] = [];
+    if (item.provenance !== undefined) tags.push(item.provenance);
+    if (item.proposalOnly === true) tags.push("proposal-only");
+    const tag = tags.length === 0 ? "" : ` [${tags.join(", ")}]`;
+    return `- ${item.id}${tag} · ${item.description}`;
+  });
+}

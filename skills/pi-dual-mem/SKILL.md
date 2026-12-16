@@ -1,11 +1,11 @@
 ---
 name: pi-dual-mem
-description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic.provider, list-memories, usage counters, status reset."
+description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.model, curate.maxPending, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic.provider, list-memories, usage counters, status reset, provenance, quarantine, trust labels."
 metadata:
   author: mystery4f
-  version: "2.3"
+  version: "2.4"
 created: 2026-12-12T23:57
-updated: 2026-12-17T02:02
+updated: 2026-12-17T02:47
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
@@ -18,6 +18,7 @@ The default root is `~/.pi/agent/dual-mem` (change it with `pi-dual-mem.dataDir`
 | Self domain | `~/.pi/agent/dual-mem/domains/self/<encoded project key>/entries/` |
 | Shared domain | `~/.pi/agent/dual-mem/domains/shared/<domain name>/entries/` |
 One entry is one Markdown file. Frontmatter holds `name` (≤120 characters; a label, so sentence punctuation at its end is dropped), `type` (`preference`/`architecture`/`decision`/`convention`/`gotcha`/`workflow`/`user-profile`), `description` (≤200), `created`, `modified`; the body is at most 4,000 characters. The file name is a slug of the name and never matters. Writes leave `entries/.index.md`, a generated digest per directory; never edit it. Legacy `MEMORY.md` files stay on disk but are not read; `dataDir/projects/` is renamed to `domains/self/` on first use.
+Trust provenance lives in the sidecar `<dataDir>/provenance.json` (level `manual` / `model` / `capture`, source `upsert` / `confirm` / `curate-heuristic` / `curate-model` / `legacy`); quarantine records live under `<dataDir>/quarantine/` and never enter entries, index, snapshots or injection. A missing or damaged sidecar fails closed: every entry reads as `[capture]` and is excluded from injection.
 ## Domains
 - Domain names match `^[a-z][a-z0-9-]{0,63}$`; `self` and `global` are reserved.
 - A shared domain must be **defined** before use: `domainDefinitions` in the user config maps a name to a one-line description, at most 200 characters. `dual_mem_create_domain` adds one definition and nothing else; it never edits a project config. Built-in domains ship with the plugin without a description, so no entry is needed; a user definition of the same name replaces the built-in definition and supplies a description.
@@ -54,13 +55,14 @@ The key comes from the current repository's git remotes. The plugin prefers `ori
 - The normalized key is encoded into one safe directory name: path separators become `__`, characters forbidden by Windows and reserved device names are sanitized, and names over 200 bytes are truncated with a short hash suffix.
 A manual `projectKey` overrides the derived key; `projectAliases` maps a derived key to another key and applies once.
 ## Commands and scripts
-- `/dual-mem status` — paths, entry counts, percent of each limit, pending ids (including curation candidates with their source), per-library usage counters (`injections`, `reads`, `lists`, `never read`), snapshot lag, and usage file path.
+- `/dual-mem status` — paths, entry counts, per-library provenance counts, percent of each limit, pending ids with provenance/proposal-only details, per-library usage counters (`injections`, `reads`, `lists`, `never read`), snapshot lag, usage file path and provenance file path.
 - `/dual-mem status reset` — delete the usage counter sidecar `<dataDir>/usage.json`; human commands such as `status`, `show`, `audit` and `log` do not count as usage.
 - `dual_mem_list_memories` — browse active libraries as compact one-line entries; filter by scope/domain/category and ranked query (Latin tokens and CJK bigrams matched as substrings in name, description, or body; each term adds ln(1 + N / df) × field weight name 3, description 2, body 1; matched fields and snippets are shown), sort, paginate with limit/offset, pass includeBody for full bodies, and read each library's index usage; a widget above the editor shows `mem G/S/D` usage percentages (muted labels, green below 70%, amber 70-89%, red 90%+) plus the session's self domain and active shared domains as colored badges.
-- `/dual-mem show [global|self|<domain>]` — entries grouped as `## global` / `## domains/shared` / `## domains/self`; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
+- `/dual-mem show [global|self|<domain>]` — entries grouped as `## global` / `## domains/shared` / `## domains/self`, each line labeled `[manual]`, `[model]` or `[capture]`; `/dual_mem_read` and `dual_mem_list_memories` show the same labels; `/dual-mem log [n]` — the change log; `/dual-mem undo` — undo the latest write in this workspace.
 - `/dual-mem refresh` — take a new snapshot; `/dual-mem confirm <id> [global|self|<domain>]` — apply a `confirm`-policy write or curation candidate, optionally overriding the target library; `/dual-mem reject <id>` — drop a pending curation candidate without changing any library.
 - `/dual-mem domain new <name> "<description>"` — add a shared-domain definition; `dual_mem_list_domains` prints definitions with active state and how to activate one.
-- `/dual-mem audit` — read-only: entries that cite `docs/adr` or `docs/scope`, bodies over 2,000 characters, entries untouched for six months, the same name in two stores.
+- `/dual-mem quarantine` — list quarantined candidates (id, source, rule, time, redacted preview); `/dual-mem quarantine show <id>` — show one redacted record; `/dual-mem quarantine delete <id>` — delete one. Quarantine records are never pending entries, cannot be confirmed, and are not injected or added to snapshots.
+- `/dual-mem audit` — read-only: entries that cite `docs/adr` or `docs/scope`, bodies over 2,000 characters, entries untouched for six months, the same name in two stores; findings carry provenance labels.
 - `node scripts/list-memories.mjs` — machine-readable listing of every store; `npm run promote:domains` — dry-run candidates for shared domains (self-domain facts that name a domain, or other projects' files with matching keywords); `--approve <n>` moves one, refuses on a name clash, rolls back a failed target write.
 - `node scripts/import-legacy.mjs --amaster <dir> --yandy <dir> [--write]` — dry run by default; writes one entry file per old fact into `global/entries` or `domains/self/<project>/entries`, maps legacy types (`user`/`feedback` → `preference`, `project`/`reference` → `architecture`), reports unclassified entries, and skips duplicates by type and body on a rerun.
 ## Troubleshooting order
@@ -73,9 +75,10 @@ A manual `projectKey` overrides the derived key; `projectAliases` maps a derived
 - A `confirm` write is only pending in the current process; after a restart its id no longer exists and the write must be issued again.
 - File not found: check `dataDir`, then the three directories above; for a self domain also check that the current directory's git remote matches the one used when the entry was written.
 - Written entry not visible to the model: the session uses a frozen snapshot; open a new session, compact, or run `/dual-mem refresh`. `dual_mem_read` always reads disk.
+- Entry missing from the model prompt: only provenance `manual` entries are injected. A missing or damaged `<dataDir>/provenance.json` marks every entry `[capture]`, and `/dual-mem status` prints `provenance unavailable:`; entries written by `dual_mem_upsert` or confirmed with `/dual-mem confirm` are `manual`. `/dual-mem refresh` or a new session rebuilds the snapshot after attribution is fixed.
 - Write rejected for capacity: `/dual-mem status` shows usage; the plugin never auto-deletes — the user decides. The previous version of a written entry file is kept outside the data directory, mirroring its path under `<dataDir>-bak/` (default `~/.pi/agent/dual-mem-bak/`), as `<slug>.md.bak`.
 - Load failure: the message includes `E_MEMORY_UNAVAILABLE` and the path; check write permission and UTF-8 without BOM.
 - Rules or entries missing from the model's prompt while `/dual-mem status` looks healthy: prove it on the wire. `npm run probe:load` loads the package through pi's real loader and exits non-zero when the extension was dropped; `npm run probe:wire -- <label> <package>...` sends two prompts to a local stub and prints each request's top-level tags (bodies under `.tmp/wire/`); `npm run probe:scan -- <session.jsonl> [last]` lists what a recorded session carried.
 ## Editing one entry by hand
-- One file per entry under the store's `entries/`; keep the frontmatter keys, `type` one of the seven values, and the body under the limit. Do not create a file named `.index.md`.
-- After saving, run `/dual-mem show <domain>` or `node scripts/list-memories.mjs` to confirm. New content enters the prompt at the next session, compaction, or `/dual-mem refresh`; `dual_mem_read` sees it immediately.
+- One file per entry under the store's `entries/`; keep the frontmatter keys, `type` one of the seven values, and the body under the limit. Do not create a file named `.index.md`. Editing an existing `[manual]` file keeps its provenance; a brand-new file written directly without a provenance record is `[capture]` and is not injected.
+- After saving, run `/dual-mem show <domain>` or `node scripts/list-memories.mjs` to confirm its provenance label and content. New content enters the prompt at the next session, compaction, or `/dual-mem refresh` only while the entry stays `[manual]`; `dual_mem_read` sees it immediately.
