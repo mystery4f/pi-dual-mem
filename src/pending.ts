@@ -10,6 +10,7 @@
 import type { MemoryScope } from "./memory.js";
 
 export type PendingSource = "heuristic" | "model";
+export type PendingProvenance = "capture" | "model";
 
 export interface PendingToolResult {
   readonly content: Array<{ type: "text"; text: string }>;
@@ -27,6 +28,10 @@ export interface PendingWrite {
   readonly source?: PendingSource;
   /** The user's sentence that triggered a curation candidate. */
   readonly evidence?: string;
+  /** Candidate trust level shown while the proposal is still pending. */
+  readonly provenance?: PendingProvenance;
+  /** True for curation candidates, which are never saved until confirmed. */
+  readonly proposalOnly?: boolean;
   readonly execute: () => Promise<PendingToolResult>;
 }
 
