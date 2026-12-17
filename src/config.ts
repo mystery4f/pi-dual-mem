@@ -28,9 +28,14 @@ export interface CurateConfig {
   readonly maxPending: number;
 }
 
+export const DREAM_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+export type DreamThinkingLevel = (typeof DREAM_THINKING_LEVELS)[number];
+
 export interface DreamModelConfig {
   readonly provider: string;
   readonly id: string;
+  readonly thinking?: DreamThinkingLevel;
 }
 
 export interface DreamConfig {
@@ -360,23 +365,31 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
 function resolveDreamConfig(values: Record<string, unknown>, warnings: string[]): DreamConfig {
   const value = values["dream.model"];
   if (value === undefined || value === null) return { model: null };
+  const thinkingRaw = isRecord(value) ? value.thinking : undefined;
+  const thinking =
+    typeof thinkingRaw === "string" &&
+    (DREAM_THINKING_LEVELS as readonly string[]).includes(thinkingRaw)
+      ? (thinkingRaw as DreamThinkingLevel)
+      : undefined;
   if (
     isRecord(value) &&
     typeof value.provider === "string" &&
     value.provider.trim() !== "" &&
     typeof value.id === "string" &&
     value.id.trim() !== "" &&
-    Object.keys(value).every((key) => key === "provider" || key === "id")
+    (thinkingRaw === undefined || thinking !== undefined) &&
+    Object.keys(value).every((key) => key === "provider" || key === "id" || key === "thinking")
   ) {
     return {
       model: {
         provider: value.provider.trim(),
         id: value.id.trim(),
+        ...(thinking === undefined ? {} : { thinking }),
       },
     };
   }
   warnings.push(
-    `Invalid pi-dual-mem setting "dream.model": expected null or an object with non-empty "provider" and "id" strings, got ${describe(value)}; using null.`,
+    `Invalid pi-dual-mem setting "dream.model": expected null or an object with non-empty "provider" and "id" strings and optional "thinking" (${DREAM_THINKING_LEVELS.join(", ")}), got ${describe(value)}; using null.`,
   );
   return { model: null };
 }

@@ -3,9 +3,9 @@ name: pi-dual-mem
 description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate.heuristics, curate.maxPending, dream, dream.model, manual dream cycle, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic.provider, list-memories, usage counters, status reset, pending panel, provenance, quarantine, trust labels."
 metadata:
   author: mystery4f
-  version: "2.7"
+  version: "2.8"
 created: 2026-12-12T23:57
-updated: 2026-12-17T14:42
+updated: 2026-12-17T14:56
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
@@ -42,7 +42,7 @@ Settings live in `<agentDir>/pi-dual-mem.json` (flat keys, `$schema` points at t
 | `dataDir` | `<agentDir>/dual-mem` | Root directory; `~` expands to the user's home and `~/x` is `x` under home |
 | `curate.heuristics` | `true` | Rule-based memory curation: proposes candidates with zero model calls; `false` disables it. User-level `<agentDir>/pi-dual-mem.json` only |
 | `curate.maxPending` | `5` | Positive integer cap on queued curation candidates; candidates live in the session-local pending queue |
-| `dream.model` | `null` | Optional `{ provider, id }` model for `/dual-mem dream`; absent or null disables the command. User-level `<agentDir>/pi-dual-mem.json` only |
+| `dream.model` | `null` | Optional `{ provider, id, thinking? }` model for `/dual-mem dream`; optional `thinking` sets provider reasoning effort (`minimal`/`low`/`medium`/`high`/`xhigh`/`max`; omit for provider default); absent or null disables the command. User-level `<agentDir>/pi-dual-mem.json` only |
 | `semantic.provider` | `null` | Optional semantic search command `{ command, args? }` for `dual_mem_list_memories` queries; absent or null disables it with zero spawns. The command gets `{"texts":[...]}` on stdin and returns a JSON array of equal-length numeric vectors; query + filtered entries' name, description and body are sent to it only when configured. Failures warn and fall back to lexical search. User-level only |
 Invalid values never crash the plugin: at startup it warns about each invalid key and falls back to the default.
 ## Entry details
@@ -69,7 +69,7 @@ A manual `projectKey` overrides the derived key; `projectAliases` maps a derived
 ## Troubleshooting order
 - Start with `/dual-mem status`; then `/dual-mem log [n]` for recent writes.
 - Memory curation candidates: `/dual-mem status` lists pending ids and their source; `/dual-mem pending` opens the interactive review panel; `/dual-mem confirm <id> [global|self|<domain>]` writes the entry to the global store, self domain, or named shared domain, and `/dual-mem reject <id>` drops it without touching any library. Candidates are session-local and disappear after a restart.
-- Dream disabled or failed: check user-level `dream.model` in `<agentDir>/pi-dual-mem.json` (must be null or `{ provider, id }` with non-empty strings; project config cannot set it). A valid run notifies the report path under `<dataDir>/dreams/`; invalid JSON or schema shows `Dream skipped:` and writes no report; provider errors show `Dream failed:`. Queued candidates show as `pending: N (dream N)` in `/dual-mem status` and disappear after restart; confirmed upserts record `manual` / `curate-model` provenance.
+- Dream disabled or failed: check user-level `dream.model` in `<agentDir>/pi-dual-mem.json` (must be null or `{ provider, id, thinking? }` with non-empty strings and a valid optional thinking level; project config cannot set it). A valid run notifies the report path under `<dataDir>/dreams/`; invalid JSON or schema shows `Dream skipped:` and writes no report; provider errors show `Dream failed:`. Queued candidates show as `pending: N (dream N)` in `/dual-mem status` and disappear after restart; confirmed upserts record `manual` / `curate-model` provenance.
 - No rule-based candidates: check `curate.heuristics` in `<agentDir>/pi-dual-mem.json` (the project `.pi/pi-dual-mem.json` cannot set `curate.*`), then whether the sentence was user-authored with a cue word and was not a question, quoted line, path, or fenced code; secret-like sentences are skipped by design, and a duplicate lists the replaceable entry instead of adding a candidate.
 - After confirming a candidate, the new entry file is visible immediately to `dual_mem_read`; its index line reaches the model at the next session, compaction, or `/dual-mem refresh`. Check `/dual-mem log [n]` for the recorded write.
 - Semantic search not active or failing: set user-level `semantic.provider: { command, args? }` in `<agentDir>/pi-dual-mem.json`; absent or null means zero provider spawns. It runs only for queries with non-empty terms when a provider is configured; invalid config warns at startup and falls back to null. The command receives the query and every category-filtered candidate entry's name/description/body (bodies truncated by the configured entry limit) on stdin as `{"texts":[...]}` and must print a JSON array of equal-length numeric vectors on stdout within 30 seconds; errors or invalid shape show `! Semantic search unavailable:` and return lexical results. No persistent vector cache exists; changing a provider cannot make a disabled run differ from lexical, and fresh-prompt evaluation remains a pending acceptance check. See `docs/semantic-search.md`.

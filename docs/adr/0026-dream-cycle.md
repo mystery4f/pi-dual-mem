@@ -14,7 +14,7 @@
 
 - 新增命令子命令 `/dual-mem dream`，手动执行一次做梦周期；不新增工具，不新增自动触发。
 - 默认关闭：用户级配置 `dream.model` 缺失或为 `null` 时，命令只提示如何配置，不调用模型、不写报告。
-- `dream.model` 为独立配置键，形状 `{ provider: string, id: string }`；不复用 `curate.*`。项目级 `.pi/pi-dual-mem.json` 不能设置该键。
+- `dream.model` 为独立配置键，形状 `{ provider: string, id: string, thinking?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" }`；不复用 `curate.*`。项目级 `.pi/pi-dual-mem.json` 不能设置该键。
 - 模型调用失败、模型未找到、未配置认证、输出非法 JSON 时，命令提示原因并结束；不产生候选，不写半成品报告。
 
 ### 输入（有预算）

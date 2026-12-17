@@ -962,7 +962,7 @@ export function createPiDreamProvider(
           `no authentication configured for ${modelConfig.provider}/${modelConfig.id}`,
         );
       }
-      const response = await registry.complete(
+      const stream = registry.streamSimple(
         model,
         {
           messages: [
@@ -973,8 +973,12 @@ export function createPiDreamProvider(
             },
           ],
         },
-        { cacheRetention: "none" },
+        {
+          cacheRetention: "none",
+          ...(modelConfig.thinking === undefined ? {} : { reasoning: modelConfig.thinking }),
+        },
       );
+      const response = await stream.result();
       const parts: string[] = [];
       for (const item of response.content) {
         if (item.type === "text") parts.push(item.text);

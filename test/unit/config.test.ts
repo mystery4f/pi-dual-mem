@@ -255,10 +255,26 @@ describe("loadConfig files", () => {
       provider: "magpie",
       id: "group/deepseek-flash-mini",
     });
+    await writeUser({
+      "dream.model": { provider: "magpie", id: "group/free-mini", thinking: "high" },
+    });
+    expect(loadConfig({ agentDir, cwd: projectDir }).dream?.model).toEqual({
+      provider: "magpie",
+      id: "group/free-mini",
+      thinking: "high",
+    });
     await writeUser({ "dream.model": { provider: "", id: "x" } });
     const invalid = loadConfig({ agentDir, cwd: projectDir });
     expect(invalid.dream?.model ?? null).toBeNull();
     expect(invalid.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(true);
+    await writeUser({
+      "dream.model": { provider: "magpie", id: "group/free-mini", thinking: "extreme" },
+    });
+    const invalidThinking = loadConfig({ agentDir, cwd: projectDir });
+    expect(invalidThinking.dream?.model ?? null).toBeNull();
+    expect(invalidThinking.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(
+      true,
+    );
   });
 
   it("ignores dream.model in a project config file", async () => {

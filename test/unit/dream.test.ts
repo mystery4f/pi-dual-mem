@@ -4,11 +4,13 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import {
   buildDreamPrompt,
   collectDreamRecentUserMessages,
   computeDeterministicFindings,
+  createPiDreamProvider,
   DREAM_MAX_PROMPT_CHARS,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
@@ -222,5 +224,36 @@ describe("dream output validation", () => {
       validationOptions,
     );
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("dream model provider", () => {
+  it("passes the configured thinking level as reasoning to streamSimple", async () => {
+    const calls: Array<{ options?: Record<string, unknown> }> = [];
+    const ctx = {
+      modelRegistry: {
+        find: () => ({ provider: "magpie", id: "group/free-mini" }),
+        hasConfiguredAuth: () => true,
+        streamSimple: (_model: unknown, _context: unknown, options: Record<string, unknown>) => {
+          calls.push({ options });
+          return {
+            result: async () => ({ content: [{ type: "text", text: "report" }] }),
+          };
+        },
+      },
+    } as unknown as ExtensionContext;
+    const provider = createPiDreamProvider(ctx, {
+      provider: "magpie",
+      id: "group/free-mini",
+      thinking: "high",
+    });
+    await expect(provider.complete("prompt")).resolves.toBe("report");
+    expect(calls[0]?.options).toMatchObject({ reasoning: "high", cacheRetention: "none" });
+    const defaultProvider = createPiDreamProvider(ctx, {
+      provider: "magpie",
+      id: "group/free-mini",
+    });
+    await defaultProvider.complete("prompt");
+    expect(calls[1]?.options).not.toHaveProperty("reasoning");
   });
 });
