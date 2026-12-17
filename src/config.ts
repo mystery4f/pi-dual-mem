@@ -618,10 +618,37 @@ export interface LoadConfigInput {
 export function userConfigPath(agentDir: string): string {
   return join(agentDir, CONFIG_FILE_NAME);
 }
-
 /** The project config file path for a project root. */
 export function projectConfigPath(cwd: string): string {
   return join(cwd, PROJECT_CONFIG_FILE);
+}
+
+/**
+ * Default values a user config file can spell out, keyed as in the file.
+ * `$schema` and `projectKey` are intentionally absent: the writer adds the
+ * schema pointer first, and the project key stays derived unless set by hand.
+ */
+export function defaultUserConfig(agentDir: string): Record<string, unknown> {
+  return {
+    dataDir: join(agentDir, "dual-mem"),
+    domainDefinitions: {},
+    domainDetectors: {},
+    defaultDomains: [],
+    domains: [],
+    indexCharLimit: DEFAULT_INDEX_CHAR_LIMIT,
+    injectionCharLimit: DEFAULT_INJECTION_CHAR_LIMIT,
+    entryBodyCharLimit: DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+    descriptionCharLimit: DEFAULT_DESCRIPTION_CHAR_LIMIT,
+    "curate.heuristics": DEFAULT_CURATE_HEURISTICS,
+    "curate.maxPending": DEFAULT_CURATE_MAX_PENDING,
+    "capture.assistant": DEFAULT_CAPTURE_ASSISTANT,
+    "capture.thinking": DEFAULT_CAPTURE_THINKING,
+    "dream.model": null,
+    "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
+    "semantic.provider": null,
+    writePolicy: { global: "auto", domain: "auto" },
+    projectAliases: {},
+  };
 }
 
 /**

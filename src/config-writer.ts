@@ -1,8 +1,8 @@
 /**
- * Writing a shared-domain definition into the plugin's own user config file
- * (`<agentDir>/pi-dual-mem.json`). Only that file is touched: it is parsed,
- * checked for shape, changed, backed up once to `<file>.bak` and replaced
- * atomically. Refusals leave the file byte-for-byte unchanged.
+ * Writing the plugin's own user config file (`<agentDir>/pi-dual-mem.json`).
+ * Only that file is touched: it is parsed, checked for shape, changed, backed
+ * up once to `<file>.bak` and replaced atomically. Refusals leave the file
+ * byte-for-byte unchanged.
  *
  * The file is flat (`dataDir`, `domainDefinitions`, ...) and carries a
  * `$schema` pointer to the shipped JSON Schema, so an editor validates it
@@ -12,7 +12,12 @@
  */
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
-import { DOMAIN_NAME_PATTERN, RESERVED_DOMAIN_NAMES, SCHEMA_URL } from "./config.js";
+import {
+  DOMAIN_NAME_PATTERN,
+  defaultUserConfig,
+  RESERVED_DOMAIN_NAMES,
+  SCHEMA_URL,
+} from "./config.js";
 import { failure, type MemoryResult } from "./store.js";
 
 export interface AddDomainDefinitionInput {
@@ -28,6 +33,24 @@ export interface DomainDefinitionWrite {
   readonly configPath: string;
   /** Backup path written before the change, absent when the file did not exist yet. */
   readonly backupPath?: string;
+}
+
+export interface FillConfigDefaultsInput {
+  /** The user config file to fill; callers pass `userConfigPath(agentDir)`. */
+  readonly configPath: string;
+}
+
+export interface FillConfigDefaultsResult {
+  readonly configPath: string;
+  /** Keys added by this call, including `$schema` when it was missing. */
+  readonly addedKeys: readonly string[];
+  /** Backup path written before the change, absent when nothing changed or the file did not exist yet. */
+  readonly backupPath?: string;
+}
+
+interface LoadedConfig {
+  readonly raw: string | undefined;
+  readonly document: Record<string, unknown>;
 }
 
 /**
@@ -59,25 +82,9 @@ export async function addDomainDefinition(
     );
   }
   const configPath = input.configPath;
-  let document: Record<string, unknown>;
-  let raw: string | undefined;
-  try {
-    raw = await readFile(configPath, "utf8");
-  } catch {
-    raw = undefined;
-  }
-  if (raw === undefined || raw.trim() === "") {
-    document = {};
-  } else {
-    try {
-      document = parseObject(raw, configPath);
-    } catch (error) {
-      return failure(
-        "E_MEMORY_UNAVAILABLE",
-        `${configPath} is not a JSON object (${errorText(error)}). Nothing was written.`,
-      );
-    }
-  }
+  const loaded = await loadConfigDocument(configPath);
+  if (!loaded.ok) return loaded;
+  const { raw, document } = loaded.value;
   const existingDefinitions = document.domainDefinitions;
   let definitions: Record<string, unknown>;
   if (existingDefinitions === undefined) {
@@ -99,6 +106,79 @@ export async function addDomainDefinition(
   definitions[name] = description;
   const schema = typeof document.$schema === "string" ? document.$schema : SCHEMA_URL;
   const next = { $schema: schema, ...document, domainDefinitions: definitions };
+  const written = await writeConfigDocument(configPath, raw, next, "The domain was not created.");
+  if (!written.ok) return written;
+  return {
+    ok: true,
+    value: { name, description, configPath, backupPath: written.value },
+  };
+}
+
+/**
+ * Add every missing default value to the user config file so the file shows
+ * all available settings. Existing values, unknown keys and key order are kept;
+ * `$schema` is kept or added first. A file with every key is left untouched.
+ */
+export async function fillConfigDefaults(
+  input: FillConfigDefaultsInput,
+): Promise<MemoryResult<FillConfigDefaultsResult>> {
+  const configPath = input.configPath;
+  const loaded = await loadConfigDocument(configPath);
+  if (!loaded.ok) return loaded;
+  const { raw, document } = loaded.value;
+  const defaults = defaultUserConfig(dirname(configPath));
+  const hasSchema = typeof document.$schema === "string";
+  const schema = hasSchema ? (document.$schema as string) : SCHEMA_URL;
+  const next: Record<string, unknown> = { $schema: schema };
+  for (const [key, value] of Object.entries(document)) {
+    if (key !== "$schema") next[key] = value;
+  }
+  const addedKeys: string[] = [];
+  if (!hasSchema) addedKeys.push("$schema");
+  for (const [key, value] of Object.entries(defaults)) {
+    if (Object.hasOwn(document, key)) continue;
+    next[key] = value;
+    addedKeys.push(key);
+  }
+  if (addedKeys.length === 0) {
+    return { ok: true, value: { configPath, addedKeys } };
+  }
+  const written = await writeConfigDocument(
+    configPath,
+    raw,
+    next,
+    "The config file was not changed.",
+  );
+  if (!written.ok) return written;
+  return { ok: true, value: { configPath, addedKeys, backupPath: written.value } };
+}
+
+async function loadConfigDocument(configPath: string): Promise<MemoryResult<LoadedConfig>> {
+  let raw: string | undefined;
+  try {
+    raw = await readFile(configPath, "utf8");
+  } catch {
+    raw = undefined;
+  }
+  if (raw === undefined || raw.trim() === "") {
+    return { ok: true, value: { raw, document: {} } };
+  }
+  try {
+    return { ok: true, value: { raw, document: parseObject(raw, configPath) } };
+  } catch (error) {
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `${configPath} is not a JSON object (${errorText(error)}). Nothing was written.`,
+    );
+  }
+}
+
+async function writeConfigDocument(
+  configPath: string,
+  raw: string | undefined,
+  next: Record<string, unknown>,
+  refusalSuffix: string,
+): Promise<MemoryResult<string | undefined>> {
   let backupPath: string | undefined;
   try {
     await mkdir(dirname(configPath), { recursive: true });
@@ -113,10 +193,10 @@ export async function addDomainDefinition(
   } catch (error) {
     return failure(
       "E_MEMORY_UNAVAILABLE",
-      `Could not write ${configPath} (${errorText(error)}). The domain was not created.`,
+      `Could not write ${configPath} (${errorText(error)}). ${refusalSuffix}`,
     );
   }
-  return { ok: true, value: { name, description, configPath, backupPath } };
+  return { ok: true, value: backupPath };
 }
 
 function parseObject(raw: string, label: string): Record<string, unknown> {

@@ -10,6 +10,7 @@ v3 的配置一直挂在 pi 的 `settings.json` 下（`pi-dual-mem` 对象）。
 - 项目配置：`<project>/.pi/pi-dual-mem.json`，深合并、项目优先，但只允许 `domains` 与 `writePolicy`（外加 `$schema`）；其它键发一条启动警告并忽略，因为它们属于整机范围。
 - 旧键处理：`settings.json` 里的 `pi-dual-mem` 对象**不再读取**；启动时若发现仍在，给一条一次性提示，指向新文件名。不做自动迁移，避免替用户改宿主的设置文档。
 - 写入路径：`dual_mem_create_domain` 与 `/dual-mem domain new` 写用户配置文件，保留已有自定义 `$schema`、补默认 schema、先 `<file>.bak` 备份再原子替换（`.tmp` + rename）。拒绝时文件字节不变。
+- `/dual-mem config fill` 把缺失的默认值补进用户配置文件，让所有配置项可见；只补缺失键，保留已有值与未知键，`$schema` 保持在首位，文件变化前先写 `<file>.bak`，JSON 损坏时拒绝写入且文件字节不变。
 - 伴随脚本（`list-memories.mjs`、`import-legacy.mjs`、`promote-domains.mjs`）同样只读 `pi-dual-mem.json`。
 - `writePolicy` 的 v1.1 键 `self` / `project` 继续生效，落到域库的 `domain` 键。
 
@@ -22,5 +23,6 @@ v3 的配置一直挂在 pi 的 `settings.json` 下（`pi-dual-mem` 对象）。
 ## 后果
 
 - 用户手改前先看随仓库发布的 schema，编辑器即时校验键名与取值。
+- `pi-dual-mem.schema.json` 的顶层键与解析器键、`writePolicy` 的 `global`/`domain`/`self`/`project` 由自动化测试比对，漂移会让 `npm run verify` 失败。
 - 迁移是手工的：删除 `settings.json` 里的 `pi-dual-mem` 键，把内容搬进 `pi-dual-mem.json`；提示会在启动时报出旧键。
 - 测试全部用临时 `agentDir` 与 `cwd`，扩展工厂新增 `{ agentDir, cwd }` 选项，测试不再读取真实 `~/.pi/agent`。

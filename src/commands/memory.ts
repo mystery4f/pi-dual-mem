@@ -17,7 +17,7 @@ import {
   DEFAULT_INDEX_CHAR_LIMIT,
   type DualMemConfig,
 } from "../config.js";
-import { addDomainDefinition } from "../config-writer.js";
+import { addDomainDefinition, fillConfigDefaults } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
@@ -55,7 +55,7 @@ export interface MemoryCommandOptions {
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
-  /** The user config file `/dual-mem domain new` writes to. */
+  /** The user config file `/dual-mem domain new` and `/dual-mem config fill` write to. */
   readonly userConfigPath?: string;
   /** Apply a session-level domain selection and refresh the live layout. */
   readonly onSessionDomainsChanged?: (
@@ -104,6 +104,14 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       if (head[0] === "show" && head.length === 1) return pick(showTargetItems(options));
       if (head[0] === "domain" && head.length === 1)
         return pick([{ value: "new", label: "new", description: "Define a shared domain" }]);
+      if (head[0] === "config" && head.length === 1)
+        return pick([
+          {
+            value: "fill",
+            label: "fill",
+            description: "Fill missing default values into the user config",
+          },
+        ]);
       return null;
     },
     handler: async (args, ctx) => {
@@ -160,6 +168,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await createDomain(ctx, options, parts[2] ?? "", parts.slice(3).join(" "));
         return;
       }
+      if (action === "config" && parts[1] === "fill" && parts.length === 2) {
+        await fillConfigDefaultsCommand(ctx, options);
+        return;
+      }
       if (action === "confirm" && parts.length === 2) {
         await confirm(ctx, options, parts[1] ?? "");
         return;
@@ -185,7 +197,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run",
         "info",
       );
     },
@@ -257,6 +269,32 @@ async function createDomain(
     "Settings are read at session start: the definition applies after a restart.",
     'Activate it in a project with a "domains" array in that project\'s .pi/pi-dual-mem.json.',
   ].filter((line) => line !== "");
+  ctx.ui.notify(lines.join("\n"), "info");
+}
+
+async function fillConfigDefaultsCommand(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  if (options.userConfigPath === undefined) {
+    ctx.ui.notify("No user config file is configured; no defaults were written.", "error");
+    return;
+  }
+  const result = await fillConfigDefaults({ configPath: options.userConfigPath });
+  if (!result.ok) {
+    ctx.ui.notify(result.message, "error");
+    return;
+  }
+  const { configPath, addedKeys, backupPath } = result.value;
+  if (addedKeys.length === 0) {
+    ctx.ui.notify(`Config already has every default key: ${configPath}`, "info");
+    return;
+  }
+  const lines = [
+    `Filled ${addedKeys.length} missing config ${addedKeys.length === 1 ? "key" : "keys"} in ${configPath}.`,
+    `Added: ${addedKeys.join(", ")}`,
+  ];
+  if (backupPath !== undefined) lines.push(`Backup: ${backupPath}`);
   ctx.ui.notify(lines.join("\n"), "info");
 }
 
@@ -833,6 +871,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "domain",
     label: "domain",
     description: "Manage domains: domain new <name> <description>",
+  },
+  {
+    value: "config",
+    label: "config",
+    description: "Fill missing default values into the user config: config fill",
   },
   {
     value: "quarantine",

@@ -157,12 +157,13 @@
     },
     "writePolicy": {
       "type": "object",
-      "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes.",
+      "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes. Canonical keys: global and domain; self and project are v1.1 aliases for domain.",
       "additionalProperties": false,
       "properties": {
         "global": { "$ref": "#/definitions/writePolicyValue" },
+        "domain": { "$ref": "#/definitions/writePolicyValue" },
         "self": { "$ref": "#/definitions/writePolicyValue" },
-        "shared": { "$ref": "#/definitions/writePolicyValue" }
+        "project": { "$ref": "#/definitions/writePolicyValue" }
       }
     },
     "projectKey": {

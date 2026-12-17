@@ -1,0 +1,156 @@
+/**
+ * Filling user config defaults: existing values and unknown keys survive, and
+ * every refusal leaves the file byte-for-byte unchanged.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { SCHEMA_URL } from "../../src/config.js";
+import { fillConfigDefaults } from "../../src/config-writer.js";
+
+let root: string;
+let agentDir: string;
+let configPath: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), "pi-dual-mem-config-fill-"));
+  agentDir = join(root, "agent");
+  configPath = join(agentDir, "pi-dual-mem.json");
+});
+
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+});
+
+async function writeConfig(raw: string): Promise<void> {
+  await mkdir(agentDir, { recursive: true });
+  await writeFile(configPath, raw, "utf8");
+}
+
+async function readConfig(): Promise<Record<string, unknown>> {
+  return JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+describe("fillConfigDefaults", () => {
+  it("creates the user file with every default and $schema first", async () => {
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.configPath).toBe(configPath);
+    expect(result.value.backupPath).toBeUndefined();
+    expect(result.value.addedKeys[0]).toBe("$schema");
+    expect(result.value.addedKeys).toHaveLength(19);
+
+    const config = await readConfig();
+    expect(Object.keys(config)[0]).toBe("$schema");
+    expect(config).toEqual({
+      $schema: SCHEMA_URL,
+      dataDir: join(agentDir, "dual-mem"),
+      domainDefinitions: {},
+      domainDetectors: {},
+      defaultDomains: [],
+      domains: [],
+      indexCharLimit: 12000,
+      injectionCharLimit: 30000,
+      entryBodyCharLimit: 4000,
+      descriptionCharLimit: 200,
+      "curate.heuristics": true,
+      "curate.maxPending": 5,
+      "capture.assistant": false,
+      "capture.thinking": false,
+      "dream.model": null,
+      "dream.nightly": { enabled: false, at: "03:00" },
+      "semantic.provider": null,
+      writePolicy: { global: "auto", domain: "auto" },
+      projectAliases: {},
+    });
+  });
+
+  it("keeps existing values, unknown keys and a custom $schema, and writes one backup", async () => {
+    const original = `${JSON.stringify(
+      {
+        $schema: "https://example.test/schema.json",
+        dataDir: "/custom/data",
+        indexCharLimit: 500,
+        writePolicy: { global: "confirm" },
+        customKey: { keep: true },
+      },
+      null,
+      2,
+    )}\n`;
+    await writeConfig(original);
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.backupPath).toBe(`${configPath}.bak`);
+    expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
+    expect(result.value.addedKeys).toContain("domainDefinitions");
+    expect(result.value.addedKeys).toContain("dream.nightly");
+    expect(result.value.addedKeys).not.toContain("$schema");
+    expect(result.value.addedKeys).not.toContain("dataDir");
+    expect(result.value.addedKeys).not.toContain("indexCharLimit");
+    expect(result.value.addedKeys).not.toContain("writePolicy");
+
+    const config = await readConfig();
+    expect(Object.keys(config)[0]).toBe("$schema");
+    expect(config.$schema).toBe("https://example.test/schema.json");
+    expect(config.dataDir).toBe("/custom/data");
+    expect(config.indexCharLimit).toBe(500);
+    expect(config.writePolicy).toEqual({ global: "confirm" });
+    expect(config.customKey).toEqual({ keep: true });
+    expect(config.domainDefinitions).toEqual({});
+    expect(config["dream.nightly"]).toEqual({ enabled: false, at: "03:00" });
+  });
+
+  it("adds $schema first when it was missing", async () => {
+    const original = `${JSON.stringify({ dataDir: "/data" }, null, 2)}\n`;
+    await writeConfig(original);
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.addedKeys).toContain("$schema");
+    const config = await readConfig();
+    expect(Object.keys(config)[0]).toBe("$schema");
+    expect(config.$schema).toBe(SCHEMA_URL);
+    expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
+  });
+
+  it("does nothing when the file already has every default key", async () => {
+    await fillConfigDefaults({ configPath });
+    const before = await readFile(configPath, "utf8");
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.addedKeys).toEqual([]);
+    expect(result.value.backupPath).toBeUndefined();
+    expect(await readFile(configPath, "utf8")).toBe(before);
+  });
+
+  it("refuses a config file that is not JSON and leaves it untouched", async () => {
+    await writeConfig("not json");
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("E_MEMORY_UNAVAILABLE");
+    expect(await readFile(configPath, "utf8")).toBe("not json");
+    expect(await exists(`${configPath}.bak`)).toBe(false);
+  });
+
+  it("refuses a config file that is a JSON array", async () => {
+    await writeConfig("[]");
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe("E_MEMORY_UNAVAILABLE");
+    expect(await readFile(configPath, "utf8")).toBe("[]");
+    expect(await exists(`${configPath}.bak`)).toBe(false);
+  });
+});
