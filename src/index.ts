@@ -34,6 +34,11 @@ import {
   LocalDreamCheckpointStore,
   runDream,
 } from "./dream.js";
+import {
+  analyzeDreamInputs,
+  NightlyDreamScheduler,
+  NightlyScheduleStore,
+} from "./dream-nightly.js";
 import type { EntryRecord } from "./entry-file.js";
 import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
@@ -64,6 +69,10 @@ export interface ExtensionOptions {
   readonly cwd?: string;
   /** Override the dream model provider factory for tests. */
   readonly createDreamProvider?: (ctx: ExtensionContext, config: DreamModelConfig) => DreamProvider;
+  /** Override the wall clock for nightly scheduler tests. */
+  readonly now?: () => Date;
+  /** Override the nightly scheduler poll interval for tests. */
+  readonly nightlyPollMs?: number;
 }
 
 export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionOptions = {}): void {
@@ -81,6 +90,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const captureStore = new CaptureStore(config.dataDir);
   const provisionalStore = new ProvisionalStore(config.dataDir);
   const checkpointStore = new LocalDreamCheckpointStore(config.dataDir);
+  const nightlyStore = new NightlyScheduleStore(config.dataDir);
+  let nightlyContext: ExtensionContext | undefined;
   const pendingWrites = new PendingWrites();
   let dreamRunning = false;
   let captureWarningShown = false;
@@ -151,6 +162,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     captureStore.configure(next.dataDir);
     provisionalStore.configure(next.dataDir);
     checkpointStore.configure(next.dataDir);
+    nightlyStore.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -252,6 +264,108 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       },
     );
   };
+  const readNightlyStats = async (ctx: ExtensionContext, projectKey: string) => {
+    const snapshot = await captureStore.scanSnapshot(projectKey);
+    const libraries = await domainStores.resolveAll(ctx);
+    const states = await Promise.all(libraries.map((library) => library.store.read()));
+    return analyzeDreamInputs(
+      libraries.map((library, index) => ({
+        location: library.location,
+        entries: (states[index]?.entries ?? []).map((entry) => ({
+          name: entry.name,
+          description: entry.description ?? "",
+          type: entry.type,
+          body: entry.body,
+        })),
+      })),
+      snapshot.records.map((record) => ({
+        id: record.id,
+        ...(record.text === undefined ? {} : { text: record.text }),
+        ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
+        ...(record.tool === undefined ? {} : { tool: record.tool }),
+      })),
+    );
+  };
+
+  const runNightlyDream = async (
+    ctx: ExtensionContext,
+    input: {
+      readonly projectKey: string;
+      readonly projectRoot: string;
+      readonly config: DualMemConfig;
+      readonly previousError?: string;
+      readonly extraNotes?: readonly string[];
+    },
+  ): Promise<Awaited<ReturnType<typeof runDream>>> => {
+    const model = input.config.dream?.model ?? null;
+    if (model === null) throw new Error("nightly dream requires dream.model");
+    const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
+    return runDream({
+      ctx,
+      config: input.config,
+      sessionDomains,
+      projectKey: input.projectKey,
+      projectRoot: input.projectRoot,
+      domainStores,
+      captureStore,
+      provisionalStore,
+      checkpointStore,
+      pendingWrites,
+      changeLog,
+      provenance,
+      quarantine,
+      usage,
+      provider,
+      modelLabel: `${model.provider}/${model.id}`,
+      ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
+      ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
+      onChanged: refreshStatus,
+    });
+  };
+
+  const nightlyScheduler = new NightlyDreamScheduler({
+    store: nightlyStore,
+    getConfig: () => ensureConfig(),
+    getContext: () => nightlyContext,
+    getProject: async (ctx) => {
+      const active = ensureConfig();
+      const project = await resolveCaptureProject(ctx.cwd, {
+        projectKey: active.projectKey,
+        aliases: active.projectAliases,
+      }).catch(() => undefined);
+      return project === undefined
+        ? undefined
+        : { projectKey: project.projectKey, root: project.root };
+    },
+    analyze: readNightlyStats,
+    isBusy: () => dreamRunning,
+    run: async (ctx, input) => {
+      if (dreamRunning) {
+        return { ok: false, overlap: true, error: "Dream is already running for this project." };
+      }
+      dreamRunning = true;
+      try {
+        const report = await runNightlyDream(ctx, input);
+        const overlap =
+          report.ok === false &&
+          report.error !== undefined &&
+          (report.error.includes("already running") ||
+            report.error.includes("Cannot acquire dream lock"));
+        return {
+          ok: report.ok,
+          ...(report.reportPath === undefined ? {} : { reportPath: report.reportPath }),
+          ...(report.error === undefined ? {} : { error: report.error }),
+          ...(overlap ? { overlap: true } : {}),
+        };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      } finally {
+        dreamRunning = false;
+      }
+    },
+    ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.nightlyPollMs === undefined ? {} : { pollMs: options.nightlyPollMs }),
+  });
 
   pi.on("session_start", async (_event, ctx) => {
     sessionDomains = readSessionDomains(
@@ -324,6 +438,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       }
     }
     await refreshStatus(ctx).catch(() => {});
+    nightlyContext = ctx;
+    nightlyScheduler.start(ctx);
+  });
+  pi.on("session_shutdown", async () => {
+    nightlyScheduler.stop();
+    nightlyContext = undefined;
   });
   pi.on("before_agent_start", async (event, ctx) => {
     ensureConfig();

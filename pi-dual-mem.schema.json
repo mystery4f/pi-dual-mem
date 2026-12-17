@@ -126,6 +126,19 @@
       "default": null,
       "description": "Optional model for the manual /dual-mem dream-run cycle, as { provider, id, thinking? }; optional thinking sets the provider reasoning effort (minimal, low, medium, high, xhigh, max; omit for provider default). null or absent disables dreaming with zero model calls. User settings only."
     },
+    "dream.nightly": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "at": {
+          "type": "string",
+          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+          "default": "03:00"
+        }
+      },
+      "description": "Optional nightly dream schedule in local time; enabled defaults false and requires dream.model. The trigger runs only while a Pi session is open; a missed or overlapping window is skipped and recorded, never queued. User settings only."
+    },
     "semantic.provider": {
       "oneOf": [
         { "type": "null" },

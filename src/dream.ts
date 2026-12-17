@@ -181,6 +181,8 @@ export interface DreamRunOptions {
   readonly usage?: UsageStore;
   readonly provider: DreamProvider;
   readonly modelLabel: string;
+  readonly previousError?: string;
+  readonly extraNotes?: readonly string[];
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
 }
 
@@ -1154,6 +1156,10 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     }
 
     const notes: string[] = [];
+    if (options.previousError !== undefined) {
+      notes.push(`Previous scheduled dream failed: ${options.previousError}`);
+    }
+    if (options.extraNotes !== undefined) notes.push(...options.extraNotes);
     const warnings: string[] = [];
     let queued = 0;
     let quarantined = 0;

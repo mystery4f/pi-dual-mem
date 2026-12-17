@@ -163,6 +163,36 @@ describe("capture config", () => {
     });
   });
 });
+describe("nightly dream config", () => {
+  it("defaults nightly dreaming off at 03:00", () => {
+    expect(resolveConfig({}).dream).toEqual({
+      model: null,
+      nightly: { enabled: false, at: "03:00" },
+    });
+  });
+
+  it("reads an enabled schedule when a dream model is configured", () => {
+    const config = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.nightly": { enabled: true, at: "04:30" },
+    });
+    expect(config.dream?.model).toEqual({ provider: "test", id: "dream-1" });
+    expect(config.dream?.nightly).toEqual({ enabled: true, at: "04:30" });
+    expect(config.warnings).toEqual([]);
+  });
+
+  it("disables nightly dreaming without a model and rejects invalid times", () => {
+    const noModel = resolveConfig({ "dream.nightly": { enabled: true } });
+    expect(noModel.dream?.nightly).toEqual({ enabled: false, at: "03:00" });
+    expect(noModel.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
+    const badTime = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.nightly": { enabled: true, at: "3:00" },
+    });
+    expect(badTime.dream?.nightly).toEqual({ enabled: false, at: "03:00" });
+    expect(badTime.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
+  });
+});
 describe("loadConfig files", () => {
   let root: string;
   let agentDir: string;

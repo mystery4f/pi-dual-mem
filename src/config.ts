@@ -20,6 +20,7 @@ export const DEFAULT_CURATE_HEURISTICS = true;
 export const DEFAULT_CURATE_MAX_PENDING = 5;
 export const DEFAULT_CAPTURE_ASSISTANT = false;
 export const DEFAULT_CAPTURE_THINKING = false;
+export const DEFAULT_DREAM_NIGHTLY_AT = "03:00";
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
@@ -46,10 +47,15 @@ export interface DreamModelConfig {
   readonly thinking?: DreamThinkingLevel;
 }
 
-export interface DreamConfig {
-  readonly model: DreamModelConfig | null;
+export interface DreamNightlyConfig {
+  readonly enabled: boolean;
+  readonly at: string;
 }
 
+export interface DreamConfig {
+  readonly model: DreamModelConfig | null;
+  readonly nightly: DreamNightlyConfig;
+}
 export interface SemanticProviderConfig {
   readonly command: string;
   readonly args?: readonly string[];
@@ -390,8 +396,23 @@ function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[
 }
 
 function resolveDreamConfig(values: Record<string, unknown>, warnings: string[]): DreamConfig {
+  const model = resolveDreamModel(values, warnings);
+  const nightly = resolveDreamNightly(values, warnings);
+  if (nightly.enabled && model === null) {
+    warnings.push(
+      'pi-dual-mem setting "dream.nightly" requires a valid "dream.model"; nightly dreaming is disabled.',
+    );
+    return { model, nightly: { ...nightly, enabled: false } };
+  }
+  return { model, nightly };
+}
+
+function resolveDreamModel(
+  values: Record<string, unknown>,
+  warnings: string[],
+): DreamModelConfig | null {
   const value = values["dream.model"];
-  if (value === undefined || value === null) return { model: null };
+  if (value === undefined || value === null) return null;
   const thinkingRaw = isRecord(value) ? value.thinking : undefined;
   const thinking =
     typeof thinkingRaw === "string" &&
@@ -408,17 +429,43 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
     Object.keys(value).every((key) => key === "provider" || key === "id" || key === "thinking")
   ) {
     return {
-      model: {
-        provider: value.provider.trim(),
-        id: value.id.trim(),
-        ...(thinking === undefined ? {} : { thinking }),
-      },
+      provider: value.provider.trim(),
+      id: value.id.trim(),
+      ...(thinking === undefined ? {} : { thinking }),
     };
   }
   warnings.push(
     `Invalid pi-dual-mem setting "dream.model": expected null or an object with non-empty "provider" and "id" strings and optional "thinking" (${DREAM_THINKING_LEVELS.join(", ")}), got ${describe(value)}; using null.`,
   );
-  return { model: null };
+  return null;
+}
+
+function resolveDreamNightly(
+  values: Record<string, unknown>,
+  warnings: string[],
+): DreamNightlyConfig {
+  const fallback: DreamNightlyConfig = { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT };
+  const value = values["dream.nightly"];
+  if (value === undefined) return fallback;
+  if (!isRecord(value) || Object.keys(value).some((key) => key !== "enabled" && key !== "at")) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "dream.nightly": expected an object with optional "enabled" boolean and "at" HH:MM string, got ${describe(value)}; nightly dreaming is disabled.`,
+    );
+    return fallback;
+  }
+  const enabled = value.enabled === undefined ? false : value.enabled;
+  const at = value.at === undefined ? DEFAULT_DREAM_NIGHTLY_AT : value.at;
+  if (typeof enabled !== "boolean" || typeof at !== "string" || !isValidNightlyAt(at)) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "dream.nightly": expected an object with optional "enabled" boolean and "at" HH:MM string, got ${describe(value)}; nightly dreaming is disabled.`,
+    );
+    return fallback;
+  }
+  return { enabled, at };
+}
+
+function isValidNightlyAt(value: string): boolean {
+  return /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
 }
 
 function resolveSemanticConfig(

@@ -34,7 +34,7 @@ The language column tells you which file is the current source of truth. Chinese
 - **Index-only injection**: only entry names, descriptions, categories, and usage metadata enter the prompt; full bodies are read on demand.
 - **Write safety**: a configurable `writePolicy` (`auto`, `confirm`, or `off`), pending-write review, backups, change logs, and undo.
 - **Trust and audit state**: provenance labels, injection/read/list counters, and quarantined unsafe proposals.
-- **Optional retrieval and dreaming**: local semantic search through an external provider command, and a manual dream cycle that proposes candidates for review rather than writing memory directly.
+- **Optional retrieval and dreaming**: local semantic search through an external provider command, and a manual dream cycle that proposes candidates for review rather than writing memory directly; optional nightly scheduling runs the same cycle while a session is open.
 
 ## Install
 

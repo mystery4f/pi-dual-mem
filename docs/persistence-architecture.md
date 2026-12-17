@@ -57,7 +57,7 @@ At this revision there are no remaining ADR-0028 storage paths that are only pla
 
 Purpose: the only file for plugin-wide settings. It is flat JSON (not YAML), read by `loadConfig()` in `src/config.ts` through `userConfigPath(agentDir)`.
 
-Owned keys follow `pi-dual-mem.schema.json`: `dataDir`, four character limits (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `writePolicy`, `curate.*`, `capture.*`, `dream.model`, `semantic.provider`, `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, and `domains` (project-level). The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
+Owned keys follow `pi-dual-mem.schema.json`: `dataDir`, four character limits (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `writePolicy`, `curate.*`, `capture.*`, `dream.model`, `dream.nightly`, `semantic.provider`, `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, and `domains` (project-level). The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
 
 Writer: `addDomainDefinition()` in `src/config-writer.ts`, reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool. It reads the existing object, validates the new domain name/description and existing `domainDefinitions` shape, then:
 
@@ -357,6 +357,12 @@ Checkpoint format (`DreamCheckpoint`, JSON 2-space, temp+rename on save):
 
 A missing or unparseable checkpoint is normalized to a fresh initial checkpoint (version 1, rounds 0, empty id lists), so corruption is silent and loses recovery/idempotence state. Checkpoint files are written under the dream lock; do not delete them while a dream run is active. Reports, checkpoints, and locks are safe to inspect; deleting a checkpoint loses run history/idempotence metadata but not memory entries, while deleting active captures can lose observations that were never scanned.
 
+### Nightly schedule: `<dataDir>/dreams/schedule/<encoded-key>.json`
+
+`NightlyDreamScheduler` in `src/dream-nightly.ts` owns a session-scoped timer; it does not install an OS task. The file stores `version: 1`, `projectKey`, `nextRunAt`, `nextRunKind` (`nightly` or `retry`), optional `lastAttemptAt` / `lastSuccessAt` / `lastError` / `lastFingerprint` / `lastReportPath`, `failureCount`, and up to 20 `skipped` records (`missed`, `overlap`, `budget`, `unchanged`). It is written with temp+rename under `dreams/schedule/`.
+
+A missing or corrupt file makes the next `session_start` create a fresh schedule at the next local `dream.nightly.at`; the file itself is not a memory source and only drives triggering. Deleting it forgets retry/backoff and skip history; entries and reports are unaffected. The timer stops on `session_shutdown`; a missed slot is recorded, never queued.
+
 ## Ownership and data flow
 
 ```
@@ -372,6 +378,7 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► provisional/active/<id>.json (T1 pending/refused)
                              ├─► dreams/<timestamp>.md
                              ├─► dreams/projects/<project>/checkpoint.json
+                             ├─► dreams/schedule/<project>.json (nightly trigger state)
                              └─► captures/archive/<id>.json (consumed)
                                       │
 provisional candidate + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
@@ -405,6 +412,7 @@ Authority rules:
 | `provisional/<key>/active/*.json` | Delete only to discard pending/refused candidate | Pending candidate or durable refused verdict is lost |
 | `dreams/*.md` | Archive/delete old reports | Report history lost; entries/checkpoints unaffected |
 | `dreams/projects/<key>/checkpoint.json` | Do not delete during a run; backup before manual edit | Next load starts a fresh checkpoint; loses rounds and archive-retry state |
+| `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
 | `dreams` lock `captures/<key>/dream.lock` | Leave alone; stale after 10 minutes | Removing while a run is active can allow a duplicate dream run |
 | `domain-detectors/tsconfig.json` | Delete to let plugin regenerate | Editor/type-check config recreated on next load; user `*.domain.ts` files remain |
 | Pi session snapshot/session-domains entries | Reset with `/dual-mem refresh` or `/dual-mem domains`; discard with session | Regenerated or falls back to config; no memory entries changed |
@@ -417,4 +425,5 @@ Authority rules:
 - Session state: `src/snapshot.ts`, `src/session-domains.ts`, `src/pending.ts`, `src/index.ts`.
 - Detectors: `src/domain-detectors.ts`, `src/domain-detector.ts`.
 - Dream/capture pipeline: `src/capture-store.ts`, `src/provisional-store.ts`, `src/dream.ts`, `src/dream-durable.ts`, `src/curate.ts`, `src/commands/memory.ts`.
+- Nightly trigger: `src/dream-nightly.ts`.
 - User-facing commands/tools: `src/tools/*.ts`, `src/commands/memory.ts`.

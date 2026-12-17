@@ -58,7 +58,7 @@ Windows 与 POSIX 的差异：
 
 用途：插件级设置的唯一文件。它是扁平 JSON（不是 YAML），由 `src/config.ts` 中的 `loadConfig()` 通过 `userConfigPath(agentDir)` 读取。
 
-拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
+拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`dream.nightly`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
 
 写入者：`src/config-writer.ts` 中的 `addDomainDefinition()`，由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发。它读取现有对象，校验新域的名字/说明和现有 `domainDefinitions` 形状，然后：
 
@@ -358,6 +358,12 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 缺失或无法解析的 checkpoint 会归一化为全新的初始 checkpoint（version 1、rounds 0、空 id 列表），因此损坏是静默的，并会丢失恢复/幂等状态。Checkpoint 文件在 dream 锁下写入；dream 运行活动期间不要删除它们。报告、checkpoint 和锁可以安全查看；删除 checkpoint 会丢失运行历史/幂等元数据，但不丢失记忆条目；删除活动 capture 可能丢失从未扫描过的观察。
 
+### 夜间调度：`<dataDir>/dreams/schedule/<encoded-key>.json`
+
+`src/dream-nightly.ts` 的 `NightlyDreamScheduler` 使用会话内 timer，不安装系统任务。文件保存 `version: 1`、`projectKey`、`nextRunAt`、`nextRunKind`（`nightly` 或 `retry`）、可选的 `lastAttemptAt` / `lastSuccessAt` / `lastError` / `lastFingerprint` / `lastReportPath`、`failureCount`，以及最多 20 条 `skipped` 记录（`missed`、`overlap`、`budget`、`unchanged`）。写入使用临时文件+重命名。
+
+文件缺失或损坏时，下一次 `session_start` 会在下一个本地 `dream.nightly.at` 创建新调度；它不是记忆来源，只负责触发。删除它会丢失退避/重试和跳过历史，不影响条目或报告；timer 在 `session_shutdown` 停止，错过的槽记录为跳过，不会补跑。
+
 ## 所有权和数据流
 
 ```text
@@ -373,6 +379,7 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► provisional/active/<id>.json（T1 待处理/拒绝）
                              ├─► dreams/<timestamp>.md
                              ├─► dreams/projects/<project>/checkpoint.json
+                             ├─► dreams/schedule/<project>.json（夜间触发状态）
                              └─► captures/archive/<id>.json（已消费）
                                       │
 provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
@@ -406,6 +413,7 @@ provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance 
 | `provisional/<key>/active/*.json` | 只在想丢弃待处理/拒绝候选时删除 | 待处理候选或持久拒绝判定丢失 |
 | `dreams/*.md` | 归档/删除旧报告 | 报告历史丢失；条目/checkpoint 不受影响 |
 | `dreams/projects/<key>/checkpoint.json` | 运行期间不要删除；手动编辑前备份 | 下次加载从新 checkpoint 开始；丢失轮次和归档重试状态 |
+| `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
 | `dreams` 锁 `captures/<key>/dream.lock` | 不要管；10 分钟后陈旧 | 运行活动时删除可能导致重复 dream 运行 |
 | `domain-detectors/tsconfig.json` | 删除让插件重新生成 | 下次加载会重建编辑器/类型检查配置；用户 `*.domain.ts` 文件保留 |
 | Pi 会话快照/session-domains 条目 | 用 `/dual-mem refresh` 或 `/dual-mem domains` 重置；随会话丢弃 | 重新生成或回退到配置；不改变记忆条目 |
@@ -418,4 +426,5 @@ provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance 
 - 会话状态：`src/snapshot.ts`、`src/session-domains.ts`、`src/pending.ts`、`src/index.ts`。
 - 识别器：`src/domain-detectors.ts`、`src/domain-detector.ts`。
 - Dream/capture 管线：`src/capture-store.ts`、`src/provisional-store.ts`、`src/dream.ts`、`src/dream-durable.ts`、`src/curate.ts`、`src/commands/memory.ts`。
+- 夜间触发：`src/dream-nightly.ts`。
 - 面向用户的命令/工具：`src/tools/*.ts`、`src/commands/memory.ts`。
