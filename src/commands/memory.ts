@@ -597,6 +597,14 @@ async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions)
   ctx.ui.notify(outcome.message, outcome.ok ? "info" : "warning");
 }
 
+function isStalePendingResult(details: unknown): boolean {
+  return (
+    typeof details === "object" &&
+    details !== null &&
+    (details as { stale?: unknown }).stale === true
+  );
+}
+
 async function confirmPendingWrite(
   options: MemoryCommandOptions,
   id: string,
@@ -611,8 +619,12 @@ async function confirmPendingWrite(
   try {
     const result = await pending.execute();
     const text = result.content.map((part) => part.text).join("\n");
+    if (result.isError === true && !isStalePendingResult(result.details)) {
+      options.pendingWrites.add(pending);
+    }
     return { ok: result.isError !== true, message: text };
   } catch (error) {
+    options.pendingWrites.add(pending);
     return {
       ok: false,
       message: `Pending write ${id} failed: ${error instanceof Error ? error.message : String(error)}`,

@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -232,5 +232,84 @@ describe("manual dream integration", () => {
     release(JSON.stringify({ report: "done", candidates: [] }));
     const result = await waitForDream(ctx);
     expect(result.message).toContain("Dream report:");
+  });
+  it("skips an unsafe upsert candidate before queueing it", async () => {
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      createDreamProvider: () => ({
+        async complete() {
+          return JSON.stringify({
+            report: "Unsafe candidate found.",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "backup-in <dataDir>-bak",
+                description: "writes backups next to <dataDir>",
+                content: "Backups live next to <dataDir>.",
+              },
+            ],
+          });
+        },
+      }),
+    });
+
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
+    expect(result.message).toContain("Dream report:");
+    expect(result.message).toContain("skipped 1");
+    expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
+    const files = await listFiles(dataDir);
+    const report = files.find(
+      (file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md"),
+    );
+    expect(await readFile(report ?? "", "utf8")).toContain("tag-like fragment");
+  });
+
+  it("keeps a failed pending confirm in the queue for retry or rejection", async () => {
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      createDreamProvider: () => ({
+        async complete() {
+          return JSON.stringify({
+            report: "One candidate.",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "retry-me",
+                description: "retry candidate",
+                content: "Retry this candidate.",
+              },
+            ],
+          });
+        },
+      }),
+    });
+    await runCommand(fake, ctx, "dream-run");
+    await waitForDream(ctx);
+    const status = await runCommand(fake, ctx, "status");
+    const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
+    expect(pendingId).toBeDefined();
+    const files = await listFiles(dataDir);
+    const provisionalPath = files.find((file) =>
+      file.endsWith(join("active", `${pendingId}.json`)),
+    );
+    expect(provisionalPath).toBeDefined();
+    const candidate = JSON.parse(await readFile(provisionalPath ?? "", "utf8")) as Record<
+      string,
+      unknown
+    >;
+    candidate.name = "retry <dataDir>";
+    await writeFile(provisionalPath ?? "", JSON.stringify(candidate), "utf8");
+
+    const confirmed = await runCommand(fake, ctx, `confirm ${pendingId}`);
+    expect(confirmed.type).toBe("error");
+    expect(confirmed.message).toContain("Not saved in global");
+    expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 1 (dream 1)");
+    const rejected = await runCommand(fake, ctx, `reject ${pendingId}`);
+    expect(rejected.message).toContain(`Rejected pending write ${pendingId}`);
+    expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
   });
 });

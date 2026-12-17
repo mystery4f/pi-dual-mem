@@ -18,6 +18,7 @@ import {
 } from "./capture-store.js";
 import { type ChangeLog, changeOriginFor } from "./changes.js";
 import type { DreamModelConfig, DualMemConfig } from "./config.js";
+import { findUnsafeContent } from "./content-safety.js";
 import { isValidDomainName } from "./domain-name.js";
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import {
@@ -1210,6 +1211,19 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         }
         warnings.push(`${label} quarantined (${finding.rule})`);
         continue;
+      }
+      if (proposal.action === "upsert") {
+        const unsafe =
+          findUnsafeContent("name", proposal.name) ??
+          findUnsafeContent("description", proposal.description) ??
+          findUnsafeContent("content", proposal.content);
+        if (unsafe !== undefined) {
+          skipped += 1;
+          const message = `${label} skipped: ${unsafe}`;
+          warnings.push(message);
+          notes.push(message);
+          continue;
+        }
       }
       const existing = activeBySignature.get(signature);
       if (existing?.status === "refused") {
