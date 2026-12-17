@@ -312,4 +312,150 @@ describe("manual dream integration", () => {
     expect(rejected.message).toContain(`Rejected pending write ${pendingId}`);
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
   });
+
+  describe("durable dream integration", () => {
+    const durableModel = {
+      provider: "test",
+      id: "dream-1",
+      name: "test dream",
+      api: "openai-completions",
+      baseUrl: "http://localhost",
+      reasoning: true,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 100_000,
+      maxTokens: 8_192,
+    };
+
+    it("falls back to the in-process executor with a warning when durable init fails", async () => {
+      const { fake, ctx } = await setup(
+        { ...DREAM_MODEL, "dream.durable": { enabled: true } },
+        {
+          createDreamProvider: () => ({
+            async complete() {
+              return JSON.stringify({ report: "Fallback report.", candidates: [] });
+            },
+          }),
+          openDreamRuntime: async () => {
+            throw new Error("durable init failed");
+          },
+        },
+      );
+      await upsertEntry(fake, ctx, "durable-fallback-entry", {
+        scope: "self",
+        category: "convention",
+        name: "durable-fallback",
+        content: "keep the fallback path working",
+      });
+      const started = await runCommand(fake, ctx, "dream-run");
+      expect(started.message).toContain("Dream started");
+      const result = await waitForDream(ctx);
+      expect(result.message).toContain("Dream report:");
+      expect(
+        ctx.testUi.notifications.some(
+          (item) =>
+            item.type === "warning" && item.message.includes("Durable dream runtime unavailable"),
+        ),
+      ).toBe(true);
+    });
+
+    it("runs through pi-durable when the host registry is available and reuses the conversation", async () => {
+      const calls: Array<{ options: { sessionId?: string; cacheRetention?: string } }> = [];
+      const registry = {
+        getAll: () => [durableModel],
+        find: (provider: string, id: string) =>
+          provider === durableModel.provider && id === durableModel.id ? durableModel : undefined,
+        getModelsOfType: () => [],
+        getModelOfType: () => undefined,
+        refresh: async () => ({}),
+        getAvailable: () => [durableModel],
+        stream: () => {
+          throw new Error("not used");
+        },
+        complete: async () => {
+          throw new Error("not used");
+        },
+        streamSimple: (
+          requested: { provider: string; id: string },
+          _context: unknown,
+          options: { sessionId?: string; cacheRetention?: string },
+        ) => {
+          calls.push({ options });
+          const answer = {
+            role: "assistant",
+            content: [
+              { type: "text", text: JSON.stringify({ report: "Durable report.", candidates: [] }) },
+            ],
+            api: "openai-completions",
+            provider: requested.provider,
+            model: requested.id,
+            usage: {
+              input: 1,
+              output: 1,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 2,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: "stop",
+            timestamp: Date.now(),
+          };
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: "start", partial: answer };
+              yield { type: "done", reason: "stop", message: answer };
+            },
+            async result() {
+              return answer;
+            },
+          };
+        },
+      };
+      const { dataDir, fake, ctx } = await setup(
+        { ...DREAM_MODEL, "dream.durable": { enabled: true } },
+        {
+          createDreamProvider: () => ({
+            async complete() {
+              throw new Error("the durable executor should be used");
+            },
+          }),
+        },
+      );
+      Object.assign(ctx, { modelRegistry: registry });
+      await upsertEntry(fake, ctx, "durable-entry", {
+        scope: "self",
+        category: "convention",
+        name: "durable-entry",
+        content: "durable dreaming prompt content",
+      });
+
+      const waitForNewDream = async (startIndex: number) => {
+        const deadline = Date.now() + 2000;
+        while (Date.now() < deadline) {
+          const found = ctx.testUi.notifications
+            .slice(startIndex)
+            .find(
+              (item) =>
+                item.message.includes("Dream report:") || item.message.includes("Dream failed:"),
+            );
+          if (found !== undefined) return found;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+        throw new Error("dream did not finish");
+      };
+
+      const beforeFirst = ctx.testUi.notifications.length;
+      await runCommand(fake, ctx, "dream-run");
+      expect((await waitForNewDream(beforeFirst)).message).toContain("Dream report:");
+      const beforeSecond = ctx.testUi.notifications.length;
+      await runCommand(fake, ctx, "dream-run");
+      expect((await waitForNewDream(beforeSecond)).message).toContain("Dream report:");
+
+      expect(calls).toHaveLength(2);
+      expect(calls[0]?.options.sessionId).toBeTruthy();
+      expect(calls[1]?.options.sessionId).toBe(calls[0]?.options.sessionId);
+      expect(calls[0]?.options.cacheRetention).toBe("short");
+      expect((await listFiles(dataDir)).some((file) => file.includes("dream-durable"))).toBe(true);
+    });
+  });
 });

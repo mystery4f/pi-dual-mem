@@ -56,10 +56,15 @@ export interface DreamSessionEndConfig {
   readonly enabled: boolean;
 }
 
+export interface DreamDurableConfig {
+  readonly enabled: boolean;
+}
+
 export interface DreamConfig {
   readonly model: DreamModelConfig | null;
   readonly nightly: DreamNightlyConfig;
   readonly sessionEnd: DreamSessionEndConfig;
+  readonly durable: DreamDurableConfig;
 }
 export interface SemanticProviderConfig {
   readonly command: string;
@@ -404,6 +409,7 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
   const model = resolveDreamModel(values, warnings);
   let nightly = resolveDreamNightly(values, warnings);
   let sessionEnd = resolveDreamSessionEnd(values, warnings);
+  let durable = resolveDreamDurable(values, warnings);
   if (model === null) {
     if (nightly.enabled) {
       warnings.push(
@@ -417,8 +423,34 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
       );
       sessionEnd = { ...sessionEnd, enabled: false };
     }
+    if (durable.enabled) {
+      warnings.push(
+        'pi-dual-mem setting "dream.durable" requires a valid "dream.model"; durable dreaming is disabled.',
+      );
+      durable = { ...durable, enabled: false };
+    }
   }
-  return { model, nightly, sessionEnd };
+  return { model, nightly, sessionEnd, durable };
+}
+
+function resolveDreamDurable(
+  values: Record<string, unknown>,
+  warnings: string[],
+): DreamDurableConfig {
+  const fallback: DreamDurableConfig = { enabled: false };
+  const value = values["dream.durable"];
+  if (value === undefined) return fallback;
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => key !== "enabled") ||
+    (value.enabled !== undefined && typeof value.enabled !== "boolean")
+  ) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "dream.durable": expected an object with optional "enabled" boolean, got ${describe(value)}; durable dreaming is disabled.`,
+    );
+    return fallback;
+  }
+  return { enabled: value.enabled ?? false };
 }
 
 function resolveDreamSessionEnd(
@@ -680,6 +712,7 @@ export function defaultUserConfig(agentDir: string): Record<string, unknown> {
     "dream.model": null,
     "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
     "dream.sessionEnd": { enabled: false },
+    "dream.durable": { enabled: false },
     "semantic.provider": null,
     writePolicy: { global: "auto", domain: "auto" },
     projectAliases: {},

@@ -147,6 +147,14 @@
       },
       "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when project T0 conversation captures changed since the last attempt (tool records excluded), skips overlapping runs, and leaves candidates pending. User settings only."
     },
+    "dream.durable": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false }
+      },
+      "description": "Optional pi-durable backed dream runtime; enabled defaults false and requires dream.model. Uses JSONL storage with one durable conversation per project and falls back to the in-process executor with a warning when the optional package is missing or fails to initialize. User settings only."
+    },
     "semantic.provider": {
       "oneOf": [
         { "type": "null" },

@@ -49,7 +49,7 @@ describe("fillConfigDefaults", () => {
     expect(result.value.configPath).toBe(configPath);
     expect(result.value.backupPath).toBeUndefined();
     expect(result.value.addedKeys[0]).toBe("$schema");
-    expect(result.value.addedKeys).toHaveLength(20);
+    expect(result.value.addedKeys).toHaveLength(21);
 
     const config = await readConfig();
     expect(Object.keys(config)[0]).toBe("$schema");
@@ -71,6 +71,7 @@ describe("fillConfigDefaults", () => {
       "dream.model": null,
       "dream.nightly": { enabled: false, at: "03:00" },
       "dream.sessionEnd": { enabled: false },
+      "dream.durable": { enabled: false },
       "semantic.provider": null,
       writePolicy: { global: "auto", domain: "auto" },
       projectAliases: {},

@@ -46,6 +46,7 @@ Windows 与 POSIX 的差异：
 | Capture（T0） | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` 和 `dream.lock` | 每条记录 JSON v1 | 供 dream 使用的原始 capture 缓冲 |
 | 临时候选（T1） | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | 持久化的 dream 提案和被拒绝的判定 |
 | Dream 输出 | `<dataDir>/dreams/<timestamp>.md` 和 `projects/<encoded-key>/checkpoint.json` | Markdown 报告和 JSON checkpoint | 运行报告和幂等状态 |
+| Durable dream 运行时（可选） | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL 存储（session doc） | 开启 `dream.durable.enabled` 时，每个项目一个 conversation 及其持久 checkpoint |
 | 待审队列 | 进程内存（`src/pending.ts`） | 内存 Map | 临时待确认写入；这个存储不持久化它 |
 
 ## 计划中 / 尚未实现
@@ -58,7 +59,7 @@ Windows 与 POSIX 的差异：
 
 用途：插件级设置的唯一文件。它是扁平 JSON（不是 YAML），由 `src/config.ts` 中的 `loadConfig()` 通过 `userConfigPath(agentDir)` 读取。
 
-拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`dream.nightly`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
+拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`dream.nightly`、`dream.sessionEnd`、`dream.durable`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
 
 写入者：`src/config-writer.ts` 中的 `addDomainDefinition()`，由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发。它读取现有对象，校验新域的名字/说明和现有 `domainDefinitions` 形状，然后：
 
@@ -368,6 +369,10 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 `src/dream-session-end.ts` 的 `SessionEndDreamScheduler` 由 Pi 的 `agent_settled` 事件武装，并持有去抖 timer（默认 30 秒；仅测试覆盖）。文件保存 `version: 2`、`projectKey`、可选的 `lastAttemptAt`、`lastSuccessAt`、`lastActivityKey`、`lastError` 和 `lastReportPath`。活动键哈希当前项目 T0 会话 capture ID（排除工具记录）；当会话 settle 时的活动键与上次尝试一致时，不调用模型。基线在 `session_start` 和 `before_agent_start` 准备，因此启用触发器时已有会话历史不会立即触发模型调用，直到会话 capture 发生变化。运行复用与手动、夜间相同的 dream 锁和报告写入器；重叠运行会被跳过且不修改状态文件。最小间隔默认 10 分钟；`dream.sessionEnd.enabled` 默认 false，且要求 `dream.model`。timer 在 `before_agent_start`、`session_tree` 和 `session_shutdown` 取消。删除状态文件会在下个会话重新建立基线，不影响条目或报告。
 
+### Durable dream 运行时：`<dataDir>/dream-durable/<encoded-key>/`
+
+当 `dream.durable.enabled` 为 true 且 `dream.model` 有效时，`src/dream-durable.ts` 的 `openDurableDreamRuntime()` 会惰性加载 `@earendil-works/pi-durable`，在该项目目录打开 JSONL 存储，并在 session doc 中维护项目键到单个 conversation 及其 `DreamCheckpoint` 的映射。每次运行都会按当前 `dream.model`（provider/id/thinking）重新配置 conversation，并在提交构建好的提示词前重置对话；支持时使用稳定 session id 和 `cacheRetention: "short"`。可选包缺失或初始化失败时显示警告，并回退到进程内执行器和本地 checkpoint 存储。适配层只替换执行与 checkpoint 持久化；T0/T1 存储、锁、候选校验、报告和人工确认边界保持不变。
+
 ## 所有权和数据流
 
 ```text
@@ -385,6 +390,7 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json（夜间触发状态）
                              ├─► dreams/session-end/<project>.json（会话结束触发状态）
+                             ├─► dream-durable/<project>/（可选 pi-durable conversation + checkpoint）
                              └─► captures/archive/<id>.json（已消费）
                                       │
 provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
@@ -420,6 +426,7 @@ provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance 
 | `dreams/projects/<key>/checkpoint.json` | 运行期间不要删除；手动编辑前备份 | 下次加载从新 checkpoint 开始；丢失轮次和归档重试状态 |
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
 | `dreams/session-end/<key>.json` | 没有会话结束运行时可安全删除；下个会话会重建基线 | 丢失上次活动基线与错误信息；条目/报告不受影响 |
+| `dream-durable/<key>/` | 没有 durable 运行时可安全删除；下次重建 conversation 与 checkpoint | 丢失持久 conversation 与 durable checkpoint 状态；条目和报告不受影响 |
 | `dreams` 锁 `captures/<key>/dream.lock` | 不要管；10 分钟后陈旧 | 运行活动时删除可能导致重复 dream 运行 |
 | `domain-detectors/tsconfig.json` | 删除让插件重新生成 | 下次加载会重建编辑器/类型检查配置；用户 `*.domain.ts` 文件保留 |
 | Pi 会话快照/session-domains 条目 | 用 `/dual-mem refresh` 或 `/dual-mem domains` 重置；随会话丢弃 | 重新生成或回退到配置；不改变记忆条目 |

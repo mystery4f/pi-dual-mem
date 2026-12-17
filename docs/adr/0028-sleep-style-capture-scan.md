@@ -102,8 +102,8 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 
 ### 执行接缝
 
-- `DreamExecutor`：输入 `DreamRunInput`（projectKey/root、完整历史 T0 与本次扫描窗口记录、记忆库/用量/确定性线索、候选摘要、checkpoint 状态、预算约束），返回通过共享严格校验的 `DreamRunResult`（`report` 与 `candidates`）。当前本地实现 `LocalDreamExecutor` 负责拼提示词、调用 `ctx.modelRegistry` 与解析校验；未来 `DurableDreamExecutor` 可接入 pi-durable 的 Harness/Conversation/Task，宿主扫描、消费与候选写入逻辑不变；接缝的占位实现放在 `src/dream-durable.ts`（`DurableDreamExecutor` 与 `DurableDreamCheckpointStore` 在真正接入前 fail closed，防止另行重写一套）。
-- `DreamCheckpointStore`：提供项目级线程状态的 `load`/`save`；当前用本地文件实现，未来可替换为 pi-durable 存储适配。
+- `DreamExecutor`：输入 `DreamRunInput`（projectKey/root、完整历史 T0 与本次扫描窗口记录、记忆库/用量/确定性线索、候选摘要、checkpoint 状态、预算约束），返回通过共享严格校验的 `DreamRunResult`（`report` 与 `candidates`）。当前本地实现 `LocalDreamExecutor` 负责拼提示词、调用 `ctx.modelRegistry` 与解析校验；可选 `DurableDreamExecutor`（ADR-0031）接入 pi-durable 的 Harness/Conversation/Task，宿主扫描、消费与候选写入逻辑不变；适配实现放在 `src/dream-durable.ts`（`DurableDreamExecutor` 与 `DurableDreamCheckpointStore` 在未打开 pi-durable 运行时 fail closed，防止另行重写一套）。
+- `DreamCheckpointStore`：提供项目级线程状态的 `load`/`save`；默认用本地文件实现，开启 `dream.durable` 时由 pi-durable 文档存储适配替代（ADR-0031）。
 - 不新增公共 `DreamModel` 接口；`DreamProvider.complete(prompt)` 保留在 `LocalDreamExecutor` 内部。T0/T1 文件存储、候选校验与隔离、确认写入、报告生成继续使用普通函数和现有存储，不为假设中的未来运行时做额外抽象。
 ### 候选暂存池（T1）
 

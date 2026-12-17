@@ -27,8 +27,15 @@ import {
   type DreamProvider,
   executeProvisionalCandidate,
   LocalDreamCheckpointStore,
+  LocalDreamExecutor,
   runDream,
 } from "./dream.js";
+import {
+  createDurableDreamModels,
+  createDurableDreamSeams,
+  type DreamRuntimeSeams,
+  openDurableDreamRuntime,
+} from "./dream-durable.js";
 import {
   analyzeDreamInputs,
   NightlyDreamScheduler,
@@ -45,6 +52,7 @@ import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { formatPendingSummary, type PendingWrite, PendingWrites } from "./pending.js";
+import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
@@ -69,6 +77,8 @@ export interface ExtensionOptions {
   readonly cwd?: string;
   /** Override the dream model provider factory for tests. */
   readonly createDreamProvider?: (ctx: ExtensionContext, config: DreamModelConfig) => DreamProvider;
+  /** Override the durable dream runtime opener for tests. */
+  readonly openDreamRuntime?: typeof openDurableDreamRuntime;
   /** Override the wall clock for nightly scheduler tests. */
   readonly now?: () => Date;
   /** Override the nightly scheduler poll interval for tests. */
@@ -312,6 +322,61 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ? undefined
       : { projectKey: project.projectKey, root: project.root };
   };
+  const createDreamRuntimeSeams = (
+    ctx: ExtensionContext,
+    input: {
+      readonly config: DualMemConfig;
+      readonly projectKey: string;
+      readonly model: DreamModelConfig;
+      readonly provider: DreamProvider;
+      readonly contextWindow?: number;
+    },
+  ): DreamRuntimeSeams | undefined => {
+    if (input.config.dream?.durable.enabled !== true) return undefined;
+    const fallbackExecutor = new LocalDreamExecutor({
+      provider: input.provider,
+      ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
+      descriptionLimit: input.config.descriptionCharLimit,
+      bodyLimit: input.config.entryBodyCharLimit,
+    });
+    return createDurableDreamSeams({
+      open: () =>
+        (options.openDreamRuntime ?? openDurableDreamRuntime)({
+          directory: join(
+            input.config.dataDir,
+            "dream-durable",
+            encodeProjectKey(input.projectKey),
+          ),
+          projectKey: input.projectKey,
+          model: input.model,
+          models: createDurableDreamModels(ctx.modelRegistry),
+          ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
+          descriptionLimit: input.config.descriptionCharLimit,
+          bodyLimit: input.config.entryBodyCharLimit,
+        }),
+      fallbackExecutor,
+      fallbackCheckpointStore: checkpointStore,
+      onFallback: (message) =>
+        ctx.ui.notify(
+          `[pi-dual-mem] Durable dream runtime unavailable (${message}); falling back to the in-process executor.`,
+          "warning",
+        ),
+    });
+  };
+  const closeDreamRuntimeSeams = async (
+    ctx: ExtensionContext,
+    seams: DreamRuntimeSeams | undefined,
+  ): Promise<void> => {
+    if (seams === undefined) return;
+    try {
+      await seams.close();
+    } catch (error) {
+      ctx.ui.notify(
+        `[pi-dual-mem] Durable dream runtime close failed: ${error instanceof Error ? error.message : String(error)}`,
+        "warning",
+      );
+    }
+  };
   const runScheduledDream = async (
     ctx: ExtensionContext,
     input: {
@@ -325,27 +390,38 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const model = input.config.dream?.model ?? null;
     if (model === null) throw new Error("scheduled dream requires dream.model");
     const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
-    return runDream({
-      ctx,
+    const seams = createDreamRuntimeSeams(ctx, {
       config: input.config,
-      sessionDomains,
       projectKey: input.projectKey,
-      projectRoot: input.projectRoot,
-      domainStores,
-      captureStore,
-      provisionalStore,
-      checkpointStore,
-      pendingWrites,
-      changeLog,
-      provenance,
-      quarantine,
-      usage,
+      model,
       provider,
-      modelLabel: `${model.provider}/${model.id}`,
-      ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
-      ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
-      onChanged: refreshStatus,
     });
+    try {
+      return await runDream({
+        ctx,
+        config: input.config,
+        sessionDomains,
+        projectKey: input.projectKey,
+        projectRoot: input.projectRoot,
+        domainStores,
+        captureStore,
+        provisionalStore,
+        checkpointStore: seams?.checkpointStore ?? checkpointStore,
+        ...(seams === undefined ? {} : { executor: seams.executor }),
+        pendingWrites,
+        changeLog,
+        provenance,
+        quarantine,
+        usage,
+        provider,
+        modelLabel: `${model.provider}/${model.id}`,
+        ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
+        ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
+        onChanged: refreshStatus,
+      });
+    } finally {
+      await closeDreamRuntimeSeams(ctx, seams);
+    }
   };
   const runLockedDream = async (
     ctx: ExtensionContext,
@@ -687,27 +763,40 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       void (async () => {
         try {
           const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
-          await runDream({
-            ctx,
-            projectKey: captureProject.projectKey,
-            projectRoot: captureProject.root,
-            captureStore,
-            provisionalStore,
-            checkpointStore,
-            contextWindow: ctx.modelRegistry?.find?.(model.provider, model.id)?.contextWindow,
+          const contextWindow = ctx.modelRegistry?.find?.(model.provider, model.id)?.contextWindow;
+          const seams = createDreamRuntimeSeams(ctx, {
             config: active,
-            sessionDomains,
-            domainStores,
-            pendingWrites,
-            changeLog,
-            provenance,
-            quarantine,
-            usage,
+            projectKey: captureProject.projectKey,
+            model,
             provider,
-            modelLabel: `${model.provider}/${model.id}`,
-            onChanged: refreshStatus,
+            ...(contextWindow === undefined ? {} : { contextWindow }),
           });
-          await refreshStatus(ctx).catch(() => {});
+          try {
+            await runDream({
+              ctx,
+              projectKey: captureProject.projectKey,
+              projectRoot: captureProject.root,
+              captureStore,
+              provisionalStore,
+              checkpointStore: seams?.checkpointStore ?? checkpointStore,
+              ...(seams === undefined ? {} : { executor: seams.executor }),
+              ...(contextWindow === undefined ? {} : { contextWindow }),
+              config: active,
+              sessionDomains,
+              domainStores,
+              pendingWrites,
+              changeLog,
+              provenance,
+              quarantine,
+              usage,
+              provider,
+              modelLabel: `${model.provider}/${model.id}`,
+              onChanged: refreshStatus,
+            });
+            await refreshStatus(ctx).catch(() => {});
+          } finally {
+            await closeDreamRuntimeSeams(ctx, seams);
+          }
         } catch (error) {
           ctx.ui.notify(
             `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,

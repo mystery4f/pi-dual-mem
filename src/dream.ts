@@ -854,7 +854,7 @@ function buildReportFile(input: {
   return lines.join("\n");
 }
 
-function normalizeCheckpoint(raw: unknown, projectKey: string): DreamCheckpoint {
+export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamCheckpoint {
   const now = new Date().toISOString();
   if (!isRecord(raw)) {
     return {
@@ -936,6 +936,51 @@ export class DreamExecutorError extends Error {
   }
 }
 
+export interface DreamOutputLimits {
+  readonly descriptionLimit?: number;
+  readonly bodyLimit?: number;
+}
+
+/** Throw a context-stage DreamExecutorError when the assembled prompt exceeds the model window. */
+export function assertDreamPromptFitsContext(prompt: string, contextWindow?: number): void {
+  if (contextWindow === undefined || contextWindow <= 0) return;
+  const estimated = prompt.length + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS;
+  if (estimated <= contextWindow) return;
+  throw new DreamExecutorError(
+    "context",
+    "dream prompt is too large for model context window: estimated " +
+      estimated +
+      " tokens exceeds contextWindow " +
+      contextWindow +
+      "; use a larger-window model",
+  );
+}
+
+/** Validate raw model output with the shared strict parser and throw validation-stage errors. */
+export function validateDreamResult(
+  raw: string,
+  input: DreamRunInput,
+  limits: DreamOutputLimits = {},
+): DreamExecutorResult {
+  const validated = validateDreamOutput(raw, {
+    activeDomains: input.activeDomains,
+    definedDomains: input.definedDomains,
+    libraries: input.libraries,
+    ...(limits.descriptionLimit === undefined
+      ? input.descriptionLimit === undefined
+        ? {}
+        : { descriptionLimit: input.descriptionLimit }
+      : { descriptionLimit: limits.descriptionLimit }),
+    ...(limits.bodyLimit === undefined
+      ? input.bodyLimit === undefined
+        ? {}
+        : { bodyLimit: input.bodyLimit }
+      : { bodyLimit: limits.bodyLimit }),
+  });
+  if (!validated.ok) throw new DreamExecutorError("validation", validated.error);
+  return { report: validated.report, proposals: validated.proposals };
+}
+
 export interface LocalDreamExecutorOptions {
   readonly provider: DreamProvider;
   readonly contextWindow?: number;
@@ -952,43 +997,19 @@ export class LocalDreamExecutor implements DreamExecutor {
 
   async run(input: DreamRunInput): Promise<DreamExecutorResult> {
     const prompt = buildDreamPrompt(input);
-    const contextWindow = this.options.contextWindow ?? input.contextWindow;
-    if (contextWindow !== undefined && contextWindow > 0) {
-      const estimated = prompt.length + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS;
-      if (estimated > contextWindow) {
-        throw new DreamExecutorError(
-          "context",
-          "dream prompt is too large for model context window: estimated " +
-            estimated +
-            " tokens exceeds contextWindow " +
-            contextWindow +
-            "; use a larger-window model",
-        );
-      }
-    }
+    assertDreamPromptFitsContext(prompt, this.options.contextWindow ?? input.contextWindow);
     let raw: string;
     try {
       raw = await this.options.provider.complete(prompt);
     } catch (error) {
       throw new DreamExecutorError("provider", errorMessage(error));
     }
-    const validated = validateDreamOutput(raw, {
-      activeDomains: input.activeDomains,
-      definedDomains: input.definedDomains,
-      libraries: input.libraries,
+    return validateDreamResult(raw, input, {
       ...(this.options.descriptionLimit === undefined
-        ? input.descriptionLimit === undefined
-          ? {}
-          : { descriptionLimit: input.descriptionLimit }
+        ? {}
         : { descriptionLimit: this.options.descriptionLimit }),
-      ...(this.options.bodyLimit === undefined
-        ? input.bodyLimit === undefined
-          ? {}
-          : { bodyLimit: input.bodyLimit }
-        : { bodyLimit: this.options.bodyLimit }),
+      ...(this.options.bodyLimit === undefined ? {} : { bodyLimit: this.options.bodyLimit }),
     });
-    if (!validated.ok) throw new DreamExecutorError("validation", validated.error);
-    return { report: validated.report, proposals: validated.proposals };
   }
 }
 

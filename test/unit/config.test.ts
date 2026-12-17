@@ -169,6 +169,7 @@ describe("nightly dream config", () => {
       model: null,
       nightly: { enabled: false, at: "03:00" },
       sessionEnd: { enabled: false },
+      durable: { enabled: false },
     });
   });
 
@@ -218,6 +219,30 @@ describe("session-end dream config", () => {
     });
     expect(invalid.dream?.sessionEnd).toEqual({ enabled: false });
     expect(invalid.warnings.some((warning) => warning.includes("dream.sessionEnd"))).toBe(true);
+  });
+});
+
+describe("durable dream config", () => {
+  it("defaults off and enables only with a dream model", () => {
+    expect(resolveConfig({}).dream?.durable).toEqual({ enabled: false });
+    const enabled = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.durable": { enabled: true },
+    });
+    expect(enabled.dream?.durable).toEqual({ enabled: true });
+    expect(enabled.warnings).toEqual([]);
+    const withoutModel = resolveConfig({ "dream.durable": { enabled: true } });
+    expect(withoutModel.dream?.durable).toEqual({ enabled: false });
+    expect(withoutModel.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
+  });
+
+  it("rejects invalid durable shapes and extra keys", () => {
+    const invalid = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.durable": { enabled: true, cacheRetention: "short" },
+    });
+    expect(invalid.dream?.durable).toEqual({ enabled: false });
+    expect(invalid.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
   });
 });
 describe("loadConfig files", () => {
