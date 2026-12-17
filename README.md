@@ -1,0 +1,93 @@
+# pi-dual-mem
+
+English | [简体中文](README.zh-CN.md)
+
+`pi-dual-mem` is a Pi extension for long-term memory with two layers: a global library for universal facts, and domain libraries for project-specific and shared knowledge. Entries are plain Markdown files; the extension injects a compact index, reads bodies on demand, and keeps provenance, usage counters, change history, and optional dream-cycle candidates beside the canonical entries.
+
+## Documentation index
+
+The language column tells you which file is the current source of truth. Chinese-only documents are linked directly from the Chinese README where possible.
+
+| Document | Language | What it covers |
+| --- | --- | --- |
+| [`docs/scope-v3.md`](docs/scope-v3.md) | Chinese | Current v3 scope: domain memory, storage rules, acceptance lines, and delivery slices. |
+| [`docs/tools-v1.md`](docs/tools-v1.md) | Chinese | Tool contracts for `dual_mem_*`, write behavior, cards, and entry format. |
+| [`docs/persistence-architecture.md`](docs/persistence-architecture.md) | English | Every file and directory the plugin reads or writes, including config, entries, sidecars, session state, captures, and dream data. Also available in [简体中文](docs/persistence-architecture.zh-CN.md). |
+| [`GLOSSARY.md`](GLOSSARY.md) | Chinese | Domain terms used by the design documents. |
+| [`docs/adr/`](docs/adr/) | English | Architecture decision records, ADR-0001 through ADR-0028. |
+| [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | Chinese | Multi-remote and multi-repository project identity (ADR-0021). |
+| [`docs/eval-curation.md`](docs/eval-curation.md) | Chinese | Deterministic curation evaluation, holdout, and replay fixtures. |
+| [`docs/semantic-search.md`](docs/semantic-search.md) | English | Optional semantic retrieval provider and ranking behavior. |
+| [`docs/eval-semantic.md`](docs/eval-semantic.md) | English | Semantic-retrieval holdout evaluation and its limits. |
+| [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | English | Handoff notes for the dream-cycle and UI follow-up session. |
+| [`docs/review-v1.md`](docs/review-v1.md) | Chinese | Client-side design review. |
+| [`docs/review-response.md`](docs/review-response.md) | Chinese | Response and disposition of the v1 review. |
+| [`docs/agents/`](docs/agents/) | English | Repo conventions for domain docs, the GitHub issue tracker, and triage labels. |
+| [`docs/scope-v1.md`](docs/scope-v1.md), [`docs/scope-v1.1.md`](docs/scope-v1.1.md), [`docs/scope-v1.2.md`](docs/scope-v1.2.md), [`docs/scope-v2.md`](docs/scope-v2.md) | Chinese | Historical scope documents; use v3 for current behavior. |
+
+## What it provides
+
+- **Global library**: facts that hold in every project and on every machine.
+- **Self domain**: one automatically active library per project.
+- **Shared domains**: named libraries such as `pi-plugin`, `git`, or `java`, activated explicitly or by built-in detectors.
+- **Index-only injection**: only entry names, descriptions, categories, and usage metadata enter the prompt; full bodies are read on demand.
+- **Write safety**: a configurable `writePolicy` (`auto`, `confirm`, or `off`), pending-write review, backups, change logs, and undo.
+- **Trust and audit state**: provenance labels, injection/read/list counters, and quarantined unsafe proposals.
+- **Optional retrieval and dreaming**: local semantic search through an external provider command, and a manual dream cycle that proposes candidates for review rather than writing memory directly.
+
+## Install
+
+Install the package through Pi's package manager:
+
+```bash
+pi install git:github.com/mystery4f/pi-dual-mem
+```
+
+If the npm package is published in your registry, `pi install npm:pi-dual-mem` is the equivalent npm source. The package declares its extension and skill directories in `package.json` under `pi.extensions` and `pi.skills`.
+
+Requirements: Node.js `>=22.19.0` and the Pi versions declared in `peerDependencies` (`@earendil-works/pi-coding-agent` and `@earendil-works/pi-tui` `^1.9.0`). There are no runtime dependencies beyond the peer packages.
+
+## Commands and tools
+
+The extension registers the `dual_mem_*` tools (`dual_mem_upsert`, `dual_mem_read`, `dual_mem_list_memories`, `dual_mem_move`, `dual_mem_delete`, `dual_mem_create_domain`, and `dual_mem_list_domains`) and the `/dual-mem` command. Common subcommands include `status`, `show`, `audit`, `log`, `undo`, `domains`, `confirm`, `reject`, `curate`, `dream-run`, `quarantine`, and `refresh`.
+
+See [`docs/tools-v1.md`](docs/tools-v1.md) for the tool contract and [`docs/persistence-architecture.md`](docs/persistence-architecture.md) for the exact files each command and tool touches.
+
+## Development
+
+```bash
+npm install
+npm run check          # TypeScript
+npm run lint           # Biome
+npm run check:english  # English-only source/skill/script checks
+npm run check:docs     # Documentation link checks
+npm test               # Unit and integration tests
+npm run verify         # The full gate used by the pre-commit hook and CI
+```
+
+Optional probes and evaluations:
+
+```bash
+npm run probe:load
+npm run probe:wire
+npm run probe:scan
+npm run eval:curation
+npm run eval:semantic
+npm run eval:injection
+```
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/` | Extension entry point, tools, commands, storage, curation, and dream pipeline. |
+| `skills/` | Pi skills shipped with the package. |
+| `scripts/` | Probes, evaluation harnesses, migration helpers, and repository checks. |
+| `docs/` | Scope, contracts, ADRs, evaluations, reviews, and handoffs. |
+| `eval/` | Deterministic evaluation fixtures and replay data. |
+| `tests/` | Unit and integration tests. |
+| `pi-dual-mem.schema.json` | JSON Schema for user and project configuration. |
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

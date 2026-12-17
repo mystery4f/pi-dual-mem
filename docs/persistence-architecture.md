@@ -1,4 +1,5 @@
 # Persistence architecture
+English | [简体中文](persistence-architecture.zh-CN.md)
 
 This document is the user-facing map of every file and directory `pi-dual-mem` writes or reads as state. It describes the current source, not a future proposal. It is intentionally read-only: no storage format, migration, or behavior is changed by this document.
 

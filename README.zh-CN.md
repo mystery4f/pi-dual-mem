@@ -1,0 +1,98 @@
+# pi-dual-mem
+
+[English](README.md) | 简体中文
+
+`pi-dual-mem` 是 Pi 的长期记忆扩展，分为两层：全局库保存通用事实，领域库保存项目专属和跨项目共享的知识。每条记忆是普通 Markdown 文件；插件只注入紧凑索引，正文按需读取，并在正文旁边维护来源、使用计数、变更历史和可选的 dream 候选。
+
+## 文档索引
+
+本页优先索引当前可用的中文文档；仅英文的参考文档单独列在下方。
+
+| 文档 | 语言 | 内容 |
+| --- | --- | --- |
+| [`docs/scope-v3.md`](docs/scope-v3.md) | 中文 | 当前 v3 范围：领域记忆、存储规则、验收线和交付切片。 |
+| [`docs/tools-v1.md`](docs/tools-v1.md) | 中文 | `dual_mem_*` 工具契约、写入行为、卡片和条目格式。 |
+| [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md) | 中文 | 插件读取或写入的每个文件和目录：配置、条目、旁路状态、会话状态、capture 和 dream 数据；英文版见 [`docs/persistence-architecture.md`](docs/persistence-architecture.md)。 |
+| [`GLOSSARY.md`](GLOSSARY.md) | 中文 | 设计文档使用的领域术语。 |
+| [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | 中文 | 多 remote 克隆与多仓库项目的项目身份（ADR-0021）。 |
+| [`docs/eval-curation.md`](docs/eval-curation.md) | 中文 | 确定性记忆整理评估、holdout 和回放夹具。 |
+| [`docs/review-v1.md`](docs/review-v1.md) | 中文 | v1 设计评审。 |
+| [`docs/review-response.md`](docs/review-response.md) | 中文 | v1 评审处理清单。 |
+| [`docs/scope-v1.md`](docs/scope-v1.md)、[`docs/scope-v1.1.md`](docs/scope-v1.1.md)、[`docs/scope-v1.2.md`](docs/scope-v1.2.md)、[`docs/scope-v2.md`](docs/scope-v2.md) | 中文 | 历史范围文档；当前行为以 v3 为准。 |
+
+仅英文参考：
+
+| 文档 | 内容 |
+| --- | --- |
+| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0028。 |
+| [`docs/semantic-search.md`](docs/semantic-search.md) | 可选语义检索的 provider、排序和隐私说明。 |
+| [`docs/eval-semantic.md`](docs/eval-semantic.md) | 语义检索 holdout 评估及局限。 |
+| [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | dream 周期和 UI 后续工作的交接。 |
+| [`docs/agents/`](docs/agents/) | 领域文档、GitHub issue tracker 和 triage 标签的仓库约定。 |
+
+## 功能概览
+
+- **全局库**：保存任何项目、任何机器上都成立的事实。
+- **自身域**：每个项目自动激活的专属记忆库。
+- **共享域**：按名字复用的库，例如 `pi-plugin`、`git`、`java`；可显式声明，也可由内置识别器自动激活。
+- **只注入索引**：进入提示词的只有条目名、描述、分类和使用信息；正文按需读取。
+- **写入安全**：可配置 `writePolicy`（`auto`、`confirm`、`off`）、待确认写入、备份、变更日志和撤销。
+- **信任与审计**：来源标签、注入/读取/列表计数，以及被隔离的不安全候选。
+- **可选检索与 dreaming**：通过外部命令实现本地语义检索；手动 dream 周期只提出候选，不直接写入记忆。
+
+## 安装
+
+通过 Pi 的包管理器安装：
+
+```bash
+pi install git:github.com/mystery4f/pi-dual-mem
+```
+
+如果 npm registry 中已发布该包，也可以用 `pi install npm:pi-dual-mem`。包的 `package.json` 在 `pi.extensions` 和 `pi.skills` 下声明了扩展与技能目录。
+
+要求：Node.js `>=22.19.0`，以及 `peerDependencies` 中声明的 Pi 版本（`@earendil-works/pi-coding-agent`、`@earendil-works/pi-tui` `^1.9.0`）。除 peer 包外没有运行时依赖。
+
+## 命令与工具
+
+扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`confirm`、`reject`、`curate`、`dream-run`、`quarantine` 和 `refresh`。
+
+工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
+
+## 开发
+
+```bash
+npm install
+npm run check          # TypeScript
+npm run lint           # Biome
+npm run check:english  # 源码/技能/脚本的英文检查
+npm run check:docs     # 文档链接检查
+npm test               # 单元与集成测试
+npm run verify         # pre-commit hook 和 CI 使用的完整门禁
+```
+
+可选探针和评估：
+
+```bash
+npm run probe:load
+npm run probe:wire
+npm run probe:scan
+npm run eval:curation
+npm run eval:semantic
+npm run eval:injection
+```
+
+## 仓库结构
+
+| 路径 | 用途 |
+| --- | --- |
+| `src/` | 扩展入口、工具、命令、存储、整理和 dream 管线。 |
+| `skills/` | 随包发布的 Pi 技能。 |
+| `scripts/` | 探针、评估、迁移和仓库检查脚本。 |
+| `docs/` | 范围、契约、ADR、评估、评审和交接文档。 |
+| `eval/` | 确定性评估夹具和回放数据。 |
+| `tests/` | 单元与集成测试。 |
+| `pi-dual-mem.schema.json` | 用户配置和项目配置的 JSON Schema。 |
+
+## 许可
+
+MIT，见 [`LICENSE`](LICENSE)。

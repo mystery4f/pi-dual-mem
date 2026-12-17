@@ -1,0 +1,421 @@
+# 持久化架构
+
+[English](persistence-architecture.md) | 简体中文
+
+本文是 `pi-dual-mem` 读取或写入的所有状态文件和目录的用户向地图。它描述当前源码，不是未来提案；本文只读，不改变任何存储格式、迁移或行为。
+
+已按 2026-12-17 的当前源码核对。除非特别说明为配置文件，数据目录下的路径都相对于该目录。
+
+## 摘要
+
+- 权威记忆是每条一个 Markdown 文件，位于 `<dataDir>/global/entries/`、`<dataDir>/domains/self/<encoded-project-key>/entries/` 或 `<dataDir>/domains/shared/<domain>/entries/`。没有保存的索引文件；索引在加载时派生。
+- `provenance.json`、`usage.json`、`changes.jsonl` 和 `quarantine/` 是条目周围的旁路状态和审计状态。它们不替代条目，可以与条目内容分开处理。
+- 快照和会话域选择以自定义条目的形式存放在 Pi 的会话 JSONL 中，不是 `<dataDir>` 下的文件。
+- ADR-0028 的 capture/dream 管线已在当前源码中实现，在 `<dataDir>` 下增加 `captures/`、`provisional/` 和 `dreams/`。issue #39 最初把这些路径称为“计划中”；这里把它们当作已实现的实时存储来记录。
+- 备份位于数据目录之外：条目备份在 `<dataDir>-bak/`，用户配置备份在用户配置旁边的 `pi-dual-mem.json.bak`。
+
+## 路径与平台布局
+
+默认数据目录是 `<agentDir>/dual-mem`（通常是 `~/.pi/agent/dual-mem`），其中 `<agentDir>` 是 Pi 的 agent 目录。用户配置中的 `dataDir` 会替换它；`~` 和 `~/` 会展开，相对值相对于进程工作目录解析。
+
+项目桶名由 `src/project-key.ts` 中的 `encodeProjectKey()` 派生：路径分隔符变成 `__`，Windows 禁用字符变成 `_`，末尾的点和空格被删除，Windows 设备名会加前导 `_`，超过 200 个 UTF-8 字节的名字会截断并追加 `-<sha2568>`。因此项目目录可能长成 `github.com__owner__repo` 或 `local__home__user__work`。
+
+Windows 与 POSIX 的差异：
+
+- 实际文件系统使用宿主分隔符（Windows 是 `\`，POSIX 是 `/`）。`provenance.json` 和 `usage.json` 内部的 JSON 键路径在所有平台上都归一化为 `/`。
+- 条目文件解析时会归一化 BOM 和 CRLF/CR 行尾为 LF，写入时使用 LF 和一个结尾换行。
+- dream 报告文件名中的 `:` 和 `.` 会替换为 `-`，避免 Windows 非法字符。
+- 编码后的项目键和条目 slug 规则的存在，是为了让名字在 Windows 和 POSIX 上都合法。
+
+## 一览
+
+| 存储 | 位置 | 格式 | 权威性与所有者 |
+| --- | --- | --- | --- |
+| 用户配置 | `<agentDir>/pi-dual-mem.json` | JSON | 插件设置；只由 `src/config-writer.ts` 中的 `addDomainDefinition()` 写入 |
+| 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 插件只读；只允许 `domains`、`writePolicy`，以及被容忍的 `$schema` |
+| Schema | 仓库根 `pi-dual-mem.schema.json` | JSON Schema draft-07 | 静态包文件；通过 `$schema` URL 引用，运行时从不写入 |
+| 条目 | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
+| 条目备份 | `<dataDir>-bak/{global,domains/...}/entries/<slug>.md.bak` | Markdown 副本 | 写入/删除前的恢复副本；不会被当作条目读取 |
+| 来源 | `<dataDir>/provenance.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
+| 使用计数 | `<dataDir>/usage.json` | JSON v1 | 观察性计数；尽力而为 |
+| 变更日志 | `<dataDir>/changes.jsonl` | JSON Lines | 只追加的写入/撤销日志 |
+| 隔离区 | `<dataDir>/quarantine/<id>.json` | JSON | 被拒绝的不安全候选；只保存脱敏预览和哈希 |
+| 快照 | Pi 会话 JSONL 自定义条目 `pi-dual-mem:snapshot` | 会话条目中的 JSON | 按分支冻结的注入缓存；从条目派生 |
+| 会话域 | Pi 会话 JSONL 自定义条目 `pi-dual-mem:session-domains` | 会话条目中的 JSON | 按会话覆盖激活的共享域 |
+| 域识别器 | `<agentDir>/dual-mem/domain-detectors/{tsconfig.json,*.domain.ts}` | JSON 配置和 TypeScript 模块 | 用户识别器；插件只在缺失时自动创建 `tsconfig.json` |
+| Capture（T0） | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` 和 `dream.lock` | 每条记录 JSON v1 | 供 dream 使用的原始 capture 缓冲 |
+| 临时候选（T1） | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | 持久化的 dream 提案和被拒绝的判定 |
+| Dream 输出 | `<dataDir>/dreams/<timestamp>.md` 和 `projects/<encoded-key>/checkpoint.json` | Markdown 报告和 JSON checkpoint | 运行报告和幂等状态 |
+| 待审队列 | 进程内存（`src/pending.ts`） | 内存 Map | 临时待确认写入；这个存储不持久化它 |
+
+## 计划中 / 尚未实现
+
+当前修订中没有只停留在计划中的 ADR-0028 存储路径：`captures/`、`provisional/`、`dreams/`、`dream.lock`、报告和 checkpoint 已由 `src/capture-store.ts`、`src/provisional-store.ts` 和 `src/dream.ts` 实现。issue #39 写在这些文件落地之前，因此把它们称为“计划中”；本文把它们当作实时存储，避免留下过时的“planned”标签。未来新增存储时，应在这里新增一节。
+
+## 配置文件
+
+### 用户配置：`<agentDir>/pi-dual-mem.json`
+
+用途：插件级设置的唯一文件。它是扁平 JSON（不是 YAML），由 `src/config.ts` 中的 `loadConfig()` 通过 `userConfigPath(agentDir)` 读取。
+
+拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
+
+写入者：`src/config-writer.ts` 中的 `addDomainDefinition()`，由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发。它读取现有对象，校验新域的名字/说明和现有 `domainDefinitions` 形状，然后：
+
+- 把现有文件复制到 `<configPath>.bak`（覆盖上一个备份）；
+- 写入 `<configPath>.tmp`；
+- 原子地把临时文件重命名为配置路径。
+
+拒绝写入时文件保持逐字节不变。这个配置写入没有锁；写入失败时可能留下 `.tmp` 文件。成功校验后重写时，插件保留未知的现有键，并在设置域定义时先写入 `$schema`。
+
+示例：
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
+  "dataDir": "~/.pi/agent/dual-mem",
+  "domainDefinitions": {
+    "pi-plugin": { "name": "pi-plugin", "description": "Knowledge about Pi plugins" }
+  },
+  "capture": { "assistant": false, "thinking": false },
+  "dream": { "model": null }
+}
+```
+
+### 项目配置：`<project>/.pi/pi-dual-mem.json`
+
+用途：按项目覆盖，由 `src/config.ts` 中的 `projectConfigPath(cwd)` 读取。只接受 `PROJECT_CONFIG_KEYS` 中的键：`domains` 和 `writePolicy`；`$schema` 被容忍，但不参与校验。其他键会产生警告，并从有效项目值中删除。数组会整份替换用户级数组。插件对这个文件只读；没有代码写入它，因此在项目中激活域需要手动编辑（或使用 `/dual-mem domains` 的会话覆盖，存入会话 JSONL）。
+
+文件缺失是正常情况。JSON 非法或值不是对象会产生警告并按缺失处理；单个值非法会警告并使用默认值。旧的 `settings.json` 键 `"pi-dual-mem"` 不再读取；会有一条警告指向新配置文件。
+
+### Schema：`pi-dual-mem.schema.json`
+
+用途：用户配置和项目配置的编辑器校验。它位于包/仓库根，随打包文件发布，不复制到数据目录。两个配置读取器都接受 `$schema` 键；写入器默认使用 `src/config.ts` 中的 `SCHEMA_URL`。
+
+## 核心记忆：条目和派生索引
+
+### 条目库
+
+`DomainLayout` 和 `DomainStores`（`src/domain-store.ts`、`src/domain-stores.ts`）把位置映射到目录：
+
+- global：`<dataDir>/global/entries/`
+- self（当前项目）：`<dataDir>/domains/self/<encodedProjectKey>/entries/`
+- 共享域：`<dataDir>/domains/shared/<domain-name>/entries/`
+
+`MemoryLocation` 是 `"global"`、`"self"` 或共享域名。共享库按激活顺序解析；未定义的激活域会跳过并警告。
+
+旧布局：较旧的 `<dataDir>/projects/<encodedKey>/MEMORY.md`（以及可选的 `.dates.json`）会在首次解析时迁移，前提是自身域目录不存在。旧目录重命名为 `domains/self/<encodedKey>/`，`MEMORY.md` 的每一行变成一个条目文件，原始文件保留为备份树中的 `MEMORY.md.bak`（没有备份目录时放在文件旁边）。如果新旧目录都存在，旧目录保持不动并警告。迁移是幂等的，只在旧文件/目录存在时运行；见 `src/domain-store.ts` 中的 `migrateLegacyProject()` 和 `convertLegacyMemoryFile()`。
+
+### 条目文件格式
+
+`src/entry-file.ts` 定义了一种刻意最小的 Markdown 格式：行式 frontmatter，不是通用 YAML。已知键只有 `name`、`description`、`type`、`created`、`modified`。`name` 必需；`description` 可选（缺失时索引从正文派生）；`type` 是 `preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`、`user-profile` 之一。未知键或未闭合的块会让文件无效。
+
+```markdown
+---
+name: Check git state before editing
+description: Verify branch and dirty files before touching a worktree
+type: convention
+created: 2026-12-17T10:00:00.000Z
+modified: 2026-12-17T10:00:00.000Z
+---
+
+Run `git --no-pager status -sb` before editing files.
+```
+
+来自 `src/entry-file.ts` 和配置的上限：名字最多 120 字符，正文默认 4,000 字符，描述默认 200 字符，派生索引默认每个库 12,000 字符（`indexCharLimit`）。正文除行尾归一化和去掉首尾空行外按原样保存；注入只发送派生索引行，从不发送正文。
+
+文件名是 `slugForName()` 生成的 slug：禁用文件名字符变成 `_`，末尾的点和空格删除，空名字变成 `entry`，超过 80 个 UTF-8 字节的名字会按完整字符截断并追加 `-<sha256[0..8]>`。如果新条目的 `<slug>.md` 已存在，`freeSlugPath()` 会尝试 `<slug>-2.md`、`<slug>-3.md`，依此类推。条目的逻辑键是 frontmatter 中的 `name`，不是文件名。
+
+### 读取、写入和损坏行为
+
+`src/entry-store.ts` 中的 `EntryStore` 读取库目录中的每个 `*.md`，但排除 `*.md.bak`；目录缺失按空库读取。无效文件被跳过，收集为带原因的 `InvalidEntryFile`，由 status/audit 报告，而不是自动修复。派生索引的排序是分类顺序、创建时间、名字。
+
+每次 upsert 和 delete 都通过 `src/store.ts` 中的 `withLock()` 获取库锁 `<entriesDir>.lock`（独占 `open("wx")`，最多等待 2 秒，锁文件 10 秒后视为陈旧，在 `finally` 中删除）。写入是直接的 `writeFile` 调用（不是临时文件重命名）；覆盖或删除现有条目前，存储会把它复制到 `<backupDir>/<basename>.md.bak`。生产环境的 `backupDir` 是：
+
+- global：`<dataDir>-bak/global/entries/`
+- self：`<dataDir>-bak/domains/self/<encodedKey>/entries/`
+- shared：`<dataDir>-bak/domains/shared/<domain>/entries/`
+
+每个条目文件只有一份备份副本，下次修改时覆盖。备份失败会抛出 `MemoryUnavailableError`，并让操作不成功。写失败理论上可能留下部分写入的文件，因为存储不通过临时重命名写入；解析器随后会把该文件报告为无效，而不是静默当作有效条目。删除会移除条目文件并保留备份。`src/entry-move.ts` 中的跨库搬移先写目标、再删源，如果删源失败会尝试回滚目标；两个库使用不同的锁，因此两步之间崩溃不是跨两个存储的原子操作。
+
+谁写条目：`dual_mem_upsert`、`dual_mem_delete`、`dual_mem_move`、`/dual-mem undo`、确认后的 `/dual-mem confirm` 待写入、确认后的启发式整理，以及确认后的 dream 候选。谁读条目：注入快照构建、`dual_mem_read`、`dual_mem_list_memories`、status/audit、旧布局迁移和 dream 扫描。
+
+除了读取条目文件，没有保存的索引或容量计数器。删除条目文件就是删除记忆；删除备份文件只移除恢复副本，不影响当前条目。无效条目文件和备份永远不会被插件静默删除。
+
+## 旁路状态和审计存储
+
+### 来源：`<dataDir>/provenance.json`
+
+用途：记住每个条目的信任等级和来源，而不修改条目 Markdown。`src/provenance.ts` 用 `<path>.lock` 和临时文件+重命名保护它；来源操作是尽力而为，从记忆写入路径中永不抛错。
+
+格式：带 `version: 1` 和 `entries` 的 JSON 对象，键是库相对条目目录加条目名，所有平台都用 `/`。示例键形如 `global/entries/<entry-name>` 或 `domains/shared/pi-plugin/entries/<entry-name>`。
+
+```json
+{
+  "version": 1,
+  "entries": {
+    "global/entries/Check git state before editing": {
+      "level": "manual",
+      "source": "upsert",
+      "createdAt": "2026-12-17T10:00:00.000Z"
+    }
+  }
+}
+```
+
+等级是 `manual`、`model`、`capture`；来源是 `upsert`、`confirm`、`curate-heuristic`、`curate-model`、`legacy`。直接工具写入记录 `manual`/`upsert`；确认的待确认工具写入记录 `manual`/`confirm`；确认的启发式整理记录 `manual`/`curate-heuristic`；确认的 dream 候选记录 `manual`/`curate-model`（写入本身仍标记为 manual，因为由人确认）；reset 会把所有现有目标重建为 `manual`/`legacy`。搬移保留源记录的等级/来源/创建时间；删除会移除记录。`model` 和 `capture` 标签永远不会通过当前注入门，注入门只接受 `manual`。
+
+缺失、不可读或无效的旁路文件失败关闭：`read()` 返回 `ok: false`，每个条目解析为 `capture`，因此在旁路文件修复前没有任何条目能通过 `manual` 注入门。只要任一记录或顶层形状无效，校验就拒绝整个旁路文件，不会挽救单条记录。`src/provenance.ts` 中存在 reset 辅助函数 `ProvenanceStore.reset()`，但当前源码中没有 `/dual-mem` 命令或工具调用它；今天的恢复方式是手动修复/替换或代码级调用，UI 会警告旁路文件不可用。删除旁路文件不是无操作：它会移除信任标签并抑制注入，直到重新创建。
+
+### 使用计数：`<dataDir>/usage.json`
+
+用途：记录注入、读取和列表的观察性计数。`src/usage.ts` 使用 `<path>.lock` 和临时文件+重命名；所有修改都吞掉锁/写错误，因为使用计数绝不能导致记忆操作失败。
+
+格式：version 1，键是库相对条目目录，与来源相同的归一化（`global/entries/<name>`、`domains/self/<encoded>/entries/<name>`、`domains/shared/<domain>/entries/<name>`）。每条记录有整数 `injections`、`reads`、`lists`，以及可选的 ISO `lastUsedAt`。
+
+```json
+{
+  "version": 1,
+  "entries": {
+    "global/entries/Check git state before editing": {
+      "injections": 3,
+      "reads": 1,
+      "lists": 0,
+      "lastUsedAt": "2026-12-17T10:05:00.000Z"
+    }
+  }
+}
+```
+
+写入者在捕获新冻结快照时调用 `recordInjections()`（复用现有快照时不调用，status 的查看会传 `recordUsage: false`），唯一成功的按名读取调用 `recordRead()`，列表页实际返回的每个条目调用 `recordLists()`，成功删除调用 `deleteEntry()`，成功搬移调用 `moveEntry()`。`/dual-mem status reset` 调用 `reset()`，在同一把锁下删除文件。文件缺失或损坏会在下一次读/写时按空处理；插件绝不会因为它而让记忆操作失败。计数没有自动保留或迁移，撤销也不会回滚计数。`status`、audit、确定性 dream 发现和报告会读取它；删除文件只会重置计数。
+
+### 变更日志：`<dataDir>/changes.jsonl`
+
+用途：供 `/dual-mem log` 和 `/dual-mem undo` 使用的只追加历史。`src/changes.ts` 中的 `ChangeLog` 用 `appendFile` 追加一个 JSON 对象加换行；没有锁、轮转或保留上限。`read()` 跳过空行、格式错误的 JSON 和形状校验失败的记录；文件缺失按空列表读取。
+
+示例记录（字段随操作变化；旧记录会省略可选字段）：
+
+```json
+{"id":"8b6c...","timestamp":"2026-12-17T10:00:00.000Z","scope":"global","operation":"upsert","oldContent":null,"newContent":"Run git status before editing.","oldCategory":null,"newCategory":"convention","name":"Check git state before editing","oldDescription":null,"newDescription":"Verify branch and dirty files","storePath":"/home/user/.pi/agent/dual-mem/global/entries"}
+```
+
+操作是 `upsert`、`delete`、`move` 和 `undo`；记录包含旧/新内容、分类和描述、scope/domain、搬移的可选目标 scope/domain、撤销记录的 `undoneId`，以及源/目标存储路径。成功且内容有变化的写入追加记录；撤销追加一条 `undo` 记录，而不是编辑历史。删除文件会丢失撤销和日志历史，但不改变条目。部分写入的一行只会影响该行之后的读取。
+
+### 隔离区：`<dataDir>/quarantine/<id>.json`
+
+用途：保留不安全整理文本或模型提案的证据，而不持久化不安全的原文。`src/quarantine.ts` 中的 `QuarantineStore` 每条记录写一个 JSON 文件，`<id>` 形如 `q-<uuid>`，使用临时文件+重命名；因为 id 唯一，没有锁。`list()` 忽略不可读或无效文件，目录缺失按空处理；`get()` 校验 id 和文件内容；`delete()` 删除一条记录文件。记录没有自动过期。
+
+```json
+{
+  "id": "q-2f7c...",
+  "source": "model",
+  "rule": "prompt-override",
+  "preview": "[REDACTED] preview text ...",
+  "originalHash": "sha256-of-original",
+  "createdAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+规则是 `injection-tag`、`role-marker`、`prompt-override`、`secret-private-key`、`secret-assignment` 和 `secret-token`。`preview` 已脱敏并中和，上限约 240 字符；`originalHash` 是原文的 SHA-256；原始文本从不存储。`source: "capture"` 由启发式整理使用（`src/curate.ts`）；`source: "model"` 由 dream 候选处理使用（`src/dream.ts`）。原始 capture 清洗会在写 T0 前拒绝类似注入的用户提示，并且不会创建隔离记录。该目录由 `/dual-mem quarantine list|show|delete` 引用；删除记录不改变条目。
+
+## 会话级状态（位于 Pi 会话 JSONL 中）
+
+这些不是 `<dataDir>` 下的文件。它们由 `pi.appendEntry()` 写入 Pi 核心管理的当前 Pi 会话 JSONL；生命周期跟随会话的分支/fork/压缩/恢复。
+
+### 快照：自定义类型 `pi-dual-mem:snapshot`
+
+`src/snapshot.ts` 中的 `SnapshotService` 捕获渲染后的 `global` 和 `domains` 块以及预算元数据一次，然后持久化一个自定义条目：
+
+```json
+{
+  "sessionId": "session-id",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "global": "- [convention] ...",
+  "domains": "...",
+  "budget": { "limit": 30000, "used": 1200, "hidden": 0, "overLimitBy": 0, "unreadable": [] }
+}
+```
+
+`ensure()` 复用分支上该会话最新的快照，包括 fork 回退行为，避免重新捕获；`refresh()` 重新捕获并追加另一个条目。`findLatestSnapshot()` 忽略格式错误或与旧版本不兼容的负载；使用 `project` 而不是 `domains` 的旧快照仍可作为旧版自身域文本读取。自定义条目缺失或损坏只会在需要时触发新捕获。快照从条目派生，会话丢弃时可以安全丢失；从活动会话中删除它会丢失冻结视图，直到刷新/压缩。会话由 Pi 管理，不由插件管理。
+
+### 会话域：自定义类型 `pi-dual-mem:session-domains`
+
+`src/session-domains.ts` 把 `/dual-mem domains` 的选择存为：
+
+```json
+{
+  "sessionId": "session-id",
+  "domains": ["pi-plugin", "git"],
+  "createdAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+分支上最新的有效匹配条目获胜；fork 回退使用分支上最新的条目。缺失或无效条目回退到配置的激活域列表。该条目只覆盖该会话的共享域激活，从不编辑 `.pi/pi-dual-mem.json`。
+
+### 待审队列（内存中）
+
+`src/pending.ts` 中的 `PendingWrites` 是 `writePolicy: "confirm"` 下创建的待确认写入的进程内 Map。工具写入以及被扣留等待确认的启发式/启发式确认写入会获得类似 `pending-1` 的 id；它们不由这个队列持久化，除非其他东西（例如 dream 候选）持久化了对应的临时记录，否则在 reload/重启时丢失。确认会执行存储的回调，并记录来源/变更日志/使用计数副作用；拒绝会调用可选的 reject hook。Dream 候选单独持久化在 `provisional/` 中，并加载到项目的审阅面板；不要混淆两者的生命周期。
+
+## 域识别器和元数据
+
+`src/domain-detectors.ts` 通过 TypeScript 感知的加载器（`createRequire` 加生成的加载器路径）读取 `<agentDir>/dual-mem/domain-detectors/` 下排序后的 `*.domain.ts`。插件不写任何 `*.domain.ts`；这些文件属于用户（例如本机观察到的 `code.domain.ts`）。
+
+插件首次使用时会在缺失时自动创建 `domain-detectors/` 目录和 `tsconfig.json`，使用严格 TypeScript 设置并包含 `**/*.domain.ts`。现有 `tsconfig.json` 永远不会被覆盖。无效的识别器导出、加载错误、重名、`detect()` 抛错或非布尔结果会产生警告，并在该次读取中忽略。数据目录下没有额外的域元数据文件：域定义在用户配置的 `domainDefinitions`，零代码识别规则在 `domainDetectors`，共享域条目在 `domains/shared/<name>/entries/`。
+
+## ADR-0028 capture / dream 管线（已实现）
+
+管线按 `encodeProjectKey(projectKey)` 分项目，把原始观察、dream 提案、运行报告和 checkpoint 存为独立存储。它从不直接写正式记忆条目；必须由人确认提案。
+
+### T0 capture：`<dataDir>/captures/<encoded-key>/`
+
+布局和所有权：
+
+- `records/<id>.json`：由 `src/index.ts` 中的 capture 钩子和 `src/capture-store.ts` 中的 `CaptureStore` 写入的活动 capture 记录。
+- `archive/<id>.json`：成功 dream 运行后移动到这里的历史记录。
+- `dream.lock`：每个项目的 dream 锁文件，保存 `{ pid, sessionId, startedAt }`。
+
+记录格式 `CaptureRecord`（`v: 1`、`id`、`projectKey`、`root`、`cwd`、`sessionId`、`createdAt`、`kind`，以及按 kind 的字段）：
+
+- `kind: "user"`：`text` = 经过密钥脱敏和注入扫描后的用户提示。
+- `kind: "tool"`：`tool: { name, outcome: "ok"|"failed", target? }`；target 是一个脱敏的单行代表性参数，最多 240 字符；完整参数和工具结果不存储。
+- `kind: "assistant"`：可选的 `text` 和/或 `thinking`，仅在 `capture.assistant` / `capture.thinking` 启用时记录（两者默认 `false`）。
+
+```json
+{
+  "v": 1,
+  "id": "20261217T100000123Z-6ce9053f",
+  "projectKey": "github.com__mystery4f__pi-dual-mem",
+  "root": "/home/user/work/pi-dual-mem",
+  "cwd": "/home/user/work/pi-dual-mem",
+  "sessionId": "session-id",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "kind": "user",
+  "text": "Please check the persistence docs."
+}
+```
+
+生命周期和失败行为：
+
+- 写入按会话在进程内串行，先写 `<path>.tmp-<pid>-<time>`，再原子重命名为 `<id>.json`；一个活动项目最多 10,000 条记录。去重窗口按会话/kind 为 10 秒；用户/助手文本会脱敏并做注入扫描（正文不截断）；工具 target 在 240 字符截断前脱敏；命中注入规则的文本会被跳过而不是存储；capture 失败在钩子调用方每个会话最多警告一次。
+- 读取忽略缺失目录；损坏或无效 JSON 文件计为 `unreadable` 并留在磁盘上。`scanSnapshot()` 只读取最近 120 条活动记录作为可消费窗口，并报告 `outsideWindow`；`readHistory()` 读取活动加归档，按 id 去重并按时间排序，供 dream 上下文使用。
+- `archive()` 原子地把选中的活动文件重命名到 `archive/`；源缺失但目标已存在视为已移动（幂等重试）。移动失败的文件留在活动区。归档文件没有自动保留或清理；删除活动记录会丢失未消费的观察，删除归档记录会改变以后提供给 dream 的历史。
+
+### T1 临时候选：`<dataDir>/provisional/<encoded-key>/`
+
+布局和格式：
+
+- `active/<id>.json`：待处理和已拒绝的候选。
+- `archive/<id>.json`：成功确认后移动到这里。
+
+`src/provisional-store.ts` 中的 `ProvisionalStore` 把 id 派生为 `dream-<sha256(projectKey + "\\n" + signature) 的前 8 个十六进制字符>`，其中 signature 是 `action|scope|domain|normalized-name`。候选包含 `id`、`projectKey`、`action: "upsert"|"delete"`、`scope: "global"|"domain"`、可选 `domain`、`category`、`name`、`description`、可选 `content`、`reason`、`status: "pending"|"refused"`、`source: "dream"`、`createdAt`、`updatedAt`，以及可选 `scan: { total, scanned, outsideWindow }`。
+
+```json
+{
+  "id": "dream-274ffb53",
+  "projectKey": "github.com__mystery4f__pi-dual-mem",
+  "action": "upsert",
+  "scope": "domain",
+  "domain": "pi-plugin",
+  "category": "gotcha",
+  "name": "Do not edit files with bash",
+  "description": "Use the anchored edit tool instead",
+  "content": "...",
+  "status": "pending",
+  "source": "dream",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "updatedAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+生命周期：save 通过临时文件+重命名写入 `<id>.json`；已有 id 保留之前的状态和创建时间，同时更新内容；拒绝把 `status: "refused"` 写入活动文件，保留文本和判定供以后的 dream 摘要和冲突检查使用；确认把文件移动到 `archive/`；`listActive()` 忽略损坏文件。候选更新没有锁，因此并发会话可能覆盖同一个候选文件；issue #42 跟踪这个并发限制。活动和归档文件没有自动过期；拒绝记录有意留在 `active/` 中作为持久判定，归档文件不会被活动列表加载。
+
+### Dream 运行：`<dataDir>/dreams/` 和项目 checkpoint
+
+`src/dream.ts` 协调手动 `/dual-mem dream-run`。它通过 `acquireDreamLock()` 获取项目锁 `<dataDir>/captures/<encoded-key>/dream.lock`；竞争运行会收到 `"Dream is already running for this project."`；超过 10 分钟的锁视为陈旧，删除一次后重试。锁在 `finally` 中释放。
+
+运行在写入任何东西之前校验模型响应。模型/校验/上下文失败时，它把 capture 留在 `records/`，不创建报告或改变 checkpoint，并报告错误；成功运行会：
+
+- 写 Markdown 报告 `<dataDir>/dreams/<timestamp>.md`，包含宿主生成的摘要/头部、确定性发现、模型报告和候选说明；文件名时间戳是 UTC，`:` 和 `.` 替换为 `-`；
+- 在共享扫描器之后，把接受的候选保存到 `provisional/<encoded-key>/active/`，把不安全的候选保存到 `quarantine/`；
+- 更新 `<dataDir>/dreams/projects/<encoded-key>/checkpoint.json`；
+- 把实际消费的扫描记录从 `records/` 移动到 `archive/`，并从 checkpoint 的 `pendingArchive` 中清除成功处理的归档 id。
+
+报告用直接 `writeFile` 写入（非原子）；如果报告写入失败，运行会警告并在更新 checkpoint/消费归档之前返回，把 capture 留在活动区供下次尝试。报告是面向用户的历史，不会作为 dream 输入读回。它们会累积且没有自动清理；旧报告可以手动归档或删除，不影响条目或 checkpoint。
+
+Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文件+重命名）：
+
+```json
+{
+  "version": 1,
+  "projectKey": "github.com__mystery4f__pi-dual-mem",
+  "rounds": 2,
+  "lastSuccessAt": "2026-12-17T10:00:00.000Z",
+  "lastScannedIds": ["20261217T100000123Z-6ce9053f"],
+  "pendingArchive": [],
+  "updatedAt": "2026-12-17T10:00:01.000Z"
+}
+```
+
+缺失或无法解析的 checkpoint 会归一化为全新的初始 checkpoint（version 1、rounds 0、空 id 列表），因此损坏是静默的，并会丢失恢复/幂等状态。Checkpoint 文件在 dream 锁下写入；dream 运行活动期间不要删除它们。报告、checkpoint 和锁可以安全查看；删除 checkpoint 会丢失运行历史/幂等元数据，但不丢失记忆条目；删除活动 capture 可能丢失从未扫描过的观察。
+
+## 所有权和数据流
+
+```text
+配置文件 ──► DomainLayout / DomainStores ──► entries/<slug>.md（权威）
+                                                   │
+                                                   ├─► provenance.json（信任标签）
+                                                   ├─► usage.json（计数：读/列表/注入）
+                                                   ├─► changes.jsonl（写入/撤销日志）
+                                                   └─► 派生快照（会话 JSONL）──► 注入提示词
+
+captures/records（T0）──► dream 运行 + 历史 + checkpoint
+                             ├─► quarantine/<id>.json（不安全提案）
+                             ├─► provisional/active/<id>.json（T1 待处理/拒绝）
+                             ├─► dreams/<timestamp>.md
+                             ├─► dreams/projects/<project>/checkpoint.json
+                             └─► captures/archive/<id>.json（已消费）
+                                      │
+provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
+                                      ├─► provisional/archive/<id>.json（已确认）
+                                      └─► provisional/active/<id>.json status=refused（已拒绝）
+```
+
+权威规则：
+
+- `entries/` 是唯一权威内容。其他东西都可以重建、重置或作为状态展示；任何旁路文件都不应被手工编辑成另一份记忆来源。
+- 来源控制条目是否通过注入门；来源缺失/损坏时失败关闭为 `capture`，因此在恢复前不会注入任何条目。
+- 使用计数是观察性、尽力而为的；它绝不阻止记忆操作，重置它也不改变条目。
+- `changes.jsonl` 是只追加的审计/撤销日志；删除它只丢失撤销历史，不丢失记忆内容。
+- 待审队列本身是临时进程状态；dream 候选在 `provisional/active/` 中持久，直到确认/拒绝。
+- Capture/dream 状态是上游草稿材料。确认之前，它永远不会进入 `entries/`、注入、`provenance.json` 或正式记忆工具。
+- 快照和会话域覆盖是派生/会话本地的；它们持久化在 Pi 会话 JSONL 中，而不是 `<dataDir>`。
+
+## 安全清理摘要
+
+| 路径 | 安全的手动操作 | 影响 |
+| --- | --- | --- |
+| `<dataDir>-bak/...` | 删除或归档旧的 `.bak` 文件 | 只丢失写入前恢复副本；条目不变 |
+| `entries/<slug>.md` | 只在你确实想删除该记忆时删除 | 权威内容被移除；索引重新计算；备份可能仍保留最后副本 |
+| `provenance.json` | 有意识地修复/重置；避免随意删除 | 缺失/损坏会把所有条目标记为 `capture` 并阻止注入（失败关闭） |
+| `usage.json` 或 `/dual-mem status reset` | 删除/重置计数 | 计数从零开始；条目不受影响 |
+| `changes.jsonl` | 归档/删除旧行或整个文件 | `undo`/`log` 历史丢失；条目不变 |
+| `quarantine/*.json` | 用 `/dual-mem quarantine delete <id>` 删除 | 证据记录被移除；条目不受影响 |
+| `captures/<key>/archive/*.json` | 审查后手动归档/删除 | 从未来 dream 上下文中移除历史；活动扫描不受影响 |
+| `captures/<key>/records/*.json` | 只在你确实想丢弃观察时删除 | 被删除的观察永远不会被扫描；活动计数下降 |
+| `provisional/<key>/archive/*.json` | 手动归档/删除 | 候选审计历史丢失；活动候选不受影响 |
+| `provisional/<key>/active/*.json` | 只在想丢弃待处理/拒绝候选时删除 | 待处理候选或持久拒绝判定丢失 |
+| `dreams/*.md` | 归档/删除旧报告 | 报告历史丢失；条目/checkpoint 不受影响 |
+| `dreams/projects/<key>/checkpoint.json` | 运行期间不要删除；手动编辑前备份 | 下次加载从新 checkpoint 开始；丢失轮次和归档重试状态 |
+| `dreams` 锁 `captures/<key>/dream.lock` | 不要管；10 分钟后陈旧 | 运行活动时删除可能导致重复 dream 运行 |
+| `domain-detectors/tsconfig.json` | 删除让插件重新生成 | 下次加载会重建编辑器/类型检查配置；用户 `*.domain.ts` 文件保留 |
+| Pi 会话快照/session-domains 条目 | 用 `/dual-mem refresh` 或 `/dual-mem domains` 重置；随会话丢弃 | 重新生成或回退到配置；不改变记忆条目 |
+
+## 源码地图
+
+- 配置和 schema：`src/config.ts`、`src/config-writer.ts`、`pi-dual-mem.schema.json`。
+- 条目和迁移：`src/entry-file.ts`、`src/entry-store.ts`、`src/entry-move.ts`、`src/domain-store.ts`、`src/domain-stores.ts`、`src/project-key.ts`。
+- 旁路状态：`src/provenance.ts`、`src/usage.ts`、`src/changes.ts`、`src/quarantine.ts`、`src/store.ts`。
+- 会话状态：`src/snapshot.ts`、`src/session-domains.ts`、`src/pending.ts`、`src/index.ts`。
+- 识别器：`src/domain-detectors.ts`、`src/domain-detector.ts`。
+- Dream/capture 管线：`src/capture-store.ts`、`src/provisional-store.ts`、`src/dream.ts`、`src/dream-durable.ts`、`src/curate.ts`、`src/commands/memory.ts`。
+- 面向用户的命令/工具：`src/tools/*.ts`、`src/commands/memory.ts`。
