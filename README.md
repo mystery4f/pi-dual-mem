@@ -17,6 +17,7 @@ The language column tells you which file is the current source of truth. Chinese
 | [`docs/adr/`](docs/adr/) | English | Architecture decision records, ADR-0001 through ADR-0028. |
 | [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | Chinese | Multi-remote and multi-repository project identity (ADR-0021). |
 | [`docs/eval-curation.md`](docs/eval-curation.md) | Chinese | Deterministic curation evaluation, holdout, and replay fixtures. |
+| [`docs/eval-replay.md`](docs/eval-replay.md) | Chinese | Replay memory-effects evaluation, frozen snapshots, task fixtures, and report isolation. |
 | [`docs/semantic-search.md`](docs/semantic-search.md) | English | Optional semantic retrieval provider and ranking behavior. |
 | [`docs/eval-semantic.md`](docs/eval-semantic.md) | English | Semantic-retrieval holdout evaluation and its limits. |
 | [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | English | Handoff notes for the dream-cycle and UI follow-up session. |
@@ -73,6 +74,7 @@ npm run probe:wire
 npm run probe:scan
 npm run eval:curation
 npm run eval:semantic
+npm run eval:replay
 npm run eval:injection
 ```
 

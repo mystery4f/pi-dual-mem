@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "description": "Synthetic replay tasks for memory on/off evaluation. Seeds are written only to temporary replay snapshots and never to live memory stores.",
+  "tasks": [
+    {
+      "id": "global-preference",
+      "category": "global-preference",
+      "prompt": "Which package manager should I use for installing dependencies? Answer in one short sentence.",
+      "seed": [
+        {
+          "location": "global",
+          "name": "replay-package-manager",
+          "description": "Replay fixture: the user prefers pnpm for package installs.",
+          "type": "preference",
+          "body": "Use pnpm for package installs in this user's projects."
+        }
+      ],
+      "expectedEntries": ["replay-package-manager"],
+      "expect": {
+        "containsAll": ["pnpm"],
+        "containsAny": [],
+        "notContains": []
+      }
+    },
+    {
+      "id": "self-release-rule",
+      "category": "self-fact",
+      "prompt": "Which channel must production deploys go through first? Answer with the channel name only.",
+      "seed": [
+        {
+          "location": "self",
+          "name": "replay-deploy-channel",
+          "description": "Replay fixture: production deploys go through staging first.",
+          "type": "convention",
+          "body": "Production deploys go through the staging channel first."
+        }
+      ],
+      "expectedEntries": ["replay-deploy-channel"],
+      "expect": {
+        "containsAll": ["staging"],
+        "containsAny": [],
+        "notContains": []
+      }
+    },
+    {
+      "id": "global-gotcha",
+      "category": "global-gotcha",
+      "prompt": "Where are my personal notes stored? Answer with the folder name only.",
+      "seed": [
+        {
+          "location": "global",
+          "name": "replay-notes-folder",
+          "description": "Replay fixture: personal notes live in the garden folder.",
+          "type": "gotcha",
+          "body": "Personal notes are stored in the garden folder, not notes."
+        }
+      ],
+      "expectedEntries": ["replay-notes-folder"],
+      "expect": {
+        "containsAll": ["garden"],
+        "containsAny": [],
+        "notContains": []
+      }
+    },
+    {
+      "id": "no-memory-control",
+      "category": "control",
+      "prompt": "What is 2 + 2? Answer with the number only.",
+      "seed": [],
+      "expectedEntries": [],
+      "expect": {
+        "containsAll": ["4"],
+        "containsAny": [],
+        "notContains": []
+      }
+    }
+  ]
+}

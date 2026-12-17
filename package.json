@@ -35,6 +35,7 @@
     "check:english": "node scripts/check-english.mjs",
     "check:docs": "node scripts/check-acceptance-links.mjs",
     "eval:curation": "node scripts/eval-curation.mjs",
+    "eval:replay": "node scripts/eval-replay.mjs",
     "eval:semantic": "node scripts/eval-semantic.mjs",
     "eval:injection": "node scripts/eval-injection.mjs",
     "test": "vitest run --passWithNoTests",

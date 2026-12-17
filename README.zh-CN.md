@@ -16,6 +16,7 @@
 | [`GLOSSARY.md`](GLOSSARY.md) | 中文 | 设计文档使用的领域术语。 |
 | [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | 中文 | 多 remote 克隆与多仓库项目的项目身份（ADR-0021）。 |
 | [`docs/eval-curation.md`](docs/eval-curation.md) | 中文 | 确定性记忆整理评估、holdout 和回放夹具。 |
+| [`docs/eval-replay.md`](docs/eval-replay.md) | 中文 | 记忆回放效果评估、冻结快照、任务夹具和报告隔离。 |
 | [`docs/review-v1.md`](docs/review-v1.md) | 中文 | v1 设计评审。 |
 | [`docs/review-response.md`](docs/review-response.md) | 中文 | v1 评审处理清单。 |
 | [`docs/scope-v1.md`](docs/scope-v1.md)、[`docs/scope-v1.1.md`](docs/scope-v1.1.md)、[`docs/scope-v1.2.md`](docs/scope-v1.2.md)、[`docs/scope-v2.md`](docs/scope-v2.md) | 中文 | 历史范围文档；当前行为以 v3 为准。 |
@@ -78,6 +79,7 @@ npm run probe:wire
 npm run probe:scan
 npm run eval:curation
 npm run eval:semantic
+npm run eval:replay
 npm run eval:injection
 ```
 
