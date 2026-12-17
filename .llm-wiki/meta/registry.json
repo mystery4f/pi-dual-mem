@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-17T14:31:25.093Z",
+  "last_updated": "2026-12-17T14:49:24.454Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -812,6 +812,23 @@
       "relevance": "high",
       "observed_at": "2026-12-17T14:25:10.297Z",
       "source_context": "pi-dual-mem config fill follow-up and ADR maintenance",
+      "created": "2026-12-17",
+      "updated": "2026-12-17"
+    },
+    "sources/obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37": {
+      "type": "source",
+      "title": "Observation: session-end dream trigger implemented and verified (#37)",
+      "tags": [
+        "pi-dual-mem",
+        "dream",
+        "issue-37",
+        "session-end"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37",
+      "relevance": "high",
+      "observed_at": "2026-12-17T14:49:24.438Z",
+      "source_context": "Implementing pi-dual-mem issue #37",
       "created": "2026-12-17",
       "updated": "2026-12-17"
     },

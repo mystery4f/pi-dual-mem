@@ -185,3 +185,6 @@
 ## [2026-12-17T14:31:25.081Z] observe
 - slug: "obs-2026-12-17-config-fill-真实命令冒烟通过", title: "config fill 真实命令冒烟通过", relevance: "high"
 
+## [2026-12-17T14:49:24.440Z] observe
+- slug: "obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37", title: "session-end dream trigger implemented and verified (#37)", relevance: "high"
+

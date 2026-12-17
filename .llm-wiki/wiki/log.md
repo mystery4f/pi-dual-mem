@@ -2,6 +2,7 @@
 
 ## 2026-12-17
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37","title":"session-end dream trigger implemented and verified (#37)"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-17-config-fill-真实命令冒烟通过","title":"config fill 真实命令冒烟通过"}
 - **retro**: {"category":"architecture","slug":"adr-extend-existing-decision-for-small-config-extension","title":"小延伸只补原 ADR，不单开 ADR"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项","title":"pi-dual-mem ADR-0017 补充 config fill 被否决选项"}

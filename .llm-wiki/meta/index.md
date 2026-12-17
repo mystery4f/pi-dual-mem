@@ -54,6 +54,7 @@
 - [[sources/obs-2026-12-17-config-fill-真实命令冒烟通过]] — Observation: config fill 真实命令冒烟通过 *(created: 2026-12-17)*
 - [[sources/obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped]] — Observation: pi-dual-mem #38 replay memory-effects evaluation shipped *(created: 2026-12-17)*
 - [[sources/obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项]] — Observation: pi-dual-mem ADR-0017 补充 config fill 被否决选项 *(created: 2026-12-17)*
+- [[sources/obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37]] — Observation: session-end dream trigger implemented and verified (#37) *(created: 2026-12-17)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -69,4 +70,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-17T14:31:25.093Z* | *Total pages: 60*
+*Last updated: 2026-12-17T14:49:24.454Z* | *Total pages: 61*
