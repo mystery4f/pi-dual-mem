@@ -1,0 +1,419 @@
+# Persistence architecture
+
+This document is the user-facing map of every file and directory `pi-dual-mem` writes or reads as state. It describes the current source, not a future proposal. It is intentionally read-only: no storage format, migration, or behavior is changed by this document.
+
+Verified against the current source on 2026-12-17. Paths under the data directory are shown relative to it unless they are configuration files.
+
+## TL;DR
+
+- The canonical memory is one Markdown file per entry under `<dataDir>/global/entries/`, `<dataDir>/domains/self/<encoded-project-key>/entries/`, or `<dataDir>/domains/shared/<domain>/entries/`. There is no stored index file; the index is derived on load.
+- `provenance.json`, `usage.json`, `changes.jsonl`, and `quarantine/` are sidecars and audit state around entries. They do not replace entries and can be separated from entry content.
+- Snapshots and session domain selections are stored as custom entries inside Pi's session JSONL, not as files under `<dataDir>`.
+- The ADR-0028 capture/dream pipeline is implemented in the current source and adds `captures/`, `provisional/`, and `dreams/` under `<dataDir>`. The original issue #39 text called these paths planned; they are live stores documented here as implemented.
+- Backups live outside the data directory: entry backups under `<dataDir>-bak/` and user-config backups next to the user config as `pi-dual-mem.json.bak`.
+
+## Paths and platform layout
+
+The default data directory is `<agentDir>/dual-mem` (commonly `~/.pi/agent/dual-mem`), where `<agentDir>` is Pi's agent directory. `dataDir` in the user config replaces it; `~` and `~/` are expanded and relative values resolve against the process working directory.
+
+The project bucket name is derived by `encodeProjectKey()` in `src/project-key.ts`: path separators become `__`, Windows-forbidden characters become `_`, trailing dots and spaces are removed, Windows device names get a leading `_`, and names over 200 UTF-8 bytes are truncated with a `-<sha2568>` suffix. This is why a project directory looks like `github.com__owner__repo` or `local__home__user__work`.
+
+Windows/POSIX differences:
+
+- The actual filesystem uses the host separator (`\` on Windows, `/` on POSIX). JSON key paths inside `provenance.json` and `usage.json` are normalized to `/` on every platform.
+- Entry files normalize BOM and CRLF/CR line endings to LF when parsed and are written with LF and one trailing newline.
+- Timestamped dream report filenames replace `:` and `.` with `-`, avoiding Windows-invalid characters.
+- The encoded project key and entry slug rules exist to keep names legal on Windows and POSIX.
+
+## At a glance
+
+| Store | Location | Format | Authority and owner |
+| --- | --- | --- | --- |
+| User config | `<agentDir>/pi-dual-mem.json` | JSON | Plugin settings; written only by `addDomainDefinition()` in `src/config-writer.ts` |
+| Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Read-only for the plugin; only `domains`, `writePolicy`, and tolerated `$schema` |
+| Schema | repo root `pi-dual-mem.schema.json` | JSON Schema draft-07 | Static package file; referenced by `$schema` URL, never written at runtime |
+| Entries | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
+| Entry backups | `<dataDir>-bak/{global,domains/...}/entries/<slug>.md.bak` | Markdown copy | Pre-write/pre-delete recovery copies; not read as entries |
+| Provenance | `<dataDir>/provenance.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
+| Usage | `<dataDir>/usage.json` | JSON v1 | Observational counters; best effort |
+| Change log | `<dataDir>/changes.jsonl` | JSON Lines | Append-only write/undo journal |
+| Quarantine | `<dataDir>/quarantine/<id>.json` | JSON | Rejected unsafe candidates; stores only redacted preview and hash |
+| Snapshots | Pi session JSONL custom entry `pi-dual-mem:snapshot` | JSON in session entry | Per-branch frozen injection cache; derived from entries |
+| Session domains | Pi session JSONL custom entry `pi-dual-mem:session-domains` | JSON in session entry | Per-session override of active shared domains |
+| Domain detectors | `<agentDir>/dual-mem/domain-detectors/{tsconfig.json,*.domain.ts}` | JSON config and TypeScript modules | User detectors; plugin auto-creates only `tsconfig.json` if missing |
+| Captures (T0) | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` and `dream.lock` | JSON v1 per record | Raw capture buffer for dream input |
+| Provisional candidates (T1) | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | Persistent dream proposals and refused verdicts |
+| Dream output | `<dataDir>/dreams/<timestamp>.md` and `projects/<encoded-key>/checkpoint.json` | Markdown report and JSON checkpoint | Run reports and idempotence state |
+| Pending review queue | Process memory (`src/pending.ts`) | In-memory map | Ephemeral pending writes; not persisted by this store |
+
+## Planned / not implemented yet
+
+At this revision there are no remaining ADR-0028 storage paths that are only planned: `captures/`, `provisional/`, `dreams/`, `dream.lock`, reports, and checkpoints are implemented in `src/capture-store.ts`, `src/provisional-store.ts`, and `src/dream.ts`. Issue #39 was written before those files landed and called them planned; this document treats them as live storage instead of leaving stale "planned" labels. Any future storage addition should get its own section here.
+
+## Configuration files
+
+### User config: `<agentDir>/pi-dual-mem.json`
+
+Purpose: the only file for plugin-wide settings. It is flat JSON (not YAML), read by `loadConfig()` in `src/config.ts` through `userConfigPath(agentDir)`.
+
+Owned keys follow `pi-dual-mem.schema.json`: `dataDir`, four character limits (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `writePolicy`, `curate.*`, `capture.*`, `dream.model`, `semantic.provider`, `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, and `domains` (project-level). The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
+
+Writer: `addDomainDefinition()` in `src/config-writer.ts`, reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool. It reads the existing object, validates the new domain name/description and existing `domainDefinitions` shape, then:
+
+- copies an existing file to `<configPath>.bak` (overwriting the previous backup),
+- writes `<configPath>.tmp`,
+- atomically renames the temporary file to the config path.
+
+Refusals leave the file byte-for-byte unchanged. There is no lock around this config write. On a failed write a `.tmp` file may remain. The plugin preserves unknown existing keys when rewriting after a successful validation, and writes `$schema` first when setting a domain definition.
+
+Example:
+
+```json
+{
+  "$schema": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
+  "dataDir": "~/.pi/agent/dual-mem",
+  "domainDefinitions": {
+    "pi-plugin": { "name": "pi-plugin", "description": "Knowledge about Pi plugins" }
+  },
+  "capture": { "assistant": false, "thinking": false },
+  "dream": { "model": null }
+}
+```
+
+### Project config: `<project>/.pi/pi-dual-mem.json`
+
+Purpose: per-project overrides read by `projectConfigPath(cwd)` in `src/config.ts`. Only keys in `PROJECT_CONFIG_KEYS` are accepted: `domains` and `writePolicy`; `$schema` is tolerated and ignored for validation. Other keys produce a warning and are deleted from the effective project values. Arrays replace the user-level array wholesale. The file is read-only for the plugin; no code writes it, so activating a domain in a project is a manual edit (or a `/dual-mem domains` session override stored in the session JSONL).
+
+A missing file is normal. Invalid JSON or a non-object value produces a warning and is treated as absent; invalid individual values warn and use defaults. The legacy `settings.json` key `"pi-dual-mem"` is no longer read; a warning points to the new config file.
+
+### Schema: `pi-dual-mem.schema.json`
+
+Purpose: editor validation for user and project config files. It lives at the package/repository root, is included in the packaged files, and is not copied into the data directory. Both config readers accept a `$schema` key; the writer defaults it to `SCHEMA_URL` from `src/config.ts`.
+
+## Core memory: entries and derived indexes
+
+### Entry libraries
+
+`DomainLayout` and `DomainStores` (`src/domain-store.ts`, `src/domain-stores.ts`) map locations to directories:
+
+- global: `<dataDir>/global/entries/`
+- self (current project): `<dataDir>/domains/self/<encodedProjectKey>/entries/`
+- shared domain: `<dataDir>/domains/shared/<domain-name>/entries/`
+
+`MemoryLocation` is `"global"`, `"self"`, or a shared domain name. Shared stores are resolved in activation order; undefined active domains are skipped with a warning.
+
+Legacy layout: an older `<dataDir>/projects/<encodedKey>/MEMORY.md` (and optional `.dates.json`) is migrated on first resolution if the self-domain directory does not exist. The old directory is renamed to `domains/self/<encodedKey>/`, each `MEMORY.md` line becomes an entry file, and the original is kept as `MEMORY.md.bak` in the backup tree (or next to the file when no backup directory was supplied). If both old and new directories exist, the old one is left untouched with a warning. The migration is idempotent and runs only while the legacy file/directory exists; see `migrateLegacyProject()` and `convertLegacyMemoryFile()` in `src/domain-store.ts`.
+
+### Entry file format
+
+`src/entry-file.ts` defines a deliberately minimal Markdown format: a line-oriented frontmatter block, not general YAML. Known keys are only `name`, `description`, `type`, `created`, `modified`. `name` is required; `description` is optional (the index derives one from the body when absent); `type` is one of `preference`, `architecture`, `decision`, `convention`, `gotcha`, `workflow`, `user-profile`. Unknown keys or an unclosed block make the file invalid.
+
+```markdown
+---
+name: Check git state before editing
+description: Verify branch and dirty files before touching a worktree
+type: convention
+created: 2026-12-17T10:00:00.000Z
+modified: 2026-12-17T10:00:00.000Z
+---
+
+Run `git --no-pager status -sb` before editing files.
+```
+
+Limits from `src/entry-file.ts` and config: name at most 120 characters, body default 4,000 characters, description default 200 characters, and a derived index budget default 12,000 characters per library (`indexCharLimit`). The body is stored as-is apart from line-ending normalization and trimming leading/trailing blank lines; injection sends only the derived index line, never the body.
+
+The filename is a slug from `slugForName()`: forbidden filename characters become `_`, trailing dots/spaces are removed, empty names become `entry`, and names over 80 UTF-8 bytes are truncated to a whole character plus `-<sha256[0..8]>`. If a file named `<slug>.md` already exists for a new entry, `freeSlugPath()` tries `<slug>-2.md`, `<slug>-3.md`, and so on. The entry's logical key is its frontmatter `name`, not its filename.
+
+### Read, write, and corruption behavior
+
+`EntryStore` in `src/entry-store.ts` reads every `*.md` in the library directory except `*.md.bak`; missing directories read as empty. Invalid files are skipped, collected as `InvalidEntryFile` entries with a reason, and reported by status/audit rather than repaired automatically. Sorting for the derived index is by category order, creation timestamp, then name.
+
+Every upsert and delete takes the library lock `<entriesDir>.lock` through `withLock()` in `src/store.ts` (exclusive `open("wx")`, waits up to 2 seconds, treats a lock file as stale after 10 seconds, removes it in `finally`). Writes are direct `writeFile` calls (not temporary-file rename); before overwriting or deleting an existing entry the store copies it to `<backupDir>/<basename>.md.bak`. Production passes `backupDir` as:
+
+- global: `<dataDir>-bak/global/entries/`
+- self: `<dataDir>-bak/domains/self/<encodedKey>/entries/`
+- shared: `<dataDir>-bak/domains/shared/<domain>/entries/`
+
+There is one backup copy per entry file, overwritten on the next modification. Backup failures throw `MemoryUnavailableError` and leave the operation unsuccessful. A write failure can theoretically leave a partially written file because the store does not write through a temporary rename; the parser then reports that file as invalid rather than silently treating it as a valid entry. Deletion removes the entry file and keeps its backup. Cross-library moves in `src/entry-move.ts` write the target first, delete the source, and attempt to roll back the target if source deletion fails; the two libraries use separate locks, so a crash between those steps is not atomic across both stores.
+
+Who writes entries: `dual_mem_upsert`, `dual_mem_delete`, `dual_mem_move`, `/dual-mem undo`, confirmed `/dual-mem confirm` pending writes, confirmed heuristic curation, and confirmed dream candidates. Who reads them: injection snapshot construction, `dual_mem_read`, `dual_mem_list_memories`, status/audit, legacy migration, and dream scans.
+
+There is no stored index or capacity counter other than reading the entry files. Deleting entry files is deleting memory; deleting backup files only removes recovery copies and does not affect current entries. Invalid entry files and backups are never silently removed by the plugin.
+
+## Sidecar and audit stores
+
+### Provenance: `<dataDir>/provenance.json`
+
+Purpose: remember the trust level and origin of each entry without modifying entry Markdown. `src/provenance.ts` guards it with `<path>.lock` and atomic temp+rename; provenance operations are best effort and never throw from memory write paths.
+
+Format: JSON object with `version: 1` and `entries`, keyed by store-relative entry directory plus entry name using `/` on every platform. Example keys look like `global/entries/<entry-name>` or `domains/shared/pi-plugin/entries/<entry-name>`.
+
+```json
+{
+  "version": 1,
+  "entries": {
+    "global/entries/Check git state before editing": {
+      "level": "manual",
+      "source": "upsert",
+      "createdAt": "2026-12-17T10:00:00.000Z"
+    }
+  }
+}
+```
+
+Levels are `manual`, `model`, and `capture`; sources are `upsert`, `confirm`, `curate-heuristic`, `curate-model`, and `legacy`. Direct tool writes record `manual`/`upsert`; confirmed pending tool writes record `manual`/`confirm`; confirmed heuristic curation records `manual`/`curate-heuristic`; confirmed dream candidates record `manual`/`curate-model` (the write itself is still marked manual because a person confirmed it); a reset rebuilds all existing targets as `manual`/`legacy`. Moves preserve the source record's level/source/createdAt; deletes remove it. `model` and `capture` labels never pass the current injection gate, which accepts only `manual`.
+
+Missing, unreadable, or invalid sidecars fail closed: `read()` returns `ok: false`, every entry resolves to `capture`, and therefore none passes the `manual` injection gate until the sidecar is repaired. Validation rejects the whole sidecar if any record or the top-level shape is invalid; it does not salvage individual records. A reset helper exists as `ProvenanceStore.reset()` in `src/provenance.ts`, but no `/dual-mem` command or tool in the current source calls it; recovery today is manual repair/replacement or a code-level call, and the UI warns about the unavailable sidecar. Deleting the sidecar is not a no-op: it removes trust labels and suppresses injection until recreated.
+
+### Usage: `<dataDir>/usage.json`
+
+Purpose: observational counters for injected, read, and listed entries. `src/usage.ts` uses `<path>.lock` and temp+rename; all mutations swallow lock/write errors because usage must never fail a memory operation.
+
+Format: version 1 with store-relative entry-directory keys, the same normalization as provenance (`global/entries/<name>`, `domains/self/<encoded>/entries/<name>`, `domains/shared/<domain>/entries/<name>`). Each record has integer `injections`, `reads`, and `lists`, plus optional ISO `lastUsedAt`.
+
+```json
+{
+  "version": 1,
+  "entries": {
+    "global/entries/Check git state before editing": {
+      "injections": 3,
+      "reads": 1,
+      "lists": 0,
+      "lastUsedAt": "2026-12-17T10:05:00.000Z"
+    }
+  }
+}
+```
+
+Writers call `recordInjections()` when a new frozen snapshot is captured (not when an existing snapshot is reused, and status peeks pass `recordUsage: false`), `recordRead()` for a unique successful named read, `recordLists()` for each entry actually returned by a list page, `deleteEntry()` on a successful delete, and `moveEntry()` on a successful move. `/dual-mem status reset` calls `reset()`, which deletes the file under the same lock. A missing or damaged file is treated as empty on the next read/write; the plugin never fails memory operations because of it. Counters have no automatic retention or migration and undo does not roll them back. `status`, audit, deterministic dream findings, and reports read them; deleting the file merely resets counters.
+
+### Change log: `<dataDir>/changes.jsonl`
+
+Purpose: append-only history used by `/dual-mem log` and `/dual-mem undo`. `ChangeLog` in `src/changes.ts` appends one JSON object followed by a newline with `appendFile`; there is no lock, rotation, or retention limit. `read()` skips blank lines, malformed JSON, and records failing shape validation; a missing file reads as an empty list.
+
+Example record (fields vary by operation; optional fields are omitted on older records):
+
+```json
+{"id":"8b6c...","timestamp":"2026-12-17T10:00:00.000Z","scope":"global","operation":"upsert","oldContent":null,"newContent":"Run git status before editing.","oldCategory":null,"newCategory":"convention","name":"Check git state before editing","oldDescription":null,"newDescription":"Verify branch and dirty files","storePath":"/home/user/.pi/agent/dual-mem/global/entries"}
+```
+
+Operations are `upsert`, `delete`, `move`, and `undo`; records carry old/new content, categories and descriptions, scope/domain, optional target scope/domain for moves, `undoneId` for undo records, and source/target store paths. Successful non-unchanged writes append records; undo appends an `undo` record rather than editing history. Deleting the file loses undo and log history but does not change entries. A partially written line affects only that line on subsequent reads.
+
+### Quarantine: `<dataDir>/quarantine/<id>.json`
+
+Purpose: retain evidence about unsafe curated or model-proposed text without persisting the unsafe original. `QuarantineStore` in `src/quarantine.ts` writes one JSON file per record with `<id>` of the form `q-<uuid>`, using a temporary file and rename; there is no lock because ids are unique. `list()` ignores unreadable or invalid files and a missing directory is empty; `get()` validates the id and file contents; `delete()` removes one record file. Records have no automatic expiry.
+
+```json
+{
+  "id": "q-2f7c...",
+  "source": "model",
+  "rule": "prompt-override",
+  "preview": "[REDACTED] preview text ...",
+  "originalHash": "sha256-of-original",
+  "createdAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+Rules are `injection-tag`, `role-marker`, `prompt-override`, `secret-private-key`, `secret-assignment`, and `secret-token`. `preview` is redacted and neutralized, capped at about 240 characters; `originalHash` is SHA-256 of the original text; the raw original is never stored. `source: "capture"` is used by heuristic curation (`src/curate.ts`); `source: "model"` is used by dream candidate processing (`src/dream.ts`). Raw capture sanitization rejects injection-like user prompts before T0 writing and does not create a quarantine record. The directory is referenced by `/dual-mem quarantine list|show|delete`; deleting records does not change entries.
+
+## Session-scoped state (inside Pi session JSONL)
+
+These are not files under `<dataDir>`. They are written by `pi.appendEntry()` into the active Pi session JSONL managed by Pi core; their lifecycle follows session branch/fork/compaction/resume.
+
+### Snapshot: custom type `pi-dual-mem:snapshot`
+
+`SnapshotService` in `src/snapshot.ts` captures the rendered `global` and `domains` blocks and budget metadata once, then persists a custom entry:
+
+```json
+{
+  "sessionId": "session-id",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "global": "- [convention] ...",
+  "domains": "...",
+  "budget": { "limit": 30000, "used": 1200, "hidden": 0, "overLimitBy": 0, "unreadable": [] }
+}
+```
+
+`ensure()` reuses the newest snapshot on the branch for the session, including the fork fallback behavior, avoiding recapture; `refresh()` captures again and appends another entry. `findLatestSnapshot()` ignores malformed or legacy-incompatible payloads; old snapshots with `project` instead of `domains` remain readable as legacy self text. A missing or corrupt custom entry simply causes a fresh capture when needed. The snapshot is derived from entries and is safe to lose when the session is discarded; deleting it from a live session loses the frozen view until refresh/compaction. Sessions are managed by Pi, not the plugin.
+
+### Session domains: custom type `pi-dual-mem:session-domains`
+
+`src/session-domains.ts` stores the `/dual-mem domains` selection as:
+
+```json
+{
+  "sessionId": "session-id",
+  "domains": ["pi-plugin", "git"],
+  "createdAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+The newest valid matching entry on the branch wins; fork fallback uses the newest entry on the branch. Missing or invalid entries fall back to the config's active domain list. The entry overrides shared-domain activation for that session only and never edits `.pi/pi-dual-mem.json`.
+
+### Pending review queue (in memory)
+
+`PendingWrites` in `src/pending.ts` is a process-local map of pending writes created under `writePolicy: "confirm"`. Tool writes and heuristic/heuristic-confirmed writes held for confirmation get ids like `pending-1`; they are not persisted by this queue and are lost on reload/restart unless something else (such as a dream candidate) persisted a corresponding provisional record. Confirmation executes the stored callback and records provenance/change-log/usage side effects; rejection calls the optional reject hook. Dream candidates are persisted separately in `provisional/` and loaded into the review panel for the project; do not confuse the two lifetimes.
+
+## Domain detectors and metadata
+
+`src/domain-detectors.ts` reads user-defined detector modules from `<agentDir>/dual-mem/domain-detectors/`, sorted `*.domain.ts`, through a TypeScript-aware loader (`createRequire` with a generated loader path). The plugin does not write any `*.domain.ts`; those files belong to the user (for example the `code.domain.ts` observed on this machine).
+
+The plugin auto-creates the `domain-detectors/` directory and `tsconfig.json` on first use if missing, with strict TypeScript settings and an include for `**/*.domain.ts`. An existing `tsconfig.json` is never overwritten. Invalid detector exports, load errors, duplicate names, throw during `detect()`, or non-boolean results produce warnings and are ignored for that read. There is no extra domain-metadata file under the data directory: domain definitions live in user config `domainDefinitions`, zero-code detector rules in `domainDetectors`, and shared-domain entries in `domains/shared/<name>/entries/`.
+
+## ADR-0028 capture / dream pipeline (implemented)
+
+The pipeline is project-scoped by `encodeProjectKey(projectKey)` and stores raw observations, dream proposals, run reports, and checkpoints as separate stores. It never writes formal memory entries directly; a person must confirm a proposal.
+
+### T0 captures: `<dataDir>/captures/<encoded-key>/`
+
+Layout and ownership:
+
+- `records/<id>.json`: active capture records written by capture hooks in `src/index.ts` and `CaptureStore` in `src/capture-store.ts`.
+- `archive/<id>.json`: consumed records moved here by a successful dream run.
+- `dream.lock`: per-project dream lock file holding `{ pid, sessionId, startedAt }`.
+
+Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessionId`, `createdAt`, `kind`, plus kind-specific fields):
+
+- `kind: "user"`: `text` = the user prompt after secret redaction and injection scan.
+- `kind: "tool"`: `tool: { name, outcome: "ok"|"failed", target? }`; target is one redacted single-line representative argument, capped at 240 characters; full args and tool results are not stored.
+- `kind: "assistant"`: optional `text` and/or `thinking`, only when `capture.assistant` / `capture.thinking` are enabled (both default `false`).
+
+```json
+{
+  "v": 1,
+  "id": "20261217T100000123Z-6ce9053f",
+  "projectKey": "github.com__mystery4f__pi-dual-mem",
+  "root": "/home/user/work/pi-dual-mem",
+  "cwd": "/home/user/work/pi-dual-mem",
+  "sessionId": "session-id",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "kind": "user",
+  "text": "Please check the persistence docs."
+}
+```
+
+Lifecycle and failure behavior:
+
+- Writes are serialized per session in process, written to `<path>.tmp-<pid>-<time>` and atomically renamed to `<id>.json`; an active project is capped at 10,000 records. The 10-second dedupe window is per session/kind; user/assistant text is redacted and injection-scanned (no body truncation); tool targets are redacted before the 240-character truncation; injection-rule matches are skipped rather than stored; failures warn at most once per session in the hook caller.
+- Reads ignore missing directories; corrupt or invalid JSON files are counted as `unreadable` and left on disk. `scanSnapshot()` reads only the latest 120 active records as the consumable window and reports `outsideWindow`; `readHistory()` reads active plus archive, deduped by id and sorted chronologically, for dream context.
+- `archive()` atomically renames selected active files into `archive/`; a missing source with an existing archive target counts as moved (idempotent retry). Failed moves stay active. Archive files have no automatic retention or pruning; deleting active records loses unconsumed observations and deleting archive records changes the history later fed to dream context.
+
+### T1 provisional candidates: `<dataDir>/provisional/<encoded-key>/`
+
+Layout and format:
+
+- `active/<id>.json`: pending and refused candidates.
+- `archive/<id>.json`: candidates moved here after a successful confirmation.
+
+`ProvisionalStore` in `src/provisional-store.ts` derives the id as `dream-<first 8 hex of sha256(projectKey + "\\n" + signature)>`, where signature is `action|scope|domain|normalized-name`. A candidate contains `id`, `projectKey`, `action: "upsert"|"delete"`, `scope: "global"|"domain"`, optional `domain`, `category`, `name`, `description`, optional `content`, `reason`, `status: "pending"|"refused"`, `source: "dream"`, `createdAt`, `updatedAt`, and optional `scan: { total, scanned, outsideWindow }`.
+
+```json
+{
+  "id": "dream-274ffb53",
+  "projectKey": "github.com__mystery4f__pi-dual-mem",
+  "action": "upsert",
+  "scope": "domain",
+  "domain": "pi-plugin",
+  "category": "gotcha",
+  "name": "Do not edit files with bash",
+  "description": "Use the anchored edit tool instead",
+  "content": "...",
+  "status": "pending",
+  "source": "dream",
+  "createdAt": "2026-12-17T10:00:00.000Z",
+  "updatedAt": "2026-12-17T10:00:00.000Z"
+}
+```
+
+Lifecycle: save writes `<id>.json` through temp+rename; existing ids keep their prior status and creation time while updating content; rejection writes `status: "refused"` into the active file, keeping the text and verdict for future dream summaries and collision checks; confirmation moves the file to `archive/`; `listActive()` ignores corrupt files. There is no lock around candidate updates, so concurrent sessions can overwrite the same candidate file; issue #42 tracks this concurrency limitation. Active and archive files have no automatic expiry; refused records stay in `active/` intentionally as durable verdicts, and archive files are not loaded by the active list.
+
+### Dream run: `<dataDir>/dreams/` and project checkpoints
+
+`src/dream.ts` coordinates a manual `/dual-mem dream-run`. It takes the project lock `<dataDir>/captures/<encoded-key>/dream.lock` via `acquireDreamLock()`; a competing run receives `"Dream is already running for this project."`; a lock older than 10 minutes is treated as stale and removed once before retrying. The lock is released in `finally`.
+
+A run validates the model response before writing anything. On model/validation/context failures it leaves captures in `records/`, does not create a report or checkpoint change, and reports the error; successful runs:
+
+- write a Markdown report `<dataDir>/dreams/<timestamp>.md` with host-generated summary/header, deterministic findings, model report, and candidate notes; the filename timestamp is UTC with `:` and `.` replaced by `-`;
+- save accepted candidates into `provisional/<encoded-key>/active/` and unsafe candidates into `quarantine/` after the shared scanner;
+- update `<dataDir>/dreams/projects/<encoded-key>/checkpoint.json`;
+- move scanned records that were actually consumed from `records/` to `archive/` and clear successfully handled archive ids from the checkpoint's `pendingArchive`.
+
+Report files are written with a direct `writeFile` (not atomic); if report writing fails the run warns and returns before checkpoint update/archive consumption, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
+
+Checkpoint format (`DreamCheckpoint`, JSON 2-space, temp+rename on save):
+
+```json
+{
+  "version": 1,
+  "projectKey": "github.com__mystery4f__pi-dual-mem",
+  "rounds": 2,
+  "lastSuccessAt": "2026-12-17T10:00:00.000Z",
+  "lastScannedIds": ["20261217T100000123Z-6ce9053f"],
+  "pendingArchive": [],
+  "updatedAt": "2026-12-17T10:00:01.000Z"
+}
+```
+
+A missing or unparseable checkpoint is normalized to a fresh initial checkpoint (version 1, rounds 0, empty id lists), so corruption is silent and loses recovery/idempotence state. Checkpoint files are written under the dream lock; do not delete them while a dream run is active. Reports, checkpoints, and locks are safe to inspect; deleting a checkpoint loses run history/idempotence metadata but not memory entries, while deleting active captures can lose observations that were never scanned.
+
+## Ownership and data flow
+
+```
+config files ──► DomainLayout / DomainStores ──► entries/<slug>.md (canonical)
+                                                   │
+                                                   ├─► provenance.json (trust labels)
+                                                   ├─► usage.json (counters; reads/lists/injections)
+                                                   ├─► changes.jsonl (write/undo journal)
+                                                   └─► derived snapshot (session JSONL) ──► injected prompt
+
+captures/records (T0) ──► dream run + history + checkpoint
+                             ├─► quarantine/<id>.json (unsafe proposals)
+                             ├─► provisional/active/<id>.json (T1 pending/refused)
+                             ├─► dreams/<timestamp>.md
+                             ├─► dreams/projects/<project>/checkpoint.json
+                             └─► captures/archive/<id>.json (consumed)
+                                      │
+provisional candidate + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
+                                      ├─► provisional/archive/<id>.json (confirmed)
+                                      └─► provisional/active/<id>.json status=refused (rejected)
+```
+
+Authority rules:
+
+- `entries/` is the only authoritative content. Everything else can be rebuilt, reset, or presented as status; none of the sidecars should be hand-edited into an alternative memory source.
+- Provenance controls whether an entry passes the injection gate; missing/damaged provenance fails closed to `capture`, so no entry is injected until it is restored.
+- Usage is observational and best effort; it never blocks memory operations, and resetting it does not change entries.
+- `changes.jsonl` is an append-only audit/undo log; deleting it loses undo history, not memory content.
+- Pending review alone is ephemeral process state; dream candidates are durable in `provisional/active/` until confirmed/rejected.
+- Capture/dream state is upstream draft material. Until confirmation it never enters `entries/`, injection, `provenance.json`, or formal memory tools.
+- Snapshots and session domain overrides are derived/session-local; they are persisted inside Pi's session JSONL rather than `<dataDir>`.
+
+## Safe cleanup summary
+
+| Path | Safe manual action | Effect |
+| --- | --- | --- |
+| `<dataDir>-bak/...` | Delete or archive old `.bak` files | Only loses pre-write recovery copies; entries unchanged |
+| `entries/<slug>.md` | Delete only when you intend to delete that memory | Authoritative content removed; index recalculates; backup may still contain last copy |
+| `provenance.json` | Repair/reset deliberately; avoid casual deletion | Missing/damaged file marks everything `capture` and blocks injection (fail closed) |
+| `usage.json` or `/dual-mem status reset` | Delete/reset counters | Counters restart at zero; entries unaffected |
+| `changes.jsonl` | Archive/delete old lines or file | `undo`/`log` history is lost; entries unchanged |
+| `quarantine/*.json` | Delete via `/dual-mem quarantine delete <id>` | Evidence record removed; entries unaffected |
+| `captures/<key>/archive/*.json` | Archive/delete manually after review | Removes history from future dream context; active scan unaffected |
+| `captures/<key>/records/*.json` | Delete only if you intentionally discard observations | Deleted observations can never be scanned; active count drops |
+| `provisional/<key>/archive/*.json` | Archive/delete manually | Candidate audit history is lost; active candidates unaffected |
+| `provisional/<key>/active/*.json` | Delete only to discard pending/refused candidate | Pending candidate or durable refused verdict is lost |
+| `dreams/*.md` | Archive/delete old reports | Report history lost; entries/checkpoints unaffected |
+| `dreams/projects/<key>/checkpoint.json` | Do not delete during a run; backup before manual edit | Next load starts a fresh checkpoint; loses rounds and archive-retry state |
+| `dreams` lock `captures/<key>/dream.lock` | Leave alone; stale after 10 minutes | Removing while a run is active can allow a duplicate dream run |
+| `domain-detectors/tsconfig.json` | Delete to let plugin regenerate | Editor/type-check config recreated on next load; user `*.domain.ts` files remain |
+| Pi session snapshot/session-domains entries | Reset with `/dual-mem refresh` or `/dual-mem domains`; discard with session | Regenerated or falls back to config; no memory entries changed |
+
+## Source map
+
+- Config and schema: `src/config.ts`, `src/config-writer.ts`, `pi-dual-mem.schema.json`.
+- Entries and migration: `src/entry-file.ts`, `src/entry-store.ts`, `src/entry-move.ts`, `src/domain-store.ts`, `src/domain-stores.ts`, `src/project-key.ts`.
+- Sidecars: `src/provenance.ts`, `src/usage.ts`, `src/changes.ts`, `src/quarantine.ts`, `src/store.ts`.
+- Session state: `src/snapshot.ts`, `src/session-domains.ts`, `src/pending.ts`, `src/index.ts`.
+- Detectors: `src/domain-detectors.ts`, `src/domain-detector.ts`.
+- Dream/capture pipeline: `src/capture-store.ts`, `src/provisional-store.ts`, `src/dream.ts`, `src/dream-durable.ts`, `src/curate.ts`, `src/commands/memory.ts`.
+- User-facing commands/tools: `src/tools/*.ts`, `src/commands/memory.ts`.
