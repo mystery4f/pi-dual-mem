@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-17
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped","title":"pi-dual-mem #38 replay memory-effects evaluation shipped"}
+
 ## 2026-12-16
 
 - **retro**: {"category":"architecture","slug":"old-memory-plugins-background-not-daemon","title":"Old memory plugins background tasks are in-process, not daemons"}

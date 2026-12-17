@@ -55,3 +55,4 @@
 {"slug":"pi-better-helper-process-pattern","title":"pi-better /better helper subprocess pattern","category":"architecture","timestamp":"2026-12-16T07:45:23.122Z","kind":"retro"}
 {"slug":"pi-dual-mem-model-collector-config-and-process","title":"pi-dual-mem model collector config and process constraints","category":"design","timestamp":"2026-12-16T07:45:23.128Z","kind":"retro"}
 {"slug":"old-memory-plugins-background-not-daemon","title":"Old memory plugins background tasks are in-process, not daemons","category":"architecture","timestamp":"2026-12-16T07:50:51.278Z","kind":"retro"}
+{"slug":"obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped","title":"pi-dual-mem #38 replay memory-effects evaluation shipped","relevance":"medium","timestamp":"2026-12-17T13:22:20.435Z","kind":"observe"}

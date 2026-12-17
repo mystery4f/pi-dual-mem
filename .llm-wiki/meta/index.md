@@ -50,6 +50,7 @@
 - [[sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键]] — Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆]] — Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆 *(created: 2026-12-14)*
 - [[sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3]] — Observation: pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3 *(created: 2026-12-14)*
+- [[sources/obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped]] — Observation: pi-dual-mem #38 replay memory-effects evaluation shipped *(created: 2026-12-17)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -65,4 +66,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-16T07:50:51.315Z* | *Total pages: 56*
+*Last updated: 2026-12-17T13:22:20.447Z* | *Total pages: 57*

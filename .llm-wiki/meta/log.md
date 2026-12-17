@@ -173,3 +173,6 @@
 ## [2026-12-16T07:50:51.278Z] retro
 - slug: "old-memory-plugins-background-not-daemon", title: "Old memory plugins background tasks are in-process, not daemons", category: "architecture"
 
+## [2026-12-17T13:22:20.435Z] observe
+- slug: "obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped", title: "pi-dual-mem #38 replay memory-effects evaluation shipped", relevance: "medium"
+

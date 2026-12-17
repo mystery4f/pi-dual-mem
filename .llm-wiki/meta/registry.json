@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-16T07:50:51.315Z",
+  "last_updated": "2026-12-17T13:22:20.447Z",
   "pages": {
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
@@ -754,6 +754,23 @@
       "source_context": "解析 pi-dual-mem 记忆提示词生成并出架构图",
       "created": "2026-12-14",
       "updated": "2026-12-14"
+    },
+    "sources/obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem #38 replay memory-effects evaluation shipped",
+      "tags": [
+        "pi-dual-mem",
+        "issue-38",
+        "eval-replay",
+        "completion"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped",
+      "relevance": "medium",
+      "observed_at": "2026-12-17T13:22:20.432Z",
+      "source_context": "pi-dual-mem roadmap issue #38",
+      "created": "2026-12-17",
+      "updated": "2026-12-17"
     },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",
