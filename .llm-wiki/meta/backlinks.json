@@ -1,4 +1,5 @@
 {
+  "sources/adr-extend-existing-decision-for-small-config-extension": [],
   "sources/agent-shell-multiline-via-script-file": [],
   "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
@@ -85,6 +86,7 @@
   "sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键": [],
   "sources/obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3": [],
   "sources/obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped": [],
+  "sources/obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项": [],
   "sources/old-memory-plugins-background-not-daemon": [],
   "sources/pi-better-helper-process-pattern": [
     "sources/old-memory-plugins-background-not-daemon",

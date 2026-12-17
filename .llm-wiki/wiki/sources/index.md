@@ -2,6 +2,7 @@
 
 ## Concepts
 
+- [小延伸只补原 ADR，不单开 ADR](adr-extend-existing-decision-for-small-config-extension.md)
 - [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
 - [hashline 大范围 replace 会静默吞掉相邻块](hashline-wide-replace-deletes-neighbors.md)
 - [发 intercom 前先看目标会话的上下文占用](intercom-check-target-context-first.md)
@@ -49,6 +50,7 @@
 - [Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键](obs-2026-12-14-pi-dual-mem-%E5%AE%B9%E9%87%8F%E9%A2%84%E7%AE%97%E5%8F%AA%E6%8B%A6%E6%AD%A3%E6%96%87-%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%B3%A8%E5%85%A5%E4%B8%8A%E9%99%90%E6%98%AF%E6%AD%BB%E9%94%AE.md)
 - [Observation: pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）](obs-2026-12-14-pi-dual-mem-%E8%AE%B0%E5%BF%86%E6%8F%90%E7%A4%BA%E8%AF%8D%E7%94%9F%E6%88%90%E6%9E%B6%E6%9E%84%E5%9B%BE%E5%B7%B2%E4%BA%A4%E4%BB%98-%E7%8E%B0%E7%8A%B6-v3.md)
 - [Observation: pi-dual-mem #38 replay memory-effects evaluation shipped](obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped.md)
+- [Observation: pi-dual-mem ADR-0017 补充 config fill 被否决选项](obs-2026-12-17-pi-dual-mem-adr-0017-%E8%A1%A5%E5%85%85-config-fill-%E8%A2%AB%E5%90%A6%E5%86%B3%E9%80%89%E9%A1%B9.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)

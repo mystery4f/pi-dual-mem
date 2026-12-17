@@ -1,7 +1,16 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-17T13:22:20.447Z",
+  "last_updated": "2026-12-17T14:25:10.313Z",
   "pages": {
+    "sources/adr-extend-existing-decision-for-small-config-extension": {
+      "type": "source",
+      "title": "小延伸只补原 ADR，不单开 ADR",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "adr-extend-existing-decision-for-small-config-extension",
+      "created": "2026-12-17",
+      "updated": "2026-12-17"
+    },
     "sources/agent-shell-multiline-via-script-file": {
       "type": "source",
       "title": "多行命令走脚本文件而不是套 bash -c",
@@ -769,6 +778,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-17T13:22:20.432Z",
       "source_context": "pi-dual-mem roadmap issue #38",
+      "created": "2026-12-17",
+      "updated": "2026-12-17"
+    },
+    "sources/obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem ADR-0017 补充 config fill 被否决选项",
+      "tags": [
+        "pi-dual-mem",
+        "adr",
+        "config",
+        "config-fill"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项",
+      "relevance": "high",
+      "observed_at": "2026-12-17T14:25:10.297Z",
+      "source_context": "pi-dual-mem config fill follow-up and ADR maintenance",
       "created": "2026-12-17",
       "updated": "2026-12-17"
     },

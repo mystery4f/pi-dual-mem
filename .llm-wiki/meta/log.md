@@ -176,3 +176,9 @@
 ## [2026-12-17T13:22:20.435Z] observe
 - slug: "obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped", title: "pi-dual-mem #38 replay memory-effects evaluation shipped", relevance: "medium"
 
+## [2026-12-17T14:25:10.299Z] observe
+- slug: "obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项", title: "pi-dual-mem ADR-0017 补充 config fill 被否决选项", relevance: "high"
+
+## [2026-12-17T14:25:10.301Z] retro
+- slug: "adr-extend-existing-decision-for-small-config-extension", title: "小延伸只补原 ADR，不单开 ADR", category: "architecture"
+

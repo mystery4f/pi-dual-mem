@@ -2,6 +2,8 @@
 
 ## 2026-12-17
 
+- **retro**: {"category":"architecture","slug":"adr-extend-existing-decision-for-small-config-extension","title":"小延伸只补原 ADR，不单开 ADR"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项","title":"pi-dual-mem ADR-0017 补充 config fill 被否决选项"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped","title":"pi-dual-mem #38 replay memory-effects evaluation shipped"}
 
 ## 2026-12-16
