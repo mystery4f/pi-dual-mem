@@ -9,6 +9,12 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { indexCapacity } from "./capacity.js";
+import {
+  type CaptureAppendInput,
+  CaptureStore,
+  captureToolTarget,
+  resolveCaptureProject,
+} from "./capture-store.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
@@ -21,7 +27,13 @@ import {
 import { runHeuristicCuration } from "./curate.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
-import { createPiDreamProvider, type DreamProvider, runDream } from "./dream.js";
+import {
+  createPiDreamProvider,
+  type DreamProvider,
+  executeProvisionalCandidate,
+  LocalDreamCheckpointStore,
+  runDream,
+} from "./dream.js";
 import type { EntryRecord } from "./entry-file.js";
 import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
@@ -29,6 +41,7 @@ import { applyInjectionBudgetWithKept, collectSections } from "./injection-budge
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { formatPendingSummary, type PendingWrite, PendingWrites } from "./pending.js";
 import { ProvenanceStore } from "./provenance.js";
+import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
@@ -65,8 +78,49 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const usage = new UsageStore(config.dataDir);
   const provenance = new ProvenanceStore(config.dataDir);
   const quarantine = new QuarantineStore(config.dataDir);
+  const captureStore = new CaptureStore(config.dataDir);
+  const provisionalStore = new ProvisionalStore(config.dataDir);
+  const checkpointStore = new LocalDreamCheckpointStore(config.dataDir);
   const pendingWrites = new PendingWrites();
   let dreamRunning = false;
+  let captureWarningShown = false;
+  const toolStarts = new Map<string, { toolName: string; args: unknown }>();
+
+  const recordCapture = async (
+    ctx: ExtensionContext,
+    active: DualMemConfig,
+    input: CaptureAppendInput,
+  ): Promise<void> => {
+    try {
+      const project = await resolveCaptureProject(ctx.cwd, {
+        projectKey: active.projectKey,
+        aliases: active.projectAliases,
+      });
+      const result = await captureStore.append(project, ctx.sessionManager.getSessionId(), input);
+      if (
+        !result.ok &&
+        result.reason !== "empty" &&
+        result.reason !== "duplicate" &&
+        !captureWarningShown
+      ) {
+        captureWarningShown = true;
+        const detail =
+          result.rule !== undefined
+            ? ` (${result.rule})`
+            : result.message !== undefined
+              ? `: ${result.message}`
+              : "";
+        ctx.ui.notify(`[pi-dual-mem] Capture skipped: ${result.reason}${detail}`, "warning");
+      }
+    } catch (error) {
+      if (captureWarningShown) return;
+      captureWarningShown = true;
+      ctx.ui.notify(
+        `[pi-dual-mem] Capture failed: ${error instanceof Error ? error.message : String(error)}`,
+        "warning",
+      );
+    }
+  };
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
     bodyLimit: config.entryBodyCharLimit,
@@ -94,6 +148,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     usage.configure(next.dataDir);
     provenance.configure(next.dataDir);
     quarantine.configure(next.dataDir);
+    captureStore.configure(next.dataDir);
+    provisionalStore.configure(next.dataDir);
+    checkpointStore.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -123,6 +180,25 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     return config;
   };
 
+  const readCaptureStatus = async (ctx: ExtensionContext) => {
+    const activeConfig = ensureConfig();
+    const project = await resolveCaptureProject(ctx.cwd, {
+      projectKey: activeConfig.projectKey,
+      aliases: activeConfig.projectAliases,
+    }).catch(() => undefined);
+    if (project === undefined) return undefined;
+    const [captures, provisional] = await Promise.all([
+      captureStore.counts(project.projectKey).catch(() => undefined),
+      provisionalStore.counts(project.projectKey).catch(() => undefined),
+    ]);
+    if (captures === undefined || provisional === undefined) return undefined;
+    return {
+      active: captures.active,
+      outsideWindow: captures.outsideWindow,
+      pending: provisional.pending,
+      refused: provisional.refused,
+    };
+  };
   const snapshots = new SnapshotService(
     pi,
     async (ctx: ExtensionContext) => {
@@ -157,6 +233,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ctx,
       activeConfig.indexCharLimit,
       pendingWrites.list(),
+      await readCaptureStatus(ctx).catch(() => undefined),
     );
     ctx.ui.setWidget(
       STATUS_WIDGET_KEY,
@@ -196,6 +273,56 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     snapshots.reset();
     domainLayout.clear();
     domainStores.clear();
+    captureWarningShown = false;
+    toolStarts.clear();
+    const captureProject = await resolveCaptureProject(ctx.cwd, {
+      projectKey: activeConfig.projectKey,
+      aliases: activeConfig.projectAliases,
+    }).catch(() => undefined);
+    if (captureProject !== undefined) {
+      const persisted = await provisionalStore
+        .listActive(captureProject.projectKey)
+        .catch(() => []);
+      for (const candidate of persisted) {
+        if (candidate.status !== "pending" || pendingWrites.has(candidate.id)) continue;
+        const locationLabel =
+          candidate.scope === "global" ? "global" : (candidate.domain ?? "self");
+        const description =
+          candidate.action === "upsert"
+            ? `dream upsert ${locationLabel} (${candidate.category ?? "other"}): ${candidate.name}`
+            : `dream delete ${locationLabel}: ${candidate.name}`;
+        pendingWrites.add({
+          id: candidate.id,
+          scope: candidate.scope,
+          operation: candidate.action,
+          description,
+          createdAt: candidate.createdAt,
+          source: "dream",
+          ...(candidate.reason !== undefined ? { evidence: candidate.reason } : {}),
+          provenance: "model",
+          proposalOnly: true,
+          execute: () =>
+            executeProvisionalCandidate(
+              candidate.projectKey,
+              candidate.id,
+              {
+                ctx,
+                config: ensureConfig(),
+                domainStores,
+                changeLog,
+                provenance,
+                usage,
+                onChanged: refreshStatus,
+              },
+              provisionalStore,
+            ),
+          onReject: async () => {
+            await provisionalStore.markRefused(candidate.projectKey, candidate.id);
+            await refreshStatus(ctx).catch(() => undefined);
+          },
+        });
+      }
+    }
     await refreshStatus(ctx).catch(() => {});
   });
   pi.on("before_agent_start", async (event, ctx) => {
@@ -207,6 +334,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ...sections,
     };
     await refreshStatus(ctx).catch(() => {});
+    if (event.messageType === "user") {
+      const prompt = event.prompt.trim();
+      if (prompt !== "" && !prompt.startsWith("/")) {
+        await recordCapture(ctx, config, { kind: "user", text: event.prompt });
+      }
+    }
     let curationMessage: Awaited<ReturnType<typeof runHeuristicCuration>>["message"];
     if (event.messageType === "user") {
       try {
@@ -269,7 +402,59 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     // Navigating the tree can switch branches; the next turn must select the
     // snapshot stored on the new branch instead of reusing the cache.
     snapshots.reset();
+    captureWarningShown = false;
+    toolStarts.clear();
     await refreshStatus(ctx).catch(() => {});
+  });
+
+  pi.on("message_end", async (event, ctx) => {
+    const active = ensureConfig();
+    const capture = active.capture;
+    if (event.message.role !== "assistant") return;
+    if (capture?.assistant !== true && capture?.thinking !== true) return;
+    const textParts: string[] = [];
+    const thinkingParts: string[] = [];
+    for (const block of event.message.content) {
+      if (block.type === "text" && capture?.assistant === true) textParts.push(block.text);
+      else if (block.type === "thinking" && capture?.thinking === true)
+        thinkingParts.push(block.thinking);
+    }
+    const text = textParts.join("\n");
+    const thinking = thinkingParts.join("\n");
+    if (text.trim() === "" && thinking.trim() === "") return;
+    await recordCapture(ctx, active, {
+      kind: "assistant",
+      ...(text.trim() !== "" ? { text } : {}),
+      ...(thinking.trim() !== "" ? { thinking } : {}),
+    });
+  });
+
+  pi.on("tool_execution_start", async (event) => {
+    if (event.parentToolCallId !== undefined) return;
+    if (event.toolName.startsWith("dual_mem_")) return;
+    if (toolStarts.size >= 200) {
+      const oldest = toolStarts.keys().next().value;
+      if (oldest !== undefined) toolStarts.delete(oldest);
+    }
+    toolStarts.set(event.toolCallId, { toolName: event.toolName, args: event.args });
+  });
+
+  pi.on("tool_execution_end", async (event, ctx) => {
+    if (event.parentToolCallId !== undefined) return;
+    const started = toolStarts.get(event.toolCallId);
+    toolStarts.delete(event.toolCallId);
+    const toolName = started?.toolName ?? event.toolName;
+    if (toolName.startsWith("dual_mem_")) return;
+    const target = captureToolTarget(started?.args);
+    const active = ensureConfig();
+    await recordCapture(ctx, active, {
+      kind: "tool",
+      tool: {
+        name: toolName,
+        outcome: event.isError ? "failed" : "ok",
+        ...(target !== undefined ? { target } : {}),
+      },
+    });
   });
 
   const writeOptions = {
@@ -325,6 +510,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     onChanged: refreshStatus,
     ensureConfig,
     userConfigPath: userConfigPath(agentDir),
+    captureStatus: readCaptureStatus,
     onSessionDomainsChanged: async (domains, _ctx) => {
       ensureConfig();
       sessionDomains = domains;
@@ -332,6 +518,17 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     },
     dream: async (ctx) => {
       const active = ensureConfig();
+      const captureProject = await resolveCaptureProject(ctx.cwd, {
+        projectKey: active.projectKey,
+        aliases: active.projectAliases,
+      }).catch(() => undefined);
+      if (captureProject === undefined) {
+        ctx.ui.notify(
+          "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
+          "warning",
+        );
+        return;
+      }
       const model = active.dream?.model ?? null;
       if (model === null) {
         ctx.ui.notify(
@@ -351,6 +548,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
           await runDream({
             ctx,
+            projectKey: captureProject.projectKey,
+            projectRoot: captureProject.root,
+            captureStore,
+            provisionalStore,
+            checkpointStore,
+            contextWindow: ctx.modelRegistry?.find?.(model.provider, model.id)?.contextWindow,
             config: active,
             sessionDomains,
             domainStores,
@@ -387,6 +590,12 @@ async function buildStatus(
   ctx: ExtensionContext,
   indexLimit: number,
   pending: readonly PendingWrite[] = [],
+  capture?: {
+    readonly active: number;
+    readonly outsideWindow: number;
+    readonly pending: number;
+    readonly refused: number;
+  },
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -427,9 +636,17 @@ async function buildStatus(
       pending.length === 0
         ? ""
         : `  ${separator}  \x1b[${MUTED_COLOR}m${formatPendingSummary(pending)} · /dual-mem pending\x1b[0m`;
+    const captureDetail =
+      capture === undefined ||
+      (capture.active === 0 &&
+        capture.outsideWindow === 0 &&
+        capture.pending === 0 &&
+        capture.refused === 0)
+        ? ""
+        : `  ${separator}  \x1b[${MUTED_COLOR}mcapture ${capture.active} active · ${capture.outsideWindow} outside · provisional ${capture.pending} pending · ${capture.refused} refused\x1b[0m`;
     return {
       collapsed: `${countParts.join(` ${dot} `)}  ${separator}  ${styleCount("domains", domainCount)}${pendingSuffix}`,
-      expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}${pendingDetail}`,
+      expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}${captureDetail}${pendingDetail}`,
     };
   } catch {
     return { collapsed: "memory unavailable", expanded: "memory unavailable" };

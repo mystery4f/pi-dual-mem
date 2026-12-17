@@ -6,12 +6,11 @@
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
+import type { CaptureRecord } from "../../src/capture-store.js";
 import {
   buildDreamPrompt,
-  collectDreamRecentUserMessages,
   computeDeterministicFindings,
   createPiDreamProvider,
-  DREAM_MAX_PROMPT_CHARS,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
   validateDreamOutput,
@@ -94,55 +93,98 @@ describe("dream deterministic findings", () => {
   });
 });
 
-describe("dream recent user messages", () => {
-  it("keeps only recent user text within count and character caps in chronological order", () => {
-    const branch = [
-      { type: "message", message: { role: "user", content: "first" } },
-      { type: "message", message: { role: "assistant", content: "ignored" } },
-      { type: "custom", customType: "x" },
-      { type: "message", message: { role: "user", content: [{ type: "text", text: "second" }] } },
-      { type: "message", message: { role: "user", content: "x".repeat(1200) } },
-      { type: "message", message: { role: "user", content: "third" } },
-      { type: "message", message: { role: "user", content: "fourth" } },
-      { type: "message", message: { role: "user", content: "fifth" } },
-      { type: "message", message: { role: "user", content: "sixth" } },
-    ];
+function record(overrides: Partial<CaptureRecord> = {}): CaptureRecord {
+  return {
+    v: 1,
+    id: "rec-1",
+    projectKey: "project-key",
+    root: "/repo",
+    cwd: "/repo",
+    sessionId: "session-a",
+    createdAt: "2026-12-17T01:00:00.000Z",
+    kind: "user",
+    text: "use pnpm",
+    ...overrides,
+  };
+}
 
-    const messages = collectDreamRecentUserMessages(branch);
-    expect(messages).toHaveLength(5);
-    expect(messages[0]).toHaveLength(1000);
-    expect(messages.slice(1)).toEqual(["third", "fourth", "fifth", "sixth"]);
-  });
-});
+function promptInput(overrides: Partial<Parameters<typeof buildDreamPrompt>[0]> = {}) {
+  return {
+    projectKey: "project-key",
+    projectRoot: "/repo",
+    history: [] as CaptureRecord[],
+    windowIds: new Set<string>(),
+    total: 0,
+    outsideWindow: 0,
+    libraries: [library()],
+    findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
+    candidateSummaries: [],
+    ...overrides,
+  };
+}
 
 describe("dream prompt", () => {
-  it("stays within the configured budget while keeping the instructions", () => {
-    const bigBody = "b".repeat(8000);
-    const libraries = [
-      library({
-        entries: Array.from({ length: 20 }, (_, index) =>
-          entry({ name: `entry-${index}`, body: bigBody }),
-        ),
+  it("groups history by session, marks window records and includes candidates and libraries", () => {
+    const history = [
+      record({ id: "rec-1", kind: "user", text: "use pnpm" }),
+      record({
+        id: "rec-2",
+        createdAt: "2026-12-17T01:01:00.000Z",
+        kind: "tool",
+        tool: { name: "read", outcome: "ok", target: "src/a.ts" },
       }),
+      record({ id: "rec-3", sessionId: "session-b", kind: "assistant", text: "assistant text" }),
     ];
-    const prompt = buildDreamPrompt({
-      libraries,
-      findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
-      recentUserMessages: ["remember this"],
-      maxChars: 500,
-    });
-    expect(prompt.length).toBeLessThanOrEqual(500);
-    expect(prompt).toContain('"report"');
+    const prompt = buildDreamPrompt(
+      promptInput({
+        history,
+        windowIds: new Set(["rec-2", "rec-3"]),
+        total: 3,
+        outsideWindow: 1,
+        candidateSummaries: [
+          {
+            id: "dream-abcdef12",
+            projectKey: "project-key",
+            action: "upsert",
+            scope: "global",
+            category: "convention",
+            name: "pnpm",
+            description: "use pnpm",
+            status: "pending",
+            source: "dream",
+            createdAt: "2026-12-17T01:00:00.000Z",
+            updatedAt: "2026-12-17T01:00:00.000Z",
+          },
+        ],
+      }),
+    );
     expect(prompt).toContain("Return ONLY one JSON object");
+    expect(prompt).toContain("### session session-a (2 records)");
+    expect(prompt).toContain("### session session-b (1 records)");
+    expect(prompt).toContain("#### record rec-2 [2026-12-17T01:01:00.000Z, tool, in scan window]");
+    expect(prompt).toContain("tool: read · outcome=ok · target=src/a.ts");
+    expect(prompt).toContain("text:\nassistant text");
+    expect(prompt).toContain(
+      'dream-abcdef12 [pending] action=upsert target=global, category=convention name="pnpm"',
+    );
+    expect(prompt).toContain("<memory-data>");
+    expect(prompt).toContain("### [self] pnpm");
   });
 
-  it("defaults to the documented prompt budget", () => {
-    const prompt = buildDreamPrompt({
-      libraries: [library({ entries: [entry({ body: "b".repeat(30_000) })] })],
-      findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
-      recentUserMessages: [],
-    });
-    expect(prompt.length).toBeLessThanOrEqual(DREAM_MAX_PROMPT_CHARS);
+  it("renders assistant text and thinking without requiring either", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        history: [
+          record({
+            id: "rec-1",
+            sessionId: "session-a",
+            kind: "assistant",
+            thinking: "secret thought",
+          }),
+        ],
+      }),
+    );
+    expect(prompt).toContain("thinking:\nsecret thought");
   });
 });
 

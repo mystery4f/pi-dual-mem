@@ -96,6 +96,16 @@
       "default": 5,
       "description": "Maximum number of queued heuristic curation candidates; user settings only. Default 5."
     },
+    "capture.assistant": {
+      "type": "boolean",
+      "default": false,
+      "description": "Capture assistant reply text blocks into the project T0 buffer. User settings only; default false."
+    },
+    "capture.thinking": {
+      "type": "boolean",
+      "default": false,
+      "description": "Capture assistant thinking blocks into the project T0 buffer. User settings only; default false."
+    },
     "dream.model": {
       "oneOf": [
         { "type": "null" },

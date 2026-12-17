@@ -98,7 +98,7 @@ export function hasSecretLikeString(text: string): boolean {
   );
 }
 
-function redactSecrets(text: string): string {
+export function redactSecrets(text: string): string {
   let redacted = text.replace(
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi,
     "[REDACTED PRIVATE KEY]",
@@ -118,6 +118,25 @@ function redactSecrets(text: string): string {
 
 function hashText(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+/** Scan candidate text and produce a redacted preview plus original hash when it matches. */
+/** Capture sanitizer: redact secrets first, then reject injection-rule text outright. */
+export function sanitizeCaptureText(
+  text: string,
+): { ok: true; text: string } | { ok: false; rule: QuarantineRule } {
+  const redacted = redactSecrets(text.normalize("NFKC"));
+  const normalized = normalizeForScan(redacted);
+  if (INJECTION_TAG_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return { ok: false, rule: "injection-tag" };
+  }
+  if (ROLE_MARKER_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return { ok: false, rule: "role-marker" };
+  }
+  if (PROMPT_OVERRIDE_PATTERNS.some((pattern) => pattern.test(normalized))) {
+    return { ok: false, rule: "prompt-override" };
+  }
+  return { ok: true, text: redacted };
 }
 
 /** Scan candidate text and produce a redacted preview plus original hash when it matches. */

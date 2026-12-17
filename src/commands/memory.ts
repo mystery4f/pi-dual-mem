@@ -64,6 +64,16 @@ export interface MemoryCommandOptions {
   ) => Promise<void> | void;
   /** Run one manual dream cycle; undefined disables the subcommand. */
   readonly dream?: (ctx: ExtensionCommandContext) => Promise<void>;
+  /** Optional capture/provisional counters shown by `/dual-mem status`. */
+  readonly captureStatus?: (ctx: ExtensionCommandContext) => Promise<
+    | {
+        readonly active: number;
+        readonly outsideWindow: number;
+        readonly pending: number;
+        readonly refused: number;
+      }
+    | undefined
+  >;
 }
 
 interface LibraryReport {
@@ -392,6 +402,13 @@ async function showStatus(
     }
   }
   const pendingList = options.pendingWrites?.list() ?? [];
+  if (options.captureStatus !== undefined) {
+    const stats = await options.captureStatus(ctx).catch(() => undefined);
+    if (stats !== undefined)
+      lines.push(
+        `  capture: active ${stats.active} · outside window ${stats.outsideWindow} · provisional pending ${stats.pending} · refused ${stats.refused}`,
+      );
+  }
   lines.push(formatPendingSummary(pendingList));
   lines.push(...formatPendingDetails(pendingList));
   const snapshotGlobal = countSnapshotEntries(snapshot.global);
@@ -603,13 +620,24 @@ async function confirmPendingWrite(
   }
 }
 
-function rejectPendingWrite(options: MemoryCommandOptions, id: string): PendingActionResult {
+async function rejectPendingWrite(
+  options: MemoryCommandOptions,
+  id: string,
+): Promise<PendingActionResult> {
   if (options.pendingWrites === undefined) {
     return { ok: false, message: "No pending write queue is configured." };
   }
   const pending = options.pendingWrites.reject(id);
   if (pending === undefined) {
     return { ok: false, message: `Unknown pending write: ${id}.` };
+  }
+  try {
+    await pending.onReject?.();
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Pending write ${id} reject hook failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
   }
   return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
 }
@@ -640,7 +668,7 @@ async function rejectPending(
   options: MemoryCommandOptions,
   id: string,
 ): Promise<void> {
-  const outcome = rejectPendingWrite(options, id);
+  const outcome = await rejectPendingWrite(options, id);
   if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
   ctx.ui.notify(outcome.message, pendingOutcomeLevel(outcome));
 }

@@ -1,0 +1,457 @@
+/**
+ * Persistent per-project T0 capture buffer. Each record is one JSON file under
+ * `<dataDir>/captures/<encodedProjectKey>/records/`; consumed records move to
+ * `archive/`. The store is shared by capture hooks and the manual dream cycle.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { randomBytes } from "node:crypto";
+import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import {
+  encodeProjectKey,
+  type ProjectKeyOptions,
+  resolveProjectIdentity,
+  resolveProjectKey,
+} from "./project-key.js";
+import { redactSecrets, sanitizeCaptureText } from "./quarantine.js";
+
+export const CAPTURE_WINDOW = 120;
+export const CANDIDATE_SUMMARY_WINDOW = 120;
+export const CAPTURE_TOOL_TARGET_LIMIT = 240;
+export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;
+export const CAPTURE_DEDUPE_WINDOW_MS = 10_000;
+export const CAPTURE_LOCK_STALE_MS = 600_000;
+
+export interface CaptureTool {
+  readonly name: string;
+  readonly outcome: "ok" | "failed";
+  readonly target?: string;
+}
+
+export interface CaptureRecord {
+  readonly v: 1;
+  readonly id: string;
+  readonly projectKey: string;
+  readonly root: string;
+  readonly cwd: string;
+  readonly sessionId: string;
+  readonly createdAt: string;
+  readonly kind: "user" | "tool" | "assistant";
+  readonly text?: string;
+  readonly thinking?: string;
+  readonly tool?: CaptureTool;
+}
+
+export interface CaptureProject {
+  readonly projectKey: string;
+  readonly root: string;
+  readonly cwd: string;
+}
+
+export type CaptureAppendInput =
+  | { readonly kind: "user"; readonly text: string }
+  | { readonly kind: "tool"; readonly tool: CaptureTool }
+  | {
+      readonly kind: "assistant";
+      readonly text?: string;
+      readonly thinking?: string;
+    };
+
+export type CaptureAppendResult =
+  | { readonly ok: true; readonly id: string }
+  | {
+      readonly ok: false;
+      readonly reason: "empty" | "duplicate" | "injection" | "limit" | "error";
+      readonly rule?: string;
+      readonly message?: string;
+    };
+
+const identityCache = new Map<string, Promise<{ root: string; derivedKey: string }>>();
+
+/** Resolve the active project bucket for a cwd with config overrides. */
+export async function resolveCaptureProject(
+  cwd: string,
+  options: ProjectKeyOptions = {},
+): Promise<CaptureProject> {
+  let pending = identityCache.get(cwd);
+  if (pending === undefined) {
+    pending = resolveProjectIdentity(cwd).then((identity) => ({
+      root: identity.root,
+      derivedKey: identity.key,
+    }));
+    identityCache.set(cwd, pending);
+  }
+  const identity = await pending;
+  return {
+    projectKey: resolveProjectKey(identity.derivedKey, options),
+    root: identity.root,
+    cwd,
+  };
+}
+
+/** Clear cached git identities; tests and cwd switches use this. */
+export function clearCaptureProjectCache(): void {
+  identityCache.clear();
+}
+
+function timestampId(): string {
+  const stamp = new Date().toISOString().replace(/[-:.]/g, "");
+  return `${stamp}-${randomBytes(4).toString("hex")}`;
+}
+
+function oneLine(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
+const TARGET_KEYS = [
+  "file_path",
+  "path",
+  "filePath",
+  "command",
+  "pattern",
+  "query",
+  "url",
+  "uri",
+  "target",
+  "name",
+];
+
+/** Pick a representative, redacted, single-line target from tool args. */
+export function captureToolTarget(args: unknown): string | undefined {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
+  const record = args as Record<string, unknown>;
+  for (const key of TARGET_KEYS) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim() !== "") {
+      const redacted = oneLine(redactSecrets(value));
+      return redacted.length > CAPTURE_TOOL_TARGET_LIMIT
+        ? `${redacted.slice(0, CAPTURE_TOOL_TARGET_LIMIT - 3)}...`
+        : redacted;
+    }
+  }
+  return undefined;
+}
+
+function isCaptureRecord(value: unknown): value is CaptureRecord {
+  if (value === null || typeof value !== "object") return false;
+  const shape = value as Record<string, unknown>;
+  return (
+    shape.v === 1 &&
+    typeof shape.id === "string" &&
+    typeof shape.projectKey === "string" &&
+    typeof shape.sessionId === "string" &&
+    typeof shape.createdAt === "string" &&
+    (shape.kind === "user" || shape.kind === "tool" || shape.kind === "assistant")
+  );
+}
+
+function compareRecords(left: CaptureRecord, right: CaptureRecord): number {
+  return left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id);
+}
+
+export class CaptureStore {
+  private dataDir: string;
+  private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly recent = new Map<string, number>();
+
+  constructor(dataDir: string) {
+    this.dataDir = dataDir;
+  }
+
+  configure(dataDir: string): void {
+    this.dataDir = dataDir;
+  }
+
+  dirFor(projectKey: string): string {
+    return join(this.dataDir, "captures", encodeProjectKey(projectKey));
+  }
+
+  recordsDir(projectKey: string): string {
+    return join(this.dirFor(projectKey), "records");
+  }
+
+  archiveDir(projectKey: string): string {
+    return join(this.dirFor(projectKey), "archive");
+  }
+
+  lockPath(projectKey: string): string {
+    return join(this.dirFor(projectKey), "dream.lock");
+  }
+
+  append(
+    project: CaptureProject,
+    sessionId: string,
+    input: CaptureAppendInput,
+  ): Promise<CaptureAppendResult> {
+    const key = `${project.projectKey}:${sessionId}`;
+    const previous = this.queues.get(key) ?? Promise.resolve();
+    const next = previous
+      .catch(() => undefined)
+      .then(() => this.writeRecord(project, sessionId, input));
+    this.queues.set(key, next);
+    void next.finally(() => {
+      if (this.queues.get(key) === next) this.queues.delete(key);
+    });
+    return next;
+  }
+
+  private dedupe(sessionId: string, key: string): boolean {
+    const now = Date.now();
+    const full = `${sessionId}\n${key}`;
+    const previous = this.recent.get(full);
+    this.recent.set(full, now);
+    if (this.recent.size > 512) {
+      for (const [entry, at] of this.recent) {
+        if (now - at > CAPTURE_DEDUPE_WINDOW_MS) this.recent.delete(entry);
+      }
+    }
+    return previous !== undefined && now - previous <= CAPTURE_DEDUPE_WINDOW_MS;
+  }
+
+  private async writeRecord(
+    project: CaptureProject,
+    sessionId: string,
+    input: CaptureAppendInput,
+  ): Promise<CaptureAppendResult> {
+    let record: CaptureRecord;
+    if (input.kind === "user") {
+      const raw = input.text.trim();
+      if (raw === "") return { ok: false, reason: "empty" };
+      const sanitized = sanitizeCaptureText(raw);
+      if (!sanitized.ok) return { ok: false, reason: "injection", rule: sanitized.rule };
+      const text = sanitized.text.trim();
+      if (text === "") return { ok: false, reason: "empty" };
+      if (this.dedupe(sessionId, `user\n${text}`)) return { ok: false, reason: "duplicate" };
+      record = this.base(project, sessionId, "user");
+      record = { ...record, text };
+    } else if (input.kind === "assistant") {
+      let text: string | undefined;
+      let thinking: string | undefined;
+      if (input.text !== undefined) {
+        const sanitized = sanitizeCaptureText(input.text);
+        if (!sanitized.ok) return { ok: false, reason: "injection", rule: sanitized.rule };
+        const trimmed = sanitized.text.trim();
+        if (trimmed !== "") text = trimmed;
+      }
+      if (input.thinking !== undefined) {
+        const sanitized = sanitizeCaptureText(input.thinking);
+        if (!sanitized.ok) return { ok: false, reason: "injection", rule: sanitized.rule };
+        const trimmed = sanitized.text.trim();
+        if (trimmed !== "") thinking = trimmed;
+      }
+      if (text === undefined && thinking === undefined) return { ok: false, reason: "empty" };
+      if (this.dedupe(sessionId, `assistant\n${text ?? ""}\n${thinking ?? ""}`)) {
+        return { ok: false, reason: "duplicate" };
+      }
+      record = {
+        ...this.base(project, sessionId, "assistant"),
+        ...(text === undefined ? {} : { text }),
+        ...(thinking === undefined ? {} : { thinking }),
+      };
+    } else {
+      const toolName = oneLine(input.tool.name);
+      if (toolName === "") return { ok: false, reason: "empty" };
+      let target = input.tool.target;
+      if (target !== undefined) {
+        target = oneLine(redactSecrets(target));
+        if (target.length > CAPTURE_TOOL_TARGET_LIMIT) {
+          target = `${target.slice(0, CAPTURE_TOOL_TARGET_LIMIT - 3)}...`;
+        }
+        if (target === "") target = undefined;
+      }
+      const key = `tool\n${toolName}\n${input.tool.outcome}\n${target ?? ""}`;
+      if (this.dedupe(sessionId, key)) return { ok: false, reason: "duplicate" };
+      record = {
+        ...this.base(project, sessionId, "tool"),
+        tool: {
+          name: toolName,
+          outcome: input.tool.outcome,
+          ...(target === undefined ? {} : { target }),
+        },
+      };
+    }
+
+    const recordsDir = this.recordsDir(project.projectKey);
+    try {
+      await mkdir(recordsDir, { recursive: true });
+      const existing = await readdir(recordsDir);
+      if (
+        existing.filter((name) => name.endsWith(".json")).length >= CAPTURE_MAX_ACTIVE_PER_PROJECT
+      ) {
+        return { ok: false, reason: "limit" };
+      }
+      const path = join(recordsDir, `${record.id}.json`);
+      const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
+      await writeFile(temp, `${JSON.stringify(record, null, 2)}\n`, "utf8");
+      await rename(temp, path);
+      return { ok: true, id: record.id };
+    } catch (error) {
+      return {
+        ok: false,
+        reason: "error",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  private base(
+    project: CaptureProject,
+    sessionId: string,
+    kind: CaptureRecord["kind"],
+  ): CaptureRecord {
+    return {
+      v: 1,
+      id: timestampId(),
+      projectKey: project.projectKey,
+      root: project.root,
+      cwd: project.cwd,
+      sessionId,
+      createdAt: new Date().toISOString(),
+      kind,
+    };
+  }
+
+  async readActive(projectKey: string): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+    return this.readDir(this.recordsDir(projectKey));
+  }
+
+  private async readDir(dir: string): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+    let names: string[] = [];
+    try {
+      names = await readdir(dir);
+    } catch {
+      return { records: [], unreadable: 0 };
+    }
+    const records: CaptureRecord[] = [];
+    let unreadable = 0;
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      try {
+        const parsed: unknown = JSON.parse(await readFile(join(dir, name), "utf8"));
+        if (isCaptureRecord(parsed)) records.push(parsed);
+        else unreadable += 1;
+      } catch {
+        unreadable += 1;
+      }
+    }
+    records.sort(compareRecords);
+    return { records, unreadable };
+  }
+
+  /** Complete history: archive records plus active records, deduped by id, chronological. */
+  async readHistory(projectKey: string): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+    const active = await this.readActive(projectKey);
+    const archived = await this.readDir(this.archiveDir(projectKey));
+    const byId = new Map<string, CaptureRecord>();
+    for (const record of active.records) byId.set(record.id, record);
+    for (const record of archived.records) byId.set(record.id, record);
+    const records = [...byId.values()].sort(compareRecords);
+    return { records, unreadable: active.unreadable + archived.unreadable };
+  }
+
+  /** Latest CAPTURE_WINDOW active records as the consumable scan window. */
+  async scanSnapshot(projectKey: string): Promise<{
+    total: number;
+    outsideWindow: number;
+    unreadable: number;
+    records: CaptureRecord[];
+  }> {
+    const active = await this.readActive(projectKey);
+    const total = active.records.length;
+    const records = total > CAPTURE_WINDOW ? active.records.slice(-CAPTURE_WINDOW) : active.records;
+    return {
+      total,
+      outsideWindow: Math.max(0, total - records.length),
+      unreadable: active.unreadable,
+      records,
+    };
+  }
+
+  async counts(projectKey: string): Promise<{ active: number; outsideWindow: number }> {
+    const active = await this.readActive(projectKey);
+    return {
+      active: active.records.length,
+      outsideWindow: Math.max(0, active.records.length - CAPTURE_WINDOW),
+    };
+  }
+
+  async archive(
+    projectKey: string,
+    ids: readonly string[],
+  ): Promise<{ moved: string[]; failed: string[] }> {
+    const recordsDir = this.recordsDir(projectKey);
+    const archiveDir = this.archiveDir(projectKey);
+    const moved: string[] = [];
+    const failed: string[] = [];
+    await mkdir(archiveDir, { recursive: true }).catch(() => undefined);
+    for (const id of ids) {
+      const source = join(recordsDir, `${id}.json`);
+      const target = join(archiveDir, `${id}.json`);
+      try {
+        await rename(source, target);
+        moved.push(id);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT") {
+          try {
+            await stat(target);
+            moved.push(id);
+          } catch {
+            failed.push(id);
+          }
+        } else {
+          failed.push(id);
+        }
+      }
+    }
+    return { moved, failed };
+  }
+
+  async acquireDreamLock(
+    projectKey: string,
+    sessionId: string,
+  ): Promise<
+    | { readonly ok: true; readonly release: () => Promise<void> }
+    | { readonly ok: false; readonly message: string }
+  > {
+    const path = this.lockPath(projectKey);
+    await mkdir(this.dirFor(projectKey), { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const handle = await open(path, "wx");
+        await handle.writeFile(
+          JSON.stringify({ pid: process.pid, sessionId, startedAt: new Date().toISOString() }),
+          "utf8",
+        );
+        await handle.close();
+        return {
+          ok: true,
+          release: async () => {
+            await rm(path, { force: true }).catch(() => undefined);
+          },
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          return {
+            ok: false,
+            message: `Cannot acquire dream lock at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
+        if (attempt === 0) {
+          try {
+            const info = await stat(path);
+            if (Date.now() - info.mtimeMs > CAPTURE_LOCK_STALE_MS) {
+              await rm(path, { force: true });
+              continue;
+            }
+          } catch {
+            continue;
+          }
+        }
+        return { ok: false, message: "Dream is already running for this project." };
+      }
+    }
+    return { ok: false, message: "Dream is already running for this project." };
+  }
+}

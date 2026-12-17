@@ -85,7 +85,7 @@ describe("heuristic curation integration", () => {
 
     const status = await runCommand(fake, ctx, "status");
     expect(status.message).toContain("pending: 1 (heuristic 1)");
-    expect(await listFiles(dataDir)).toEqual([]);
+    expect((await listFiles(dataDir)).filter((file) => !file.includes("captures"))).toEqual([]);
   });
 
   it("confirms a candidate through the normal write path with backup log and status refresh", async () => {
@@ -210,7 +210,7 @@ describe("heuristic curation integration", () => {
     const confirmed = await runCommand(fake, ctx, "confirm pending-1");
     expect(confirmed.type).toBe("error");
     expect(confirmed.message).toContain("index would reach");
-    expect(await listFiles(dataDir)).toEqual([]);
+    expect((await listFiles(dataDir)).filter((file) => !file.includes("captures"))).toEqual([]);
   });
 
   it("warns about body overage before confirm and refuses the invalid write", async () => {
@@ -222,7 +222,7 @@ describe("heuristic curation integration", () => {
     const confirmed = await runCommand(fake, ctx, "confirm pending-1");
     expect(confirmed.type).toBe("error");
     expect(confirmed.message).toContain("body");
-    expect(await listFiles(dataDir)).toEqual([]);
+    expect((await listFiles(dataDir)).filter((file) => !file.includes("captures"))).toEqual([]);
   });
 
   it("disables the collector when curate.heuristics is false", async () => {

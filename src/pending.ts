@@ -33,21 +33,40 @@ export interface PendingWrite {
   /** True for curation candidates, which are never saved until confirmed. */
   readonly proposalOnly?: boolean;
   readonly execute: () => Promise<PendingToolResult>;
+  /** Optional async reject hook (e.g. persist a refused verdict for a provisional candidate). */
+  readonly onReject?: () => Promise<void> | void;
 }
 
 export class PendingWrites {
   private sequence = 0;
   private readonly pending = new Map<string, PendingWrite>();
 
-  add(input: Omit<PendingWrite, "id" | "createdAt">): PendingWrite {
-    this.sequence += 1;
+  add(
+    input: Omit<PendingWrite, "id" | "createdAt"> & {
+      readonly id?: string;
+      readonly createdAt?: string;
+    },
+  ): PendingWrite {
+    if (input.id !== undefined) {
+      const existing = this.pending.get(input.id);
+      if (existing !== undefined) return existing;
+    }
+    let sequence = this.sequence;
+    if (input.id === undefined) {
+      this.sequence += 1;
+      sequence = this.sequence;
+    }
     const pending: PendingWrite = {
-      id: `pending-${this.sequence}`,
-      createdAt: new Date().toISOString(),
+      id: input.id ?? `pending-${sequence}`,
+      createdAt: input.createdAt ?? new Date().toISOString(),
       ...input,
     };
     this.pending.set(pending.id, pending);
     return pending;
+  }
+
+  has(id: string): boolean {
+    return this.pending.has(id);
   }
 
   take(id: string): PendingWrite | undefined {

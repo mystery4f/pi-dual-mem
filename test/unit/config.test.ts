@@ -150,6 +150,19 @@ describe("resolveConfig", () => {
   });
 });
 
+describe("capture config", () => {
+  it("defaults both capture switches off and accepts booleans", () => {
+    expect(resolveConfig({}).capture).toEqual({ assistant: false, thinking: false });
+    expect(resolveConfig({ "capture.assistant": true, "capture.thinking": true }).capture).toEqual({
+      assistant: true,
+      thinking: true,
+    });
+    expect(resolveConfig({ "capture.assistant": "yes", "capture.thinking": 1 }).capture).toEqual({
+      assistant: false,
+      thinking: false,
+    });
+  });
+});
 describe("loadConfig files", () => {
   let root: string;
   let agentDir: string;

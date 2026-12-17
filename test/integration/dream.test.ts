@@ -149,7 +149,9 @@ describe("manual dream integration", () => {
     expect(status.message).toContain("pending: 1 (dream 1)");
     expect(status.message).toContain("dream upsert global (convention): pnpm-preference");
 
-    const confirmed = await runCommand(fake, ctx, "confirm pending-1");
+    const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
+    expect(pendingId).toBeDefined();
+    const confirmed = await runCommand(fake, ctx, `confirm ${pendingId}`);
     expect(confirmed.type).toBe("info");
     expect(confirmed.message).toContain("Saved in global (convention)");
     const entryFiles = (await listFiles(dataDir)).filter(

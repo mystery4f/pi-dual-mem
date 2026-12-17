@@ -18,6 +18,8 @@ export const DEFAULT_ENTRY_BODY_CHAR_LIMIT = 4_000;
 export const DEFAULT_DESCRIPTION_CHAR_LIMIT = 200;
 export const DEFAULT_CURATE_HEURISTICS = true;
 export const DEFAULT_CURATE_MAX_PENDING = 5;
+export const DEFAULT_CAPTURE_ASSISTANT = false;
+export const DEFAULT_CAPTURE_THINKING = false;
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
@@ -26,6 +28,12 @@ export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
 export interface CurateConfig {
   readonly heuristics: boolean;
   readonly maxPending: number;
+}
+
+/** Optional assistant/thinking capture switches; both default off. */
+export interface CaptureConfig {
+  readonly assistant: boolean;
+  readonly thinking: boolean;
 }
 
 export const DREAM_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -69,6 +77,7 @@ export interface DualMemConfig {
   readonly entryBodyCharLimit: number;
   readonly descriptionCharLimit: number;
   readonly curate?: CurateConfig;
+  readonly capture?: CaptureConfig;
   readonly dream?: DreamConfig;
   readonly semantic?: SemanticConfig;
   readonly dataDir: string;
@@ -128,6 +137,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const domainDetectors = resolveDomainDetectors(values.domainDetectors, warnings);
   const curate = resolveCurateConfig(values, warnings);
   const dream = resolveDreamConfig(values, warnings);
+  const capture = resolveCaptureConfig(values, warnings);
   const semantic = resolveSemanticConfig(values, warnings);
   const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
   // pi merges global and project settings; a project-level "domains" array
@@ -147,6 +157,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     projectKey,
     writePolicy,
     curate,
+    capture,
     dream,
     semantic,
     projectAliases,
@@ -360,6 +371,22 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
     warnings,
   );
   return { heuristics, maxPending };
+}
+
+function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[]): CaptureConfig {
+  const resolveBool = (key: string, fallback: boolean): boolean => {
+    const raw = values[key];
+    if (raw === undefined) return fallback;
+    if (typeof raw === "boolean") return raw;
+    warnings.push(
+      `Invalid pi-dual-mem setting "${key}": expected a boolean, got ${describe(raw)}; using ${fallback}.`,
+    );
+    return fallback;
+  };
+  return {
+    assistant: resolveBool("capture.assistant", DEFAULT_CAPTURE_ASSISTANT),
+    thinking: resolveBool("capture.thinking", DEFAULT_CAPTURE_THINKING),
+  };
 }
 
 function resolveDreamConfig(values: Record<string, unknown>, warnings: string[]): DreamConfig {
