@@ -129,7 +129,7 @@ describe("capture and scan integration", () => {
     );
     await fake.emit(
       "tool_execution_end",
-      { toolName: "subagent", toolCallId: "call-2", isError: true },
+      { toolName: "subagent", toolCallId: "call-2", parentToolCallId: "call-1", isError: true },
       ctx,
     );
 
@@ -137,8 +137,9 @@ describe("capture and scan integration", () => {
     expect(captured.filter((item) => item.kind === "user").map((item) => item.text)).toEqual([
       "Please use pnpm for installs",
     ]);
-    const tool = captured.find((item) => item.kind === "tool");
-    expect(tool?.tool).toEqual({ name: "read", outcome: "ok", target: "/repo/src/a.ts" });
+    expect(captured.filter((item) => item.kind === "tool").map((item) => item.tool)).toEqual([
+      { name: "read", outcome: "ok", target: "/repo/src/a.ts" },
+    ]);
   });
 
   it("keeps assistant text and thinking off by default and captures them when enabled", async () => {
