@@ -162,7 +162,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showPendingPanel(ctx, options);
         return;
       }
-      if (action === "dream" && parts.length <= 1) {
+      if (action === "dream-run" && parts.length <= 1) {
         if (options.dream === undefined) {
           ctx.ui.notify("Dream is not configured.", "warning");
           return;
@@ -175,7 +175,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run",
         "info",
       );
     },
@@ -785,8 +785,8 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Review pending writes in an interactive panel",
   },
   {
-    value: "dream",
-    label: "dream",
+    value: "dream-run",
+    label: "dream-run",
     description: "Run one manual dream cycle: report and pending candidates",
   },
   {

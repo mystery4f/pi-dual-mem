@@ -1,5 +1,5 @@
 /**
- * Manual `/dual-mem dream` integration: config gate, report file, pending
+ * Manual `/dual-mem dream-run` integration: config gate, report file, pending
  * candidates, confirm path and quarantine, with an injected provider so no
  * test calls a real model.
  *
@@ -75,7 +75,7 @@ const DREAM_MODEL = { "dream.model": { provider: "test", id: "dream-1" } };
 describe("manual dream integration", () => {
   it("reports disabled when dream.model is not configured", async () => {
     const { dataDir, fake, ctx } = await setup();
-    const result = await runCommand(fake, ctx, "dream");
+    const result = await runCommand(fake, ctx, "dream-run");
     expect(result.type).toBe("info");
     expect(result.message).toContain("Dream is disabled");
     expect(await listFiles(dataDir)).toEqual([]);
@@ -111,7 +111,7 @@ describe("manual dream integration", () => {
       content: "use pnpm here",
     });
 
-    const result = await runCommand(fake, ctx, "dream");
+    const result = await runCommand(fake, ctx, "dream-run");
     expect(result.type).toBe("info");
     expect(result.message).toContain("Dream report:");
     expect(result.message).toContain("queued 1");
@@ -162,7 +162,7 @@ describe("manual dream integration", () => {
       }),
     });
 
-    const result = await runCommand(fake, ctx, "dream");
+    const result = await runCommand(fake, ctx, "dream-run");
     expect(result.type).toBe("warning");
     expect(result.message).toContain("quarantined 1");
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
@@ -181,7 +181,7 @@ describe("manual dream integration", () => {
       }),
     });
 
-    const result = await runCommand(fake, ctx, "dream");
+    const result = await runCommand(fake, ctx, "dream-run");
     expect(result.type).toBe("warning");
     expect(result.message).toContain("Dream skipped:");
     expect((await listFiles(dataDir)).some((file) => file.includes("dreams"))).toBe(false);

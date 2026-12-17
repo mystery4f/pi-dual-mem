@@ -250,6 +250,7 @@ describe("/dual-mem argument completion", () => {
         "confirm",
         "reject",
         "pending",
+        "dream-run",
       ]),
     );
     expect(values("sh")).toEqual(["show"]);

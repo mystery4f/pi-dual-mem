@@ -12,7 +12,7 @@
 
 ### 触发与命令
 
-- 新增命令子命令 `/dual-mem dream`，手动执行一次做梦周期；不新增工具，不新增自动触发。
+- 新增命令子命令 `/dual-mem dream-run`，手动执行一次做梦周期；不新增工具，不新增自动触发。
 - 默认关闭：用户级配置 `dream.model` 缺失或为 `null` 时，命令只提示如何配置，不调用模型、不写报告。
 - `dream.model` 为独立配置键，形状 `{ provider: string, id: string, thinking?: "minimal" | "low" | "medium" | "high" | "xhigh" | "max" }`；不复用 `curate.*`。项目级 `.pi/pi-dual-mem.json` 不能设置该键。
 - 模型调用失败、模型未找到、未配置认证、输出非法 JSON 时，命令提示原因并结束；不产生候选，不写半成品报告。
@@ -106,7 +106,7 @@
 - 配置与 schema：`dream.model` 解析、warning、用户级限制、`pi-dual-mem.schema.json`。
 - 做梦模块：快照读取、确定性线索、提示词、严格校验、报告写入；模型 provider 通过注入的工厂创建，测试用 fake provider。
 - 候选与写入：`PendingSource` 增加 `dream`；抽出可复用的候选写入助手，支持 upsert 与 delete 的 provenance、变更日志与用量清理。
-- 命令与展示：`/dual-mem dream`、自动补全、用法行、pending 摘要、技能与文档同步。
+- 命令与展示：`/dual-mem dream-run`、自动补全、用法行、pending 摘要、技能与文档同步。
 - 测试与验收：上述单测与集成测试；`npm run verify` 通过。
 
 ## 验收链接
