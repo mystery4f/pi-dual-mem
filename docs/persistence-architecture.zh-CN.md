@@ -277,7 +277,7 @@ Run `git --no-pager status -sb` before editing files.
 记录格式 `CaptureRecord`（`v: 1`、`id`、`projectKey`、`root`、`cwd`、`sessionId`、`createdAt`、`kind`，以及按 kind 的字段）：
 
 - `kind: "user"`：`text` = 经过密钥脱敏和注入扫描后的用户提示。
-- `kind: "tool"`：`tool: { name, outcome: "ok"|"failed", target? }`；target 是一个脱敏的单行代表性参数，最多 240 字符；完整参数和工具结果不存储。
+- `kind: "tool"`：已停止捕获之前写入的旧记录，仍为兼容读取；`tool: { name, outcome: "ok"|"failed", target? }`；新工具调用不再捕获。
 - `kind: "assistant"`：可选的 `text` 和/或 `thinking`，仅在 `capture.assistant` / `capture.thinking` 启用时记录（两者默认 `false`）。
 
 ```json
@@ -366,7 +366,7 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 ### 会话结束触发：`<dataDir>/dreams/session-end/<encoded-key>.json`
 
-`src/dream-session-end.ts` 的 `SessionEndDreamScheduler` 由 Pi 的 `agent_settled` 事件武装，并持有去抖 timer（默认 30 秒；仅测试覆盖）。文件保存 `version: 1`、`projectKey`、可选的 `lastAttemptAt`、`lastSuccessAt`、`lastActivityKey`、`lastError` 和 `lastReportPath`。活动键哈希当前条目库与会话内 pending 队列；当会话 settle 时的活动键与上次尝试一致时，不调用模型。基线在 `session_start` 和 `before_agent_start` 准备，因此启用触发器时已有记忆不会立即触发模型调用，直到记忆活动发生变化。运行复用与手动、夜间相同的 dream 锁和报告写入器；重叠运行会被跳过且不修改状态文件。最小间隔默认 10 分钟；`dream.sessionEnd.enabled` 默认 false，且要求 `dream.model`。timer 在 `before_agent_start`、`session_tree` 和 `session_shutdown` 取消。删除状态文件会在下个会话重新建立基线，不影响条目或报告。
+`src/dream-session-end.ts` 的 `SessionEndDreamScheduler` 由 Pi 的 `agent_settled` 事件武装，并持有去抖 timer（默认 30 秒；仅测试覆盖）。文件保存 `version: 2`、`projectKey`、可选的 `lastAttemptAt`、`lastSuccessAt`、`lastActivityKey`、`lastError` 和 `lastReportPath`。活动键哈希当前项目 T0 会话 capture ID（排除工具记录）；当会话 settle 时的活动键与上次尝试一致时，不调用模型。基线在 `session_start` 和 `before_agent_start` 准备，因此启用触发器时已有会话历史不会立即触发模型调用，直到会话 capture 发生变化。运行复用与手动、夜间相同的 dream 锁和报告写入器；重叠运行会被跳过且不修改状态文件。最小间隔默认 10 分钟；`dream.sessionEnd.enabled` 默认 false，且要求 `dream.model`。timer 在 `before_agent_start`、`session_tree` 和 `session_shutdown` 取消。删除状态文件会在下个会话重新建立基线，不影响条目或报告。
 
 ## 所有权和数据流
 

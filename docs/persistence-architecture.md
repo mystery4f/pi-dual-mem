@@ -276,7 +276,7 @@ Layout and ownership:
 Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessionId`, `createdAt`, `kind`, plus kind-specific fields):
 
 - `kind: "user"`: `text` = the user prompt after secret redaction and injection scan.
-- `kind: "tool"`: `tool: { name, outcome: "ok"|"failed", target? }`; target is one redacted single-line representative argument, capped at 240 characters; full args and tool results are not stored.
+- `kind: "tool"`: legacy records written before tool capture was removed; still readable for compatibility. `tool: { name, outcome: "ok"|"failed", target? }`; new tool calls are not captured.
 - `kind: "assistant"`: optional `text` and/or `thinking`, only when `capture.assistant` / `capture.thinking` are enabled (both default `false`).
 
 ```json
@@ -365,7 +365,7 @@ A missing or corrupt file makes the next `session_start` create a fresh schedule
 
 ### Session-end trigger: `<dataDir>/dreams/session-end/<encoded-key>.json`
 
-`SessionEndDreamScheduler` in `src/dream-session-end.ts` is armed by Pi's `agent_settled` event and owns a debounced timer (30 seconds by default; test override only). The file stores `version: 1`, `projectKey`, and optional `lastAttemptAt`, `lastSuccessAt`, `lastActivityKey`, `lastError` and `lastReportPath`. The activity key hashes the current entry libraries plus the in-session pending queue; a settled session whose activity matches the last attempt makes no model call. The baseline is prepared on `session_start` and `before_agent_start`, so enabling the trigger with existing memories does not call the model until memory activity changes. Runs reuse the same dream lock and report writer as manual and nightly cycles; an overlapping run is skipped without changing the state file. The minimum interval defaults to 10 minutes, and `dream.sessionEnd.enabled` defaults false while requiring `dream.model`. The timer is cancelled on `before_agent_start`, `session_tree` and `session_shutdown`. Deleting the state file re-establishes a baseline on the next session without affecting entries or reports.
+`SessionEndDreamScheduler` in `src/dream-session-end.ts` is armed by Pi's `agent_settled` event and owns a debounced timer (30 seconds by default; test override only). The file stores `version: 2`, `projectKey`, and optional `lastAttemptAt`, `lastSuccessAt`, `lastActivityKey`, `lastError` and `lastReportPath`. The activity key hashes the current project T0 conversation capture IDs (tool records excluded); a settled session whose activity matches the last attempt makes no model call. The baseline is prepared on `session_start` and `before_agent_start`, so enabling the trigger with existing conversation history does not call the model until conversation captures change. Runs reuse the same dream lock and report writer as manual and nightly cycles; an overlapping run is skipped without changing the state file. The minimum interval defaults to 10 minutes, and `dream.sessionEnd.enabled` defaults false while requiring `dream.model`. The timer is cancelled on `before_agent_start`, `session_tree` and `session_shutdown`. Deleting the state file re-establishes a baseline on the next session without affecting entries or reports.
 
 ## Ownership and data flow
 

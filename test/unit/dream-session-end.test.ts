@@ -43,25 +43,11 @@ function enabledConfig(dataDir: string): DualMemConfig {
   });
 }
 
-function library(body = "body"): Parameters<typeof computeSessionEndActivityKey>[0]["libraries"] {
-  return [
-    {
-      location: "global",
-      entries: [{ name: "entry", description: "description", type: "convention", body }],
-    },
-  ];
-}
-
 describe("session-end activity key", () => {
-  it("changes when an entry changes or the pending queue changes", () => {
-    const base = computeSessionEndActivityKey({ libraries: library(), pending: ["pending"] });
-    expect(computeSessionEndActivityKey({ libraries: library(), pending: ["pending"] })).toBe(base);
-    expect(
-      computeSessionEndActivityKey({ libraries: library("changed"), pending: ["pending"] }),
-    ).not.toBe(base);
-    expect(computeSessionEndActivityKey({ libraries: library(), pending: ["other"] })).not.toBe(
-      base,
-    );
+  it("changes when conversation capture IDs change", () => {
+    const base = computeSessionEndActivityKey({ captureIds: ["capture-a", "capture-b"] });
+    expect(computeSessionEndActivityKey({ captureIds: ["capture-b", "capture-a"] })).toBe(base);
+    expect(computeSessionEndActivityKey({ captureIds: ["capture-a", "capture-c"] })).not.toBe(base);
   });
 });
 
@@ -71,13 +57,13 @@ describe("session-end state store", () => {
     const store = new SessionEndDreamStateStore(root);
     expect(await store.load("project")).toBeUndefined();
     await store.save("project", {
-      version: 1,
+      version: 2,
       projectKey: "project",
       lastActivityKey: "key",
       lastAttemptAt: "2026-12-17T00:00:00.000Z",
     });
     expect(await store.load("project")).toEqual({
-      version: 1,
+      version: 2,
       projectKey: "project",
       lastActivityKey: "key",
       lastAttemptAt: "2026-12-17T00:00:00.000Z",

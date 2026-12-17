@@ -101,7 +101,7 @@ async function records(dataDir: string): Promise<Array<Record<string, unknown>>>
 }
 
 describe("capture and scan integration", () => {
-  it("captures user prompts and tool activities, skipping slash commands and nested tools", async () => {
+  it("captures user prompts and ignores tool activities, skipping slash commands and nested tools", async () => {
     const { dataDir, fake, ctx } = await setup();
     await emitUser(fake, ctx, "Please use pnpm for installs");
     await emitUser(fake, ctx, "/dual-mem status");
@@ -137,9 +137,7 @@ describe("capture and scan integration", () => {
     expect(captured.filter((item) => item.kind === "user").map((item) => item.text)).toEqual([
       "Please use pnpm for installs",
     ]);
-    expect(captured.filter((item) => item.kind === "tool").map((item) => item.tool)).toEqual([
-      { name: "read", outcome: "ok", target: "/repo/src/a.ts" },
-    ]);
+    expect(captured.filter((item) => item.kind === "tool")).toEqual([]);
   });
 
   it("keeps assistant text and thinking off by default and captures them when enabled", async () => {

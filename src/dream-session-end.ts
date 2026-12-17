@@ -1,7 +1,6 @@
 /**
  * Session-end dream trigger: a debounced background dream run after an agent
- * settles, only when entries or pending writes changed since the last attempt.
- *
+ * settles, only when conversation captures changed since the last attempt.
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
@@ -9,14 +8,13 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
-import { analyzeDreamInputs, type DreamFingerprintLibrary } from "./dream-nightly.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_SESSION_END_DEBOUNCE_MS = 30_000;
 export const DREAM_SESSION_END_MIN_INTERVAL_MS = 10 * 60_000;
 
 export interface SessionEndDreamState {
-  readonly version: 1;
+  readonly version: 2;
   readonly projectKey: string;
   readonly lastAttemptAt?: string;
   readonly lastSuccessAt?: string;
@@ -26,16 +24,13 @@ export interface SessionEndDreamState {
 }
 
 export interface SessionEndActivityInput {
-  readonly libraries: readonly DreamFingerprintLibrary[];
-  readonly pending: readonly string[];
+  readonly captureIds: readonly string[];
 }
 
-/** Stable key of memory entries plus the current in-session pending queue. */
+/** Stable key of project conversation capture IDs (tool records excluded). */
 export function computeSessionEndActivityKey(input: SessionEndActivityInput): string {
-  const entryFingerprint = analyzeDreamInputs(input.libraries, []).fingerprint;
-  const pending = [...input.pending].sort();
   return createHash("sha256")
-    .update(JSON.stringify({ entries: entryFingerprint, pending }))
+    .update(JSON.stringify([...input.captureIds].sort()))
     .digest("hex");
 }
 
@@ -66,7 +61,7 @@ export class SessionEndDreamStateStore {
       if (
         typeof parsed !== "object" ||
         parsed === null ||
-        (parsed as { version?: unknown }).version !== 1 ||
+        (parsed as { version?: unknown }).version !== 2 ||
         typeof (parsed as { projectKey?: unknown }).projectKey !== "string"
       ) {
         return undefined;
@@ -150,7 +145,7 @@ export class SessionEndDreamScheduler {
     if (existing === undefined) {
       const activity = await this.options.analyze(ctx, project.projectKey);
       await this.options.store.save(project.projectKey, {
-        version: 1,
+        version: 2,
         projectKey: project.projectKey,
         lastActivityKey: activity.activityKey,
       });
@@ -188,7 +183,7 @@ export class SessionEndDreamScheduler {
       const state = await this.options.store.load(project.projectKey);
       if (state === undefined) {
         await this.options.store.save(project.projectKey, {
-          version: 1,
+          version: 2,
           projectKey: project.projectKey,
           lastActivityKey: activity.activityKey,
         });
@@ -210,7 +205,7 @@ export class SessionEndDreamScheduler {
       if (result.ok) {
         const after = await this.options.analyze(ctx, project.projectKey).catch(() => activity);
         await this.options.store.save(project.projectKey, {
-          version: 1,
+          version: 2,
           projectKey: project.projectKey,
           lastAttemptAt: now.toISOString(),
           lastSuccessAt: now.toISOString(),
@@ -220,7 +215,7 @@ export class SessionEndDreamScheduler {
         return;
       }
       await this.options.store.save(project.projectKey, {
-        version: 1,
+        version: 2,
         projectKey: project.projectKey,
         lastAttemptAt: now.toISOString(),
         lastActivityKey: activity.activityKey,

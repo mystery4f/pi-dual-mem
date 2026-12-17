@@ -9,12 +9,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { indexCapacity } from "./capacity.js";
-import {
-  type CaptureAppendInput,
-  CaptureStore,
-  captureToolTarget,
-  resolveCaptureProject,
-} from "./capture-store.js";
+import { type CaptureAppendInput, CaptureStore, resolveCaptureProject } from "./capture-store.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
@@ -105,7 +100,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const pendingWrites = new PendingWrites();
   let dreamRunning = false;
   let captureWarningShown = false;
-  const toolStarts = new Map<string, { toolName: string; args: unknown }>();
 
   const recordCapture = async (
     ctx: ExtensionContext,
@@ -301,18 +295,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       })),
     );
   };
-  const readSessionEndActivity = async (ctx: ExtensionContext) => {
-    const libraries = await readDreamFingerprintLibraries(ctx);
-    const pending = pendingWrites.list().map((item) =>
-      JSON.stringify({
-        operation: item.operation,
-        description: item.description,
-        source: item.source ?? "",
-        evidence: item.evidence ?? "",
-        createdAt: item.createdAt,
-      }),
-    );
-    return { activityKey: computeSessionEndActivityKey({ libraries, pending }) };
+  const readSessionEndActivity = async (_ctx: ExtensionContext, projectKey: string) => {
+    const history = await captureStore.readHistory(projectKey);
+    const captureIds = history.records
+      .filter((record) => record.kind !== "tool")
+      .map((record) => record.id);
+    return { activityKey: computeSessionEndActivityKey({ captureIds }) };
   };
   const resolveCurrentProject = async (ctx: ExtensionContext) => {
     const active = ensureConfig();
@@ -440,7 +428,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     domainLayout.clear();
     domainStores.clear();
     captureWarningShown = false;
-    toolStarts.clear();
     sessionEndScheduler.stop();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: activeConfig.projectKey,
@@ -580,7 +567,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     // snapshot stored on the new branch instead of reusing the cache.
     snapshots.reset();
     captureWarningShown = false;
-    toolStarts.clear();
     sessionEndScheduler.cancel();
     await refreshStatus(ctx).catch(() => {});
   });
@@ -610,34 +596,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.on("agent_settled", async (_event, ctx) => {
     ensureConfig();
     sessionEndScheduler.noteSettled(ctx);
-  });
-
-  pi.on("tool_execution_start", async (event) => {
-    if (event.parentToolCallId !== undefined) return;
-    if (event.toolName.startsWith("dual_mem_")) return;
-    if (toolStarts.size >= 200) {
-      const oldest = toolStarts.keys().next().value;
-      if (oldest !== undefined) toolStarts.delete(oldest);
-    }
-    toolStarts.set(event.toolCallId, { toolName: event.toolName, args: event.args });
-  });
-
-  pi.on("tool_execution_end", async (event, ctx) => {
-    if (event.parentToolCallId !== undefined) return;
-    const started = toolStarts.get(event.toolCallId);
-    toolStarts.delete(event.toolCallId);
-    const toolName = started?.toolName ?? event.toolName;
-    if (toolName.startsWith("dual_mem_")) return;
-    const target = captureToolTarget(started?.args);
-    const active = ensureConfig();
-    await recordCapture(ctx, active, {
-      kind: "tool",
-      tool: {
-        name: toolName,
-        outcome: event.isError ? "failed" : "ok",
-        ...(target !== undefined ? { target } : {}),
-      },
-    });
   });
 
   const writeOptions = {

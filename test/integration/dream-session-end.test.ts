@@ -13,7 +13,11 @@ import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { ProvisionalStore } from "../../src/provisional-store.js";
 import { seedUserConfig } from "../support/config.js";
-import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+import {
+  createBeforeAgentStartEvent,
+  createFakeContext,
+  createFakePi,
+} from "../support/fake-pi.js";
 
 const roots: string[] = [];
 const PROJECT_KEY = "session-end-int";
@@ -95,7 +99,7 @@ async function waitForState(
 }
 
 describe("session-end dream integration", () => {
-  it("makes no model call when a settled session has no memory changes", async () => {
+  it("makes no model call when a settled session has no conversation changes", async () => {
     let prompts = 0;
     const { dataDir, fake, ctx } = await setup(() => ({
       async complete() {
@@ -111,6 +115,25 @@ describe("session-end dream integration", () => {
     expect(prompts).toBe(0);
     const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
     expect(state?.lastAttemptAt).toBeUndefined();
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("does not trigger on memory entry changes without conversation captures", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "unexpected", candidates: [] });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await upsertEntry(fake, ctx, "session-entry-only");
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(prompts).toBe(0);
+    expect(
+      (await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY))?.lastAttemptAt,
+    ).toBeUndefined();
     await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
@@ -136,7 +159,11 @@ describe("session-end dream integration", () => {
       },
     }));
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
-    await upsertEntry(fake, ctx, "session-entry");
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "session-entry prompt" },
+      ctx,
+    );
     await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
     const state = await waitForState(
       dataDir,
@@ -167,7 +194,11 @@ describe("session-end dream integration", () => {
       },
     }));
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
-    await upsertEntry(fake, ctx, "shutdown-entry");
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "shutdown prompt" },
+      ctx,
+    );
     await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
     await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
     await new Promise((resolve) => setTimeout(resolve, 40));
@@ -220,7 +251,11 @@ describe("session-end dream integration", () => {
     const ctxB = createFakeContext({ cwd: root, sessionId: "session-b" });
     await fakeA.emit("session_start", { type: "session_start", reason: "startup" }, ctxA);
     await fakeB.emit("session_start", { type: "session_start", reason: "startup" }, ctxB);
-    await upsertEntry(fakeA, ctxA, "overlap-entry");
+    await fakeA.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "overlap prompt" },
+      ctxA,
+    );
     await fakeA.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxA);
     await started;
     await fakeB.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxB);

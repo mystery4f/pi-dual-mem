@@ -145,7 +145,7 @@
       "properties": {
         "enabled": { "type": "boolean", "default": false }
       },
-      "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when entries or pending writes changed since the last attempt, skips overlapping runs, and leaves candidates pending. User settings only."
+      "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when project T0 conversation captures changed since the last attempt (tool records excluded), skips overlapping runs, and leaves candidates pending. User settings only."
     },
     "semantic.provider": {
       "oneOf": [
