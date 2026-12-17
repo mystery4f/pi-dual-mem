@@ -256,4 +256,20 @@ describe("dream model provider", () => {
     await defaultProvider.complete("prompt");
     expect(calls[1]?.options).not.toHaveProperty("reasoning");
   });
+  it("aborts and rejects when the model stream hangs", async () => {
+    let signal: AbortSignal | undefined;
+    const ctx = {
+      modelRegistry: {
+        find: () => ({ provider: "magpie", id: "group/free-mini" }),
+        hasConfiguredAuth: () => true,
+        streamSimple: (_model: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
+          signal = options.signal;
+          return { result: () => new Promise<never>(() => {}) };
+        },
+      },
+    } as unknown as ExtensionContext;
+    const provider = createPiDreamProvider(ctx, { provider: "magpie", id: "group/free-mini" }, 20);
+    await expect(provider.complete("prompt")).rejects.toThrow("timed out after 20ms");
+    expect(signal?.aborted).toBe(true);
+  });
 });

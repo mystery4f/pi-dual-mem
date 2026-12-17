@@ -106,7 +106,7 @@
 - 配置与 schema：`dream.model` 解析、warning、用户级限制、`pi-dual-mem.schema.json`。
 - 做梦模块：快照读取、确定性线索、提示词、严格校验、报告写入；模型 provider 通过注入的工厂创建，测试用 fake provider。
 - 候选与写入：`PendingSource` 增加 `dream`；抽出可复用的候选写入助手，支持 upsert 与 delete 的 provenance、变更日志与用量清理。
-- 命令与展示：`/dual-mem dream-run`、自动补全、用法行、pending 摘要、技能与文档同步。
+- 命令与展示：`/dual-mem dream-run`、自动补全、用法行、pending 摘要、技能与文档同步；命令立即返回并在后台运行，重复执行时提示已在运行，provider 调用 180 秒超时并中止。
 - 测试与验收：上述单测与集成测试；`npm run verify` 通过。
 
 ## 验收链接

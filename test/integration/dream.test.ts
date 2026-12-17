@@ -47,6 +47,24 @@ async function runCommand(
   const notification = ctx.testUi.notifications.at(-1);
   return { message: notification?.message ?? "", type: notification?.type };
 }
+async function waitForDream(
+  ctx: ReturnType<typeof createFakeContext>,
+): Promise<{ message: string; type?: string }> {
+  const deadline = Date.now() + 2000;
+  while (Date.now() < deadline) {
+    const notification = ctx.testUi.notifications.find(
+      (item) =>
+        item.message.includes("Dream report:") ||
+        item.message.includes("Dream skipped:") ||
+        item.message.includes("Dream failed:"),
+    );
+    if (notification !== undefined) {
+      return { message: notification.message, type: notification.type };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("dream did not finish");
+}
 
 async function upsertEntry(
   fake: ReturnType<typeof createFakePi>,
@@ -111,10 +129,12 @@ describe("manual dream integration", () => {
       content: "use pnpm here",
     });
 
-    const result = await runCommand(fake, ctx, "dream-run");
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.type).toBe("info");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
     expect(result.type).toBe("info");
     expect(result.message).toContain("Dream report:");
-    expect(result.message).toContain("queued 1");
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).toContain("<memory-data>");
     expect(prompts[0]).toContain("pnpm");
@@ -162,7 +182,9 @@ describe("manual dream integration", () => {
       }),
     });
 
-    const result = await runCommand(fake, ctx, "dream-run");
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
     expect(result.type).toBe("warning");
     expect(result.message).toContain("quarantined 1");
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
@@ -181,9 +203,32 @@ describe("manual dream integration", () => {
       }),
     });
 
-    const result = await runCommand(fake, ctx, "dream-run");
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
     expect(result.type).toBe("warning");
     expect(result.message).toContain("Dream skipped:");
     expect((await listFiles(dataDir)).some((file) => file.includes("dreams"))).toBe(false);
+  });
+
+  it("returns immediately and rejects a concurrent run while a dream is running", async () => {
+    let release!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      createDreamProvider: () => ({
+        async complete() {
+          return pending;
+        },
+      }),
+    });
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const again = await runCommand(fake, ctx, "dream-run");
+    expect(again.message).toContain("Dream is already running.");
+    release(JSON.stringify({ report: "done", candidates: [] }));
+    const result = await waitForDream(ctx);
+    expect(result.message).toContain("Dream report:");
   });
 });

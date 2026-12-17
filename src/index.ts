@@ -66,6 +66,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const provenance = new ProvenanceStore(config.dataDir);
   const quarantine = new QuarantineStore(config.dataDir);
   const pendingWrites = new PendingWrites();
+  let dreamRunning = false;
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
     bodyLimit: config.entryBodyCharLimit,
@@ -339,28 +340,39 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         );
         return;
       }
-      try {
-        const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
-        await runDream({
-          ctx,
-          config: active,
-          sessionDomains,
-          domainStores,
-          pendingWrites,
-          changeLog,
-          provenance,
-          quarantine,
-          usage,
-          provider,
-          modelLabel: `${model.provider}/${model.id}`,
-          onChanged: refreshStatus,
-        });
-      } catch (error) {
-        ctx.ui.notify(
-          `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,
-          "warning",
-        );
+      if (dreamRunning) {
+        ctx.ui.notify("[pi-dual-mem] Dream is already running.", "info");
+        return;
       }
+      dreamRunning = true;
+      ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
+      void (async () => {
+        try {
+          const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
+          await runDream({
+            ctx,
+            config: active,
+            sessionDomains,
+            domainStores,
+            pendingWrites,
+            changeLog,
+            provenance,
+            quarantine,
+            usage,
+            provider,
+            modelLabel: `${model.provider}/${model.id}`,
+            onChanged: refreshStatus,
+          });
+          await refreshStatus(ctx).catch(() => {});
+        } catch (error) {
+          ctx.ui.notify(
+            `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,
+            "warning",
+          );
+        } finally {
+          dreamRunning = false;
+        }
+      })();
     },
   });
 }

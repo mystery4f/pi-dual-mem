@@ -40,6 +40,7 @@ export const DREAM_MAX_RECENT_USER_MESSAGES = 5;
 export const DREAM_MAX_USER_MESSAGE_CHARS = 1_000;
 export const DREAM_MAX_RECENT_USER_CHARS = 4_000;
 export const DREAM_STALE_DAYS = 30;
+export const DREAM_PROVIDER_TIMEOUT_MS = 180_000;
 const DREAM_STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
 
 export interface DreamProvider {
@@ -948,6 +949,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunResult
 export function createPiDreamProvider(
   ctx: ExtensionContext,
   modelConfig: DreamModelConfig,
+  timeoutMs: number = DREAM_PROVIDER_TIMEOUT_MS,
 ): DreamProvider {
   return {
     async complete(prompt: string): Promise<string> {
@@ -962,28 +964,47 @@ export function createPiDreamProvider(
           `no authentication configured for ${modelConfig.provider}/${modelConfig.id}`,
         );
       }
-      const stream = registry.streamSimple(
-        model,
-        {
-          messages: [
-            {
-              role: "user",
-              content: [{ type: "text", text: prompt }],
-              timestamp: Date.now(),
-            },
-          ],
-        },
-        {
-          cacheRetention: "none",
-          ...(modelConfig.thinking === undefined ? {} : { reasoning: modelConfig.thinking }),
-        },
-      );
-      const response = await stream.result();
-      const parts: string[] = [];
-      for (const item of response.content) {
-        if (item.type === "text") parts.push(item.text);
+      const controller = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(
+            new Error(
+              `dream model ${modelConfig.provider}/${modelConfig.id} timed out after ${timeoutMs}ms`,
+            ),
+          );
+        }, timeoutMs);
+      });
+      try {
+        const stream = registry.streamSimple(
+          model,
+          {
+            messages: [
+              {
+                role: "user",
+                content: [{ type: "text", text: prompt }],
+                timestamp: Date.now(),
+              },
+            ],
+          },
+          {
+            cacheRetention: "none",
+            signal: controller.signal,
+            ...(modelConfig.thinking === undefined ? {} : { reasoning: modelConfig.thinking }),
+          },
+        );
+        const resultPromise = stream.result();
+        void resultPromise.catch(() => {});
+        const response = await Promise.race([resultPromise, timeout]);
+        const parts: string[] = [];
+        for (const item of response.content) {
+          if (item.type === "text") parts.push(item.text);
+        }
+        return parts.join("\n");
+      } finally {
+        if (timer !== undefined) clearTimeout(timer);
       }
-      return parts.join("\n");
     },
   };
 }
