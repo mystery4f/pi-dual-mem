@@ -11,10 +11,17 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { indexCapacity } from "./capacity.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
-import { type DualMemConfig, legacySettingsWarning, loadConfig, userConfigPath } from "./config.js";
+import {
+  type DreamModelConfig,
+  type DualMemConfig,
+  legacySettingsWarning,
+  loadConfig,
+  userConfigPath,
+} from "./config.js";
 import { runHeuristicCuration } from "./curate.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
+import { createPiDreamProvider, type DreamProvider, runDream } from "./dream.js";
 import type { EntryRecord } from "./entry-file.js";
 import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
@@ -42,6 +49,8 @@ export interface ExtensionOptions {
   readonly agentDir?: string;
   /** Project root read for `.pi/pi-dual-mem.json`; defaults to the process cwd. */
   readonly cwd?: string;
+  /** Override the dream model provider factory for tests. */
+  readonly createDreamProvider?: (ctx: ExtensionContext, config: DreamModelConfig) => DreamProvider;
 }
 
 export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionOptions = {}): void {
@@ -314,6 +323,39 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ensureConfig();
       sessionDomains = domains;
       applyConfig(config);
+    },
+    dream: async (ctx) => {
+      const active = ensureConfig();
+      const model = active.dream?.model ?? null;
+      if (model === null) {
+        ctx.ui.notify(
+          `[pi-dual-mem] Dream is disabled. Set "dream.model": {"provider":"...","id":"..."} in ${userConfigPath(agentDir)} to enable it.`,
+          "info",
+        );
+        return;
+      }
+      try {
+        const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
+        await runDream({
+          ctx,
+          config: active,
+          sessionDomains,
+          domainStores,
+          pendingWrites,
+          changeLog,
+          provenance,
+          quarantine,
+          usage,
+          provider,
+          modelLabel: `${model.provider}/${model.id}`,
+          onChanged: refreshStatus,
+        });
+      } catch (error) {
+        ctx.ui.notify(
+          `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,
+          "warning",
+        );
+      }
     },
   });
 }

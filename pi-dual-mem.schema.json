@@ -96,6 +96,22 @@
       "default": 5,
       "description": "Maximum number of queued heuristic curation candidates; user settings only. Default 5."
     },
+    "dream.model": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["provider", "id"],
+          "properties": {
+            "provider": { "type": "string", "minLength": 1 },
+            "id": { "type": "string", "minLength": 1 }
+          }
+        }
+      ],
+      "default": null,
+      "description": "Optional model for the manual /dual-mem dream cycle, as { provider, id }; null or absent disables dreaming with zero model calls. User settings only."
+    },
     "semantic.provider": {
       "oneOf": [
         { "type": "null" },

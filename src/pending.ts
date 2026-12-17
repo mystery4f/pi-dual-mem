@@ -9,7 +9,7 @@
  */
 import type { MemoryScope } from "./memory.js";
 
-export type PendingSource = "heuristic" | "model";
+export type PendingSource = "heuristic" | "model" | "dream";
 export type PendingProvenance = "capture" | "model";
 
 export interface PendingToolResult {
@@ -80,7 +80,7 @@ export function formatPendingSummary(pending: readonly PendingWrite[]): string {
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const parts: string[] = [];
-  for (const key of ["heuristic", "model", "unspecified"]) {
+  for (const key of ["heuristic", "model", "dream", "unspecified"]) {
     const count = counts.get(key);
     if (count !== undefined) parts.push(`${key} ${count}`);
   }

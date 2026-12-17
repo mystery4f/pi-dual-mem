@@ -247,4 +247,25 @@ describe("loadConfig files", () => {
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.domainDefinitions["pi-plugin"]?.description).toBe("My own words");
   });
+
+  it("reads dream.model from user config and warns on an invalid shape", async () => {
+    expect(loadConfig({ agentDir, cwd: projectDir }).dream?.model ?? null).toBeNull();
+    await writeUser({ "dream.model": { provider: "magpie", id: "group/deepseek-flash-mini" } });
+    expect(loadConfig({ agentDir, cwd: projectDir }).dream?.model).toEqual({
+      provider: "magpie",
+      id: "group/deepseek-flash-mini",
+    });
+    await writeUser({ "dream.model": { provider: "", id: "x" } });
+    const invalid = loadConfig({ agentDir, cwd: projectDir });
+    expect(invalid.dream?.model ?? null).toBeNull();
+    expect(invalid.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(true);
+  });
+
+  it("ignores dream.model in a project config file", async () => {
+    await writeUser({ dataDir: join(root, "data") });
+    await writeProject({ "dream.model": { provider: "p", id: "i" } });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.dream?.model ?? null).toBeNull();
+    expect(config.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(true);
+  });
 });

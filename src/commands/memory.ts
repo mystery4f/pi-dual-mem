@@ -61,6 +61,8 @@ export interface MemoryCommandOptions {
     domains: readonly string[],
     ctx: ExtensionCommandContext,
   ) => Promise<void> | void;
+  /** Run one manual dream cycle; undefined disables the subcommand. */
+  readonly dream?: (ctx: ExtensionCommandContext) => Promise<void>;
 }
 
 interface LibraryReport {
@@ -155,12 +157,20 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await rejectPending(ctx, options, parts[1] ?? "");
         return;
       }
+      if (action === "dream" && parts.length <= 1) {
+        if (options.dream === undefined) {
+          ctx.ui.notify("Dream is not configured.", "warning");
+          return;
+        }
+        await options.dream(ctx);
+        return;
+      }
       if (action === "quarantine") {
         await handleQuarantine(ctx, options, parts.slice(1));
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem quarantine [list|show|delete] [id]",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream",
         "info",
       );
     },
@@ -703,6 +713,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
   { value: "confirm", label: "confirm", description: "Apply one pending write by id" },
   { value: "reject", label: "reject", description: "Discard one pending write by id" },
+  {
+    value: "dream",
+    label: "dream",
+    description: "Run one manual dream cycle: report and pending candidates",
+  },
   {
     value: "domain",
     label: "domain",

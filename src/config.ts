@@ -28,6 +28,15 @@ export interface CurateConfig {
   readonly maxPending: number;
 }
 
+export interface DreamModelConfig {
+  readonly provider: string;
+  readonly id: string;
+}
+
+export interface DreamConfig {
+  readonly model: DreamModelConfig | null;
+}
+
 export interface SemanticProviderConfig {
   readonly command: string;
   readonly args?: readonly string[];
@@ -55,6 +64,7 @@ export interface DualMemConfig {
   readonly entryBodyCharLimit: number;
   readonly descriptionCharLimit: number;
   readonly curate?: CurateConfig;
+  readonly dream?: DreamConfig;
   readonly semantic?: SemanticConfig;
   readonly dataDir: string;
   readonly writePolicy: WritePolicyConfig;
@@ -112,6 +122,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
   const domainDetectors = resolveDomainDetectors(values.domainDetectors, warnings);
   const curate = resolveCurateConfig(values, warnings);
+  const dream = resolveDreamConfig(values, warnings);
   const semantic = resolveSemanticConfig(values, warnings);
   const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
   // pi merges global and project settings; a project-level "domains" array
@@ -131,6 +142,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     projectKey,
     writePolicy,
     curate,
+    dream,
     semantic,
     projectAliases,
     domainDefinitions,
@@ -343,6 +355,30 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
     warnings,
   );
   return { heuristics, maxPending };
+}
+
+function resolveDreamConfig(values: Record<string, unknown>, warnings: string[]): DreamConfig {
+  const value = values["dream.model"];
+  if (value === undefined || value === null) return { model: null };
+  if (
+    isRecord(value) &&
+    typeof value.provider === "string" &&
+    value.provider.trim() !== "" &&
+    typeof value.id === "string" &&
+    value.id.trim() !== "" &&
+    Object.keys(value).every((key) => key === "provider" || key === "id")
+  ) {
+    return {
+      model: {
+        provider: value.provider.trim(),
+        id: value.id.trim(),
+      },
+    };
+  }
+  warnings.push(
+    `Invalid pi-dual-mem setting "dream.model": expected null or an object with non-empty "provider" and "id" strings, got ${describe(value)}; using null.`,
+  );
+  return { model: null };
 }
 
 function resolveSemanticConfig(
