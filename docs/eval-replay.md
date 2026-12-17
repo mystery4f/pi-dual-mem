@@ -1,56 +1,83 @@
-# 记忆回放效果评估（#38）
+# Replay memory-effects evaluation (#38)
 
-这个评估脚本把同一组固定回放任务分别跑在「注入记忆」和「关闭记忆」两种模式下，衡量记忆是否真的改善回答。它把当前记忆存储冻结到临时快照，在隔离目录中运行任务并写出报告，不会改动真实记忆条目。
+This harness compares the same fixed replay tasks with memory injected and with
+memory disabled. It freezes a temporary copy of the selected memory stores, runs
+each task twice in isolated directories, and writes a report without mutating
+live entries.
 
-## 运行方法
+## Run
 
-仓库根目录执行：
+From the repository root:
 
 ```bash
 npm run eval:replay
 ```
 
-默认使用 `eval/replay/tasks.json`、当前工作目录作为项目根、`<agentDir>/dual-mem` 作为数据目录，报告写到 `<dataDir>/dreams/replay-<YYYY-MM-DD>.md`。需要模型时传：
+Default options: task fixture `eval/replay/tasks.json`, project root `cwd`, data
+directory `<agentDir>/dual-mem` (default `~/.pi/agent/dual-mem`), and a report at
+`<dataDir>/dreams/replay-<YYYY-MM-DD>.md`. Pass model settings when needed:
 
 ```bash
 npm run eval:replay -- --project-root /path/to/project --model provider/id --thinking low
 ```
 
-常用参数：
+Common options:
 
-- `--tasks <file>`：换一份任务夹具。
-- `--data-dir <dir>`：换记忆数据目录。
-- `--source-agent-dir <dir>`：提供 Pi 配置（认证、模型表）的 agent 目录，默认 `~/.pi/agent`。
-- `--model <pattern>`、`--thinking <level>`：传给 Pi 的模型参数。
-- `--runner <path>`：用 JSON 假 runner 代替 `pi`，用于测试和冒烟，不发起模型调用。
-- `--out <file.md>`：指定报告路径；落在记忆存储内部的路径会被拒绝。
-- `--timeout <ms>`：单次运行超时，默认 180000。
+- `--tasks <file>` selects another task fixture.
+- `--data-dir <dir>` selects the memory data directory.
+- `--source-agent-dir <dir>` selects the Pi agent directory copied into each run (default `~/.pi/agent`).
+- `--model <pattern>` and `--thinking <level>` forward model settings to Pi.
+- `--runner <path>` uses a JSON fake runner instead of `pi` (tests and smoke checks; no model call).
+- `--out <file.md>` writes a specific report path; paths inside memory stores are refused.
+- `--timeout <ms>` sets each run's process timeout (default 180000).
 
-## 快照冻结与复用
+## Snapshot freeze and reuse
 
-快照只复制源数据目录中的 `global/entries`、`domains`、`provenance.json` 和 `usage.json`，不复制 captures、provisional/dream 产物、报告等状态。每次运行把快照恢复到全新的临时数据目录，再通过手工来源（`source: confirm`）写入该任务的 seed。两种模式的写入策略都是 `off`；`off` 运行完全不加载扩展。
+A snapshot copies only `global/entries`, `domains`, `provenance.json`, and
+`usage.json` from the source data directory. Captures, provisional/dream output,
+reports, and other state are not copied. Each run restores that snapshot into a
+fresh temporary data directory, then applies the task's seeds with manual
+provenance (`source: confirm`). Both modes use write policy `off`; the `off` run
+does not load the extension at all.
 
 ```bash
-# 只打印冻结快照的 manifest。
+# Print manifest only; useful for inspecting the frozen snapshot.
 npm run eval:replay -- --snapshot-only --save-snapshot .tmp/replay-snapshot
 
-# 用同一份快照再次评估。
+# Reuse the same frozen snapshot for a later run.
 npm run eval:replay -- --snapshot .tmp/replay-snapshot --out .tmp/replay-report.md
 ```
 
-`--snapshot <dir>` 和 `--save-snapshot <dir>` 不能同时使用。
+`--snapshot <dir>` and `--save-snapshot <dir>` are mutually exclusive.
 
-## 任务夹具格式
+## Task fixture format
 
-`eval/replay/tasks.json` 顶层是 `schemaVersion: 1` 和非空 `tasks` 数组。每个任务包含：
+`eval/replay/tasks.json` is a JSON object with `schemaVersion: 1` and a non-empty
+`tasks` array. Each task has:
 
-- `id`、可选 `category`、`prompt`、`expectedEntries`，以及 `expect`（`containsAll` / `containsAny` / `notContains` 的字面检查）。
-- `seed`：只写入临时回放数据目录的预置条目。字段为 `location`（`global`、`self` 或 `shared:<domain>`）、`name`、可选 `description`、`type`（如 `preference`、`gotcha`）和 `body`。
+- `id`, optional `category`, `prompt`, `expectedEntries`, and `expect` with
+  `containsAll`, `containsAny`, and `notContains` literal checks.
+- `seed`: entries seeded only into the temporary replay data directory. A seed has
+  `location` (`global`, `self`, or `shared:<domain>`), `name`, optional
+  `description`, `type` (an entry category such as `preference` or `gotcha`), and
+  `body`.
 
-仓库里的夹具是合成数据，共四个任务：全局偏好、项目自身约定、全局坑点和无记忆对照。不要把真实密钥或私人提示词写进夹具或报告。
+The committed fixture is synthetic and contains four tasks: a global preference,
+a self convention, a global gotcha, and a no-memory control. Keep secrets and
+private prompts out of committed fixtures and reports.
 
-## 指标与局限
+## Metrics and limits
 
-每个任务在两种模式下，`pass` 要求回答非空且满足字面检查。token 数取自 provider 返回的 JSON `usage`，缺失时显示 `n/a`。检索命中数统计 session JSONL 的系统段 `dual-mem-global` / `dual-mem-domains` 中出现了多少个 `expectedEntries`。报告写到 `--out` 指定路径（默认 `dreams/`），不会写进条目或旁路存储。
+For each task and mode, `pass` requires a non-empty answer that satisfies the
+literal checks. Token totals come from the provider's JSON `usage` fields when
+present; otherwise the report shows `n/a`. Retrieval hits count expected entry
+names found in the injected `dual-mem-global` / `dual-mem-domains` system
+sections in the session JSONL. The report is written to the selected `--out`
+path (or under `dreams/`), outside the entry and sidecar stores.
 
-只有不带假 runner 手动执行时才会真正调用 Pi CLI；测试使用假 runner 和纯函数，不发起模型或网络调用。四个合成任务只是方向性冒烟证据，不代表生产准确率。报告可能含提示词和模型回答，私人报告不要提交。夹具、隔离、辅助函数和报告路径的测试见 `test/unit/eval-replay.test.ts`。
+The harness runs true Pi CLI calls only when explicitly executed without a fake
+runner; tests use a fake runner and pure helpers, so they make no model or
+network call. The four synthetic tasks are directional smoke evidence, not proof
+of production accuracy. Reports can contain prompts and model answers; do not
+commit private reports. See `test/unit/eval-replay.test.ts` for fixture,
+isolation, helper, and report-path coverage.
