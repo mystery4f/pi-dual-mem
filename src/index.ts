@@ -27,7 +27,7 @@ import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
-import { PendingWrites } from "./pending.js";
+import { formatPendingSummary, type PendingWrite, PendingWrites } from "./pending.js";
 import { ProvenanceStore } from "./provenance.js";
 import { QuarantineStore } from "./quarantine.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
@@ -151,7 +151,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const statusExpanded = new Map<string, boolean>();
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
-    const status = await buildStatus(domainStores, ctx, activeConfig.indexCharLimit);
+    const status = await buildStatus(
+      domainStores,
+      ctx,
+      activeConfig.indexCharLimit,
+      pendingWrites.list(),
+    );
     ctx.ui.setWidget(
       STATUS_WIDGET_KEY,
       (tui) =>
@@ -369,6 +374,7 @@ async function buildStatus(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   indexLimit: number,
+  pending: readonly PendingWrite[] = [],
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -403,9 +409,15 @@ async function buildStatus(
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
     const badges = renderDomainBadges(libraries.map((library) => library.location));
     const domainCount = libraries.filter((library) => library.location !== "global").length;
+    const pendingSuffix =
+      pending.length === 0 ? "" : `  ${separator}  ${stylePending("pending", pending.length)}`;
+    const pendingDetail =
+      pending.length === 0
+        ? ""
+        : `  ${separator}  \x1b[${MUTED_COLOR}m${formatPendingSummary(pending)} · /dual-mem pending\x1b[0m`;
     return {
-      collapsed: `${countParts.join(` ${dot} `)}  ${separator}  ${styleCount("domains", domainCount)}`,
-      expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}`,
+      collapsed: `${countParts.join(` ${dot} `)}  ${separator}  ${styleCount("domains", domainCount)}${pendingSuffix}`,
+      expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}${pendingDetail}`,
     };
   } catch {
     return { collapsed: "memory unavailable", expanded: "memory unavailable" };
@@ -424,6 +436,11 @@ function styleUsage(label: string, percent: number): string {
 /** Muted label with a green entry count. */
 function styleCount(label: string, count: number): string {
   return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;104;183;141m${count}\x1b[0m`;
+}
+
+/** Muted label with an amber count for pending candidates awaiting review. */
+function stylePending(label: string, count: number): string {
+  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;222;141;90m${count}\x1b[0m`;
 }
 
 const DOMAIN_BADGE_COLORS = [

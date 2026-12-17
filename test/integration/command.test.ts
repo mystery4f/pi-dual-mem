@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const ESC = String.fromCharCode(27);
 function stripAnsi(text: string): string {
@@ -249,6 +249,7 @@ describe("/dual-mem argument completion", () => {
         "undo",
         "confirm",
         "reject",
+        "pending",
       ]),
     );
     expect(values("sh")).toEqual(["show"]);
@@ -619,5 +620,63 @@ describe("/dual-mem pending queue", () => {
     await upsert?.execute("pending-2", params, undefined, undefined, ctx);
     const message = await runCommand(fake, ctx, "status");
     expect(message).toContain("pending: 2 (unspecified 2)");
+  });
+});
+
+describe("/dual-mem pending panel", () => {
+  it("opens the panel, confirms the focused item on Enter and notifies when empty", async () => {
+    const { fake, ctx } = await setup({ writePolicy: { global: "confirm" } });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "panel-1",
+      { scope: "global", category: "preference", name: "pnpm", content: "use pnpm" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const running = runCommand(fake, ctx, "pending");
+    await vi.waitFor(() => expect(ctx.testUi.customComponents.length).toBe(1));
+    const panel = ctx.testUi.customComponents[0] as {
+      render(width: number): string[];
+      handleInput(data: string): void;
+    };
+    const rendered = panel.render(100).join("\n");
+    expect(rendered).toContain("Pending writes (1)");
+    expect(rendered).toContain("pending-1");
+    panel.handleInput("\r");
+    expect(await running).toContain("No pending writes.");
+    expect(await runCommand(fake, ctx, "status")).toContain("pending: 0");
+  });
+
+  it("closes the empty panel on Esc without changing libraries", async () => {
+    const { fake, ctx } = await setup();
+    const running = runCommand(fake, ctx, "pending");
+    await vi.waitFor(() => expect(ctx.testUi.customComponents.length).toBe(1));
+    const panel = ctx.testUi.customComponents[0] as {
+      render(width: number): string[];
+      handleInput(data: string): void;
+    };
+    expect(panel.render(80).join("\n")).toContain("No pending writes.");
+    panel.handleInput("\x1b");
+    expect(await running).toContain("No pending writes.");
+  });
+
+  it("shows the pending count on the collapsed status widget", async () => {
+    const { root, fake, ctx } = await setup({ writePolicy: { global: "confirm" } });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "widget-pending",
+      { scope: "global", category: "preference", name: "pnpm", content: "use pnpm" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "pending-status-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+    const collapsed = stripAnsi(component.render(120).join("\n"));
+    expect(collapsed).toContain("pending 1");
   });
 });

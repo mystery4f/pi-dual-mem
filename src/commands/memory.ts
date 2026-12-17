@@ -40,6 +40,7 @@ import {
 } from "../session-domains.js";
 import type { SnapshotService } from "../snapshot.js";
 import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
+import { type PendingActionResult, PendingPanel } from "../ui/pending-panel.js";
 import { undoLastChange } from "../undo.js";
 import { type UsageStore, usageKey } from "../usage.js";
 
@@ -157,6 +158,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await rejectPending(ctx, options, parts[1] ?? "");
         return;
       }
+      if (action === "pending" && parts.length <= 1) {
+        await showPendingPanel(ctx, options);
+        return;
+      }
       if (action === "dream" && parts.length <= 1) {
         if (options.dream === undefined) {
           ctx.ui.notify("Dream is not configured.", "warning");
@@ -170,7 +175,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream",
         "info",
       );
     },
@@ -575,23 +580,59 @@ async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions)
   ctx.ui.notify(outcome.message, outcome.ok ? "info" : "warning");
 }
 
+async function confirmPendingWrite(
+  options: MemoryCommandOptions,
+  id: string,
+): Promise<PendingActionResult> {
+  if (options.pendingWrites === undefined) {
+    return { ok: false, message: "No pending write queue is configured." };
+  }
+  const pending = options.pendingWrites.take(id);
+  if (pending === undefined) {
+    return { ok: false, message: `Unknown pending write: ${id}.` };
+  }
+  try {
+    const result = await pending.execute();
+    const text = result.content.map((part) => part.text).join("\n");
+    return { ok: result.isError !== true, message: text };
+  } catch (error) {
+    return {
+      ok: false,
+      message: `Pending write ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+}
+
+function rejectPendingWrite(options: MemoryCommandOptions, id: string): PendingActionResult {
+  if (options.pendingWrites === undefined) {
+    return { ok: false, message: "No pending write queue is configured." };
+  }
+  const pending = options.pendingWrites.reject(id);
+  if (pending === undefined) {
+    return { ok: false, message: `Unknown pending write: ${id}.` };
+  }
+  return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
+}
+
+function pendingOutcomeLevel(outcome: PendingActionResult): "info" | "warning" | "error" {
+  if (outcome.ok) return "info";
+  if (
+    outcome.message.startsWith("Unknown pending write") ||
+    outcome.message.startsWith("No pending write queue")
+  ) {
+    return "warning";
+  }
+  return "error";
+}
+
 async function confirm(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
   id: string,
 ): Promise<void> {
-  if (options.pendingWrites === undefined) {
-    ctx.ui.notify("No pending write queue is configured.", "warning");
-    return;
-  }
-  const pending = options.pendingWrites.take(id);
-  if (pending === undefined) {
-    ctx.ui.notify(`Unknown pending write: ${id}.`, "warning");
-    return;
-  }
-  const result = await pending.execute();
-  const text = result.content.map((part) => part.text).join("\n");
-  ctx.ui.notify(text, result.isError === true ? "error" : "info");
+  const outcome = await confirmPendingWrite(options, id);
+  if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
+  ctx.ui.notify(outcome.message, pendingOutcomeLevel(outcome));
 }
 
 async function rejectPending(
@@ -599,16 +640,41 @@ async function rejectPending(
   options: MemoryCommandOptions,
   id: string,
 ): Promise<void> {
-  if (options.pendingWrites === undefined) {
+  const outcome = rejectPendingWrite(options, id);
+  if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
+  ctx.ui.notify(outcome.message, pendingOutcomeLevel(outcome));
+}
+
+async function showPendingPanel(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  const pendingWrites = options.pendingWrites;
+  if (pendingWrites === undefined) {
     ctx.ui.notify("No pending write queue is configured.", "warning");
     return;
   }
-  const pending = options.pendingWrites.reject(id);
-  if (pending === undefined) {
-    ctx.ui.notify(`Unknown pending write: ${id}.`, "warning");
-    return;
+  await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
+    const render = (): void => {
+      (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
+    };
+    return new PendingPanel({
+      theme,
+      keybindings,
+      getItems: () => pendingWrites.list(),
+      confirm: (item) => confirmPendingWrite(options, item.id),
+      reject: (item) => rejectPendingWrite(options, item.id),
+      onChanged: async () => {
+        await options.onChanged?.(ctx).catch(() => {});
+        render();
+      },
+      requestRender: render,
+      done: () => done(undefined),
+    });
+  });
+  if (pendingWrites.list().length === 0) {
+    ctx.ui.notify("No pending writes.", "info");
   }
-  ctx.ui.notify(`Rejected pending write ${pending.id}; nothing was written.`, "info");
 }
 
 async function readLibraryReports(
@@ -713,6 +779,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
   { value: "confirm", label: "confirm", description: "Apply one pending write by id" },
   { value: "reject", label: "reject", description: "Discard one pending write by id" },
+  {
+    value: "pending",
+    label: "pending",
+    description: "Review pending writes in an interactive panel",
+  },
   {
     value: "dream",
     label: "dream",
