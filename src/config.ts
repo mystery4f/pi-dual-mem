@@ -52,9 +52,14 @@ export interface DreamNightlyConfig {
   readonly at: string;
 }
 
+export interface DreamSessionEndConfig {
+  readonly enabled: boolean;
+}
+
 export interface DreamConfig {
   readonly model: DreamModelConfig | null;
   readonly nightly: DreamNightlyConfig;
+  readonly sessionEnd: DreamSessionEndConfig;
 }
 export interface SemanticProviderConfig {
   readonly command: string;
@@ -397,14 +402,43 @@ function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[
 
 function resolveDreamConfig(values: Record<string, unknown>, warnings: string[]): DreamConfig {
   const model = resolveDreamModel(values, warnings);
-  const nightly = resolveDreamNightly(values, warnings);
-  if (nightly.enabled && model === null) {
-    warnings.push(
-      'pi-dual-mem setting "dream.nightly" requires a valid "dream.model"; nightly dreaming is disabled.',
-    );
-    return { model, nightly: { ...nightly, enabled: false } };
+  let nightly = resolveDreamNightly(values, warnings);
+  let sessionEnd = resolveDreamSessionEnd(values, warnings);
+  if (model === null) {
+    if (nightly.enabled) {
+      warnings.push(
+        'pi-dual-mem setting "dream.nightly" requires a valid "dream.model"; nightly dreaming is disabled.',
+      );
+      nightly = { ...nightly, enabled: false };
+    }
+    if (sessionEnd.enabled) {
+      warnings.push(
+        'pi-dual-mem setting "dream.sessionEnd" requires a valid "dream.model"; session-end dreaming is disabled.',
+      );
+      sessionEnd = { ...sessionEnd, enabled: false };
+    }
   }
-  return { model, nightly };
+  return { model, nightly, sessionEnd };
+}
+
+function resolveDreamSessionEnd(
+  values: Record<string, unknown>,
+  warnings: string[],
+): DreamSessionEndConfig {
+  const fallback: DreamSessionEndConfig = { enabled: false };
+  const value = values["dream.sessionEnd"];
+  if (value === undefined) return fallback;
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) => key !== "enabled") ||
+    (value.enabled !== undefined && typeof value.enabled !== "boolean")
+  ) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "dream.sessionEnd": expected an object with optional "enabled" boolean, got ${describe(value)}; session-end dreaming is disabled.`,
+    );
+    return fallback;
+  }
+  return { enabled: value.enabled ?? false };
 }
 
 function resolveDreamModel(
@@ -645,6 +679,7 @@ export function defaultUserConfig(agentDir: string): Record<string, unknown> {
     "capture.thinking": DEFAULT_CAPTURE_THINKING,
     "dream.model": null,
     "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
+    "dream.sessionEnd": { enabled: false },
     "semantic.provider": null,
     writePolicy: { global: "auto", domain: "auto" },
     projectAliases: {},

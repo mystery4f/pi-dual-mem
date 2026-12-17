@@ -139,6 +139,14 @@
       },
       "description": "Optional nightly dream schedule in local time; enabled defaults false and requires dream.model. The trigger runs only while a Pi session is open; a missed or overlapping window is skipped and recorded, never queued. User settings only."
     },
+    "dream.sessionEnd": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean", "default": false }
+      },
+      "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when entries or pending writes changed since the last attempt, skips overlapping runs, and leaves candidates pending. User settings only."
+    },
     "semantic.provider": {
       "oneOf": [
         { "type": "null" },

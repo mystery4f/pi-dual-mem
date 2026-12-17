@@ -168,6 +168,7 @@ describe("nightly dream config", () => {
     expect(resolveConfig({}).dream).toEqual({
       model: null,
       nightly: { enabled: false, at: "03:00" },
+      sessionEnd: { enabled: false },
     });
   });
 
@@ -191,6 +192,32 @@ describe("nightly dream config", () => {
     });
     expect(badTime.dream?.nightly).toEqual({ enabled: false, at: "03:00" });
     expect(badTime.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
+  });
+});
+
+describe("session-end dream config", () => {
+  it("defaults off and enables only with a dream model", () => {
+    expect(resolveConfig({}).dream?.sessionEnd).toEqual({ enabled: false });
+    const enabled = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.sessionEnd": { enabled: true },
+    });
+    expect(enabled.dream?.sessionEnd).toEqual({ enabled: true });
+    expect(enabled.warnings).toEqual([]);
+    const withoutModel = resolveConfig({ "dream.sessionEnd": { enabled: true } });
+    expect(withoutModel.dream?.sessionEnd).toEqual({ enabled: false });
+    expect(withoutModel.warnings.some((warning) => warning.includes("dream.sessionEnd"))).toBe(
+      true,
+    );
+  });
+
+  it("rejects invalid session-end shapes and extra keys", () => {
+    const invalid = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.sessionEnd": { enabled: true, debounceMs: 5 },
+    });
+    expect(invalid.dream?.sessionEnd).toEqual({ enabled: false });
+    expect(invalid.warnings.some((warning) => warning.includes("dream.sessionEnd"))).toBe(true);
   });
 });
 describe("loadConfig files", () => {

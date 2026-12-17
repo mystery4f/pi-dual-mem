@@ -1,0 +1,244 @@
+/**
+ * Session-end dream integration: settled agents debounce into one dream,
+ * unchanged sessions make no model call, candidates stay pending, and
+ * overlapping sessions skip via the existing dream lock.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
+import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
+import { ProvisionalStore } from "../../src/provisional-store.js";
+import { seedUserConfig } from "../support/config.js";
+import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+
+const roots: string[] = [];
+const PROJECT_KEY = "session-end-int";
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+function sessionEndOptions(
+  agentDir: string,
+  cwd: string,
+  createDreamProvider: ExtensionOptions["createDreamProvider"],
+): ExtensionOptions {
+  return {
+    agentDir,
+    cwd,
+    createDreamProvider,
+    sessionEndDebounceMs: 5,
+    sessionEndMinIntervalMs: 0,
+    now: () => new Date(2026, 11, 17, 12, 0, 0),
+  };
+}
+
+async function setup(
+  createDreamProvider: ExtensionOptions["createDreamProvider"],
+  extraConfig: Record<string, unknown> = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-session-end-int-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const { agentDir } = await seedUserConfig(root, {
+    dataDir,
+    projectKey: PROJECT_KEY,
+    "dream.model": { provider: "test", id: "dream-1" },
+    "dream.sessionEnd": { enabled: true },
+    ...extraConfig,
+  });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, sessionEndOptions(agentDir, root, createDreamProvider));
+  const ctx = createFakeContext({ cwd: root, sessionId: "session-end-session" });
+  return { root, dataDir, agentDir, fake, ctx };
+}
+
+async function upsertEntry(
+  fake: ReturnType<typeof createFakePi>,
+  ctx: ReturnType<typeof createFakeContext>,
+  name: string,
+): Promise<void> {
+  const upsert = fake.tools.get("dual_mem_upsert");
+  const result = await upsert?.execute(
+    "upsert-call",
+    {
+      scope: "global",
+      category: "convention",
+      name,
+      description: `${name} description`,
+      content: `${name} body`,
+    },
+    undefined,
+    undefined,
+    ctx,
+  );
+  if (result?.isError === true) throw new Error(`upsert failed: ${JSON.stringify(result.details)}`);
+}
+
+async function waitForState(
+  dataDir: string,
+  predicate: (state: Awaited<ReturnType<SessionEndDreamStateStore["load"]>>) => boolean,
+) {
+  const store = new SessionEndDreamStateStore(dataDir);
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline) {
+    const state = await store.load(PROJECT_KEY);
+    if (state !== undefined && predicate(state)) return state;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("session-end dream did not finish");
+}
+
+describe("session-end dream integration", () => {
+  it("makes no model call when a settled session has no memory changes", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "unexpected", candidates: [] });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    const baseline = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+    expect(baseline?.lastActivityKey).toBeDefined();
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(prompts).toBe(0);
+    const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+    expect(state?.lastAttemptAt).toBeUndefined();
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("runs once after a memory change, writes a report and leaves the candidate pending", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({
+          report: "Session-end report from the test provider.",
+          candidates: [
+            {
+              action: "upsert",
+              scope: "global",
+              category: "convention",
+              name: "dream-session-candidate",
+              description: "candidate from session end",
+              content: "Keep this candidate pending until confirmed.",
+              reason: "session-end test",
+            },
+          ],
+        });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await upsertEntry(fake, ctx, "session-entry");
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    const state = await waitForState(
+      dataDir,
+      (candidate) => candidate?.lastSuccessAt !== undefined,
+    );
+    expect(prompts).toBe(1);
+    expect(state.lastReportPath).toContain("dreams");
+    if (state.lastReportPath !== undefined) {
+      expect(await readFile(state.lastReportPath, "utf8")).toContain(
+        "Session-end report from the test provider.",
+      );
+    }
+    const pending = await new ProvisionalStore(dataDir).listActive(PROJECT_KEY);
+    expect(pending).toHaveLength(1);
+    expect(pending[0]).toMatchObject({
+      name: "dream-session-candidate",
+      status: "pending",
+    });
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("cancels a pending debounce on session_shutdown", async () => {
+    let prompts = 0;
+    const { fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "unexpected", candidates: [] });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await upsertEntry(fake, ctx, "shutdown-entry");
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(prompts).toBe(0);
+  });
+
+  it("does not run two dreams concurrently across overlapping sessions", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-session-end-overlap-"));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    const { agentDir } = await seedUserConfig(root, {
+      dataDir,
+      projectKey: PROJECT_KEY,
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.sessionEnd": { enabled: true },
+    });
+    let promptsA = 0;
+    let promptsB = 0;
+    let releaseA!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const fakeA = createFakePi();
+    piDualMemExtension(
+      fakeA.api,
+      sessionEndOptions(agentDir, root, () => ({
+        async complete() {
+          promptsA += 1;
+          markStarted();
+          await gate;
+          return JSON.stringify({ report: "overlap A", candidates: [] });
+        },
+      })),
+    );
+    const fakeB = createFakePi();
+    piDualMemExtension(
+      fakeB.api,
+      sessionEndOptions(agentDir, root, () => ({
+        async complete() {
+          promptsB += 1;
+          return JSON.stringify({ report: "overlap B", candidates: [] });
+        },
+      })),
+    );
+    const ctxA = createFakeContext({ cwd: root, sessionId: "session-a" });
+    const ctxB = createFakeContext({ cwd: root, sessionId: "session-b" });
+    await fakeA.emit("session_start", { type: "session_start", reason: "startup" }, ctxA);
+    await fakeB.emit("session_start", { type: "session_start", reason: "startup" }, ctxB);
+    await upsertEntry(fakeA, ctxA, "overlap-entry");
+    await fakeA.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxA);
+    await started;
+    await fakeB.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxB);
+    const deadline = Date.now() + 1000;
+    while (
+      Date.now() < deadline &&
+      !ctxB.testUi.notifications.some((item) => item.message.includes("already running"))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(ctxB.testUi.notifications.some((item) => item.message.includes("already running"))).toBe(
+      true,
+    );
+    expect(promptsA).toBe(1);
+    expect(promptsB).toBe(0);
+    releaseA();
+    await waitForState(dataDir, (candidate) => candidate?.lastSuccessAt !== undefined);
+    await fakeA.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctxA);
+    await fakeB.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctxB);
+  });
+});

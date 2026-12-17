@@ -363,6 +363,10 @@ A missing or unparseable checkpoint is normalized to a fresh initial checkpoint 
 
 A missing or corrupt file makes the next `session_start` create a fresh schedule at the next local `dream.nightly.at`; the file itself is not a memory source and only drives triggering. Deleting it forgets retry/backoff and skip history; entries and reports are unaffected. The timer stops on `session_shutdown`; a missed slot is recorded, never queued.
 
+### Session-end trigger: `<dataDir>/dreams/session-end/<encoded-key>.json`
+
+`SessionEndDreamScheduler` in `src/dream-session-end.ts` is armed by Pi's `agent_settled` event and owns a debounced timer (30 seconds by default; test override only). The file stores `version: 1`, `projectKey`, and optional `lastAttemptAt`, `lastSuccessAt`, `lastActivityKey`, `lastError` and `lastReportPath`. The activity key hashes the current entry libraries plus the in-session pending queue; a settled session whose activity matches the last attempt makes no model call. The baseline is prepared on `session_start` and `before_agent_start`, so enabling the trigger with existing memories does not call the model until memory activity changes. Runs reuse the same dream lock and report writer as manual and nightly cycles; an overlapping run is skipped without changing the state file. The minimum interval defaults to 10 minutes, and `dream.sessionEnd.enabled` defaults false while requiring `dream.model`. The timer is cancelled on `before_agent_start`, `session_tree` and `session_shutdown`. Deleting the state file re-establishes a baseline on the next session without affecting entries or reports.
+
 ## Ownership and data flow
 
 ```
@@ -379,6 +383,7 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► dreams/<timestamp>.md
                              ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json (nightly trigger state)
+                             ├─► dreams/session-end/<project>.json (session-end trigger state)
                              └─► captures/archive/<id>.json (consumed)
                                       │
 provisional candidate + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
@@ -413,6 +418,7 @@ Authority rules:
 | `dreams/*.md` | Archive/delete old reports | Report history lost; entries/checkpoints unaffected |
 | `dreams/projects/<key>/checkpoint.json` | Do not delete during a run; backup before manual edit | Next load starts a fresh checkpoint; loses rounds and archive-retry state |
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
+| `dreams/session-end/<key>.json` | Safe to delete when no session-end run is active; next session recreates the baseline | Loses last activity baseline and error info; entries/reports unaffected |
 | `dreams` lock `captures/<key>/dream.lock` | Leave alone; stale after 10 minutes | Removing while a run is active can allow a duplicate dream run |
 | `domain-detectors/tsconfig.json` | Delete to let plugin regenerate | Editor/type-check config recreated on next load; user `*.domain.ts` files remain |
 | Pi session snapshot/session-domains entries | Reset with `/dual-mem refresh` or `/dual-mem domains`; discard with session | Regenerated or falls back to config; no memory entries changed |
@@ -426,4 +432,5 @@ Authority rules:
 - Detectors: `src/domain-detectors.ts`, `src/domain-detector.ts`.
 - Dream/capture pipeline: `src/capture-store.ts`, `src/provisional-store.ts`, `src/dream.ts`, `src/dream-durable.ts`, `src/curate.ts`, `src/commands/memory.ts`.
 - Nightly trigger: `src/dream-nightly.ts`.
+- Session-end trigger: `src/dream-session-end.ts`.
 - User-facing commands/tools: `src/tools/*.ts`, `src/commands/memory.ts`.

@@ -364,6 +364,10 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 文件缺失或损坏时，下一次 `session_start` 会在下一个本地 `dream.nightly.at` 创建新调度；它不是记忆来源，只负责触发。删除它会丢失退避/重试和跳过历史，不影响条目或报告；timer 在 `session_shutdown` 停止，错过的槽记录为跳过，不会补跑。
 
+### 会话结束触发：`<dataDir>/dreams/session-end/<encoded-key>.json`
+
+`src/dream-session-end.ts` 的 `SessionEndDreamScheduler` 由 Pi 的 `agent_settled` 事件武装，并持有去抖 timer（默认 30 秒；仅测试覆盖）。文件保存 `version: 1`、`projectKey`、可选的 `lastAttemptAt`、`lastSuccessAt`、`lastActivityKey`、`lastError` 和 `lastReportPath`。活动键哈希当前条目库与会话内 pending 队列；当会话 settle 时的活动键与上次尝试一致时，不调用模型。基线在 `session_start` 和 `before_agent_start` 准备，因此启用触发器时已有记忆不会立即触发模型调用，直到记忆活动发生变化。运行复用与手动、夜间相同的 dream 锁和报告写入器；重叠运行会被跳过且不修改状态文件。最小间隔默认 10 分钟；`dream.sessionEnd.enabled` 默认 false，且要求 `dream.model`。timer 在 `before_agent_start`、`session_tree` 和 `session_shutdown` 取消。删除状态文件会在下个会话重新建立基线，不影响条目或报告。
+
 ## 所有权和数据流
 
 ```text
@@ -380,6 +384,7 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► dreams/<timestamp>.md
                              ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json（夜间触发状态）
+                             ├─► dreams/session-end/<project>.json（会话结束触发状态）
                              └─► captures/archive/<id>.json（已消费）
                                       │
 provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
@@ -414,6 +419,7 @@ provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance 
 | `dreams/*.md` | 归档/删除旧报告 | 报告历史丢失；条目/checkpoint 不受影响 |
 | `dreams/projects/<key>/checkpoint.json` | 运行期间不要删除；手动编辑前备份 | 下次加载从新 checkpoint 开始；丢失轮次和归档重试状态 |
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
+| `dreams/session-end/<key>.json` | 没有会话结束运行时可安全删除；下个会话会重建基线 | 丢失上次活动基线与错误信息；条目/报告不受影响 |
 | `dreams` 锁 `captures/<key>/dream.lock` | 不要管；10 分钟后陈旧 | 运行活动时删除可能导致重复 dream 运行 |
 | `domain-detectors/tsconfig.json` | 删除让插件重新生成 | 下次加载会重建编辑器/类型检查配置；用户 `*.domain.ts` 文件保留 |
 | Pi 会话快照/session-domains 条目 | 用 `/dual-mem refresh` 或 `/dual-mem domains` 重置；随会话丢弃 | 重新生成或回退到配置；不改变记忆条目 |
@@ -427,4 +433,5 @@ provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance 
 - 识别器：`src/domain-detectors.ts`、`src/domain-detector.ts`。
 - Dream/capture 管线：`src/capture-store.ts`、`src/provisional-store.ts`、`src/dream.ts`、`src/dream-durable.ts`、`src/curate.ts`、`src/commands/memory.ts`。
 - 夜间触发：`src/dream-nightly.ts`。
+- 会话结束触发：`src/dream-session-end.ts`。
 - 面向用户的命令/工具：`src/tools/*.ts`、`src/commands/memory.ts`。
