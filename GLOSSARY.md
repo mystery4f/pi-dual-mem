@@ -120,15 +120,14 @@ _避免_: 记忆提示词、guidance 文案、规则块。
 
 ## 记忆整理（memory curation）
 
-v2 起要提供的能力：插件在对话过程中自己找出值得长期保存的内容，形成候选条目，不依赖模型显式调用 `dual_mem_upsert`。候选只进待确认队列（带来源 `heuristic` 或 `model` 与触发它的用户原句 `evidence`），确认后才按普通条目写入落到目标库：全局库（`global/entries/<slug>.md`）、自身域（`domains/self/<编码后的项目键>/entries/<slug>.md`）或共享域（`domains/shared/<域名>/entries/<slug>.md`）。注入只发索引行，快照仍按会话冻结。范围与完整规则见 `docs/scope-v2.md`。
+v2 起要提供的能力：插件在对话过程中自己找出值得长期保存的内容，形成候选条目，不依赖模型显式调用 `dual_mem_upsert`。候选只进待确认队列（带来源 `heuristic` 与触发它的用户原句 `evidence`），确认后才按普通条目写入落到目标库：全局库（`global/entries/<slug>.md`）、自身域（`domains/self/<编码后的项目键>/entries/<slug>.md`）或共享域（`domains/shared/<域名>/entries/<slug>.md`）。注入只发索引行，快照仍按会话冻结。范围与完整规则见 `docs/scope-v2.md`。
 
 设置键都写在用户级 `<agentDir>/pi-dual-mem.json`（扁平键；项目级 `.pi/pi-dual-mem.json` 只允许 `domains` / `writePolicy`，不能设置这些键）：
 
 - `curate.heuristics`（布尔）：规则整理开关，零模型调用。
-- `curate.model`（`{ provider, id }` 对象或 `null`）：模型整理；缺省或 `null` 关闭，关闭时零模型调用，开启后只在 `session_compact` 之后跑一次。
 - `curate.maxPending`（正整数）：待确认队列的候选上限。
 
-非法值启动时告警并回退默认。排查顺序：先 `/dual-mem status` 看待确认条目、来源与容量，并读启动告警；再查 `<agentDir>/pi-dual-mem.json` 的 `curate.*`（项目配置不能覆盖）；然后 `/dual-mem log [n]` 看已确认写入；候选不出现时检查原句是否用户亲口说、是否含线索词、是否命中密钥规则或去重，模型整理还要求 `curate.model` 已配置且刚发生过压缩；确认后的索引变化要新会话、压缩或 `/dual-mem refresh` 才进注入。
+非法值启动时告警并回退默认。排查顺序：先 `/dual-mem status` 看待确认条目、来源与容量，并读启动告警；再查 `<agentDir>/pi-dual-mem.json` 的 `curate.*`（项目配置不能覆盖）；然后 `/dual-mem log [n]` 看已确认写入；候选不出现时检查原句是否用户亲口说、是否含线索词、是否命中密钥规则或去重；确认后的索引变化要新会话、压缩或 `/dual-mem refresh` 才进注入。
 
 _避免_: 自动收集、auto-collection、自动记忆、后台记忆提取、自动学习。
 

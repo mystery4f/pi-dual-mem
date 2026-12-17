@@ -84,11 +84,11 @@ npm run eval:curation -- --replay-only
 - `steps`：按顺序执行 `prompt`（模拟 `before_agent_start` 用户输入）或 `command`（`/dual-mem` 子命令）。
 - step `expect`：`queued` 表示是否产生 `pi-dual-mem:candidate` 消息；`notificationContains` 为空数组时要求没有新通知；命令检查 `type` / `messageContains`。
 - case `expect`：`pending` 来自 `status` 输出解析；`entryCount` 为数据目录下 `.md` 文件数；`filesContain` 检查相对路径片段；`writtenContains` 检查条目正文；`changesExists` / `changesContains` 检查 `changes.jsonl`。
-- 回放测试给用户配置写入 `curate.model = { provider: "eval", id: "fake" }`，但 `createModelProvider` 的 `complete` 会抛错并计数；整个测试只发出 prompt 和命令，不触发 `session_compact`，最后断言 `modelCalls` 为空。真实模型整理仍由 `test/integration/curate-model.test.ts` 覆盖。
+- 回放测试只发出 prompt 和命令，不配置模型整理，也不发起模型调用。
 
 ## 当前局限
 
 - holdout 只有 24 条合成样本，不能证明开放输入上的准确率，也不能替代 scope v2 规定的 200 条真实标注集。
 - 规则整理的中文/英文线索词、作用域标记与任务词是启发式；新增表达应先补 tuning 样本再改规则。
-- 回放夹具验证的是插件内候选队列、确认/拒绝命令和普通写入路径的决定性结果，不覆盖模型 provider 的调用、模型输出校验的边界（这些在 model 单元/集成测试中）。
+- 回放夹具验证的是插件内候选队列、确认/拒绝命令和普通写入路径的决定性结果。
 - 评估脚本不联网，只读取仓库内 `eval/curation` 夹具与测试临时目录，不调用真实模型。

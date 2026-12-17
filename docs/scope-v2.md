@@ -25,7 +25,7 @@
 | `description` | 一行描述，≤200 字符，缺省取正文首句 |
 | `content` | 条目正文，≤4,000 字符 |
 | `evidence` | 触发它的用户原句 |
-| `source` | `heuristic`（规则整理）或 `model`（模型整理） |
+| `source` | `heuristic`（规则整理；`model` 为兼容保留值，当前没有产生路径） |
 | `createdAt` / `state` | 创建时间；`pending` → `accepted` 或 `rejected` |
 
 候选复用待确认队列（`src/pending.ts` 的 `PendingWrite`），只多来源与证据两个字段，不另起一套状态机。候选只活在当前进程，会话结束即消失。
@@ -43,20 +43,15 @@
 - 通知：一条 `ctx.ui.notify` 提示，加一条给模型看的隐藏自定义消息（customType `pi-dual-mem:candidate`），模型可以转告用户；注入的提示词文本与索引快照不变，缓存前缀稳定。
 - 上限：每个用户回合最多 1 条；队列里最多 `curate.maxPending` 条。
 
-### 整理器二：模型整理（可选，默认关）
-
-- 开关：用户级 `<agentDir>/pi-dual-mem.json` 的扁平键 `curate.model = { provider, id }`；不填或 null 就是关，关着就零调用。项目级 `.pi/pi-dual-mem.json` 不能设置该键。
-- 触发：只在 `session_compact` 之后跑一次。输入是压缩摘要加最近若干条用户消息（有条数与字符上限），不读别的会话的转录。
-- 输出：模型按库里同一套规则给出候选 JSON（含 `scope`、`domain`、`category`、`name`、`description`、`content`）；插件校验形状、长度、作用域，再做与规则整理相同的去重和容量预检。解析失败只警告，不产生候选。
 
 ### 命令与设置
 
 - `/dual-mem reject <id>`（新增）；`/dual-mem confirm <id> [global|self|<domain>]`（确认时可以改落点）；`/dual-mem status` 多一行待确认数量并标出来源。
-- 设置都在用户级 `<agentDir>/pi-dual-mem.json`（扁平键，`$schema` 指向仓库根的 schema）：`curate.heuristics`（布尔，规则整理开关）、`curate.model`（`{ provider, id }` 对象或 null）、`curate.maxPending`（正整数，队列上限）。项目级 `.pi/pi-dual-mem.json` 只允许 `domains` / `writePolicy`，不能设置 `curate.*`。非法值给 warning 并回退默认，沿用 `src/config.ts` 今天的做法。
+- 设置都在用户级 `<agentDir>/pi-dual-mem.json`（扁平键，`$schema` 指向仓库根的 schema）：`curate.heuristics`（布尔，规则整理开关）、`curate.maxPending`（正整数，队列上限）。项目级 `.pi/pi-dual-mem.json` 只允许 `domains` / `writePolicy`，不能设置 `curate.*`。非法值给 warning 并回退默认，沿用 `src/config.ts` 今天的做法。
 
 ### 文档与技能
 
-- v2 不新增工具，因此不新增 `docs/tools-v2.md`；插件自带的 `skills/pi-dual-mem/SKILL.md` 补 `curate.heuristics` / `curate.model` / `curate.maxPending` 三个键与排查顺序；`GLOSSARY.md` 的记忆整理词条指向本文件并列出这些键。
+- v2 不新增工具，因此不新增 `docs/tools-v2.md`；插件自带的 `skills/pi-dual-mem/SKILL.md` 补 `curate.heuristics` / `curate.maxPending` 两个键与排查顺序；`GLOSSARY.md` 的记忆整理词条指向本文件并列出这些键。
 
 ## 不做（v2）
 
@@ -94,8 +89,6 @@
 | 会超限的候选在确认前就被标出；确认后库不被写坏，返回与普通写入相同的「未保存」 | `test/integration/command.test.ts` |
 | `/dual-mem confirm <id>` 走普通写入：容量检查、条目 `.bak`、`changes.jsonl` 与卡片都和工具写入一致 | `test/integration/command.test.ts`、`test/integration/render.test.ts` |
 | `/dual-mem reject <id>` 之后队列里没有它，库没有变化 | `test/integration/command.test.ts` |
-| `curate.model` 不填时，整场会话模型调用数为 0 | `test/integration/curate-model.test.ts` |
-| 填了模型时每次压缩恰好 1 次调用，输入有上限；模型输出不合法时 0 条候选且有警告 | `test/integration/curate-model.test.ts` |
 | 规则整理在标注样本集上达到文档记录的精确率/召回率阈值 | `test/unit/curation-eval.test.ts`、`eval/curation/holdout.jsonl`、`docs/eval-curation.md` |
 | 确定性回放夹具验证候选队列与确认/拒绝落盘决策，且不调用模型 | `test/integration/curation-replay.test.ts`、`eval/curation/replay.json` |
 | holdout 刷新流程与基线记录可查 | `docs/eval-curation.md`、`scripts/eval-curation.mjs` |
@@ -106,12 +99,10 @@
 
 - 拒绝与来源：`/dual-mem reject`、队列带来源、`status` 显示数量。
 - 规则整理：识别、去重、容量预检、通知。
-- 模型整理：开关、触发、校验。
 - 文档与技能。
 
 ## 待签字的问题
 
 - 规则整理默认开还是关？建议开：零模型调用，只提议不写库。
-- 模型整理放 v2 还是 v2.1？建议 v2.1：v2 只交零调用的规则整理。
 - 候选只在会话内有效，还是跨会话保存？建议会话内。
 - 通知形式：`notify` 一行字，还是 TUI 卡片？建议先 `notify`。

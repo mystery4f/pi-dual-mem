@@ -5,7 +5,6 @@ import { join, relative, resolve } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
-import type { ModelCurationProvider } from "../../src/model-curate.js";
 import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
@@ -68,23 +67,14 @@ async function setup(config: Record<string, unknown>) {
   const { agentDir } = await seedUserConfig(root, {
     dataDir,
     ...config,
-    "curate.model": { provider: "eval", id: "fake" },
   });
-  const modelCalls: string[] = [];
-  const provider: ModelCurationProvider = {
-    async complete(prompt) {
-      modelCalls.push(prompt);
-      throw new Error("replay evaluation must not call a model");
-    },
-  };
   const fake = createFakePi();
   piDualMemExtension(fake.api, {
     agentDir,
     cwd: root,
-    createModelProvider: () => provider,
   });
   const ctx = createFakeContext({ cwd: root, sessionId: `replay-${Date.now()}` });
-  return { root, dataDir, fake, ctx, modelCalls };
+  return { root, dataDir, fake, ctx };
 }
 
 async function runCommand(
@@ -125,7 +115,7 @@ describe("curation deterministic replay evaluation", () => {
     const cases = loadCases();
     expect(cases.length).toBeGreaterThan(0);
     for (const replay of cases) {
-      const { dataDir, fake, ctx, modelCalls } = await setup(replay.config);
+      const { dataDir, fake, ctx } = await setup(replay.config);
 
       const upsert = fake.tools.get("dual_mem_upsert");
       for (const [index, entry] of replay.seed.entries()) {
@@ -222,9 +212,7 @@ describe("curation deterministic replay evaluation", () => {
           expect(log, `${replay.id} change log`).toContain(fragment);
         }
       }
-
-      expect(modelCalls, `${replay.id} model calls`).toEqual([]);
     }
-    console.log(`[replay-eval] cases=${cases.length} passed=${cases.length} modelCalls=0`);
+    console.log(`[replay-eval] cases=${cases.length} passed=${cases.length}`);
   });
 });

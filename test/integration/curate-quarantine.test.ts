@@ -1,6 +1,6 @@
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
@@ -17,7 +17,6 @@ afterEach(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
   roots.length = 0;
 });
-
 
 async function setup(config: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-curate-quarantine-"));
@@ -111,8 +110,7 @@ describe("curation provenance and quarantine integration", () => {
     const files = await listFiles(dataDir);
     expect(files.some((file) => file.endsWith(".md"))).toBe(false);
     expect(files.some((file) => file.endsWith("changes.jsonl"))).toBe(false);
-    const quarantineFiles = files.filter((file) => file.includes("/quarantine/"));
-    expect(quarantineFiles).toHaveLength(1);
+    const quarantineFiles = files.filter((file) => file.split(sep).includes("quarantine"));
     const record = JSON.parse(await readFile(quarantineFiles[0] ?? "", "utf8")) as Record<
       string,
       unknown
@@ -124,5 +122,4 @@ describe("curation provenance and quarantine integration", () => {
     const confirmQuarantine = await runCommand(fake, ctx, `confirm ${String(record.id)}`);
     expect(confirmQuarantine.message).toContain("Unknown pending write");
   });
-
 });

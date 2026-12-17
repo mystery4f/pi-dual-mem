@@ -4,13 +4,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
-import type { ModelCurationProvider } from "../../src/model-curate.js";
 import {
   type ProvenanceLevel,
   type ProvenanceSource,
@@ -36,7 +35,7 @@ type ToolResult = {
   content?: Array<{ type: string; text?: string }>;
 };
 
-async function setup(config: Record<string, unknown> = {}, provider?: ModelCurationProvider) {
+async function setup(config: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-provenance-acceptance-"));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -45,7 +44,6 @@ async function setup(config: Record<string, unknown> = {}, provider?: ModelCurat
   piDualMemExtension(fake.api, {
     agentDir,
     cwd: root,
-    ...(provider === undefined ? {} : { createModelProvider: () => provider }),
   });
   const ctx = createFakeContext({ cwd: root, sessionId: "acceptance-session" });
   return { root, dataDir, fake, ctx, provenance: new ProvenanceStore(dataDir) };
@@ -78,24 +76,6 @@ async function runCommand(
   await command.handler(args, ctx as unknown as ExtensionCommandContext);
   const notification = ctx.testUi.notifications.at(-1);
   return { message: notification?.message ?? "", type: notification?.type };
-}
-
-function compactEvent(summary: string) {
-  return {
-    type: "session_compact" as const,
-    compactionEntry: {
-      id: "compaction-1",
-      parentId: null,
-      timestamp: Date.now(),
-      type: "compaction" as const,
-      summary,
-      firstKeptEntryId: "entry-1",
-      tokensBefore: 1000,
-    },
-    fromExtension: false,
-    reason: "manual" as const,
-    willRetry: false,
-  };
 }
 
 async function seedEntry(
@@ -131,17 +111,6 @@ async function seedEntry(
     .join("\n");
   await writeFile(join(dir, `${slug}.md`), `${frontmatter}\n${body}\n`, "utf8");
   await provenance.record({ dir, name }, level, source);
-}
-
-async function listFiles(dir: string): Promise<string[]> {
-  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-  const files: string[] = [];
-  for (const entry of entries) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) files.push(...(await listFiles(path)));
-    else files.push(path);
-  }
-  return files;
 }
 
 async function quarantineIds(dataDir: string): Promise<string[]> {
@@ -301,7 +270,7 @@ describe("ADR-0024 provenance acceptance", () => {
     expect(textOf(read)).toContain("[capture]");
   });
 
-  it("lists capture and model pending candidates as proposal-only and records confirm provenance", async () => {
+  it("lists capture pending candidates as proposal-only and records confirm provenance", async () => {
     const heuristic = await setup();
     const heuristicEvent = createBeforeAgentStartEvent();
     heuristicEvent.prompt = "以后都别用 pnpm";
@@ -318,34 +287,6 @@ describe("ADR-0024 provenance acceptance", () => {
     await runCommand(heuristic.fake, heuristic.ctx, "confirm pending-1");
     expect(Object.values((await heuristic.provenance.read()).records)).toContainEqual(
       expect.objectContaining({ level: "manual", source: "curate-heuristic" }),
-    );
-
-    const candidate = JSON.stringify({
-      candidates: [
-        {
-          scope: "domain",
-          category: "convention",
-          name: "Use pnpm",
-          description: "Use pnpm in this project",
-          content: "Use pnpm in this project",
-        },
-      ],
-    });
-    const provider: ModelCurationProvider = {
-      async complete() {
-        return candidate;
-      },
-    };
-    const model = await setup({ "curate.model": { provider: "fake", id: "model" } }, provider);
-    await model.fake.emit("session_start", {}, model.ctx);
-    await model.fake.emit("session_compact", compactEvent("summary"), model.ctx);
-    const modelStatus = await runCommand(model.fake, model.ctx, "status");
-    expect(modelStatus.message).toContain("pending: 1 (model 1)");
-    expect(modelStatus.message).toMatch(/- pending-1 \[model, proposal-only\] · /);
-    await runCommand(model.fake, model.ctx, "confirm pending-1");
-    const records = (await model.provenance.read()).records;
-    expect(Object.values(records)).toContainEqual(
-      expect.objectContaining({ level: "manual", source: "curate-model" }),
     );
   });
 
@@ -384,47 +325,5 @@ describe("ADR-0024 provenance acceptance", () => {
     expect((await runCommand(fake, ctx, "quarantine")).message).toContain("quarantine: 0");
     const missingAgain = await runCommand(fake, ctx, `quarantine show ${id}`);
     expect(missingAgain.message).toContain(`Unknown quarantine record: ${id}.`);
-  });
-
-  it("quarantines secret-shaped model candidates and never persists or displays the raw secret", async () => {
-    const secret = ["sk", "c".repeat(24)].join("-");
-    const candidate = JSON.stringify({
-      candidates: [
-        {
-          scope: "domain",
-          category: "convention",
-          name: "Use key",
-          description: "Use key",
-          content: `Use ${secret} for the call`,
-        },
-      ],
-    });
-    const provider: ModelCurationProvider = {
-      async complete() {
-        return candidate;
-      },
-    };
-    const { dataDir, fake, ctx } = await setup(
-      { "curate.model": { provider: "fake", id: "model" } },
-      provider,
-    );
-    await fake.emit("session_start", {}, ctx);
-    await fake.emit("session_compact", compactEvent("summary"), ctx);
-    expect(ctx.testUi.notifications.at(-1)?.message).toContain("quarantined");
-
-    const ids = await quarantineIds(dataDir);
-    expect(ids).toHaveLength(1);
-    const id = ids[0] ?? "";
-    for (const file of await listFiles(dataDir)) {
-      expect(await readFile(file, "utf8")).not.toContain(secret);
-    }
-    const shown = await runCommand(fake, ctx, `quarantine show ${id}`);
-    expect(shown.message).toContain("preview: ");
-    expect(shown.message).toContain("[REDACTED]");
-    expect(shown.message).not.toContain(secret);
-
-    const event = createBeforeAgentStartEvent();
-    await fake.emit("before_agent_start", event, ctx);
-    expect(JSON.stringify(event.systemPromptOptions.sections)).not.toContain(secret);
   });
 });
