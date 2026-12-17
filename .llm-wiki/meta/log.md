@@ -182,3 +182,6 @@
 ## [2026-12-17T14:25:10.301Z] retro
 - slug: "adr-extend-existing-decision-for-small-config-extension", title: "小延伸只补原 ADR，不单开 ADR", category: "architecture"
 
+## [2026-12-17T14:31:25.081Z] observe
+- slug: "obs-2026-12-17-config-fill-真实命令冒烟通过", title: "config fill 真实命令冒烟通过", relevance: "high"
+

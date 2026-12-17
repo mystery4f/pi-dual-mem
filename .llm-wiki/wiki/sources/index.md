@@ -49,6 +49,7 @@
 - [Observation: pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆](obs-2026-12-14-pi-dual-mem-v3-%E9%A2%86%E5%9F%9F%E8%AE%B0%E5%BF%86%E7%AD%BE%E5%AD%97-%E8%87%AA%E8%BA%AB%E5%9F%9F-%E5%85%B1%E4%BA%AB%E5%9F%9F%E5%8F%96%E4%BB%A3%E9%A1%B9%E7%9B%AE%E8%AE%B0%E5%BF%86.md)
 - [Observation: pi-dual-mem 容量预算只拦正文，索引与注入上限是死键](obs-2026-12-14-pi-dual-mem-%E5%AE%B9%E9%87%8F%E9%A2%84%E7%AE%97%E5%8F%AA%E6%8B%A6%E6%AD%A3%E6%96%87-%E7%B4%A2%E5%BC%95%E4%B8%8E%E6%B3%A8%E5%85%A5%E4%B8%8A%E9%99%90%E6%98%AF%E6%AD%BB%E9%94%AE.md)
 - [Observation: pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）](obs-2026-12-14-pi-dual-mem-%E8%AE%B0%E5%BF%86%E6%8F%90%E7%A4%BA%E8%AF%8D%E7%94%9F%E6%88%90%E6%9E%B6%E6%9E%84%E5%9B%BE%E5%B7%B2%E4%BA%A4%E4%BB%98-%E7%8E%B0%E7%8A%B6-v3.md)
+- [Observation: config fill 真实命令冒烟通过](obs-2026-12-17-config-fill-%E7%9C%9F%E5%AE%9E%E5%91%BD%E4%BB%A4%E5%86%92%E7%83%9F%E9%80%9A%E8%BF%87.md)
 - [Observation: pi-dual-mem #38 replay memory-effects evaluation shipped](obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped.md)
 - [Observation: pi-dual-mem ADR-0017 补充 config fill 被否决选项](obs-2026-12-17-pi-dual-mem-adr-0017-%E8%A1%A5%E5%85%85-config-fill-%E8%A2%AB%E5%90%A6%E5%86%B3%E9%80%89%E9%A1%B9.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)

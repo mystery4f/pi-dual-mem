@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-17T14:25:10.313Z",
+  "last_updated": "2026-12-17T14:31:25.093Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -763,6 +763,23 @@
       "source_context": "解析 pi-dual-mem 记忆提示词生成并出架构图",
       "created": "2026-12-14",
       "updated": "2026-12-14"
+    },
+    "sources/obs-2026-12-17-config-fill-真实命令冒烟通过": {
+      "type": "source",
+      "title": "Observation: config fill 真实命令冒烟通过",
+      "tags": [
+        "pi-dual-mem",
+        "config-fill",
+        "smoke-test",
+        "verification"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-17-config-fill-真实命令冒烟通过",
+      "relevance": "high",
+      "observed_at": "2026-12-17T14:31:25.080Z",
+      "source_context": "User executed /dual-mem config fill and we verified the resulting config file",
+      "created": "2026-12-17",
+      "updated": "2026-12-17"
     },
     "sources/obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped": {
       "type": "source",
