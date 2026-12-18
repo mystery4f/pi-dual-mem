@@ -3,7 +3,6 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,13 +72,8 @@ describe("migrateLegacyProject", () => {
     const warnings: string[] = [];
     await migrateLegacyProject(legacy, join(dataDir, "domains", "self", "legacy-key"), warnings);
     const migrated = join(dataDir, "domains", "self", "legacy-key");
-    expect(await readdir(migrated)).not.toContain("MEMORY.md.bak");
-    expect(
-      await readFile(
-        join(`${dataDir}-bak`, "domains", "self", "legacy-key", "entries", "MEMORY.md.bak"),
-        "utf8",
-      ),
-    ).toContain("old entry");
+    expect(await readdir(migrated)).toContain("MEMORY.md.bak");
+    expect(await readFile(join(migrated, "MEMORY.md.bak"), "utf8")).toContain("old entry");
     expect(await listEntryFiles(join(migrated, "entries"))).toHaveLength(1);
     expect(warnings.some((warning) => warning.includes("Migrated legacy project memory"))).toBe(
       true,
@@ -150,32 +144,6 @@ describe("convertLegacyMemoryFile", () => {
     const text = await readFile(join(dir, "entries", files[0] ?? ""), "utf8");
     expect(text).toContain("created: 2026-12-13T09:50:43.487Z");
     expect(text).toContain("modified: 2026-12-13T11:05:38.932Z");
-  });
-
-  it("moves the sidecar, dated backups and notes into the backup directory", async () => {
-    const dir = join(dataDir, "leftovers");
-    const backup = join(dataDir, "leftovers-bak");
-    await mkdir(dir, { recursive: true });
-    await mkdir(join(dir, "notes"), { recursive: true });
-    const memoryPath = join(dir, "MEMORY.md");
-    await writeFile(memoryPath, "- [preference] use pnpm\n", "utf8");
-    await writeFile(`${memoryPath}.dates.json`, "{}", "utf8");
-    await writeFile(`${memoryPath}.bak.20260101T000000`, "- [preference] older\n", "utf8");
-    await writeFile(join(dir, "notes", "detail.md"), "detail\n", "utf8");
-    const warnings: string[] = [];
-    await convertLegacyMemoryFile(
-      memoryPath,
-      join(dir, "entries"),
-      warnings,
-      join(backup, "entries"),
-    );
-
-    expect(existsSync(`${memoryPath}.dates.json`)).toBe(false);
-    expect(existsSync(join(dir, "notes"))).toBe(false);
-    expect(existsSync(join(backup, "entries", "MEMORY.md.bak"))).toBe(true);
-    expect(existsSync(join(backup, "entries", "MEMORY.md.dates.json"))).toBe(true);
-    expect(existsSync(join(backup, "entries", "MEMORY.md.bak.20260101T000000"))).toBe(true);
-    expect(existsSync(join(backup, "notes", "detail.md"))).toBe(true);
   });
 
   it("is idempotent: a second conversion finds no MEMORY.md and leaves entries alone", async () => {

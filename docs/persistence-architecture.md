@@ -11,7 +11,7 @@ Verified against the current source on 2026-12-17. Paths under the data director
 - `provenance.json`, `usage.json`, `changes.jsonl`, and `quarantine/` are sidecars and audit state around entries. They do not replace entries and can be separated from entry content.
 - Snapshots and session domain selections are stored as custom entries inside Pi's session JSONL, not as files under `<dataDir>`.
 - The ADR-0028 capture/dream pipeline is implemented in the current source and adds `captures/`, `provisional/`, and `dreams/` under `<dataDir>`. The original issue #39 text called these paths planned; they are live stores documented here as implemented.
-- Backups live outside the data directory: entry backups under `<dataDir>-bak/` and user-config backups next to the user config as `pi-dual-mem.json.bak`.
+- User-config backups live next to the user config as `pi-dual-mem.json.bak`; entry files have no automatic backup copies.
 
 ## Paths and platform layout
 
@@ -34,7 +34,6 @@ Windows/POSIX differences:
 | Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Read-only for the plugin; only `domains`, `writePolicy`, and tolerated `$schema` |
 | Schema | repo root `pi-dual-mem.schema.json` | JSON Schema draft-07 | Static package file; referenced by `$schema` URL, never written at runtime |
 | Entries | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
-| Entry backups | `<dataDir>-bak/{global,domains/...}/entries/<slug>.md.bak` | Markdown copy | Pre-write/pre-delete recovery copies; not read as entries |
 | Provenance | `<dataDir>/provenance.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
 | Usage | `<dataDir>/usage.json` | JSON v1 | Observational counters; best effort |
 | Change log | `<dataDir>/changes.jsonl` | JSON Lines | Append-only write/undo journal |
@@ -104,7 +103,7 @@ Purpose: editor validation for user and project config files. It lives at the pa
 
 `MemoryLocation` is `"global"`, `"self"`, or a shared domain name. Shared stores are resolved in activation order; undefined active domains are skipped with a warning.
 
-Legacy layout: an older `<dataDir>/projects/<encodedKey>/MEMORY.md` (and optional `.dates.json`) is migrated on first resolution if the self-domain directory does not exist. The old directory is renamed to `domains/self/<encodedKey>/`, each `MEMORY.md` line becomes an entry file, and the original is kept as `MEMORY.md.bak` in the backup tree (or next to the file when no backup directory was supplied). If both old and new directories exist, the old one is left untouched with a warning. The migration is idempotent and runs only while the legacy file/directory exists; see `migrateLegacyProject()` and `convertLegacyMemoryFile()` in `src/domain-store.ts`.
+Legacy layout: an older `<dataDir>/projects/<encodedKey>/MEMORY.md` (and optional `.dates.json`) is migrated on first resolution if the self-domain directory does not exist. The old directory is renamed to `domains/self/<encodedKey>/`, each `MEMORY.md` line becomes an entry file, and the original is kept as `MEMORY.md.bak` next to the entries directory. If both old and new directories exist, the old one is left untouched with a warning. The migration is idempotent and runs only while the legacy file/directory exists; see `migrateLegacyProject()` and `convertLegacyMemoryFile()` in `src/domain-store.ts`.
 
 ### Entry file format
 
@@ -130,17 +129,11 @@ The filename is a slug from `slugForName()`: forbidden filename characters becom
 
 `EntryStore` in `src/entry-store.ts` reads every `*.md` in the library directory except `*.md.bak`; missing directories read as empty. Invalid files are skipped, collected as `InvalidEntryFile` entries with a reason, and reported by status/audit rather than repaired automatically. Sorting for the derived index is by category order, creation timestamp, then name.
 
-Every upsert and delete takes the library lock `<entriesDir>.lock` through `withLock()` in `src/store.ts` (exclusive `open("wx")`, waits up to 2 seconds, treats a lock file as stale after 10 seconds, removes it in `finally`). Writes are direct `writeFile` calls (not temporary-file rename); before overwriting or deleting an existing entry the store copies it to `<backupDir>/<basename>.md.bak`. Production passes `backupDir` as:
-
-- global: `<dataDir>-bak/global/entries/`
-- self: `<dataDir>-bak/domains/self/<encodedKey>/entries/`
-- shared: `<dataDir>-bak/domains/shared/<domain>/entries/`
-
-There is one backup copy per entry file, overwritten on the next modification. Backup failures throw `MemoryUnavailableError` and leave the operation unsuccessful. A write failure can theoretically leave a partially written file because the store does not write through a temporary rename; the parser then reports that file as invalid rather than silently treating it as a valid entry. Deletion removes the entry file and keeps its backup. Cross-library moves in `src/entry-move.ts` write the target first, delete the source, and attempt to roll back the target if source deletion fails; the two libraries use separate locks, so a crash between those steps is not atomic across both stores.
+Every upsert and delete takes the library lock `<entriesDir>.lock` through `withLock()` in `src/store.ts` (exclusive `open("wx")`, waits up to 2 seconds, treats a lock file as stale after 10 seconds, removes it in `finally`). Writes are direct `writeFile` calls (not temporary-file rename); no automatic backup copy is kept. A write failure can theoretically leave a partially written file because the store does not write through a temporary rename; the parser then reports that file as invalid rather than silently treating it as a valid entry. Deletion removes the entry file. Cross-library moves in `src/entry-move.ts` write the target first, delete the source, and attempt to roll back the target if source deletion fails; the two libraries use separate locks, so a crash between those steps is not atomic across both stores.
 
 Who writes entries: `dual_mem_upsert`, `dual_mem_delete`, `dual_mem_move`, `/dual-mem undo`, confirmed `/dual-mem confirm` pending writes, confirmed heuristic curation, and confirmed dream candidates. Who reads them: injection snapshot construction, `dual_mem_read`, `dual_mem_list_memories`, status/audit, legacy migration, and dream scans.
 
-There is no stored index or capacity counter other than reading the entry files. Deleting entry files is deleting memory; deleting backup files only removes recovery copies and does not affect current entries. Invalid entry files and backups are never silently removed by the plugin.
+There is no stored index or capacity counter other than reading the entry files. Deleting entry files is deleting memory. Invalid entry files are never silently removed by the plugin.
 
 ## Sidecar and audit stores
 
@@ -411,8 +404,7 @@ Authority rules:
 
 | Path | Safe manual action | Effect |
 | --- | --- | --- |
-| `<dataDir>-bak/...` | Delete or archive old `.bak` files | Only loses pre-write recovery copies; entries unchanged |
-| `entries/<slug>.md` | Delete only when you intend to delete that memory | Authoritative content removed; index recalculates; backup may still contain last copy |
+| `entries/<slug>.md` | Delete only when you intend to delete that memory | Authoritative content removed; index recalculates |
 | `provenance.json` | Repair/reset deliberately; avoid casual deletion | Missing/damaged file marks everything `capture` and blocks injection (fail closed) |
 | `usage.json` or `/dual-mem status reset` | Delete/reset counters | Counters restart at zero; entries unaffected |
 | `changes.jsonl` | Archive/delete old lines or file | `undo`/`log` history is lost; entries unchanged |

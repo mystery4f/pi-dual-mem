@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EntryStore } from "../../src/entry-store.js";
 
@@ -126,30 +126,10 @@ describe("EntryStore.upsert", () => {
     const files = (await readdir(dir)).filter((file) => file.endsWith(".md"));
     expect(files).toHaveLength(2);
   });
-
-  it("keeps the .bak in backupDir when one is configured", async () => {
-    const backupDir = join(dir, "..", "backup-tree", "entries");
-    const separate = new EntryStore({ dir, backupDir, bodyLimit: 4_000, descriptionLimit: 200 });
-    const first = await separate.upsert({ name: "fact", type: "gotcha", body: "old" });
-    if (!first.ok) throw new Error("expected ok");
-    await separate.upsert({ name: "fact", type: "gotcha", body: "new" });
-    expect(await readFile(join(backupDir, `${basename(first.value.file)}.bak`), "utf8")).toContain(
-      "old",
-    );
-    expect((await readdir(dir)).some((file) => file.endsWith(".bak"))).toBe(false);
-  });
-
-  it("keeps a .bak next to a rewritten entry file", async () => {
-    const first = await store.upsert({ name: "fact", type: "gotcha", body: "old" });
-    if (!first.ok) throw new Error("expected ok");
-    await store.upsert({ name: "fact", type: "gotcha", body: "new" });
-    const backup = await readFile(`${first.value.file}.bak`, "utf8");
-    expect(backup).toContain("old");
-  });
 });
 
 describe("EntryStore.delete", () => {
-  it("deletes by exact name and leaves a .bak", async () => {
+  it("deletes by exact name", async () => {
     const added = await store.upsert({ name: "fact", type: "gotcha", body: "body" });
     if (!added.ok) throw new Error("expected ok");
     const result = await store.delete("fact");
@@ -157,7 +137,6 @@ describe("EntryStore.delete", () => {
     const state = await store.read();
     expect(state.entries).toHaveLength(0);
     expect(state.indexUsage).toBe(0);
-    expect(await readFile(`${added.value.file}.bak`, "utf8")).toContain("body");
   });
 
   it("falls back to a unique substring match on name or body", async () => {

@@ -434,7 +434,6 @@ async function showStatus(
     } else {
       lines.push(usage);
     }
-    lines.push(`  backup: ${report.store.dir}.bak`);
     if (report.invalid > 0) {
       lines.push(`  invalid files: ${report.invalid}`);
     }

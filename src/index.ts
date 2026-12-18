@@ -47,7 +47,6 @@ import {
   SessionEndDreamStateStore,
 } from "./dream-session-end.js";
 import type { EntryRecord } from "./entry-file.js";
-import { backupRootFor } from "./entry-store.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
@@ -158,7 +157,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const domainStores = new DomainStores({
     layout: domainLayout,
     globalEntriesDir: join(config.dataDir, "global", "entries"),
-    globalBackupDir: join(backupRootFor(config.dataDir), "global", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
@@ -190,7 +188,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     domainStores.configure({
       layout: domainLayout,
       globalEntriesDir: join(next.dataDir, "global", "entries"),
-      globalBackupDir: join(backupRootFor(next.dataDir), "global", "entries"),
       bodyLimit: next.entryBodyCharLimit,
       descriptionLimit: next.descriptionCharLimit,
       indexLimit: next.indexCharLimit,

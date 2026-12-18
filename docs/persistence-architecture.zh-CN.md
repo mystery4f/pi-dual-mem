@@ -12,7 +12,7 @@
 - `provenance.json`、`usage.json`、`changes.jsonl` 和 `quarantine/` 是条目周围的旁路状态和审计状态。它们不替代条目，可以与条目内容分开处理。
 - 快照和会话域选择以自定义条目的形式存放在 Pi 的会话 JSONL 中，不是 `<dataDir>` 下的文件。
 - ADR-0028 的 capture/dream 管线已在当前源码中实现，在 `<dataDir>` 下增加 `captures/`、`provisional/` 和 `dreams/`。issue #39 最初把这些路径称为“计划中”；这里把它们当作已实现的实时存储来记录。
-- 备份位于数据目录之外：条目备份在 `<dataDir>-bak/`，用户配置备份在用户配置旁边的 `pi-dual-mem.json.bak`。
+- 用户配置备份在用户配置旁边的 `pi-dual-mem.json.bak`；条目文件不做自动备份。
 
 ## 路径与平台布局
 
@@ -35,7 +35,6 @@ Windows 与 POSIX 的差异：
 | 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 插件只读；只允许 `domains`、`writePolicy`，以及被容忍的 `$schema` |
 | Schema | 仓库根 `pi-dual-mem.schema.json` | JSON Schema draft-07 | 静态包文件；通过 `$schema` URL 引用，运行时从不写入 |
 | 条目 | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
-| 条目备份 | `<dataDir>-bak/{global,domains/...}/entries/<slug>.md.bak` | Markdown 副本 | 写入/删除前的恢复副本；不会被当作条目读取 |
 | 来源 | `<dataDir>/provenance.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
 | 使用计数 | `<dataDir>/usage.json` | JSON v1 | 观察性计数；尽力而为 |
 | 变更日志 | `<dataDir>/changes.jsonl` | JSON Lines | 只追加的写入/撤销日志 |
@@ -105,7 +104,7 @@ Windows 与 POSIX 的差异：
 
 `MemoryLocation` 是 `"global"`、`"self"` 或共享域名。共享库按激活顺序解析；未定义的激活域会跳过并警告。
 
-旧布局：较旧的 `<dataDir>/projects/<encodedKey>/MEMORY.md`（以及可选的 `.dates.json`）会在首次解析时迁移，前提是自身域目录不存在。旧目录重命名为 `domains/self/<encodedKey>/`，`MEMORY.md` 的每一行变成一个条目文件，原始文件保留为备份树中的 `MEMORY.md.bak`（没有备份目录时放在文件旁边）。如果新旧目录都存在，旧目录保持不动并警告。迁移是幂等的，只在旧文件/目录存在时运行；见 `src/domain-store.ts` 中的 `migrateLegacyProject()` 和 `convertLegacyMemoryFile()`。
+旧布局：较旧的 `<dataDir>/projects/<encodedKey>/MEMORY.md`（以及可选的 `.dates.json`）会在首次解析时迁移，前提是自身域目录不存在。旧目录重命名为 `domains/self/<encodedKey>/`，`MEMORY.md` 的每一行变成一个条目文件，原始文件保留为条目目录旁边的 `MEMORY.md.bak`。如果新旧目录都存在，旧目录保持不动并警告。迁移是幂等的，只在旧文件/目录存在时运行；见 `src/domain-store.ts` 中的 `migrateLegacyProject()` 和 `convertLegacyMemoryFile()`。
 
 ### 条目文件格式
 
@@ -131,17 +130,11 @@ Run `git --no-pager status -sb` before editing files.
 
 `src/entry-store.ts` 中的 `EntryStore` 读取库目录中的每个 `*.md`，但排除 `*.md.bak`；目录缺失按空库读取。无效文件被跳过，收集为带原因的 `InvalidEntryFile`，由 status/audit 报告，而不是自动修复。派生索引的排序是分类顺序、创建时间、名字。
 
-每次 upsert 和 delete 都通过 `src/store.ts` 中的 `withLock()` 获取库锁 `<entriesDir>.lock`（独占 `open("wx")`，最多等待 2 秒，锁文件 10 秒后视为陈旧，在 `finally` 中删除）。写入是直接的 `writeFile` 调用（不是临时文件重命名）；覆盖或删除现有条目前，存储会把它复制到 `<backupDir>/<basename>.md.bak`。生产环境的 `backupDir` 是：
-
-- global：`<dataDir>-bak/global/entries/`
-- self：`<dataDir>-bak/domains/self/<encodedKey>/entries/`
-- shared：`<dataDir>-bak/domains/shared/<domain>/entries/`
-
-每个条目文件只有一份备份副本，下次修改时覆盖。备份失败会抛出 `MemoryUnavailableError`，并让操作不成功。写失败理论上可能留下部分写入的文件，因为存储不通过临时重命名写入；解析器随后会把该文件报告为无效，而不是静默当作有效条目。删除会移除条目文件并保留备份。`src/entry-move.ts` 中的跨库搬移先写目标、再删源，如果删源失败会尝试回滚目标；两个库使用不同的锁，因此两步之间崩溃不是跨两个存储的原子操作。
+每次 upsert 和 delete 都通过 `src/store.ts` 中的 `withLock()` 获取库锁 `<entriesDir>.lock`（独占 `open("wx")`，最多等待 2 秒，锁文件 10 秒后视为陈旧，在 `finally` 中删除）。写入是直接的 `writeFile` 调用（不是临时文件重命名）；不会保留自动备份副本。写失败理论上可能留下部分写入的文件，因为存储不通过临时重命名写入；解析器随后会把该文件报告为无效，而不是静默当作有效条目。删除会移除条目文件。`src/entry-move.ts` 中的跨库搬移先写目标、再删源，如果删源失败会尝试回滚目标；两个库使用不同的锁，因此两步之间崩溃不是跨两个存储的原子操作。
 
 谁写条目：`dual_mem_upsert`、`dual_mem_delete`、`dual_mem_move`、`/dual-mem undo`、确认后的 `/dual-mem confirm` 待写入、确认后的启发式整理，以及确认后的 dream 候选。谁读条目：注入快照构建、`dual_mem_read`、`dual_mem_list_memories`、status/audit、旧布局迁移和 dream 扫描。
 
-除了读取条目文件，没有保存的索引或容量计数器。删除条目文件就是删除记忆；删除备份文件只移除恢复副本，不影响当前条目。无效条目文件和备份永远不会被插件静默删除。
+除了读取条目文件，没有保存的索引或容量计数器。删除条目文件就是删除记忆。无效条目文件永远不会被插件静默删除。
 
 ## 旁路状态和审计存储
 
@@ -412,8 +405,7 @@ provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance 
 
 | 路径 | 安全的手动操作 | 影响 |
 | --- | --- | --- |
-| `<dataDir>-bak/...` | 删除或归档旧的 `.bak` 文件 | 只丢失写入前恢复副本；条目不变 |
-| `entries/<slug>.md` | 只在你确实想删除该记忆时删除 | 权威内容被移除；索引重新计算；备份可能仍保留最后副本 |
+| `entries/<slug>.md` | 只在你确实想删除该记忆时删除 | 权威内容被移除；索引重新计算 |
 | `provenance.json` | 有意识地修复/重置；避免随意删除 | 缺失/损坏会把所有条目标记为 `capture` 并阻止注入（失败关闭） |
 | `usage.json` 或 `/dual-mem status reset` | 删除/重置计数 | 计数从零开始；条目不受影响 |
 | `changes.jsonl` | 归档/删除旧行或整个文件 | `undo`/`log` 历史丢失；条目不变 |

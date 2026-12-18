@@ -1,14 +1,13 @@
 /**
  * One entry library: the `entries/` directory of a store (global, self or
  * shared domain). Reads every `entries/<slug>.md`, derives the index, and
- * writes single entry files under one lock per library with a `.bak` next to
- * each file it rewrites (ADR-0016). Capacity is enforced per entry (name,
+ * writes single entry files under one lock per library (ADR-0016). Capacity is enforced per entry (name,
  * body, description), never per library.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { copyFile, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import {
@@ -30,12 +29,6 @@ import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./
 export interface EntryStoreOptions {
   /** Absolute path of the `entries/` directory. */
   readonly dir: string;
-  /**
-   * Absolute directory for `<slug>.md.bak` copies. Backups stay out of the
-   * data directory so it only holds current entries; default is the entry's
-   * own directory (tests that do not care where the copy lands).
-   */
-  readonly backupDir?: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
   /** Budget for the derived index; a write may not push it past this. */
@@ -76,14 +69,12 @@ export interface EntryDeleteOutcome {
 
 export class EntryStore {
   readonly dir: string;
-  private readonly backupDir: string | undefined;
   private readonly bodyLimit: number;
   private readonly descriptionLimit: number;
   readonly indexLimit: number;
 
   constructor(options: EntryStoreOptions) {
     this.dir = options.dir;
-    this.backupDir = options.backupDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
     this.indexLimit = options.indexLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
@@ -198,7 +189,6 @@ export class EntryStore {
     let file: string;
     if (existing) {
       file = existing.file;
-      await backupFile(file, this.backupDir);
     } else {
       file = await this.freeSlugPath(slugForName(name));
     }
@@ -251,7 +241,6 @@ export class EntryStore {
     }
     const target = matches[0];
     if (!target) return failure("E_INVALID", "No entry matches the query.");
-    await backupFile(target.file, this.backupDir);
     try {
       await rm(target.file, { force: true });
     } catch (error) {
@@ -347,29 +336,6 @@ export function renderEntryIndexBlock(
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-/**
- * The backup tree that mirrors a data directory: `<dataDir>-bak`. Backups are
- * kept out of `dataDir` so the store a person browses holds current entries only.
- */
-export function backupRootFor(dataDir: string): string {
-  return `${dataDir}-bak`;
-}
-
-async function backupFile(file: string, backupDir: string | undefined): Promise<void> {
-  try {
-    await stat(file);
-  } catch {
-    return; // Nothing to back up yet.
-  }
-  const target = backupDir === undefined ? `${file}.bak` : join(backupDir, `${basename(file)}.bak`);
-  try {
-    if (backupDir !== undefined) await mkdir(backupDir, { recursive: true });
-    await copyFile(file, target);
-  } catch (error) {
-    throw new MemoryUnavailableError(file, error);
-  }
 }
 
 function errorCode(error: unknown): string | undefined {
