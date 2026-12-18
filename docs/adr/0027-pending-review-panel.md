@@ -45,3 +45,4 @@
 ## 修订
 
 - 2026-12-18：`/dual-mem confirm <id>` 与 `/dual-mem reject <id>` 子命令已移除，待确认项统一通过 `/dual-mem pending` 面板确认或拒绝；内部 `confirmPendingWrite` / `rejectPendingWrite` 继续供面板使用。
+- 2026-12-18：多会话项目中的共享候选与会话本地待确认项的设计见 ADR-0033（`docs/adr/0033-multi-session-pending.md`）。
