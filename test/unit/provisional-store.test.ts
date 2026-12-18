@@ -105,4 +105,75 @@ describe("provisional store", () => {
     const activeFiles = await readdir(store.activeDir("project-key"));
     expect(activeFiles).toContain(`${marked?.id}.json`);
   });
+
+  it("serializes concurrent confirm and reject so only one wins", async () => {
+    const { store } = await setup();
+    const saved = await store.save("project-key", proposal);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let handlerCalls = 0;
+    const confirm = store.withPendingCandidate("project-key", saved.id, async () => {
+      handlerCalls += 1;
+      markStarted();
+      await gate;
+      return { value: "confirmed", archive: true };
+    });
+    await started;
+    const reject = store.markRefused("project-key", saved.id);
+    release();
+    const [confirmResult, rejectResult] = await Promise.all([confirm, reject]);
+
+    expect(confirmResult).toEqual({ ok: true, value: "confirmed" });
+    expect(rejectResult).toBeUndefined();
+    expect(handlerCalls).toBe(1);
+    expect(await store.get("project-key", saved.id)).toBeUndefined();
+    expect(await readdir(store.archiveDir("project-key"))).toContain(`${saved.id}.json`);
+    expect(await store.markRefused("project-key", saved.id)).toBeUndefined();
+  });
+
+  it("rejects a second concurrent confirm as stale without running it twice", async () => {
+    const { store } = await setup();
+    const saved = await store.save("project-key", proposal);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let firstStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      firstStarted = resolve;
+    });
+    let handlerCalls = 0;
+    const first = store.withPendingCandidate("project-key", saved.id, async () => {
+      handlerCalls += 1;
+      firstStarted();
+      await gate;
+      return { value: "first", archive: true };
+    });
+    await started;
+    const second = store.withPendingCandidate("project-key", saved.id, async () => {
+      handlerCalls += 1;
+      return { value: "second", archive: true };
+    });
+    release();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    expect(firstResult).toEqual({ ok: true, value: "first" });
+    expect(secondResult).toEqual({ ok: false, stale: true });
+    expect(handlerCalls).toBe(1);
+  });
+
+  it("treats a repeated refusal as stale and keeps the original refused verdict", async () => {
+    const { store } = await setup();
+    const saved = await store.save("project-key", proposal);
+    const first = await store.markRefused("project-key", saved.id);
+    expect(first?.status).toBe("refused");
+    expect(await store.markRefused("project-key", saved.id)).toBeUndefined();
+    expect((await store.get("project-key", saved.id))?.status).toBe("refused");
+  });
 });

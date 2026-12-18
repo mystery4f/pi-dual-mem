@@ -29,6 +29,7 @@ import {
   formatPendingBacklogWarning,
   formatPendingDetails,
   formatPendingSummary,
+  PendingWriteStaleError,
   type PendingWrites,
 } from "../pending.js";
 import {
@@ -685,6 +686,10 @@ async function rejectPendingWrite(
   try {
     await pending.onReject?.();
   } catch (error) {
+    if (error instanceof PendingWriteStaleError) {
+      return { ok: false, message: error.message };
+    }
+    options.pendingWrites.add(pending);
     return {
       ok: false,
       message: `Pending write ${id} reject hook failed: ${error instanceof Error ? error.message : String(error)}`,

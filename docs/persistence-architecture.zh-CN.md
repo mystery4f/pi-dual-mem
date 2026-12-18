@@ -322,7 +322,7 @@ Run `git --no-pager status -sb` before editing files.
 }
 ```
 
-生命周期：save 通过临时文件+重命名写入 `<id>.json`；已有 id 保留之前的状态和创建时间，同时更新内容；拒绝把 `status: "refused"` 写入活动文件，保留文本和判定供以后的 dream 摘要和冲突检查使用；确认把文件移动到 `archive/`；`listActive()` 忽略损坏文件。候选更新没有锁，因此并发会话可能覆盖同一个候选文件；issue #42 跟踪这个并发限制。活动和归档文件没有自动过期；拒绝记录有意留在 `active/` 中作为持久判定，归档文件不会被活动列表加载。
+生命周期：save 通过临时文件+重命名写入 `<id>.json`；已有 id 保留之前的状态和创建时间，同时更新内容；拒绝把 `status: "refused"` 写入活动文件，保留文本和判定供以后的 dream 摘要和冲突检查使用；确认把文件移动到 `archive/`；`listActive()` 忽略损坏文件。候选变更按候选文件串行化，使用 `active/<id>.json.lock`（携带 token、pid 与时间戳；30 秒无更新视为陈旧；调用方最长等待 5 秒）：save、拒绝、归档与 `withPendingCandidate` 确认事务可跨会话安全进行，确认持有锁完成记忆写入与归档，并发确认/拒绝只有一个成功，失败方返回 stale。`runDream` 在开始时快照活跃候选签名，保存阶段跳过已消失的签名，因此扫描或模型等待期间被确认的候选不会被重新创建；保存返回 refused 判定时记 `refused-collision` 且不入队。活动和归档文件没有自动过期；拒绝记录有意留在 `active/` 中作为持久判定，归档文件不会被活动列表加载。
 
 ### Dream 运行：`<dataDir>/dreams/` 和项目 checkpoint
 

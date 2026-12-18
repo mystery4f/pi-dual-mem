@@ -5,8 +5,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { encodeProjectKey } from "./project-key.js";
 
@@ -66,6 +66,14 @@ export function provisionalCandidateId(projectKey: string, signature: string): s
   return `dream-${digest.slice(0, 8)}`;
 }
 
+const CANDIDATE_LOCK_TIMEOUT_MS = 5_000;
+const CANDIDATE_LOCK_STALE_MS = 30_000;
+const CANDIDATE_LOCK_RETRY_MS = 10;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 function isCandidate(value: unknown): value is ProvisionalCandidate {
   if (value === null || typeof value !== "object") return false;
   const shape = value as Record<string, unknown>;
@@ -109,6 +117,103 @@ export class ProvisionalStore {
     return join(this.activeDir(projectKey), `${id}.json`);
   }
 
+  private lockPathFor(projectKey: string, id: string): string {
+    return `${this.pathFor(projectKey, id)}.lock`;
+  }
+
+  private async clearStaleCandidateLock(lockPath: string): Promise<boolean> {
+    try {
+      const before = await readFile(lockPath, "utf8");
+      const info = await stat(lockPath);
+      if (Date.now() - info.mtimeMs <= CANDIDATE_LOCK_STALE_MS) return false;
+      const quarantine = `${lockPath}.stale-${randomUUID()}`;
+      await rename(lockPath, quarantine);
+      const moved = await readFile(quarantine, "utf8").catch(() => undefined);
+      if (moved !== undefined && moved !== before) {
+        await rename(quarantine, lockPath).catch(() => undefined);
+        return false;
+      }
+      await rm(quarantine, { force: true });
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+  }
+
+  private async acquireCandidateLock(
+    projectKey: string,
+    id: string,
+  ): Promise<{ lockPath: string; token: string }> {
+    await mkdir(this.activeDir(projectKey), { recursive: true });
+    const lockPath = this.lockPathFor(projectKey, id);
+    const token = randomUUID();
+    const payload = `${JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() })}\n`;
+    const deadline = Date.now() + CANDIDATE_LOCK_TIMEOUT_MS;
+    for (;;) {
+      try {
+        await writeFile(lockPath, payload, { encoding: "utf8", flag: "wx" });
+        return { lockPath, token };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (await this.clearStaleCandidateLock(lockPath)) continue;
+        if (Date.now() >= deadline)
+          throw new Error(`Provisional candidate ${id} is busy; try again.`);
+        await delay(CANDIDATE_LOCK_RETRY_MS);
+      }
+    }
+  }
+
+  private async releaseCandidateLock(lockPath: string, token: string): Promise<void> {
+    try {
+      const parsed: unknown = JSON.parse(await readFile(lockPath, "utf8"));
+      if (
+        typeof parsed === "object" &&
+        parsed !== null &&
+        (parsed as { token?: unknown }).token === token
+      ) {
+        await rm(lockPath, { force: true });
+      }
+    } catch {
+      // The lock was already removed or replaced.
+    }
+  }
+
+  private async withCandidateLock<T>(
+    projectKey: string,
+    id: string,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const { lockPath, token } = await this.acquireCandidateLock(projectKey, id);
+    try {
+      return await work();
+    } finally {
+      await this.releaseCandidateLock(lockPath, token);
+    }
+  }
+
+  /**
+   * Run a pending-candidate transaction under the per-candidate lock. The handler
+   * performs the memory write; archiving happens while the lock is still held.
+   */
+  async withPendingCandidate<T>(
+    projectKey: string,
+    id: string,
+    handler: (
+      candidate: ProvisionalCandidate,
+    ) => Promise<{ readonly value: T; readonly archive: boolean }>,
+  ): Promise<
+    { readonly ok: true; readonly value: T } | { readonly ok: false; readonly stale: true }
+  > {
+    return this.withCandidateLock(projectKey, id, async () => {
+      const candidate = await this.get(projectKey, id);
+      if (candidate === undefined || candidate.status !== "pending")
+        return { ok: false as const, stale: true as const };
+      const outcome = await handler(candidate);
+      if (outcome.archive) await this.archiveUnlocked(projectKey, id);
+      return { ok: true as const, value: outcome.value };
+    });
+  }
+
   async listActive(projectKey: string): Promise<ProvisionalCandidate[]> {
     const dir = this.activeDir(projectKey);
     let names: string[] = [];
@@ -147,7 +252,7 @@ export class ProvisionalStore {
     const dir = this.activeDir(candidate.projectKey);
     await mkdir(dir, { recursive: true });
     const path = this.pathFor(candidate.projectKey, candidate.id);
-    const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
+    const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     await writeFile(temp, `${JSON.stringify(candidate, null, 2)}\n`, "utf8");
     await rename(temp, path);
   }
@@ -160,43 +265,45 @@ export class ProvisionalStore {
   ): Promise<ProvisionalCandidate> {
     const signature = candidateSignature(proposal);
     const id = provisionalCandidateId(projectKey, signature);
-    const existing = await this.get(projectKey, id);
-    const now = new Date().toISOString();
-    const candidate: ProvisionalCandidate = {
-      id,
-      projectKey,
-      action: proposal.action,
-      scope: proposal.scope,
-      ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
-      ...(proposal.category === undefined ? {} : { category: proposal.category }),
-      name: proposal.name,
-      description: proposal.description,
-      ...(proposal.content === undefined ? {} : { content: proposal.content }),
-      ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
-      status: existing?.status ?? "pending",
-      source: "dream",
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-      ...(scan === undefined ? {} : { scan }),
-    };
-    await this.writeCandidate(candidate);
-    return candidate;
+    return this.withCandidateLock(projectKey, id, async () => {
+      const existing = await this.get(projectKey, id);
+      const now = new Date().toISOString();
+      const candidate: ProvisionalCandidate = {
+        id,
+        projectKey,
+        action: proposal.action,
+        scope: proposal.scope,
+        ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
+        ...(proposal.category === undefined ? {} : { category: proposal.category }),
+        name: proposal.name,
+        description: proposal.description,
+        ...(proposal.content === undefined ? {} : { content: proposal.content }),
+        ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+        status: existing?.status ?? "pending",
+        source: "dream",
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+        ...(scan === undefined ? {} : { scan }),
+      };
+      await this.writeCandidate(candidate);
+      return candidate;
+    });
   }
-
   async markRefused(projectKey: string, id: string): Promise<ProvisionalCandidate | undefined> {
-    const existing = await this.get(projectKey, id);
-    if (existing === undefined) return undefined;
-    const updated: ProvisionalCandidate = {
-      ...existing,
-      status: "refused",
-      updatedAt: new Date().toISOString(),
-    };
-    await this.writeCandidate(updated);
-    return updated;
+    return this.withCandidateLock(projectKey, id, async () => {
+      const existing = await this.get(projectKey, id);
+      if (existing === undefined || existing.status !== "pending") return undefined;
+      const updated: ProvisionalCandidate = {
+        ...existing,
+        status: "refused",
+        updatedAt: new Date().toISOString(),
+      };
+      await this.writeCandidate(updated);
+      return updated;
+    });
   }
 
-  /** Move an active candidate into `archive/` after a successful confirm. */
-  async archive(projectKey: string, id: string): Promise<boolean> {
+  private async archiveUnlocked(projectKey: string, id: string): Promise<boolean> {
     const source = this.pathFor(projectKey, id);
     const dir = this.archiveDir(projectKey);
     const target = join(dir, `${id}.json`);
@@ -210,8 +317,14 @@ export class ProvisionalStore {
     }
   }
 
+  /** Move an active candidate into `archive/` after a successful confirm. */
+  async archive(projectKey: string, id: string): Promise<boolean> {
+    return this.withCandidateLock(projectKey, id, () => this.archiveUnlocked(projectKey, id));
+  }
   async removeActive(projectKey: string, id: string): Promise<void> {
-    await rm(this.pathFor(projectKey, id), { force: true });
+    await this.withCandidateLock(projectKey, id, async () => {
+      await rm(this.pathFor(projectKey, id), { force: true });
+    });
   }
 
   async summaries(projectKey: string, limit: number): Promise<ProvisionalCandidate[]> {

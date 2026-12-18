@@ -51,7 +51,12 @@ import type { EntryRecord } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
-import { formatPendingSummary, type PendingWrite, PendingWrites } from "./pending.js";
+import {
+  formatPendingSummary,
+  type PendingWrite,
+  PendingWriteStaleError,
+  PendingWrites,
+} from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
@@ -602,7 +607,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
               provisionalStore,
             ),
           onReject: async () => {
-            await provisionalStore.markRefused(candidate.projectKey, candidate.id);
+            const refused = await provisionalStore.markRefused(candidate.projectKey, candidate.id);
+            if (refused === undefined) throw new PendingWriteStaleError(candidate.id);
             await refreshStatus(ctx).catch(() => undefined);
           },
         });

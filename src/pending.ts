@@ -18,6 +18,13 @@ export interface PendingToolResult {
   readonly isError?: boolean;
 }
 
+export class PendingWriteStaleError extends Error {
+  constructor(id: string) {
+    super(`Pending write ${id} is stale: it was already confirmed or rejected.`);
+    this.name = "PendingWriteStaleError";
+  }
+}
+
 export interface PendingWrite {
   readonly id: string;
   readonly scope: MemoryScope;

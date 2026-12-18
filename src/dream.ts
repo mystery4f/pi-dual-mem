@@ -32,6 +32,7 @@ import {
   countDreamPending,
   formatPendingBacklogWarning,
   type PendingToolResult,
+  PendingWriteStaleError,
   type PendingWrites,
 } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
@@ -1085,8 +1086,74 @@ export async function executeProvisionalCandidate(
   options: DreamCandidateOptions,
   provisionalStore: ProvisionalStore,
 ): Promise<PendingToolResult> {
-  const candidate = await provisionalStore.get(projectKey, candidateId);
-  if (candidate === undefined || candidate.status !== "pending") {
+  const outcome = await provisionalStore.withPendingCandidate<PendingToolResult>(
+    projectKey,
+    candidateId,
+    async (candidate) => {
+      const location: MemoryLocation =
+        candidate.scope === "global" ? "global" : (candidate.domain ?? "self");
+      const resolved = await options.domainStores.resolve(options.ctx, location);
+      if (!resolved.ok) {
+        const text = `Cannot resolve memory library ${locationLabel(location)}: ${resolved.message}`;
+        return {
+          value: {
+            content: [{ type: "text", text }],
+            details: { ok: false, id: candidateId, message: text },
+            isError: true,
+          },
+          archive: false,
+        } satisfies { value: PendingToolResult; archive: boolean };
+      }
+      let result: PendingToolResult;
+      if (candidate.action === "delete") {
+        result = await performDreamDelete(
+          resolved.value.store,
+          location,
+          {
+            action: "delete",
+            scope: candidate.scope,
+            ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+            name: candidate.name,
+            ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
+          },
+          options,
+        );
+      } else {
+        if (
+          candidate.category === undefined ||
+          !isMemoryCategory(candidate.category) ||
+          candidate.content === undefined
+        ) {
+          const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
+          return {
+            value: {
+              content: [{ type: "text", text }],
+              details: { ok: false, id: candidateId, stale: true, message: text },
+              isError: true,
+            },
+            archive: false,
+          };
+        }
+        result = await performDreamUpsert(
+          resolved.value.store,
+          location,
+          {
+            action: "upsert",
+            scope: candidate.scope,
+            ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+            category: candidate.category,
+            name: candidate.name,
+            description: candidate.description,
+            content: candidate.content,
+            ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
+          },
+          options,
+        );
+      }
+      return { value: result, archive: result.isError !== true };
+    },
+  );
+  if (!outcome.ok) {
     const text = `Pending dream candidate ${candidateId} is stale: it was already confirmed or rejected.`;
     return {
       content: [{ type: "text", text }],
@@ -1094,64 +1161,7 @@ export async function executeProvisionalCandidate(
       isError: true,
     };
   }
-  const location: MemoryLocation =
-    candidate.scope === "global" ? "global" : (candidate.domain ?? "self");
-  const resolved = await options.domainStores.resolve(options.ctx, location);
-  if (!resolved.ok) {
-    const text = `Cannot resolve memory library ${locationLabel(location)}: ${resolved.message}`;
-    return {
-      content: [{ type: "text", text }],
-      details: { ok: false, id: candidateId, message: text },
-      isError: true,
-    };
-  }
-  let result: PendingToolResult;
-  if (candidate.action === "delete") {
-    result = await performDreamDelete(
-      resolved.value.store,
-      location,
-      {
-        action: "delete",
-        scope: candidate.scope,
-        ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
-        name: candidate.name,
-        ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
-      },
-      options,
-    );
-  } else {
-    if (
-      candidate.category === undefined ||
-      !isMemoryCategory(candidate.category) ||
-      candidate.content === undefined
-    ) {
-      const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
-      return {
-        content: [{ type: "text", text }],
-        details: { ok: false, id: candidateId, stale: true, message: text },
-        isError: true,
-      };
-    }
-    result = await performDreamUpsert(
-      resolved.value.store,
-      location,
-      {
-        action: "upsert",
-        scope: candidate.scope,
-        ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
-        category: candidate.category,
-        name: candidate.name,
-        description: candidate.description,
-        content: candidate.content,
-        ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
-      },
-      options,
-    );
-  }
-  if (result.isError !== true) {
-    await provisionalStore.archive(projectKey, candidateId).catch(() => false);
-  }
-  return result;
+  return outcome.value;
 }
 
 export async function runDream(options: DreamRunOptions): Promise<DreamRunReport> {
@@ -1180,6 +1190,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     return emptyDreamReport(warning);
   }
   const heldLock = lock;
+  const initialActiveSignatures = new Set(
+    (await provisionalStore.listActive(options.projectKey)).map(candidateSignature),
+  );
   const assertLockHeld = async (): Promise<void> => {
     if (await heldLock.verify()) return;
     throw new Error("Dream lock was lost; another dream may be running for this project.");
@@ -1443,6 +1456,13 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         notes.push(`${label} duplicate: already pending as ${existing.id} (${description})`);
         continue;
       }
+      if (existing === undefined && initialActiveSignatures.has(signature)) {
+        skipped += 1;
+        notes.push(
+          `${label} skipped: candidate was resolved during this dream run (${description})`,
+        );
+        continue;
+      }
       const resolved = await options.domainStores.resolve(ctx, location);
       if (!resolved.ok) {
         skipped += 1;
@@ -1484,6 +1504,11 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         notes.push(warning);
         continue;
       }
+      if (saved.status === "refused") {
+        refusedCollision += 1;
+        notes.push(`${label} refused-collision: ${description} matches refused ${saved.id}`);
+        continue;
+      }
       options.pendingWrites.add({
         id: saved.id,
         createdAt: saved.createdAt,
@@ -1497,7 +1522,8 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         execute: () =>
           executeProvisionalCandidate(options.projectKey, saved.id, options, provisionalStore),
         onReject: async () => {
-          await provisionalStore.markRefused(options.projectKey, saved.id);
+          const refused = await provisionalStore.markRefused(options.projectKey, saved.id);
+          if (refused === undefined) throw new PendingWriteStaleError(saved.id);
           await options.onChanged?.(ctx).catch(() => undefined);
         },
       });
