@@ -322,4 +322,40 @@ describe("session-end scheduler", () => {
     expect(runs).toBe(0);
     scheduler.stop();
   });
+  it("does not record a cancelled run as a failed attempt", async () => {
+    const root = await makeRoot();
+    let activity = "initial";
+    let cancelled = true;
+    const { scheduler, store, runs } = makeScheduler({
+      dataDir: root,
+      debounceMs: 10_000,
+      analyze: async () => ({ activityKey: activity }),
+      run: async (_ctx, input) => {
+        runs.push(input);
+        if (cancelled) return { ok: false, cancelled: true, error: "Dream cancelled." };
+        return { ok: true };
+      },
+    });
+    await scheduler.prepare(ctx);
+    activity = "changed";
+    scheduler.noteSettled(ctx);
+    scheduler.cancel();
+    await scheduler.tick();
+    expect(runs).toHaveLength(1);
+    expect(await store.load("project")).toEqual({
+      version: 2,
+      projectKey: "project",
+      lastActivityKey: "initial",
+    });
+    cancelled = false;
+    scheduler.noteSettled(ctx);
+    scheduler.cancel();
+    await scheduler.tick();
+    expect(runs).toHaveLength(2);
+    expect(await store.load("project")).toMatchObject({
+      lastSuccessAt: expect.any(String),
+      lastActivityKey: "changed",
+    });
+    scheduler.stop();
+  });
 });

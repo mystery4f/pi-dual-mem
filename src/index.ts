@@ -462,7 +462,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly extraNotes?: readonly string[];
       readonly onProgress?: (progress: DreamProgress) => void;
     },
-  ): Promise<{ ok: boolean; reportPath?: string; error?: string; overlap?: boolean }> => {
+  ): Promise<{
+    ok: boolean;
+    reportPath?: string;
+    error?: string;
+    overlap?: boolean;
+    cancelled?: boolean;
+  }> => {
     if (dreamRunning) {
       return { ok: false, overlap: true, error: "Dream is already running for this project." };
     }
@@ -483,14 +489,21 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           report.error.includes("Cannot acquire dream lock"));
       return {
         ok: report.ok,
+        ...(report.cancelled === true ? { cancelled: true } : {}),
         ...(report.reportPath === undefined ? {} : { reportPath: report.reportPath }),
         ...(report.error === undefined ? {} : { error: report.error }),
         ...(overlap ? { overlap: true } : {}),
       };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      showDreamProgress(ctx, { outcome: "failed", error: message });
-      return { ok: false, error: message };
+      const aborted =
+        controller.signal.aborted || (error instanceof Error && error.name === "AbortError");
+      const message = aborted
+        ? "Dream cancelled."
+        : error instanceof Error
+          ? error.message
+          : String(error);
+      showDreamProgress(ctx, { outcome: aborted ? "skipped" : "failed", error: message });
+      return { ok: false, ...(aborted ? { cancelled: true } : {}), error: message };
     } finally {
       clearDreamProgress(ctx);
       if (activeDreamAbort === controller) activeDreamAbort = undefined;

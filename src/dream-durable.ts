@@ -35,6 +35,12 @@ const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
 const CHORD_CONTEXT_MODULE = "@earendil-works/chord/context";
 const DREAM_DURABLE_TIMEOUT_MS = 180_000;
 
+function abortError(): Error {
+  const error = new Error("Dream cancelled.");
+  error.name = "AbortError";
+  return error;
+}
+
 export const DREAM_DURABLE_UNAVAILABLE_MESSAGE =
   "Durable dream runtime is not open; call openDurableDreamRuntime() or configure dream.durable with @earendil-works/pi-durable installed";
 
@@ -288,10 +294,37 @@ export async function openDurableDreamRuntime(
       assertDreamPromptFitsContext(prompt, options.contextWindow ?? input.contextWindow);
       let raw: string;
       onStage?.("provider");
+      const waitForAnswer = async (conversation: Conversation) => {
+        throwIfDreamAborted(signal);
+        const submission = await conversation.submit({ type: "input", content: prompt }, context);
+        if (signal?.aborted) {
+          await conversation.abort(context).catch(() => undefined);
+          throwIfDreamAborted(signal);
+        }
+        if (signal === undefined) return submission.wait(context);
+        let onAbort: (() => void) | undefined;
+        const aborted = new Promise<never>((_resolve, reject) => {
+          onAbort = () => {
+            void conversation
+              .abort(context)
+              .catch(() => undefined)
+              .finally(() => reject(abortError()));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+        try {
+          return await Promise.race([submission.wait(context), aborted]);
+        } catch (error) {
+          if (signal.aborted) throw abortError();
+          throw error;
+        } finally {
+          if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+        }
+      };
       try {
         const conversation = await prepareConversation();
-        const submission = await conversation.submit({ type: "input", content: prompt }, context);
-        const settled = await submission.wait(context);
+        throwIfDreamAborted(signal);
+        const settled = await waitForAnswer(conversation);
         throwIfDreamAborted(signal);
         if (settled.status !== "done") {
           const detail = settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
@@ -311,6 +344,7 @@ export async function openDurableDreamRuntime(
           throw new DreamExecutorError("provider", "dream model returned an empty response");
         }
       } catch (error) {
+        if (signal?.aborted) throw abortError();
         if (error instanceof Error && error.name === "AbortError") throw error;
         if (error instanceof DreamExecutorError) throw error;
         throw new DreamExecutorError("provider", errorText(error));

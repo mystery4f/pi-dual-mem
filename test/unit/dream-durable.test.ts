@@ -302,4 +302,58 @@ describe("pi-durable dream adapter", () => {
     expect(opens).toBe(1);
     expect(warnings).toEqual(["missing durable package"]);
   });
+  it("aborts an in-flight durable dream wait when the signal aborts", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    let streamSignal: AbortSignal | undefined;
+    const models = {
+      ...(fake.models as Record<string, unknown>),
+      streamSimple: (
+        _requested: unknown,
+        _context: unknown,
+        options?: { signal?: AbortSignal },
+      ) => {
+        streamSignal = options?.signal;
+        return {
+          async *[Symbol.asyncIterator]() {},
+          async result() {
+            return await new Promise<never>((_resolve, reject) => {
+              const fail = () => {
+                const error = new Error("stream aborted");
+                error.name = "AbortError";
+                reject(error);
+              };
+              if (options?.signal?.aborted) fail();
+              else options?.signal?.addEventListener("abort", fail, { once: true });
+            });
+          },
+        };
+      },
+    };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+    });
+    try {
+      const controller = new AbortController();
+      const pending = runtime.executor
+        .run(input, undefined, controller.signal)
+        .catch((caught: unknown) => caught);
+      const deadline = Date.now() + 5_000;
+      while (streamSignal === undefined) {
+        if (Date.now() >= deadline) throw new Error("timed out waiting for stream");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      controller.abort();
+      const error = await pending;
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).name).toBe("AbortError");
+      expect((error as Error).message).toBe("Dream cancelled.");
+      expect(streamSignal?.aborted).toBe(true);
+    } finally {
+      await runtime.close();
+    }
+  });
 });

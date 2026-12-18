@@ -314,7 +314,13 @@ describe("NightlyDreamScheduler", () => {
         previousError?: string;
         notes: readonly string[];
       },
-    ) => Promise<{ ok: boolean; reportPath?: string; error?: string; overlap?: boolean }>;
+    ) => Promise<{
+      ok: boolean;
+      reportPath?: string;
+      error?: string;
+      overlap?: boolean;
+      cancelled?: boolean;
+    }>;
     busy?: boolean;
     analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
     now: Date;
@@ -400,5 +406,20 @@ describe("NightlyDreamScheduler", () => {
     await scheduler.tick();
     const state = await store.load("key");
     expect(state?.skipped.at(-1)?.reason).toBe("overlap");
+  });
+  it("does not record a cancelled run as a failure", async () => {
+    const config = enabledConfig();
+    const { scheduler, store } = await createScheduler({
+      config,
+      run: async () => ({ ok: false, cancelled: true, error: "Dream cancelled." }),
+    });
+    await store.save("key", {
+      ...initialNightlyState("key", "03:00", localDate(2, 0)),
+      nextRunAt: localDate(3, 0).toISOString(),
+    });
+    await scheduler.tick();
+    const state = await store.load("key");
+    expect(state).toMatchObject({ failureCount: 0, nextRunKind: "nightly" });
+    expect(state?.lastError).toBeUndefined();
   });
 });

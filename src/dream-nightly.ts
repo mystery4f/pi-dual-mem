@@ -378,6 +378,7 @@ export interface NightlySchedulerRunInput {
 
 export interface NightlySchedulerRunResult {
   readonly ok: boolean;
+  readonly cancelled?: boolean;
   readonly reportPath?: string;
   readonly error?: string;
   readonly overlap?: boolean;
@@ -476,6 +477,7 @@ export class NightlyDreamScheduler {
         ...(plan.previousError === undefined ? {} : { previousError: plan.previousError }),
         notes: plan.notes,
       });
+      if (result.cancelled === true) return;
       if (result.overlap === true) {
         await this.options.store.save(
           project.projectKey,

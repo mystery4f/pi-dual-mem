@@ -355,6 +355,8 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 恢复采用失败关闭式，且与正常扫描分开。扫描活跃记录前，运行会先重试 checkpoint 的 `pendingArchive` id：成功归档的 id 会被清空并保存；只要有 id 无法移动，就保留待归档集合，直接返回 `ok: false`，不调用模型、不写报告并释放锁。恢复期间或最终归档后的 checkpoint 保存错误会向上抛出，不再静默吞掉。补归档完成后如果没有活跃 capture，运行会成功结束且不调用模型、不写报告，`rounds` 保持不变；如果还有新的活跃记录，则继续正常扫描。最终归档后 checkpoint 保存失败时，下次恢复会把已移走的 id 当作已处理并跳过模型。
 
+取消检查在每次写入型阶段前（锁校验之后）、报告临时文件写入/重命名前后、归档循环逐条记录前执行 `AbortSignal` 检查；pi-durable 通过 `conversation.abort()` 中断 `submission.wait`。若取消发生在这些写入之前，运行返回 `ok: false, cancelled: true`，不创建报告、候选、checkpoint 或归档；已完成的原子写入不回滚，由幂等恢复处理。调度器把 `cancelled: true` 视为不更新状态（session-end 不推进 `lastAttemptAt`/`lastActivityKey`/`lastError`；nightly 不记录失败或退避）。
+
 ### 夜间调度：`<dataDir>/dreams/schedule/<encoded-key>.json`
 
 `src/dream-nightly.ts` 的 `NightlyDreamScheduler` 使用会话内 timer，不安装系统任务。文件保存 `version: 1`、`projectKey`、`nextRunAt`、`nextRunKind`（`nightly` 或 `retry`）、可选的 `lastAttemptAt` / `lastSuccessAt` / `lastError` / `lastFingerprint` / `lastReportPath`、`failureCount`，以及最多 20 条 `skipped` 记录（`missed`、`overlap`、`budget`、`unchanged`）。写入使用临时文件+重命名。

@@ -133,6 +133,7 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 - 解析模型响应时必须检查 `stopReason` 与 `errorMessage`：只接受正常完成且内容非空的响应；`error`、`aborted` 或中途失败响应视为模型调用失败，不写报告/候选、不消费任何记录，也不提供流式续传；下一次运行重新扫描窗口。
 - 模型返回通过校验的结果（包括 `candidates: []` 的 “无候选/No proposals” 情况）：写入报告、处理候选与暂存池，然后只把本次扫描快照中实际成功读到的记录从 `records/` 移到 `archive/`；移动失败的记录留在 `records/`，下次可重读。候选因无效、重复或 `refused-collision` 被跳过不影响消费，因为模型已经成功读取了这些记录。
 - 报告/候选写入、checkpoint 更新与归档移动遵循“项目线程与 checkpoint”的顺序与幂等规则；报告通过临时文件 + rename 原子写入；归档移动失败时保留待归档集合，下次运行先重试补归档，未清空则失败退出而不调用模型。
+- 取消与中断：`AbortSignal` 在每个写入型阶段前（锁校验之后）检查，报告临时文件写入与重命名前后检查，归档循环逐条前检查；模型返回后、候选入队/报告/checkpoint/归档前取消时返回 `ok: false, cancelled: true`，不产生报告、候选、checkpoint 或归档。已完成的原子写入不回滚，checkpoint/报告的幂等规则交由下一次运行继续；pi-durable 等待通过 `conversation.abort()` 中断。调度器收到 `cancelled: true` 时不写状态文件（session-end 不推进 `lastAttemptAt`/`lastActivityKey`/`lastError`，nightly 不记录失败或退避）。
 - 损坏或无法解析的记录文件不计入扫描，不消费，报告 `unreadable` 数量；留在 `records/`。
 - 报告文件 `<dataDir>/dreams/<timestamp>.md` 增加宿主生成的统计头：
   - `t0: total N · scanned W · outsideWindow O · consumed C · remaining R · unreadable U`

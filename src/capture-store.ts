@@ -445,13 +445,16 @@ export class CaptureStore {
   async archive(
     projectKey: string,
     ids: readonly string[],
+    signal?: AbortSignal,
   ): Promise<{ moved: string[]; failed: string[] }> {
+    throwIfAborted(signal);
     const recordsDir = this.recordsDir(projectKey);
     const archiveDir = this.archiveDir(projectKey);
     const moved: string[] = [];
     const failed: string[] = [];
     await mkdir(archiveDir, { recursive: true }).catch(() => undefined);
     for (const id of ids) {
+      throwIfAborted(signal);
       const source = join(recordsDir, `${id}.json`);
       const target = join(archiveDir, `${id}.json`);
       try {

@@ -283,4 +283,51 @@ describe("capture store", () => {
       name: "AbortError",
     });
   });
+  it("stops archiving when the signal aborts", async () => {
+    const { store } = await setup();
+    await mkdir(store.recordsDir("project-key"), { recursive: true });
+    for (let index = 0; index < 3; index += 1) {
+      const id = `arc-${index}`;
+      await writeFile(
+        join(store.recordsDir("project-key"), `${id}.json`),
+        JSON.stringify({
+          v: 1,
+          id,
+          projectKey: "project-key",
+          root: "/repo",
+          cwd: "/repo",
+          sessionId: "session-1",
+          createdAt: `2026-12-17T00:00:0${index}.000Z`,
+          kind: "user",
+          text: `message ${index}`,
+        }),
+        "utf8",
+      );
+    }
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(store.archive("project-key", ["arc-0"], preAborted.signal)).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    await expect(stat(join(store.recordsDir("project-key"), "arc-0.json"))).resolves.toBeDefined();
+
+    const controller = new AbortController();
+    let checks = 0;
+    const signal = new Proxy(controller.signal, {
+      get(target, property) {
+        if (property === "aborted") {
+          checks += 1;
+          if (checks === 3) controller.abort();
+        }
+        const value = Reflect.get(target, property, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await expect(
+      store.archive("project-key", ["arc-0", "arc-1", "arc-2"], signal as AbortSignal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    await expect(stat(join(store.archiveDir("project-key"), "arc-0.json"))).resolves.toBeDefined();
+    await expect(stat(join(store.recordsDir("project-key"), "arc-1.json"))).resolves.toBeDefined();
+    await expect(stat(join(store.recordsDir("project-key"), "arc-2.json"))).resolves.toBeDefined();
+  });
 });

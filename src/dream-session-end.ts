@@ -90,6 +90,7 @@ export interface SessionEndDreamRunInput {
 
 export interface SessionEndDreamRunResult {
   readonly ok: boolean;
+  readonly cancelled?: boolean;
   readonly reportPath?: string;
   readonly error?: string;
   readonly overlap?: boolean;
@@ -201,6 +202,7 @@ export class SessionEndDreamScheduler {
         config,
         ...(state.lastError === undefined ? {} : { previousError: state.lastError }),
       });
+      if (result.cancelled === true) return;
       if (result.overlap === true) return;
       if (result.ok) {
         const after = await this.options.analyze(ctx, project.projectKey).catch(() => activity);

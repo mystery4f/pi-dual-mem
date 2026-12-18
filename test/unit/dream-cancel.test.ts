@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -95,11 +95,59 @@ describe("dream scan cancellation", () => {
 
     expect(providerCalls).toBe(0);
     expect(report.ok).toBe(false);
+    expect(report.cancelled).toBe(true);
     expect(report.error).toBe("Dream cancelled.");
     expect(report.warnings).toContain("Dream cancelled.");
     expect(progress.at(-1)).toEqual({ outcome: "skipped", error: "Dream cancelled." });
     expect(notices).toEqual([{ message: "[pi-dual-mem] Dream cancelled.", type: "info" }]);
     const lock = await captureStore.acquireDreamLock("cancel-project", "other-session");
+    expect(lock.ok).toBe(true);
+    if (lock.ok) await lock.release();
+  });
+  it("discards a post-model abort without queuing or writing a report", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-post-model-"));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    const captureStore = new CaptureStore(dataDir);
+    const controller = new AbortController();
+    const progress: DreamProgress[] = [];
+    const ctx = {
+      cwd: root,
+      sessionManager: { getSessionId: () => "post-model-session" },
+      ui: { notify: vi.fn() },
+    } as unknown as ExtensionContext;
+    const domainStores = { resolveAll: async () => [] } as unknown as DomainStores;
+
+    const report = await runDream({
+      ctx,
+      config: resolveConfig({ dataDir }),
+      projectKey: "post-model-project",
+      projectRoot: root,
+      domainStores,
+      captureStore,
+      pendingWrites: new PendingWrites(),
+      provider: {
+        async complete() {
+          throw new Error("provider should not run");
+        },
+      },
+      executor: {
+        async run() {
+          controller.abort();
+          return { report: "aborted after model", proposals: [] };
+        },
+      },
+      modelLabel: "test/test",
+      signal: controller.signal,
+      onProgress: (value) => progress.push(value),
+    });
+
+    expect(report.ok).toBe(false);
+    expect(report.cancelled).toBe(true);
+    expect(report.error).toBe("Dream cancelled.");
+    expect(progress.at(-1)).toEqual({ outcome: "skipped", error: "Dream cancelled." });
+    await expect(readdir(join(dataDir, "dreams"))).rejects.toMatchObject({ code: "ENOENT" });
+    const lock = await captureStore.acquireDreamLock("post-model-project", "other-session");
     expect(lock.ok).toBe(true);
     if (lock.ok) await lock.release();
   });

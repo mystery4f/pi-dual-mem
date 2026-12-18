@@ -278,4 +278,46 @@ describe("session-end dream integration", () => {
     await fakeA.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctxA);
     await fakeB.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctxB);
   });
+  it("does not record an in-flight cancellation as a failed session-end attempt", async () => {
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete(_prompt, signal) {
+        markStarted();
+        return await new Promise<never>((_resolve, reject) => {
+          const fail = () => {
+            const error = new Error("provider aborted");
+            error.name = "AbortError";
+            reject(error);
+          };
+          if (signal?.aborted) fail();
+          else signal?.addEventListener("abort", fail, { once: true });
+        });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "cancel prompt" },
+      ctx,
+    );
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    await started;
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+    const deadline = Date.now() + 15_000;
+    while (
+      Date.now() < deadline &&
+      !ctx.testUi.notifications.some((item) => item.message.includes("Dream cancelled."))
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(ctx.testUi.notifications.some((item) => item.message.includes("Dream cancelled."))).toBe(
+      true,
+    );
+    const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+    expect(state?.lastAttemptAt).toBeUndefined();
+    expect(state?.lastError).toBeUndefined();
+  });
 });
