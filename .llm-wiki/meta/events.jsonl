@@ -61,3 +61,6 @@
 {"slug":"obs-2026-12-17-config-fill-真实命令冒烟通过","title":"config fill 真实命令冒烟通过","relevance":"high","timestamp":"2026-12-17T14:31:25.081Z","kind":"observe"}
 {"slug":"obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37","title":"session-end dream trigger implemented and verified (#37)","relevance":"high","timestamp":"2026-12-17T14:49:24.440Z","kind":"observe"}
 {"slug":"obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录","title":"pi-dual-mem 旧待确认草稿成僵尸记录","relevance":"medium","timestamp":"2026-12-18T03:45:08.722Z","kind":"observe"}
+{"slug":"pi-dual-mem-windows-datadir-drive-less-path","title":"pi-dual-mem Windows dataDir 无盘符路径落盘坑","category":"bugfix","timestamp":"2026-12-18T08:11:52.269Z","kind":"retro"}
+{"slug":"pi-dual-mem-pending-panel-test-driver","title":"pi-dual-mem pending 面板集成测试驱动要点","category":"testing","timestamp":"2026-12-18T08:11:52.275Z","kind":"retro"}
+{"slug":"pi-dual-mem-command-removal-touchpoints","title":"pi-dual-mem 移除 CLI 子命令的连带触点","category":"gotcha","timestamp":"2026-12-18T08:11:52.278Z","kind":"retro"}

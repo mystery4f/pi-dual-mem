@@ -96,10 +96,13 @@
     "sources/pi-dual-mem-model-collector-config-and-process"
   ],
   "sources/pi-dual-mem-budget-keys-truth": [],
+  "sources/pi-dual-mem-command-removal-touchpoints": [],
   "sources/pi-dual-mem-model-collector-config-and-process": [
     "sources/old-memory-plugins-background-not-daemon",
     "sources/pi-better-helper-process-pattern"
   ],
+  "sources/pi-dual-mem-pending-panel-test-driver": [],
+  "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],
   "sources/pre-commit-cannot-verify-split-commits": [],
   "sources/prompt-injection-verify-on-the-wire": [],

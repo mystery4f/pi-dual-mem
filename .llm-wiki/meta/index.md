@@ -59,7 +59,10 @@
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
+- [[sources/pi-dual-mem-command-removal-touchpoints]] — pi-dual-mem 移除 CLI 子命令的连带触点 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-model-collector-config-and-process]] — pi-dual-mem model collector config and process constraints *(created: 2026-12-16)*
+- [[sources/pi-dual-mem-pending-panel-test-driver]] — pi-dual-mem pending 面板集成测试驱动要点 *(created: 2026-12-18)*
+- [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
@@ -71,4 +74,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-18T03:45:08.758Z* | *Total pages: 62*
+*Last updated: 2026-12-18T08:11:52.290Z* | *Total pages: 65*

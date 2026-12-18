@@ -191,3 +191,12 @@
 ## [2026-12-18T03:45:08.722Z] observe
 - slug: "obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录", title: "pi-dual-mem 旧待确认草稿成僵尸记录", relevance: "medium"
 
+## [2026-12-18T08:11:52.269Z] retro
+- slug: "pi-dual-mem-windows-datadir-drive-less-path", title: "pi-dual-mem Windows dataDir 无盘符路径落盘坑", category: "bugfix"
+
+## [2026-12-18T08:11:52.275Z] retro
+- slug: "pi-dual-mem-pending-panel-test-driver", title: "pi-dual-mem pending 面板集成测试驱动要点", category: "testing"
+
+## [2026-12-18T08:11:52.278Z] retro
+- slug: "pi-dual-mem-command-removal-touchpoints", title: "pi-dual-mem 移除 CLI 子命令的连带触点", category: "gotcha"
+

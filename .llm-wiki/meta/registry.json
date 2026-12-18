@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-18T03:45:08.758Z",
+  "last_updated": "2026-12-18T08:11:52.290Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -876,6 +876,15 @@
       "created": "2026-12-14",
       "updated": "2026-12-14"
     },
+    "sources/pi-dual-mem-command-removal-touchpoints": {
+      "type": "source",
+      "title": "pi-dual-mem 移除 CLI 子命令的连带触点",
+      "category": "gotcha",
+      "status": "insight",
+      "slug": "pi-dual-mem-command-removal-touchpoints",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
+    },
     "sources/pi-dual-mem-model-collector-config-and-process": {
       "type": "source",
       "title": "pi-dual-mem model collector config and process constraints",
@@ -884,6 +893,24 @@
       "slug": "pi-dual-mem-model-collector-config-and-process",
       "created": "2026-12-16",
       "updated": "2026-12-16"
+    },
+    "sources/pi-dual-mem-pending-panel-test-driver": {
+      "type": "source",
+      "title": "pi-dual-mem pending 面板集成测试驱动要点",
+      "category": "testing",
+      "status": "insight",
+      "slug": "pi-dual-mem-pending-panel-test-driver",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
+    },
+    "sources/pi-dual-mem-windows-datadir-drive-less-path": {
+      "type": "source",
+      "title": "pi-dual-mem Windows dataDir 无盘符路径落盘坑",
+      "category": "bugfix",
+      "status": "insight",
+      "slug": "pi-dual-mem-windows-datadir-drive-less-path",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
     },
     "sources/pi-frozen-prompt-append-missing-sections": {
       "type": "source",
