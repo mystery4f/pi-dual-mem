@@ -127,7 +127,7 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 - 120 条扫描窗口只决定本次可消费记录集合；全部历史记录始终进入提示词，不因窗口之外而被隐藏。
 ## 消费、失败与一致性
 
-- 开始扫描时对当前项目加文件锁：`<dataDir>/captures/<encodedProjectKey>/dream.lock`，用独占创建写入 `{ pid, sessionId, startedAt }`；同项目另一个 dream 正在运行时提示 `Dream is already running for this project.` 并退出。锁超过 10 分钟视为陈旧并清理一次后重试；进程内 `dreamRunning` 守卫保留。
+- 开始扫描时对当前项目加租约锁：`<dataDir>/captures/<encodedProjectKey>/dream.lock`，用独占创建写入 `{ v: 2, token, pid, hostname, sessionId, startedAt }`；运行期间每 30 秒刷新锁文件 mtime（heartbeat），锁超过 10 分钟没有刷新才视为陈旧。同项目另一个 dream 正在运行时提示 `Dream is already running for this project.` 并退出。陈旧锁通过原子 rename 隔离后重新检查，旧持有者的 `release()` 不会删除新持有者的锁；写入型阶段前校验 token 仍属于本次运行，丢失则停止后续写入。进程内 `dreamRunning` 守卫保留。
 - 扫描开始时固定快照（record id 列表与文件内容）。模型调用期间新写入的记录不属于快照，不被消费。
 - 模型调用失败、超时（保持 180 秒）、模型未找到、未配置认证、返回非法 JSON 或严格校验失败：不写报告、不写候选、不移动任何记录，全部留在 T0。
 - 解析模型响应时必须检查 `stopReason` 与 `errorMessage`：只接受正常完成且内容非空的响应；`error`、`aborted` 或中途失败响应视为模型调用失败，不写报告/候选、不消费任何记录，也不提供流式续传；下一次运行重新扫描窗口。
@@ -151,6 +151,7 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 - `CAPTURE_MAX_ACTIVE_PER_PROJECT = 10000`
 - `CAPTURE_DEDUPE_WINDOW_MS = 10000`
 - `CAPTURE_LOCK_STALE_MS = 600000`
+- `CAPTURE_LOCK_HEARTBEAT_MS = 30000`
 - 不再设置固定提示词字符预算；改为按目标模型 `contextWindow` 检查，超限 fail closed。
 - 既有 `DREAM_PROVIDER_TIMEOUT_MS = 180000` 保持不变。
 

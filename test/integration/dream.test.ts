@@ -581,4 +581,52 @@ describe("manual dream integration", () => {
     expect(streamSignal?.aborted).toBe(true);
     expect((await listFiles(dataDir)).some((file) => file.includes("dreams"))).toBe(false);
   });
+  it("stops without writes when the project lock is lost during the model call", async () => {
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      createDreamProvider: () => ({
+        async complete() {
+          const lock = (await listFiles(dataDir)).find((file) => file.endsWith("dream.lock"));
+          if (lock === undefined) throw new Error("dream lock was not created");
+          await writeFile(
+            lock,
+            JSON.stringify({
+              v: 2,
+              token: "stolen",
+              pid: process.pid,
+              sessionId: "other-session",
+              startedAt: new Date().toISOString(),
+            }),
+            "utf8",
+          );
+          return JSON.stringify({
+            report: "should not be written",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "lock-loss-candidate",
+                description: "must not be queued after lock loss",
+                content: "must not be queued after lock loss",
+              },
+            ],
+          });
+        },
+      }),
+    });
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const deadline = Date.now() + 15_000;
+    let failed: string | undefined;
+    while (Date.now() < deadline) {
+      failed = ctx.testUi.notifications.find((item) =>
+        item.message.includes("Dream failed:"),
+      )?.message;
+      if (failed !== undefined) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(failed).toContain("Dream lock was lost");
+    expect(await listFiles(join(dataDir, "dreams"))).toEqual([]);
+    expect(await listFiles(join(dataDir, "provisional"))).toEqual([]);
+  });
 });

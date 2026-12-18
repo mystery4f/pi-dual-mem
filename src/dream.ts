@@ -1178,17 +1178,25 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     notify(`[pi-dual-mem] ${warning}`, "info");
     return emptyDreamReport(warning);
   }
+  const heldLock = lock;
+  const assertLockHeld = async (): Promise<void> => {
+    if (await heldLock.verify()) return;
+    throw new Error("Dream lock was lost; another dream may be running for this project.");
+  };
   try {
+    await assertLockHeld();
     throwIfDreamAborted(signal);
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
     if (checkpoint.pendingArchive.length > 0) {
+      await assertLockHeld();
       const flushed = await captureStore.archive(options.projectKey, checkpoint.pendingArchive);
       checkpoint = {
         ...checkpoint,
         pendingArchive: flushed.failed,
         updatedAt: new Date().toISOString(),
       };
+      await assertLockHeld();
       await checkpointStore.save(options.projectKey, checkpoint).catch(() => undefined);
     }
     throwIfDreamAborted(signal);
@@ -1285,6 +1293,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       };
     }
 
+    await assertLockHeld();
     const notes: string[] = [];
     if (options.previousError !== undefined) {
       notes.push(`Previous scheduled dream failed: ${options.previousError}`);
@@ -1310,6 +1319,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped,
       pending: options.pendingWrites.list().length,
     });
+    await assertLockHeld();
     const activeCandidates = await provisionalStore.listActive(options.projectKey);
     const activeBySignature = new Map<string, ProvisionalCandidate>();
     for (const candidate of activeCandidates) {
@@ -1317,6 +1327,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     }
     const seenKeys = new Set<string>();
     for (const [index, proposal] of result.proposals.entries()) {
+      await assertLockHeld();
       const label = `candidate ${index + 1}`;
       const location = proposalLocation(proposal);
       const description = proposalDescription(proposal, location);
@@ -1346,6 +1357,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       const finding = scanTextForQuarantine(scanText);
       if (finding !== undefined) {
         const quarantine = options.quarantine ?? new QuarantineStore(config.dataDir);
+        await assertLockHeld();
         const stored = await quarantine.record({ source: "model", finding });
         quarantined += 1;
         if (stored.ok) {
@@ -1410,6 +1422,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
             };
       let saved: ProvisionalCandidate;
       try {
+        await assertLockHeld();
         saved = await provisionalStore.save(options.projectKey, proposalRecord, {
           total: snapshot.total,
           scanned: snapshot.records.length,
@@ -1506,6 +1519,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     });
     const reportDir = join(config.dataDir, "dreams");
     const reportPath = join(reportDir, `${timestamp.replace(/[:.]/g, "-")}.md`);
+    await assertLockHeld();
     try {
       await mkdir(reportDir, { recursive: true });
       await writeFile(reportPath, reportText, "utf8");
@@ -1550,7 +1564,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       pendingArchive: [...new Set([...checkpoint.pendingArchive, ...scanIds])],
       updatedAt: timestamp,
     };
+    await assertLockHeld();
     await checkpointStore.save(options.projectKey, nextCheckpoint);
+    await assertLockHeld();
     const archived = await captureStore.archive(options.projectKey, scanIds);
     const consumed = archived.moved.length;
     const remaining = Math.max(0, snapshot.total - consumed);
@@ -1559,6 +1575,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       pendingArchive: archived.failed,
       updatedAt: new Date().toISOString(),
     };
+    await assertLockHeld();
     await checkpointStore.save(options.projectKey, checkpoint).catch(() => undefined);
     const excerpt =
       result.report

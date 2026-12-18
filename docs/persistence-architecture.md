@@ -266,7 +266,7 @@ Layout and ownership:
 
 - `records/<id>.json`: active capture records written by capture hooks in `src/index.ts` and `CaptureStore` in `src/capture-store.ts`.
 - `archive/<id>.json`: consumed records moved here by a successful dream run.
-- `dream.lock`: per-project dream lock file holding `{ pid, sessionId, startedAt }`.
+- `dream.lock`: per-project dream lease file holding `{ v: 2, token, pid, hostname, sessionId, startedAt }`; the holder refreshes its mtime every 30 seconds.
 
 Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessionId`, `createdAt`, `kind`, plus kind-specific fields):
 
@@ -325,7 +325,7 @@ Lifecycle: save writes `<id>.json` through temp+rename; existing ids keep their 
 
 ### Dream run: `<dataDir>/dreams/` and project checkpoints
 
-`src/dream.ts` coordinates a manual `/dual-mem dream-run`. It takes the project lock `<dataDir>/captures/<encoded-key>/dream.lock` via `acquireDreamLock()`; a competing run receives `"Dream is already running for this project."`; a lock older than 10 minutes is treated as stale and removed once before retrying. The lock is released in `finally`.
+`src/dream.ts` coordinates a manual `/dual-mem dream-run`. It takes the project lease lock `<dataDir>/captures/<encoded-key>/dream.lock` via `acquireDreamLock()`; a competing run receives `"Dream is already running for this project."`. The lock carries a unique token and refreshes its mtime every 30 seconds; a lock without a refresh for 10 minutes is treated as stale, moved aside with an atomic rename, and rechecked before takeover. Release only removes the file when its token still matches, and write phases verify the lock still belongs to the run before proceeding.
 
 A run validates the model response before writing anything. On model/validation/context failures it leaves captures in `records/`, does not create a report or checkpoint change, and reports the error; successful runs:
 
@@ -419,7 +419,7 @@ Authority rules:
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
 | `dreams/session-end/<key>.json` | Safe to delete when no session-end run is active; next session recreates the baseline | Loses last activity baseline and error info; entries/reports unaffected |
 | `dream-durable/<key>/` | Safe to delete when no durable run is active; next session rebuilds the conversation and checkpoint | Loses durable conversation and checkpoint state; entries and reports unaffected |
-| `dreams` lock `captures/<key>/dream.lock` | Leave alone; stale after 10 minutes | Removing while a run is active can allow a duplicate dream run |
+| `dreams` lock `captures/<key>/dream.lock` | Leave alone while a run is active; mtime refreshes every 30 seconds and it is stale only after 10 minutes without a refresh | Stale takeover is atomic and token-guarded, but deleting an active lock can still allow a duplicate dream run |
 | `domain-detectors/tsconfig.json` | Delete to let plugin regenerate | Editor/type-check config recreated on next load; user `*.domain.ts` files remain |
 | Pi session snapshot/session-domains entries | Reset with `/dual-mem refresh` or `/dual-mem domains`; discard with session | Regenerated or falls back to config; no memory entries changed |
 

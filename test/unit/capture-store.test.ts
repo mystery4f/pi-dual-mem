@@ -4,11 +4,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  CAPTURE_LOCK_STALE_MS,
   CAPTURE_WINDOW,
   type CaptureProject,
   CaptureStore,
@@ -155,6 +156,95 @@ describe("capture store", () => {
     const third = await store.acquireDreamLock("project-key", "session-2");
     expect(third.ok).toBe(true);
     if (third.ok) await third.release();
+  });
+  it("refreshes the project dream lock mtime while the lease is held", async () => {
+    const { store } = await setup();
+    const lock = await store.acquireDreamLock("project-key", "session-1", {
+      heartbeatMs: 5,
+    });
+    expect(lock.ok).toBe(true);
+    if (!lock.ok) return;
+    const path = store.lockPath("project-key");
+    const old = new Date(Date.now() - CAPTURE_LOCK_STALE_MS - 1_000);
+    await utimes(path, old, old);
+    try {
+      let fresh = false;
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        const info = await stat(path);
+        if (info.mtimeMs > old.getTime()) {
+          fresh = true;
+          break;
+        }
+      }
+      expect(fresh).toBe(true);
+      const second = await store.acquireDreamLock("project-key", "session-2");
+      expect(second.ok).toBe(false);
+      if (second.ok) await second.release();
+    } finally {
+      await lock.release();
+    }
+  });
+
+  it("takes over a stale lock and ignores the old owner's release", async () => {
+    const { store } = await setup();
+    const first = await store.acquireDreamLock("project-key", "session-1", {
+      heartbeatMs: 60_000,
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    const path = store.lockPath("project-key");
+    const old = new Date(Date.now() - CAPTURE_LOCK_STALE_MS - 1_000);
+    await utimes(path, old, old);
+    const second = await store.acquireDreamLock("project-key", "session-2", {
+      heartbeatMs: 60_000,
+    });
+    expect(second.ok).toBe(true);
+    if (second.ok) {
+      try {
+        expect(await first.verify()).toBe(false);
+        expect(await second.verify()).toBe(true);
+        await first.release();
+        expect(await second.verify()).toBe(true);
+        const third = await store.acquireDreamLock("project-key", "session-3", {
+          heartbeatMs: 60_000,
+        });
+        expect(third.ok).toBe(false);
+        if (third.ok) await third.release();
+      } finally {
+        await second.release();
+      }
+    }
+    await first.release();
+  });
+
+  it("lets only one concurrent caller take over a stale lock", async () => {
+    const { store } = await setup();
+    await mkdir(store.dirFor("project-key"), { recursive: true });
+    const path = store.lockPath("project-key");
+    await writeFile(
+      path,
+      JSON.stringify({
+        v: 2,
+        token: "old-token",
+        pid: 1,
+        hostname: "old-host",
+        sessionId: "old-session",
+        startedAt: new Date().toISOString(),
+      }),
+      "utf8",
+    );
+    const old = new Date(Date.now() - CAPTURE_LOCK_STALE_MS - 1_000);
+    await utimes(path, old, old);
+    const results = await Promise.all([
+      store.acquireDreamLock("project-key", "session-1", { heartbeatMs: 60_000 }),
+      store.acquireDreamLock("project-key", "session-2", { heartbeatMs: 60_000 }),
+    ]);
+    const winners = results.filter((result) => result.ok);
+    expect(winners).toHaveLength(1);
+    for (const winner of winners) {
+      if (winner.ok) await winner.release();
+    }
   });
   it("stops reading the scan window when the signal aborts mid-scan", async () => {
     const { store } = await setup();

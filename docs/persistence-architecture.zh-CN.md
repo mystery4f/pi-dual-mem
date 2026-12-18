@@ -267,7 +267,7 @@ Run `git --no-pager status -sb` before editing files.
 
 - `records/<id>.json`：由 `src/index.ts` 中的 capture 钩子和 `src/capture-store.ts` 中的 `CaptureStore` 写入的活动 capture 记录。
 - `archive/<id>.json`：成功 dream 运行后移动到这里的历史记录。
-- `dream.lock`：每个项目的 dream 锁文件，保存 `{ pid, sessionId, startedAt }`。
+- `dream.lock`：每个项目的 dream 租约锁文件，保存 `{ v: 2, token, pid, hostname, sessionId, startedAt }`；持有者每 30 秒刷新一次 mtime。
 
 记录格式 `CaptureRecord`（`v: 1`、`id`、`projectKey`、`root`、`cwd`、`sessionId`、`createdAt`、`kind`，以及按 kind 的字段）：
 
@@ -326,7 +326,7 @@ Run `git --no-pager status -sb` before editing files.
 
 ### Dream 运行：`<dataDir>/dreams/` 和项目 checkpoint
 
-`src/dream.ts` 协调手动 `/dual-mem dream-run`。它通过 `acquireDreamLock()` 获取项目锁 `<dataDir>/captures/<encoded-key>/dream.lock`；竞争运行会收到 `"Dream is already running for this project."`；超过 10 分钟的锁视为陈旧，删除一次后重试。锁在 `finally` 中释放。
+`src/dream.ts` 协调手动 `/dual-mem dream-run`。它通过 `acquireDreamLock()` 获取项目租约锁 `<dataDir>/captures/<encoded-key>/dream.lock`；竞争运行会收到 `"Dream is already running for this project."`。锁带唯一 token，并每 30 秒刷新一次 mtime；连续 10 分钟没有刷新的锁视为陈旧，通过原子 rename 移走后重新检查再接管。释放时只删除 token 仍匹配的锁，写入型阶段前也会校验锁仍属于本次运行。
 
 运行在写入任何东西之前校验模型响应。模型/校验/上下文失败时，它把 capture 留在 `records/`，不创建报告或改变 checkpoint，并报告错误；成功运行会：
 
@@ -420,7 +420,7 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
 | `dreams/session-end/<key>.json` | 没有会话结束运行时可安全删除；下个会话会重建基线 | 丢失上次活动基线与错误信息；条目/报告不受影响 |
 | `dream-durable/<key>/` | 没有 durable 运行时可安全删除；下次重建 conversation 与 checkpoint | 丢失持久 conversation 与 durable checkpoint 状态；条目和报告不受影响 |
-| `dreams` 锁 `captures/<key>/dream.lock` | 不要管；10 分钟后陈旧 | 运行活动时删除可能导致重复 dream 运行 |
+| `dreams` 锁 `captures/<key>/dream.lock` | 运行活动期间不要管；mtime 每 30 秒刷新，连续 10 分钟没有刷新才陈旧 | 陈旧接管是原子且带 token 守卫的，但删除活动锁仍可能导致重复 dream 运行 |
 | `domain-detectors/tsconfig.json` | 删除让插件重新生成 | 下次加载会重建编辑器/类型检查配置；用户 `*.domain.ts` 文件保留 |
 | Pi 会话快照/session-domains 条目 | 用 `/dual-mem refresh` 或 `/dual-mem domains` 重置；随会话丢弃 | 重新生成或回退到配置；不改变记忆条目 |
 

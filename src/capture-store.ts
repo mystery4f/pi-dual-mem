@@ -5,8 +5,19 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { randomBytes } from "node:crypto";
-import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import {
   encodeProjectKey,
@@ -22,6 +33,30 @@ export const CAPTURE_TOOL_TARGET_LIMIT = 240;
 export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;
 export const CAPTURE_DEDUPE_WINDOW_MS = 10_000;
 export const CAPTURE_LOCK_STALE_MS = 600_000;
+export const CAPTURE_LOCK_HEARTBEAT_MS = 30_000;
+
+export interface DreamLockOptions {
+  readonly heartbeatMs?: number;
+}
+
+export type DreamLockResult =
+  | {
+      readonly ok: true;
+      verify(): Promise<boolean>;
+      release(): Promise<void>;
+    }
+  | { readonly ok: false; readonly message: string };
+
+function lockTokenFrom(raw: string): string | undefined {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || typeof parsed !== "object") return undefined;
+    const token = (parsed as Record<string, unknown>).token;
+    return typeof token === "string" ? token : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -439,30 +474,129 @@ export class CaptureStore {
     return { moved, failed };
   }
 
+  private async reclaimStaleDreamLock(path: string): Promise<boolean> {
+    let info: Awaited<ReturnType<typeof stat>>;
+    try {
+      info = await stat(path);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    if (Date.now() - info.mtimeMs <= CAPTURE_LOCK_STALE_MS) return false;
+    const quarantine = `${path}.stale-${process.pid}-${randomUUID()}`;
+    try {
+      await rename(path, quarantine);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT";
+    }
+    const moved = await stat(quarantine).catch(() => undefined);
+    if (moved !== undefined && Date.now() - moved.mtimeMs <= CAPTURE_LOCK_STALE_MS) {
+      await this.restoreQuarantinedLock(path, quarantine);
+      return false;
+    }
+    await rm(quarantine, { force: true }).catch(() => undefined);
+    return true;
+  }
+
+  private async restoreQuarantinedLock(path: string, quarantine: string): Promise<void> {
+    try {
+      const raw = await readFile(quarantine, "utf8");
+      const handle = await open(path, "wx");
+      try {
+        await handle.writeFile(raw, "utf8");
+      } finally {
+        await handle.close();
+      }
+    } catch {
+      // Another caller already created a lock; keep that owner in place.
+    } finally {
+      await rm(quarantine, { force: true }).catch(() => undefined);
+    }
+  }
+
+  private createDreamLockHandle(
+    path: string,
+    token: string,
+    heartbeatMs: number,
+  ): Extract<DreamLockResult, { readonly ok: true }> {
+    let released = false;
+    let lost = false;
+    const ownsLock = async (): Promise<boolean> => {
+      try {
+        return lockTokenFrom(await readFile(path, "utf8")) === token;
+      } catch {
+        return false;
+      }
+    };
+    const refresh = async (): Promise<void> => {
+      if (released || lost) return;
+      if (!(await ownsLock())) {
+        lost = true;
+        return;
+      }
+      const now = new Date();
+      await utimes(path, now, now).catch(() => {
+        lost = true;
+      });
+    };
+    const interval = setInterval(
+      () => {
+        void refresh();
+      },
+      Math.max(1, heartbeatMs),
+    );
+    interval.unref();
+    const verify = async (): Promise<boolean> => {
+      if (released || lost) return false;
+      const owned = await ownsLock();
+      if (!owned) lost = true;
+      return owned;
+    };
+    const release = async (): Promise<void> => {
+      if (released) return;
+      released = true;
+      clearInterval(interval);
+      if (!(await ownsLock())) return;
+      await rm(path, { force: true }).catch(() => undefined);
+    };
+    return { ok: true, verify, release };
+  }
+
   async acquireDreamLock(
     projectKey: string,
     sessionId: string,
-  ): Promise<
-    | { readonly ok: true; readonly release: () => Promise<void> }
-    | { readonly ok: false; readonly message: string }
-  > {
+    options: DreamLockOptions = {},
+  ): Promise<DreamLockResult> {
     const path = this.lockPath(projectKey);
     await mkdir(this.dirFor(projectKey), { recursive: true });
+    const token = randomUUID();
+    const payload = JSON.stringify({
+      v: 2,
+      token,
+      pid: process.pid,
+      hostname: hostname(),
+      sessionId,
+      startedAt: new Date().toISOString(),
+    });
+    const heartbeatMs = options.heartbeatMs ?? CAPTURE_LOCK_HEARTBEAT_MS;
     for (let attempt = 0; attempt < 2; attempt += 1) {
+      let created = false;
       try {
         const handle = await open(path, "wx");
-        await handle.writeFile(
-          JSON.stringify({ pid: process.pid, sessionId, startedAt: new Date().toISOString() }),
-          "utf8",
-        );
-        await handle.close();
-        return {
-          ok: true,
-          release: async () => {
-            await rm(path, { force: true }).catch(() => undefined);
-          },
-        };
+        created = true;
+        try {
+          await handle.writeFile(payload, "utf8");
+        } finally {
+          await handle.close();
+        }
+        return this.createDreamLockHandle(path, token, heartbeatMs);
       } catch (error) {
+        if (created) {
+          await rm(path, { force: true }).catch(() => undefined);
+          return {
+            ok: false,
+            message: `Cannot acquire dream lock at ${path}: ${error instanceof Error ? error.message : String(error)}`,
+          };
+        }
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
           return {
             ok: false,
@@ -470,15 +604,8 @@ export class CaptureStore {
           };
         }
         if (attempt === 0) {
-          try {
-            const info = await stat(path);
-            if (Date.now() - info.mtimeMs > CAPTURE_LOCK_STALE_MS) {
-              await rm(path, { force: true });
-              continue;
-            }
-          } catch {
-            continue;
-          }
+          const reclaimed = await this.reclaimStaleDreamLock(path);
+          if (reclaimed) continue;
         }
         return { ok: false, message: "Dream is already running for this project." };
       }
