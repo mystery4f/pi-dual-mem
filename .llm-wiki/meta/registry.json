@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-18T08:11:52.290Z",
+  "last_updated": "2026-12-18T14:37:38.072Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -18,6 +18,15 @@
       "slug": "agent-shell-multiline-via-script-file",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/git-push-gh-credential-helper-stale-path": {
+      "type": "source",
+      "title": "git push 失败：gh credential helper 指向旧 mise 路径",
+      "category": "devops",
+      "status": "insight",
+      "slug": "git-push-gh-credential-helper-stale-path",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
     },
     "sources/hashline-wide-replace-deletes-neighbors": {
       "type": "source",
@@ -876,6 +885,15 @@
       "created": "2026-12-14",
       "updated": "2026-12-14"
     },
+    "sources/pi-dual-mem-candidate-concurrency-lock": {
+      "type": "source",
+      "title": "pi-dual-mem 候选并发锁与 Dream 快照跳过",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "pi-dual-mem-candidate-concurrency-lock",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
+    },
     "sources/pi-dual-mem-command-removal-touchpoints": {
       "type": "source",
       "title": "pi-dual-mem 移除 CLI 子命令的连带触点",
@@ -893,6 +911,15 @@
       "slug": "pi-dual-mem-model-collector-config-and-process",
       "created": "2026-12-16",
       "updated": "2026-12-16"
+    },
+    "sources/pi-dual-mem-multi-session-pending-design": {
+      "type": "source",
+      "title": "多会话待确认项设计：共享候选与会话本地项",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "pi-dual-mem-multi-session-pending-design",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
     },
     "sources/pi-dual-mem-pending-panel-test-driver": {
       "type": "source",

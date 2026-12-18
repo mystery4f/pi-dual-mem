@@ -6,6 +6,7 @@
 
 - [[sources/adr-extend-existing-decision-for-small-config-extension]] — 小延伸只补原 ADR，不单开 ADR *(created: 2026-12-17)*
 - [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
+- [[sources/git-push-gh-credential-helper-stale-path]] — git push 失败：gh credential helper 指向旧 mise 路径 *(created: 2026-12-18)*
 - [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
 - [[sources/legacy-memory-migration-curate]] — 旧记忆迁移靠逐库提炼而不是脚本导入 *(created: 2026-12-13)*
@@ -59,8 +60,10 @@
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
+- [[sources/pi-dual-mem-candidate-concurrency-lock]] — pi-dual-mem 候选并发锁与 Dream 快照跳过 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-command-removal-touchpoints]] — pi-dual-mem 移除 CLI 子命令的连带触点 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-model-collector-config-and-process]] — pi-dual-mem model collector config and process constraints *(created: 2026-12-16)*
+- [[sources/pi-dual-mem-multi-session-pending-design]] — 多会话待确认项设计：共享候选与会话本地项 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-pending-panel-test-driver]] — pi-dual-mem pending 面板集成测试驱动要点 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
@@ -74,4 +77,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-18T08:11:52.290Z* | *Total pages: 65*
+*Last updated: 2026-12-18T14:37:38.072Z* | *Total pages: 68*

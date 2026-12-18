@@ -1,6 +1,7 @@
 {
   "sources/adr-extend-existing-decision-for-small-config-extension": [],
   "sources/agent-shell-multiline-via-script-file": [],
+  "sources/git-push-gh-credential-helper-stale-path": [],
   "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
   "sources/legacy-memory-migration-curate": [],
@@ -16,7 +17,8 @@
   "sources/obs-2026-12-12-v2-自动收集记忆已列为必做": [],
   "sources/obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复": [],
   "sources/obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n": [
-    "sources/agent-shell-multiline-via-script-file"
+    "sources/agent-shell-multiline-via-script-file",
+    "sources/git-push-gh-credential-helper-stale-path"
   ],
   "sources/obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录": [],
   "sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配": [
@@ -96,11 +98,13 @@
     "sources/pi-dual-mem-model-collector-config-and-process"
   ],
   "sources/pi-dual-mem-budget-keys-truth": [],
+  "sources/pi-dual-mem-candidate-concurrency-lock": [],
   "sources/pi-dual-mem-command-removal-touchpoints": [],
   "sources/pi-dual-mem-model-collector-config-and-process": [
     "sources/old-memory-plugins-background-not-daemon",
     "sources/pi-better-helper-process-pattern"
   ],
+  "sources/pi-dual-mem-multi-session-pending-design": [],
   "sources/pi-dual-mem-pending-panel-test-driver": [],
   "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],

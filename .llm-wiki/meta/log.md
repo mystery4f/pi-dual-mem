@@ -200,3 +200,12 @@
 ## [2026-12-18T08:11:52.278Z] retro
 - slug: "pi-dual-mem-command-removal-touchpoints", title: "pi-dual-mem 移除 CLI 子命令的连带触点", category: "gotcha"
 
+## [2026-12-18T14:37:29.945Z] retro
+- slug: "pi-dual-mem-candidate-concurrency-lock", title: "pi-dual-mem 候选并发锁与 Dream 快照跳过", category: "architecture"
+
+## [2026-12-18T14:37:33.764Z] retro
+- slug: "pi-dual-mem-multi-session-pending-design", title: "多会话待确认项设计：共享候选与会话本地项", category: "architecture"
+
+## [2026-12-18T14:37:38.062Z] retro
+- slug: "git-push-gh-credential-helper-stale-path", title: "git push 失败：gh credential helper 指向旧 mise 路径", category: "devops"
+

@@ -2,6 +2,9 @@
 
 ## 2026-12-18
 
+- **retro**: {"category":"devops","slug":"git-push-gh-credential-helper-stale-path","title":"git push 失败：gh credential helper 指向旧 mise 路径"}
+- **retro**: {"category":"architecture","slug":"pi-dual-mem-multi-session-pending-design","title":"多会话待确认项设计：共享候选与会话本地项"}
+- **retro**: {"category":"architecture","slug":"pi-dual-mem-candidate-concurrency-lock","title":"pi-dual-mem 候选并发锁与 Dream 快照跳过"}
 - **retro**: {"category":"gotcha","slug":"pi-dual-mem-command-removal-touchpoints","title":"pi-dual-mem 移除 CLI 子命令的连带触点"}
 - **retro**: {"category":"testing","slug":"pi-dual-mem-pending-panel-test-driver","title":"pi-dual-mem pending 面板集成测试驱动要点"}
 - **retro**: {"category":"bugfix","slug":"pi-dual-mem-windows-datadir-drive-less-path","title":"pi-dual-mem Windows dataDir 无盘符路径落盘坑"}

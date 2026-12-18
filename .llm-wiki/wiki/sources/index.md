@@ -4,6 +4,7 @@
 
 - [小延伸只补原 ADR，不单开 ADR](adr-extend-existing-decision-for-small-config-extension.md)
 - [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
+- [git push 失败：gh credential helper 指向旧 mise 路径](git-push-gh-credential-helper-stale-path.md)
 - [hashline 大范围 replace 会静默吞掉相邻块](hashline-wide-replace-deletes-neighbors.md)
 - [发 intercom 前先看目标会话的上下文占用](intercom-check-target-context-first.md)
 - [旧记忆迁移靠逐库提炼而不是脚本导入](legacy-memory-migration-curate.md)
@@ -57,8 +58,10 @@
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)
+- [pi-dual-mem 候选并发锁与 Dream 快照跳过](pi-dual-mem-candidate-concurrency-lock.md)
 - [pi-dual-mem 移除 CLI 子命令的连带触点](pi-dual-mem-command-removal-touchpoints.md)
 - [pi-dual-mem model collector config and process constraints](pi-dual-mem-model-collector-config-and-process.md)
+- [多会话待确认项设计：共享候选与会话本地项](pi-dual-mem-multi-session-pending-design.md)
 - [pi-dual-mem pending 面板集成测试驱动要点](pi-dual-mem-pending-panel-test-driver.md)
 - [pi-dual-mem Windows dataDir 无盘符路径落盘坑](pi-dual-mem-windows-datadir-drive-less-path.md)
 - [pi 冻结提示词下追加段的做法与等价读法](pi-frozen-prompt-append-missing-sections.md)
