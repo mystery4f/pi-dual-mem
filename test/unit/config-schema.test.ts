@@ -39,4 +39,10 @@ describe("config schema parity", () => {
       );
     }
   });
+  it("defaults durable dreaming on in the schema", () => {
+    const durable = schema.properties["dream.durable"] as {
+      properties: { enabled: { default?: unknown } };
+    };
+    expect(durable.properties.enabled.default).toBe(true);
+  });
 });

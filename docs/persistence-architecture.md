@@ -44,7 +44,7 @@ Windows/POSIX differences:
 | Captures (T0) | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` and `dream.lock` | JSON v1 per record | Raw capture buffer for dream input |
 | Provisional candidates (T1) | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | Persistent dream proposals and refused verdicts |
 | Dream output | `<dataDir>/dreams/<timestamp>.md` and `projects/<encoded-key>/checkpoint.json` | Markdown report and JSON checkpoint | Run reports and idempotence state |
-| Durable dream runtime (opt-in) | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL storage (session doc) | One conversation per project plus durable dream checkpoint when `dream.durable.enabled` is true |
+| Durable dream runtime (default) | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL storage (session doc) | One conversation per project plus durable dream checkpoint; enabled by default and requires `dream.model` |
 | Pending review queue | Process memory (`src/pending.ts`) | In-memory map | Ephemeral pending writes; not persisted by this store |
 
 ## Planned / not implemented yet
@@ -368,7 +368,7 @@ A missing or corrupt file makes the next `session_start` create a fresh schedule
 
 ### Durable dream runtime: `<dataDir>/dream-durable/<encoded-key>/`
 
-When `dream.durable.enabled` is true and `dream.model` is valid, `openDurableDreamRuntime()` in `src/dream-durable.ts` lazy-loads `@earendil-works/pi-durable`, opens JSONL storage in the project directory, and keeps a session doc mapping each project key to one conversation plus its `DreamCheckpoint`. Each run reconfigures the conversation for the current `dream.model` (provider/id/thinking) and resets the conversation before submitting the built prompt; the runtime uses a stable session id and `cacheRetention: "short"` when supported. If the optional package is missing or initialization fails, a warning is shown and the run falls back to the in-process executor and local checkpoint store. The adapter replaces only execution and checkpoint persistence; T0/T1 stores, locks, candidate validation, reports and human confirmation boundaries are unchanged.
+When `dream.model` is valid and `dream.durable.enabled` is true (default), `openDurableDreamRuntime()` in `src/dream-durable.ts` lazy-loads `@earendil-works/pi-durable`, opens JSONL storage in the project directory, and keeps a session doc mapping each project key to one conversation plus its `DreamCheckpoint`. Each run reconfigures the conversation for the current `dream.model` (provider/id/thinking) and resets the conversation before submitting the built prompt; the runtime uses a stable session id and `cacheRetention: "short"` when supported. When `dream.durable.enabled` is false, or the package is unavailable or initialization fails, the run uses the in-process executor and local checkpoint store; an init failure warns. The adapter replaces only execution and checkpoint persistence; T0/T1 stores, locks, candidate validation, reports and human confirmation boundaries are unchanged.
 
 ## Ownership and data flow
 
@@ -387,7 +387,7 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json (nightly trigger state)
                              ├─► dreams/session-end/<project>.json (session-end trigger state)
-                             ├─► dream-durable/<project>/ (optional pi-durable conversation + checkpoint)
+                             ├─► dream-durable/<project>/ (default pi-durable conversation + checkpoint)
                              └─► captures/archive/<id>.json (consumed)
                                       │
 provisional candidate + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage

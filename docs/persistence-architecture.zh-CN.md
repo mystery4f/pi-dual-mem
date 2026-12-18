@@ -45,7 +45,7 @@ Windows 与 POSIX 的差异：
 | Capture（T0） | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` 和 `dream.lock` | 每条记录 JSON v1 | 供 dream 使用的原始 capture 缓冲 |
 | 临时候选（T1） | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | 持久化的 dream 提案和被拒绝的判定 |
 | Dream 输出 | `<dataDir>/dreams/<timestamp>.md` 和 `projects/<encoded-key>/checkpoint.json` | Markdown 报告和 JSON checkpoint | 运行报告和幂等状态 |
-| Durable dream 运行时（可选） | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL 存储（session doc） | 开启 `dream.durable.enabled` 时，每个项目一个 conversation 及其持久 checkpoint |
+| Durable dream 运行时（默认） | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL 存储（session doc） | 默认开启且要求 `dream.model`；每个项目一个 conversation 及其持久 checkpoint |
 | 待审队列 | 进程内存（`src/pending.ts`） | 内存 Map | 临时待确认写入；这个存储不持久化它 |
 
 ## 计划中 / 尚未实现
@@ -369,7 +369,7 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 ### Durable dream 运行时：`<dataDir>/dream-durable/<encoded-key>/`
 
-当 `dream.durable.enabled` 为 true 且 `dream.model` 有效时，`src/dream-durable.ts` 的 `openDurableDreamRuntime()` 会惰性加载 `@earendil-works/pi-durable`，在该项目目录打开 JSONL 存储，并在 session doc 中维护项目键到单个 conversation 及其 `DreamCheckpoint` 的映射。每次运行都会按当前 `dream.model`（provider/id/thinking）重新配置 conversation，并在提交构建好的提示词前重置对话；支持时使用稳定 session id 和 `cacheRetention: "short"`。可选包缺失或初始化失败时显示警告，并回退到进程内执行器和本地 checkpoint 存储。适配层只替换执行与 checkpoint 持久化；T0/T1 存储、锁、候选校验、报告和人工确认边界保持不变。
+当 `dream.model` 有效且 `dream.durable.enabled` 为 true（默认）时，`src/dream-durable.ts` 的 `openDurableDreamRuntime()` 会惰性加载 `@earendil-works/pi-durable`，在该项目目录打开 JSONL 存储，并在 session doc 中维护项目键到单个 conversation 及其 `DreamCheckpoint` 的映射。每次运行都会按当前 `dream.model`（provider/id/thinking）重新配置 conversation，并在提交构建好的提示词前重置对话；支持时使用稳定 session id 和 `cacheRetention: "short"`。当 `dream.durable.enabled` 为 false，或依赖包不可用/初始化失败时，运行使用进程内执行器和本地 checkpoint 存储；初始化失败会显示警告。适配层只替换执行与 checkpoint 持久化；T0/T1 存储、锁、候选校验、报告和人工确认边界保持不变。
 
 ## 所有权和数据流
 
@@ -388,7 +388,7 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json（夜间触发状态）
                              ├─► dreams/session-end/<project>.json（会话结束触发状态）
-                             ├─► dream-durable/<project>/（可选 pi-durable conversation + checkpoint）
+                             ├─► dream-durable/<project>/（默认 pi-durable conversation + checkpoint）
                              └─► captures/archive/<id>.json（已消费）
                                       │
 provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage

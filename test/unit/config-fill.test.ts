@@ -72,7 +72,7 @@ describe("fillConfigDefaults", () => {
       "dream.model": null,
       "dream.nightly": { enabled: false, at: "03:00" },
       "dream.sessionEnd": { enabled: false },
-      "dream.durable": { enabled: false },
+      "dream.durable": { enabled: true },
       "semantic.provider": null,
       writePolicy: { global: "auto", domain: "auto" },
       projectAliases: {},

@@ -53,6 +53,7 @@ async function setup(
     dataDir,
     projectKey: PROJECT_KEY,
     "dream.model": { provider: "test", id: "dream-1" },
+    "dream.durable": { enabled: false },
     "dream.sessionEnd": { enabled: true },
     ...extraConfig,
   });
@@ -215,6 +216,7 @@ describe("session-end dream integration", () => {
       dataDir,
       projectKey: PROJECT_KEY,
       "dream.model": { provider: "test", id: "dream-1" },
+      "dream.durable": { enabled: false },
       "dream.sessionEnd": { enabled: true },
     });
     let promptsA = 0;

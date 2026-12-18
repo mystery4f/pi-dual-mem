@@ -151,9 +151,9 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "enabled": { "type": "boolean", "default": false }
+        "enabled": { "type": "boolean", "default": true }
       },
-      "description": "Optional pi-durable backed dream runtime; enabled defaults false and requires dream.model. Uses JSONL storage with one durable conversation per project and falls back to the in-process executor with a warning when the optional package is missing or fails to initialize. User settings only."
+      "description": "pi-durable backed dream runtime; enabled defaults true and requires dream.model. Uses JSONL storage with one durable conversation per project and falls back to the in-process executor with a warning when the package is missing or fails to initialize. User settings only."
     },
     "semantic.provider": {
       "oneOf": [

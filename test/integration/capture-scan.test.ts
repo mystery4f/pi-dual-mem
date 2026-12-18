@@ -191,7 +191,7 @@ describe("capture and scan integration", () => {
   it("consumes scanned T0 records, keeps full history in the next prompt and reuses pending candidates", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(
-      { "dream.model": { provider: "test", id: "dream-1" } },
+      { "dream.model": { provider: "test", id: "dream-1" }, "dream.durable": { enabled: false } },
       {
         createDreamProvider: () => ({
           async complete(prompt) {
@@ -281,7 +281,7 @@ describe("capture and scan integration", () => {
   });
   it("moves refused candidates into actions and omits provisional pending from capture stats", async () => {
     const { root, fake, ctx } = await setup(
-      { "dream.model": { provider: "test", id: "dream-1" } },
+      { "dream.model": { provider: "test", id: "dream-1" }, "dream.durable": { enabled: false } },
       {
         createDreamProvider: () => ({
           async complete() {
@@ -323,7 +323,11 @@ describe("capture and scan integration", () => {
   it("treats curate.maxPending as an advisory backlog warning while still running and consuming captures", async () => {
     let calls = 0;
     const { dataDir, fake, ctx } = await setup(
-      { "dream.model": { provider: "test", id: "dream-1" }, "curate.maxPending": 1 },
+      {
+        "dream.model": { provider: "test", id: "dream-1" },
+        "curate.maxPending": 1,
+        "dream.durable": { enabled: false },
+      },
       {
         createDreamProvider: () => ({
           async complete() {

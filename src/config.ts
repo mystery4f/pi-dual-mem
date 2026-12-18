@@ -425,9 +425,11 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
       sessionEnd = { ...sessionEnd, enabled: false };
     }
     if (durable.enabled) {
-      warnings.push(
-        'pi-dual-mem setting "dream.durable" requires a valid "dream.model"; durable dreaming is disabled.',
-      );
+      if (values["dream.durable"] !== undefined) {
+        warnings.push(
+          'pi-dual-mem setting "dream.durable" requires a valid "dream.model"; durable dreaming is disabled.',
+        );
+      }
       durable = { ...durable, enabled: false };
     }
   }
@@ -438,9 +440,8 @@ function resolveDreamDurable(
   values: Record<string, unknown>,
   warnings: string[],
 ): DreamDurableConfig {
-  const fallback: DreamDurableConfig = { enabled: false };
   const value = values["dream.durable"];
-  if (value === undefined) return fallback;
+  if (value === undefined) return { enabled: true };
   if (
     !isRecord(value) ||
     Object.keys(value).some((key) => key !== "enabled") ||
@@ -449,9 +450,9 @@ function resolveDreamDurable(
     warnings.push(
       `Invalid pi-dual-mem setting "dream.durable": expected an object with optional "enabled" boolean, got ${describe(value)}; durable dreaming is disabled.`,
     );
-    return fallback;
+    return { enabled: false };
   }
-  return { enabled: value.enabled ?? false };
+  return { enabled: value.enabled ?? true };
 }
 
 function resolveDreamSessionEnd(
@@ -716,7 +717,7 @@ export function defaultUserConfig(
     "dream.model": null,
     "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
     "dream.sessionEnd": { enabled: false },
-    "dream.durable": { enabled: false },
+    "dream.durable": { enabled: true },
     "semantic.provider": null,
     writePolicy: { global: "auto", domain: "auto" },
     projectAliases: {},

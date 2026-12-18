@@ -226,7 +226,7 @@ describe("session-end dream config", () => {
 });
 
 describe("durable dream config", () => {
-  it("defaults off and enables only with a dream model", () => {
+  it("defaults on and enables only with a dream model", () => {
     expect(resolveConfig({}).dream?.durable).toEqual({ enabled: false });
     const enabled = resolveConfig({
       "dream.model": { provider: "test", id: "dream-1" },
@@ -234,6 +234,18 @@ describe("durable dream config", () => {
     });
     expect(enabled.dream?.durable).toEqual({ enabled: true });
     expect(enabled.warnings).toEqual([]);
+    const defaulted = resolveConfig({ "dream.model": { provider: "test", id: "dream-1" } });
+    expect(defaulted.dream?.durable).toEqual({ enabled: true });
+    const empty = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.durable": {},
+    });
+    expect(empty.dream?.durable).toEqual({ enabled: true });
+    const disabled = resolveConfig({
+      "dream.model": { provider: "test", id: "dream-1" },
+      "dream.durable": { enabled: false },
+    });
+    expect(disabled.dream?.durable).toEqual({ enabled: false });
     const withoutModel = resolveConfig({ "dream.durable": { enabled: true } });
     expect(withoutModel.dream?.durable).toEqual({ enabled: false });
     expect(withoutModel.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
