@@ -209,3 +209,6 @@
 ## [2026-12-18T14:37:38.062Z] retro
 - slug: "git-push-gh-credential-helper-stale-path", title: "git push 失败：gh credential helper 指向旧 mise 路径", category: "devops"
 
+## [2026-12-18T15:45:34.420Z] observe
+- slug: "obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时", title: "pi-dual-mem 默认启用 pi-durable 做梦运行时", relevance: "high"
+

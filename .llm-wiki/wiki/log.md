@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时","title":"pi-dual-mem 默认启用 pi-durable 做梦运行时"}
 - **retro**: {"category":"devops","slug":"git-push-gh-credential-helper-stale-path","title":"git push 失败：gh credential helper 指向旧 mise 路径"}
 - **retro**: {"category":"architecture","slug":"pi-dual-mem-multi-session-pending-design","title":"多会话待确认项设计：共享候选与会话本地项"}
 - **retro**: {"category":"architecture","slug":"pi-dual-mem-candidate-concurrency-lock","title":"pi-dual-mem 候选并发锁与 Dream 快照跳过"}

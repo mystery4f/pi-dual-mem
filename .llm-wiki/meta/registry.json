@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-18T14:37:38.072Z",
+  "last_updated": "2026-12-18T15:45:34.435Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -855,6 +855,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-18T03:45:08.715Z",
       "source_context": "排查并清理 pi-dual-mem 待确认记录报错",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
+    },
+    "sources/obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 默认启用 pi-durable 做梦运行时",
+      "tags": [
+        "pi-dual-mem",
+        "pi-durable",
+        "dream",
+        "config"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时",
+      "relevance": "high",
+      "observed_at": "2026-12-18T15:45:34.417Z",
+      "source_context": "pi-dual-mem default pi-durable dream runtime",
       "created": "2026-12-18",
       "updated": "2026-12-18"
     },
