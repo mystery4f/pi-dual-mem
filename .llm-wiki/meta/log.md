@@ -188,3 +188,6 @@
 ## [2026-12-17T14:49:24.440Z] observe
 - slug: "obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37", title: "session-end dream trigger implemented and verified (#37)", relevance: "high"
 
+## [2026-12-18T03:45:08.722Z] observe
+- slug: "obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录", title: "pi-dual-mem 旧待确认草稿成僵尸记录", relevance: "medium"
+

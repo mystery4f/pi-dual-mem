@@ -53,6 +53,7 @@
 - [Observation: pi-dual-mem #38 replay memory-effects evaluation shipped](obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped.md)
 - [Observation: pi-dual-mem ADR-0017 补充 config fill 被否决选项](obs-2026-12-17-pi-dual-mem-adr-0017-%E8%A1%A5%E5%85%85-config-fill-%E8%A2%AB%E5%90%A6%E5%86%B3%E9%80%89%E9%A1%B9.md)
 - [Observation: session-end dream trigger implemented and verified (#37)](obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37.md)
+- [Observation: pi-dual-mem 旧待确认草稿成僵尸记录](obs-2026-12-18-pi-dual-mem-%E6%97%A7%E5%BE%85%E7%A1%AE%E8%AE%A4%E8%8D%89%E7%A8%BF%E6%88%90%E5%83%B5%E5%B0%B8%E8%AE%B0%E5%BD%95.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)

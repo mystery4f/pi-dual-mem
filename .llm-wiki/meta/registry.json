@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-18T02:45:54.452Z",
+  "last_updated": "2026-12-18T03:45:08.758Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -831,6 +831,23 @@
       "source_context": "Implementing pi-dual-mem issue #37",
       "created": "2026-12-17",
       "updated": "2026-12-17"
+    },
+    "sources/obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 旧待确认草稿成僵尸记录",
+      "tags": [
+        "pi-dual-mem",
+        "provisional",
+        "dream",
+        "bug"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录",
+      "relevance": "medium",
+      "observed_at": "2026-12-18T03:45:08.715Z",
+      "source_context": "排查并清理 pi-dual-mem 待确认记录报错",
+      "created": "2026-12-18",
+      "updated": "2026-12-18"
     },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",

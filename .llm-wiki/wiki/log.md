@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-18
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录","title":"pi-dual-mem 旧待确认草稿成僵尸记录"}
+
 ## 2026-12-17
 
 - **observe**: {"relevance":"high","slug":"obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37","title":"session-end dream trigger implemented and verified (#37)"}
