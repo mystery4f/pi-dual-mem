@@ -265,7 +265,7 @@ describe("/dual-mem argument completion", () => {
 });
 
 describe("status widget", () => {
-  it("starts with entry counts and toggles the full status on left click", async () => {
+  it("starts folded with usage percentages and toggles the expanded card on left click", async () => {
     const { root, fake, ctx } = await setup();
     await upsertEntry(fake, ctx, "status-1", {
       scope: "global",
@@ -279,33 +279,35 @@ describe("status widget", () => {
     expect(component).toBeDefined();
     if (component === undefined) throw new Error("missing status widget component");
 
-    const collapsedLine = component.render(120).join("\n");
-    const collapsedPlain = stripAnsi(collapsedLine);
-    expect(collapsedPlain).toContain("mem G 1 · S 0");
-    expect(collapsedPlain).not.toContain("%");
-    expect(collapsedPlain).toContain("mem G 1 · S 0  │  domains 1");
-    expect(collapsedLine).toContain(
+    const foldedLine = component.render(120)[0] ?? "";
+    const foldedPlain = stripAnsi(foldedLine);
+    expect(foldedPlain).toMatch(/mem G \d+% · S 0%/);
+    expect(foldedPlain).toContain("domains 1");
+    expect(foldedLine).not.toContain("● self");
+    expect(foldedLine).toContain(
       `${ESC}[38;2;118;129;134mdomains${ESC}[0m ${ESC}[38;2;104;183;141m1${ESC}[0m`,
     );
-    expect(collapsedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
+    expect(foldedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     expect(sessionCtx.testUi.widgetRenderRequests).toBe(1);
 
-    const expandedLine = component.render(120).join("\n");
+    const expandedLines = component.render(120);
+    expect(expandedLines.length).toBeGreaterThan(1);
+    const expandedLine = expandedLines.join("\n");
     const expandedPlain = stripAnsi(expandedLine);
     expect(expandedPlain).toMatch(/mem G [1-9]\d*% · S 0%/);
-    expect(expandedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
-    expect(expandedLine).toMatch(/\d+%/);
-    expect(expandedLine).toContain("● self");
     expect(expandedPlain).toContain("domains  ● self");
-    expect(expandedPlain).not.toContain("domains 1");
+    expect(expandedLine).not.toContain("…");
+    expect(expandedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
+    expect(expandedLine).toContain("● self");
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     expect(sessionCtx.testUi.widgetRenderRequests).toBe(2);
-    const collapsedAgain = stripAnsi(component.render(120).join("\n"));
-    expect(collapsedAgain).toContain("mem G 1 · S 0  │  domains 1");
-    expect(collapsedAgain).not.toContain("%");
+    const collapsedAgain = component.render(120)[0] ?? "";
+    expect(stripAnsi(collapsedAgain)).toMatch(/mem G \d+% · S 0%/);
+    expect(stripAnsi(collapsedAgain)).toContain("domains 1");
+    expect(collapsedAgain).not.toContain("● self");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
   it("shows active shared domains as colored badges once expanded", async () => {
@@ -323,10 +325,10 @@ describe("status widget", () => {
     expect(component).toBeDefined();
     if (component === undefined) throw new Error("missing status widget component");
 
-    const collapsedLine = component.render(120).join("\n");
+    const collapsedLine = component.render(120)[0] ?? "";
     const collapsedPlain = stripAnsi(collapsedLine);
-    expect(collapsedPlain).toContain("mem G 0 · S 0 · D 0  │  domains 3");
-    expect(collapsedPlain).not.toContain("%");
+    expect(collapsedPlain).toContain("mem G 0% · S 0% · D 0%");
+    expect(collapsedPlain).toContain("domains 3");
     expect(collapsedLine).toContain(
       `${ESC}[38;2;118;129;134mdomains${ESC}[0m ${ESC}[38;2;104;183;141m3${ESC}[0m`,
     );
@@ -342,12 +344,12 @@ describe("status widget", () => {
     expect(line).toContain("● code-style");
     expect(line).toContain("\x1b[38;2;");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
-    const collapsedAgain = stripAnsi(component.render(120).join("\n"));
-    expect(collapsedAgain).toContain("mem G 0 · S 0 · D 0  │  domains 3");
-    expect(collapsedAgain).not.toContain("%");
+    const collapsedAgain = stripAnsi(component.render(120)[0] ?? "");
+    expect(collapsedAgain).toContain("mem G 0% · S 0% · D 0%");
+    expect(collapsedAgain).toContain("domains 3");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
-  it("renders a single width-bounded line at 120, 80, 40 and 20 columns", async () => {
+  it("renders width-bounded folded and expanded rows at 120, 80, 40 and 20 columns", async () => {
     const { root, fake } = await setup({
       projectKey: "local",
       domainDefinitions: { "pi-plugin": "Building pi extensions" },
@@ -365,41 +367,52 @@ describe("status widget", () => {
       const line = lines[0] ?? "";
       expect(line).not.toContain("\n");
       expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-      expect(stripAnsi(line)).toContain("mem G");
+      const plain = stripAnsi(line);
+      expect(plain).toContain("mem G");
+      expect(plain).toContain("%");
       expect(line).toContain(`${ESC}[38;2;`);
-      expect(stripAnsi(line)).not.toContain("%");
     }
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     for (const width of [120, 80, 40, 20]) {
       const lines = component.render(width);
-      expect(lines).toHaveLength(1);
-      const line = lines[0] ?? "";
-      expect(line).not.toContain("\n");
-      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
-      expect(stripAnsi(line)).toContain("mem G");
-      expect(line).toContain(`${ESC}[38;2;`);
-      expect(stripAnsi(line)).toContain("%");
+      expect(lines.length).toBeGreaterThanOrEqual(2);
+      const joined = lines.join("\n");
+      expect(joined).not.toContain("\r");
+      for (const line of lines) {
+        expect(line).not.toContain("\n");
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+        expect(line).toContain(`${ESC}[38;2;`);
+      }
+      const plain = stripAnsi(joined);
+      expect(plain).toContain("%");
+      expect(plain).toContain("domains");
     }
 
     for (const width of [120, 80]) {
-      const plain = stripAnsi(component.render(width)[0] ?? "");
+      const plain = stripAnsi(component.render(width).join("\n"));
       expect(plain).toContain("● self");
       expect(plain).toContain("● pi-plugin");
       expect(plain).not.toContain("…");
     }
 
-    const narrowExpanded = component.render(40)[0] ?? "";
-    expect(stripAnsi(narrowExpanded)).toContain("mem G 0% · S 0% · D 0%");
-    expect(stripAnsi(narrowExpanded)).not.toContain("● self");
-    expect(stripAnsi(narrowExpanded)).not.toContain("…");
+    const mediumExpanded = stripAnsi(component.render(40).join("\n"));
+    expect(mediumExpanded).toContain("mem G 0% · S 0% · D 0%");
+    expect(mediumExpanded).toContain("domains  ● self  ● pi-plugin");
+    expect(mediumExpanded).not.toContain("…");
 
-    const tinyExpanded = component.render(20)[0] ?? "";
-    expect(stripAnsi(tinyExpanded)).toContain("mem G");
-    expect(stripAnsi(tinyExpanded).trimEnd().endsWith("…")).toBe(true);
+    const tinyLines = component.render(20);
+    const tinyUsage = stripAnsi(tinyLines[0] ?? "");
+    expect(tinyUsage).toContain("mem G");
+    expect(tinyUsage.trimEnd().endsWith("…")).toBe(true);
+    expect(stripAnsi(tinyLines.join("\n"))).toContain("domains 2");
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
-    expect(stripAnsi(component.render(120)[0] ?? "")).not.toContain("%");
+    const foldedAgain = component.render(120);
+    expect(foldedAgain).toHaveLength(1);
+    expect(stripAnsi(foldedAgain[0] ?? "")).toMatch(/mem G 0% · S 0% · D 0%/);
+    expect(stripAnsi(foldedAgain[0] ?? "")).toContain("domains 2");
+    expect(stripAnsi(foldedAgain[0] ?? "")).not.toContain("● self");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
   it("keeps the expanded state when the widget is rebuilt by a refresh", async () => {
@@ -416,19 +429,23 @@ describe("status widget", () => {
     expect(first).toBeDefined();
     if (first === undefined) throw new Error("missing status widget component");
     expect(first.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
-    expect(stripAnsi(first.render(120)[0] ?? "")).toContain("%");
+    expect(stripAnsi(first.render(120).join("\n"))).toContain("● self");
 
     await fake.emit("session_start", { type: "session_start", reason: "resume" }, sessionCtx);
     const rebuilt = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(rebuilt).toBeDefined();
     if (rebuilt === undefined) throw new Error("missing status widget component");
     expect(rebuilt).not.toBe(first);
-    const plain = stripAnsi(rebuilt.render(120)[0] ?? "");
+    const plain = stripAnsi(rebuilt.render(120).join("\n"));
     expect(plain).toContain("%");
     expect(plain).toContain("domains");
+    expect(plain).toContain("● self");
 
     expect(rebuilt.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
-    expect(stripAnsi(rebuilt.render(120)[0] ?? "")).not.toContain("%");
+    const collapsedAgain = rebuilt.render(120);
+    expect(collapsedAgain).toHaveLength(1);
+    expect(stripAnsi(collapsedAgain[0] ?? "")).toMatch(/mem G \d+% · S 0%/);
+    expect(stripAnsi(collapsedAgain[0] ?? "")).not.toContain("● self");
   });
 });
 

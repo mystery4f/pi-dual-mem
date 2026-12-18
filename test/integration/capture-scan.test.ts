@@ -279,4 +279,44 @@ describe("capture and scan integration", () => {
     expect(expanded).not.toContain("0 provisional");
     expect(expanded).not.toContain("0 refused");
   });
+  it("moves refused candidates into actions and omits provisional pending from capture stats", async () => {
+    const { root, fake, ctx } = await setup(
+      { "dream.model": { provider: "test", id: "dream-1" } },
+      {
+        createDreamProvider: () => ({
+          async complete() {
+            return JSON.stringify({
+              report: "One pnpm candidate.",
+              candidates: [
+                {
+                  action: "upsert",
+                  scope: "global",
+                  category: "convention",
+                  name: "pnpm-preference",
+                  description: "use pnpm for installs",
+                  content: "Use pnpm for package installs in every repository.",
+                },
+              ],
+            });
+          },
+        }),
+      },
+    );
+    await emitUser(fake, ctx, "We prefer pnpm everywhere");
+    await runCommand(fake, ctx, "dream-run");
+    await waitForDream(ctx);
+    const rejected = await resolvePendingViaPanel(fake, ctx, "reject");
+    expect(rejected.message).toContain("Rejected pending write");
+
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "capture-refused-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    const expanded = stripAnsi(component.render(120).join("\n"));
+    expect(expanded).toContain("refused 1");
+    expect(expanded).not.toContain("provisional pending");
+    expect(expanded).not.toContain("capture");
+  });
 });

@@ -23,6 +23,7 @@ import {
   type DreamExecutor,
   DreamExecutorError,
   type DreamExecutorResult,
+  type DreamExecutorStage,
   type DreamRunInput,
   normalizeCheckpoint,
   validateDreamResult,
@@ -270,7 +271,10 @@ export async function openDurableDreamRuntime(
       return conversation;
     };
 
-    const runExecution = async (input: DreamRunInput): Promise<DreamExecutorResult> => {
+    const runExecution = async (
+      input: DreamRunInput,
+      onStage?: (stage: DreamExecutorStage) => void,
+    ): Promise<DreamExecutorResult> => {
       if (input.projectKey !== options.projectKey) {
         throw new DreamExecutorError(
           "provider",
@@ -280,6 +284,7 @@ export async function openDurableDreamRuntime(
       const prompt = buildDreamPrompt(input);
       assertDreamPromptFitsContext(prompt, options.contextWindow ?? input.contextWindow);
       let raw: string;
+      onStage?.("provider");
       try {
         const conversation = await prepareConversation();
         const submission = await conversation.submit({ type: "input", content: prompt }, context);
@@ -305,6 +310,7 @@ export async function openDurableDreamRuntime(
         if (error instanceof DreamExecutorError) throw error;
         throw new DreamExecutorError("provider", errorText(error));
       }
+      onStage?.("validation");
       return validateDreamResult(raw, input, {
         ...(options.descriptionLimit === undefined
           ? {}
@@ -350,11 +356,14 @@ export class DurableDreamExecutor implements DreamExecutor {
     this.runtime = runtime;
   }
 
-  async run(input: DreamRunInput): Promise<DreamExecutorResult> {
+  async run(
+    input: DreamRunInput,
+    onStage?: (stage: DreamExecutorStage) => void,
+  ): Promise<DreamExecutorResult> {
     if (this.runtime === undefined) {
       throw new DreamExecutorError("provider", DREAM_DURABLE_UNAVAILABLE_MESSAGE);
     }
-    return this.runtime.executor.run(input);
+    return this.runtime.executor.run(input, onStage);
   }
 }
 
@@ -413,11 +422,14 @@ export function createDurableDreamSeams(options: DurableDreamFallbackOptions): D
 
   return {
     executor: {
-      run: async (input: DreamRunInput): Promise<DreamExecutorResult> => {
+      run: async (
+        input: DreamRunInput,
+        onStage?: (stage: DreamExecutorStage) => void,
+      ): Promise<DreamExecutorResult> => {
         const runtime = await getRuntime();
         return runtime === undefined
-          ? options.fallbackExecutor.run(input)
-          : runtime.executor.run(input);
+          ? options.fallbackExecutor.run(input, onStage)
+          : runtime.executor.run(input, onStage);
       },
     },
     checkpointStore: {

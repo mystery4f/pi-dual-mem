@@ -24,6 +24,7 @@ import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import {
   createPiDreamProvider,
+  type DreamProgress,
   type DreamProvider,
   executeProvisionalCandidate,
   LocalDreamCheckpointStore,
@@ -64,10 +65,17 @@ import { createListMemoriesTool } from "./tools/list-memories.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
-import { type ExpandedStatus, MUTED_COLOR, StatusWidget } from "./ui/status-widget.js";
+import { DreamProgressWidget } from "./ui/dream-progress-widget.js";
+import {
+  type ExpandedStatus,
+  type FoldedStatus,
+  MUTED_COLOR,
+  StatusWidget,
+} from "./ui/status-widget.js";
 import { type UsageEntryTarget, UsageStore } from "./usage.js";
 
 const STATUS_WIDGET_KEY = "pi-dual-mem-status";
+const DREAM_PROGRESS_WIDGET_KEY = "pi-dual-mem-dream-progress";
 
 export interface ExtensionOptions {
   /** pi agent directory holding `pi-dual-mem.json`; defaults to pi's own agent dir. */
@@ -250,6 +258,20 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   );
 
   const statusExpanded = new Map<string, boolean>();
+  let dreamProgressWidget: DreamProgressWidget | undefined;
+  const showDreamProgress = (ctx: ExtensionContext, progress: DreamProgress): void => {
+    if (dreamProgressWidget === undefined) {
+      dreamProgressWidget = new DreamProgressWidget(progress);
+    } else {
+      dreamProgressWidget.update(progress);
+    }
+    const widget = dreamProgressWidget;
+    ctx.ui.setWidget(DREAM_PROGRESS_WIDGET_KEY, () => widget, { placement: "aboveEditor" });
+  };
+  const clearDreamProgress = (ctx: ExtensionContext): void => {
+    dreamProgressWidget = undefined;
+    ctx.ui.setWidget(DREAM_PROGRESS_WIDGET_KEY, undefined);
+  };
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
     const status = await buildStatus(
@@ -258,12 +280,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       activeConfig.indexCharLimit,
       pendingWrites.list(),
       await readCaptureStatus(ctx).catch(() => undefined),
+      dreamRunning,
     );
     ctx.ui.setWidget(
       STATUS_WIDGET_KEY,
       (tui) =>
         new StatusWidget({
-          collapsed: status.collapsed,
+          folded: status.folded,
           expanded: status.expanded,
           isExpanded: () => statusExpanded.get(STATUS_WIDGET_KEY) === true,
           onToggle: () => {
@@ -382,6 +405,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly config: DualMemConfig;
       readonly previousError?: string;
       readonly extraNotes?: readonly string[];
+      readonly onProgress?: (progress: DreamProgress) => void;
     },
   ): Promise<Awaited<ReturnType<typeof runDream>>> => {
     const model = input.config.dream?.model ?? null;
@@ -417,6 +441,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
         onChanged: refreshStatus,
         onNotice: (message, type) => notices.push({ message, type }),
+        ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
       });
       return report;
     } finally {
@@ -432,14 +457,19 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly config: DualMemConfig;
       readonly previousError?: string;
       readonly extraNotes?: readonly string[];
+      readonly onProgress?: (progress: DreamProgress) => void;
     },
   ): Promise<{ ok: boolean; reportPath?: string; error?: string; overlap?: boolean }> => {
     if (dreamRunning) {
       return { ok: false, overlap: true, error: "Dream is already running for this project." };
     }
     dreamRunning = true;
+    await refreshStatus(ctx).catch(() => undefined);
     try {
-      const report = await runScheduledDream(ctx, input);
+      const report = await runScheduledDream(ctx, {
+        ...input,
+        onProgress: (progress) => showDreamProgress(ctx, progress),
+      });
       const overlap =
         report.ok === false &&
         report.error !== undefined &&
@@ -452,9 +482,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         ...(overlap ? { overlap: true } : {}),
       };
     } catch (error) {
-      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      const message = error instanceof Error ? error.message : String(error);
+      showDreamProgress(ctx, { outcome: "failed", error: message });
+      return { ok: false, error: message };
     } finally {
+      clearDreamProgress(ctx);
       dreamRunning = false;
+      await refreshStatus(ctx).catch(() => undefined);
     }
   };
 
@@ -760,6 +794,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         return;
       }
       dreamRunning = true;
+      showDreamProgress(ctx, { outcome: "running", stage: "scanning" });
+      await refreshStatus(ctx).catch(() => {});
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
       void (async () => {
         const notices: Array<{ message: string; type: "info" | "warning" }> = [];
@@ -795,18 +831,23 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
               modelLabel: `${model.provider}/${model.id}`,
               onChanged: refreshStatus,
               onNotice: (message, type) => notices.push({ message, type }),
+              onProgress: (progress) => showDreamProgress(ctx, progress),
             });
             await refreshStatus(ctx).catch(() => {});
           } finally {
             await closeDreamRuntimeSeams(ctx, seams);
           }
         } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          showDreamProgress(ctx, { outcome: "failed", error: message });
           notices.push({
-            message: `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,
+            message: `[pi-dual-mem] Dream failed: ${message}`,
             type: "warning",
           });
         } finally {
+          clearDreamProgress(ctx);
           dreamRunning = false;
+          await refreshStatus(ctx).catch(() => {});
           for (const notice of notices) ctx.ui.notify(notice.message, notice.type);
         }
       })();
@@ -822,7 +863,7 @@ interface CaptureCounts {
 }
 
 interface StatusLines {
-  readonly collapsed: string;
+  readonly folded: FoldedStatus;
   readonly expanded: ExpandedStatus;
 }
 
@@ -832,15 +873,13 @@ async function buildStatus(
   indexLimit: number,
   pending: readonly PendingWrite[] = [],
   capture?: CaptureCounts,
+  dreamRunning = false,
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
     const states = await Promise.all(libraries.map(async (library) => library.store.read()));
     const usageByLocation = new Map(
       libraries.map((library, index) => [library.location, states[index]?.indexUsage ?? 0]),
-    );
-    const countsByLocation = new Map(
-      libraries.map((library, index) => [library.location, states[index]?.entries.length ?? 0]),
     );
     const global = indexCapacity(usageByLocation.get("global") ?? 0, indexLimit).percent;
     const self = indexCapacity(usageByLocation.get("self") ?? 0, indexLimit).percent;
@@ -849,44 +888,47 @@ async function buildStatus(
     );
     const shared = sharedLocations.map((location) => usageByLocation.get(location) ?? 0);
     const parts = [styleUsage("mem G", global), styleUsage("S", self)];
-    const countParts = [
-      styleCount("mem G", countsByLocation.get("global") ?? 0),
-      styleCount("S", countsByLocation.get("self") ?? 0),
-    ];
     if (shared.length > 0) {
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
       parts.push(styleUsage("D", indexCapacity(usageSum, indexLimit * shared.length).percent));
-      const countSum = sharedLocations.reduce(
-        (sum, location) => sum + (countsByLocation.get(location) ?? 0),
-        0,
-      );
-      countParts.push(styleCount("D", countSum));
     }
-    const separator = `\x1b[${MUTED_COLOR}m│\x1b[0m`;
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
     const domainCount = libraries.filter((library) => library.location !== "global").length;
-    const pendingSuffix =
-      pending.length === 0 ? "" : `  ${separator}  ${stylePending("pending", pending.length)}`;
-    const pendingDetail =
-      pending.length === 0
-        ? undefined
-        : `\x1b[${MUTED_COLOR}m${formatPendingSummary(pending)}\x1b[0m`;
+    const usage = parts.join(` ${dot} `);
+    const domainCountStyled = styleCount("domains", domainCount);
+    const domainsLabel = `\x1b[${MUTED_COLOR}mdomains\x1b[0m`;
+    const badges = renderDomainBadges(libraries.map((library) => library.location));
+    const actions: string[] = [];
+    if (pending.length > 0) {
+      actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pending)}\x1b[0m`);
+      const sharedCount = pending.filter((item) => item.source === "dream").length;
+      actions.push(`\x1b[${MUTED_COLOR}mshared ${sharedCount}\x1b[0m`);
+      actions.push(`\x1b[${MUTED_COLOR}mlocal ${pending.length - sharedCount}\x1b[0m`);
+    }
+    if (capture !== undefined && capture.refused > 0) {
+      actions.push(`\x1b[${MUTED_COLOR}mrefused ${capture.refused}\x1b[0m`);
+    }
     const captureDetail = formatCaptureDetail(capture);
     const expanded: ExpandedStatus = {
-      usage: parts.join(` ${dot} `),
-      domainsLabel: `\x1b[${MUTED_COLOR}mdomains\x1b[0m`,
-      domains: renderDomainBadges(libraries.map((library) => library.location)),
-      domainsCompact: styleCount("domains", domainCount),
+      usage,
+      ...(actions.length === 0 ? {} : { actions }),
+      domainsLabel,
+      domains: badges,
+      domainsCompact: domainCountStyled,
       ...(captureDetail === undefined ? {} : { capture: captureDetail }),
-      ...(pendingDetail === undefined ? {} : { pending: pendingDetail }),
     };
-    return {
-      collapsed: `${countParts.join(` ${dot} `)}  ${separator}  ${styleCount("domains", domainCount)}${pendingSuffix}`,
-      expanded,
+    const folded: FoldedStatus = {
+      usage,
+      domains: domainCountStyled,
+      ...(pending.length === 0 ? {} : { pending: stylePending("pending", pending.length) }),
+      ...(dreamRunning
+        ? { dream: `\x1b[${MUTED_COLOR}mdream\x1b[0m \x1b[38;2;105;173;208mrunning\x1b[0m` }
+        : {}),
     };
+    return { folded, expanded };
   } catch {
     return {
-      collapsed: "memory unavailable",
+      folded: { usage: "memory unavailable" },
       expanded: {
         usage: "memory unavailable",
         domainsLabel: "",
@@ -902,8 +944,6 @@ function formatCaptureDetail(capture: CaptureCounts | undefined): string | undef
   const fields: string[] = [];
   if (capture.active > 0) fields.push(`${capture.active} active`);
   if (capture.outsideWindow > 0) fields.push(`${capture.outsideWindow} outside`);
-  if (capture.pending > 0) fields.push(`${capture.pending} provisional pending`);
-  if (capture.refused > 0) fields.push(`${capture.refused} refused`);
   return fields.length === 0
     ? undefined
     : `\x1b[${MUTED_COLOR}mcapture ${fields.join(" · ")}\x1b[0m`;

@@ -158,8 +158,32 @@ export interface DreamExecutorResult {
   readonly proposals: readonly DreamProposal[];
 }
 
+export type DreamProgressStage = "scanning" | "asking-model" | "validating" | "queuing" | "saving";
+
+export type DreamProgressOutcome = "running" | "completed" | "skipped" | "failed";
+
+export interface DreamProgress {
+  readonly outcome: DreamProgressOutcome;
+  readonly stage?: DreamProgressStage;
+  readonly total?: number;
+  readonly scanned?: number;
+  readonly outsideWindow?: number;
+  readonly consumed?: number;
+  readonly remaining?: number;
+  readonly queued?: number;
+  readonly duplicates?: number;
+  readonly quarantined?: number;
+  readonly skipped?: number;
+  readonly refusedCollision?: number;
+  readonly pending?: number;
+  readonly error?: string;
+}
+
 export interface DreamExecutor {
-  run(input: DreamRunInput): Promise<DreamExecutorResult>;
+  run(
+    input: DreamRunInput,
+    onStage?: (stage: DreamExecutorStage) => void,
+  ): Promise<DreamExecutorResult>;
 }
 
 export interface DreamRunOptions {
@@ -185,6 +209,7 @@ export interface DreamRunOptions {
   readonly extraNotes?: readonly string[];
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
   readonly onNotice?: (message: string, type: "info" | "warning") => void;
+  readonly onProgress?: (progress: DreamProgress) => void;
 }
 
 export interface DreamCandidateOptions {
@@ -996,15 +1021,20 @@ export class LocalDreamExecutor implements DreamExecutor {
     this.options = options;
   }
 
-  async run(input: DreamRunInput): Promise<DreamExecutorResult> {
+  async run(
+    input: DreamRunInput,
+    onStage?: (stage: DreamExecutorStage) => void,
+  ): Promise<DreamExecutorResult> {
     const prompt = buildDreamPrompt(input);
     assertDreamPromptFitsContext(prompt, this.options.contextWindow ?? input.contextWindow);
     let raw: string;
+    onStage?.("provider");
     try {
       raw = await this.options.provider.complete(prompt);
     } catch (error) {
       throw new DreamExecutorError("provider", errorMessage(error));
     }
+    onStage?.("validation");
     return validateDreamResult(raw, input, {
       ...(this.options.descriptionLimit === undefined
         ? {}
@@ -1094,6 +1124,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const notify =
     options.onNotice ??
     ((message: string, type: "info" | "warning") => ctx.ui.notify(message, type));
+  const reportProgress = (progress: DreamProgress): void => {
+    options.onProgress?.(progress);
+  };
   const captureStore = options.captureStore ?? new CaptureStore(config.dataDir);
   const provisionalStore = options.provisionalStore ?? new ProvisionalStore(config.dataDir);
   const checkpointStore = options.checkpointStore ?? new LocalDreamCheckpointStore(config.dataDir);
@@ -1106,10 +1139,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const lock = await captureStore.acquireDreamLock(options.projectKey, sessionId);
   if (!lock.ok) {
     const warning = lock.message;
+    reportProgress({ outcome: "skipped", error: warning });
     notify(`[pi-dual-mem] ${warning}`, "info");
     return emptyDreamReport(warning);
   }
   try {
+    reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
     if (checkpoint.pendingArchive.length > 0) {
       const flushed = await captureStore.archive(options.projectKey, checkpoint.pendingArchive);
@@ -1158,13 +1193,40 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         descriptionLimit: config.descriptionCharLimit,
         bodyLimit: config.entryBodyCharLimit,
       });
+    reportProgress({
+      outcome: "running",
+      stage: "asking-model",
+      total: snapshot.total,
+      scanned: snapshot.records.length,
+      outsideWindow: snapshot.outsideWindow,
+      pending: options.pendingWrites.list().length,
+    });
     let result: DreamExecutorResult;
+    const onStage = (stage: DreamExecutorStage): void => {
+      if (stage !== "validation") return;
+      reportProgress({
+        outcome: "running",
+        stage: "validating",
+        total: snapshot.total,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+        pending: options.pendingWrites.list().length,
+      });
+    };
     try {
-      result = await executor.run(input);
+      result = await executor.run(input, onStage);
     } catch (error) {
       const message = errorMessage(error);
       const isValidation = error instanceof DreamExecutorError && error.stage === "validation";
       const warning = (isValidation ? "Dream skipped: " : "Dream failed: ") + message;
+      reportProgress({
+        outcome: isValidation ? "skipped" : "failed",
+        total: snapshot.total,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+        pending: options.pendingWrites.list().length,
+        error: warning,
+      });
       notify(`[pi-dual-mem] ${warning}`, "warning");
       return {
         ok: false,
@@ -1195,6 +1257,19 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     let pendingCount = options.pendingWrites
       .list()
       .filter((item) => item.source === "dream").length;
+    reportProgress({
+      outcome: "running",
+      stage: "queuing",
+      total: snapshot.total,
+      scanned: snapshot.records.length,
+      outsideWindow: snapshot.outsideWindow,
+      queued,
+      duplicates,
+      refusedCollision,
+      quarantined,
+      skipped,
+      pending: options.pendingWrites.list().length,
+    });
     const activeCandidates = await provisionalStore.listActive(options.projectKey);
     const activeBySignature = new Map<string, ProvisionalCandidate>();
     for (const candidate of activeCandidates) {
@@ -1338,6 +1413,21 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     const scanIds = snapshot.records.map((record) => record.id);
     const expectedConsumed = scanIds.length;
     const expectedRemaining = Math.max(0, snapshot.total - expectedConsumed);
+    reportProgress({
+      outcome: "running",
+      stage: "saving",
+      total: snapshot.total,
+      scanned: snapshot.records.length,
+      outsideWindow: snapshot.outsideWindow,
+      consumed: expectedConsumed,
+      remaining: expectedRemaining,
+      queued,
+      duplicates,
+      refusedCollision,
+      quarantined,
+      skipped,
+      pending: options.pendingWrites.list().length,
+    });
     const t0Summary =
       "total=" +
       snapshot.total +
@@ -1380,6 +1470,19 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       await writeFile(reportPath, reportText, "utf8");
     } catch (error) {
       const warning = `Dream report could not be written: ${errorMessage(error)}`;
+      reportProgress({
+        outcome: "failed",
+        total: snapshot.total,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+        queued,
+        duplicates,
+        refusedCollision,
+        quarantined,
+        skipped,
+        pending: options.pendingWrites.list().length,
+        error: warning,
+      });
       warnings.push(warning);
       notify(`[pi-dual-mem] ${warning}`, "warning");
       return {
@@ -1449,6 +1552,20 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped +
       ")." +
       (summary === "" ? "" : ` ${summary}`);
+    reportProgress({
+      outcome: "completed",
+      total: snapshot.total,
+      scanned: snapshot.records.length,
+      outsideWindow: snapshot.outsideWindow,
+      consumed,
+      remaining,
+      queued,
+      duplicates,
+      refusedCollision,
+      quarantined,
+      skipped,
+      pending: options.pendingWrites.list().length,
+    });
     notify(message, quarantined > 0 ? "warning" : "info");
     return {
       ok: true,

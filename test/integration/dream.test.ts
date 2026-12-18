@@ -9,13 +9,18 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
-import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+import { createFakeContext, createFakePi, createMouseEvent } from "../support/fake-pi.js";
 import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
+
+const ESC = String.fromCharCode(27);
+function stripAnsi(text: string): string {
+  return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
+}
 
 afterEach(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
@@ -312,6 +317,82 @@ describe("manual dream integration", () => {
     const rejected = await resolvePendingViaPanel(fake, ctx, "reject");
     expect(rejected.message).toContain(`Rejected pending write ${pendingId}`);
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
+  });
+
+  it("shows transient progress and a folded running indicator until the dream clears, then exposes pending actions", async () => {
+    let release: ((value: string) => void) | undefined;
+    const gate = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const { fake, ctx } = await setup(
+      { ...DREAM_MODEL, writePolicy: { global: "confirm" } },
+      {
+        createDreamProvider: () => ({
+          async complete() {
+            return gate;
+          },
+        }),
+      },
+    );
+    await upsertEntry(fake, ctx, "local-pending", {
+      scope: "global",
+      category: "preference",
+      name: "local-note",
+      description: "local pending note",
+      content: "use pnpm for installs",
+    });
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+
+    await vi.waitFor(() => {
+      const progress = stripAnsi(
+        (ctx.testUi.widgets.get("pi-dual-mem-dream-progress") ?? []).join("\n"),
+      );
+      expect(progress).toContain("dream running");
+      expect(progress).toContain("asking model");
+    });
+    const progress = stripAnsi(
+      (ctx.testUi.widgets.get("pi-dual-mem-dream-progress") ?? []).join("\n"),
+    );
+    expect(progress).toContain("pending 1");
+    const runningStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(runningStatus).toBeDefined();
+    if (runningStatus === undefined) throw new Error("missing running status widget");
+    expect(stripAnsi(runningStatus.render(120)[0] ?? "")).toContain("dream running");
+
+    if (release === undefined) throw new Error("missing dream provider gate");
+    release(
+      JSON.stringify({
+        report: "One dream candidate.",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "convention",
+            name: "dream-note",
+            description: "dream candidate",
+            content: "Use pnpm in this repository.",
+          },
+        ],
+      }),
+    );
+    const finished = await waitForDream(ctx);
+    expect(finished.message).toContain("Dream report:");
+    expect(finished.message).toContain("queued 1");
+    expect(ctx.testUi.widgets.get("pi-dual-mem-dream-progress")).toBeUndefined();
+    expect(ctx.testUi.widgetComponents.has("pi-dual-mem-dream-progress")).toBe(false);
+
+    const finalStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(finalStatus).toBeDefined();
+    if (finalStatus === undefined) throw new Error("missing final status widget");
+    const folded = stripAnsi(finalStatus.render(120)[0] ?? "");
+    expect(folded).not.toContain("dream running");
+    expect(folded).toContain("pending 2");
+    expect(finalStatus.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    const expanded = stripAnsi(finalStatus.render(120).join("\n"));
+    expect(expanded).toContain("pending: 2 (dream 1, unspecified 1)");
+    expect(expanded).toContain("shared 1");
+    expect(expanded).toContain("local 1");
   });
 
   describe("durable dream integration", () => {
