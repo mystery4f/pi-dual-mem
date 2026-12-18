@@ -184,6 +184,7 @@ export interface DreamRunOptions {
   readonly previousError?: string;
   readonly extraNotes?: readonly string[];
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
+  readonly onNotice?: (message: string, type: "info" | "warning") => void;
 }
 
 export interface DreamCandidateOptions {
@@ -1090,6 +1091,9 @@ export async function executeProvisionalCandidate(
 
 export async function runDream(options: DreamRunOptions): Promise<DreamRunReport> {
   const { ctx, config } = options;
+  const notify =
+    options.onNotice ??
+    ((message: string, type: "info" | "warning") => ctx.ui.notify(message, type));
   const captureStore = options.captureStore ?? new CaptureStore(config.dataDir);
   const provisionalStore = options.provisionalStore ?? new ProvisionalStore(config.dataDir);
   const checkpointStore = options.checkpointStore ?? new LocalDreamCheckpointStore(config.dataDir);
@@ -1102,7 +1106,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const lock = await captureStore.acquireDreamLock(options.projectKey, sessionId);
   if (!lock.ok) {
     const warning = lock.message;
-    ctx.ui.notify(`[pi-dual-mem] ${warning}`, "info");
+    notify(`[pi-dual-mem] ${warning}`, "info");
     return emptyDreamReport(warning);
   }
   try {
@@ -1161,7 +1165,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       const message = errorMessage(error);
       const isValidation = error instanceof DreamExecutorError && error.stage === "validation";
       const warning = (isValidation ? "Dream skipped: " : "Dream failed: ") + message;
-      ctx.ui.notify(`[pi-dual-mem] ${warning}`, "warning");
+      notify(`[pi-dual-mem] ${warning}`, "warning");
       return {
         ok: false,
         queued: 0,
@@ -1377,7 +1381,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     } catch (error) {
       const warning = `Dream report could not be written: ${errorMessage(error)}`;
       warnings.push(warning);
-      ctx.ui.notify(`[pi-dual-mem] ${warning}`, "warning");
+      notify(`[pi-dual-mem] ${warning}`, "warning");
       return {
         ok: true,
         queued,
@@ -1445,7 +1449,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped +
       ")." +
       (summary === "" ? "" : ` ${summary}`);
-    ctx.ui.notify(message, quarantined > 0 ? "warning" : "info");
+    notify(message, quarantined > 0 ? "warning" : "info");
     return {
       ok: true,
       reportPath,

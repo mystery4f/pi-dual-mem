@@ -393,8 +393,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       model,
       provider,
     });
+    const notices: Array<{ message: string; type: "info" | "warning" }> = [];
     try {
-      return await runDream({
+      const report = await runDream({
         ctx,
         config: input.config,
         sessionDomains,
@@ -415,9 +416,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
         ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
         onChanged: refreshStatus,
+        onNotice: (message, type) => notices.push({ message, type }),
       });
+      return report;
     } finally {
       await closeDreamRuntimeSeams(ctx, seams);
+      for (const notice of notices) ctx.ui.notify(notice.message, notice.type);
     }
   };
   const runLockedDream = async (
@@ -758,6 +762,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       dreamRunning = true;
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
       void (async () => {
+        const notices: Array<{ message: string; type: "info" | "warning" }> = [];
         try {
           const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, model);
           const contextWindow = ctx.modelRegistry?.find?.(model.provider, model.id)?.contextWindow;
@@ -789,18 +794,20 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
               provider,
               modelLabel: `${model.provider}/${model.id}`,
               onChanged: refreshStatus,
+              onNotice: (message, type) => notices.push({ message, type }),
             });
             await refreshStatus(ctx).catch(() => {});
           } finally {
             await closeDreamRuntimeSeams(ctx, seams);
           }
         } catch (error) {
-          ctx.ui.notify(
-            `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,
-            "warning",
-          );
+          notices.push({
+            message: `[pi-dual-mem] Dream failed: ${error instanceof Error ? error.message : String(error)}`,
+            type: "warning",
+          });
         } finally {
           dreamRunning = false;
+          for (const notice of notices) ctx.ui.notify(notice.message, notice.type);
         }
       })();
     },
