@@ -181,12 +181,14 @@ export class PendingPanel implements Component {
           ),
         );
       }
+      body.push(this.options.theme.fg("muted", "Cursor: ↑↓ move · Enter/y confirm · r reject"));
       body.push(
         this.options.theme.fg(
           "muted",
-          "↑↓ move · space mark · a all · Enter/y confirm · r reject · c confirm marked · x reject marked · Esc close",
+          "Marked: space toggle · a toggle all · c confirm · x reject",
         ),
       );
+      body.push(this.options.theme.fg("muted", "Esc close"));
     }
 
     for (const line of body) {

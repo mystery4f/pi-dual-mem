@@ -94,6 +94,8 @@ describe("PendingPanel", () => {
     expect(text).toContain("dream");
     expect(text).toContain("proposal-only");
     expect(text).toContain("Evidence: evidence for pending-1");
+    expect(text).toContain("Cursor: ↑↓ move · Enter/y confirm · r reject");
+    expect(text).toContain("Marked: space toggle · a toggle all · c confirm · x reject");
     for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
   });
 
