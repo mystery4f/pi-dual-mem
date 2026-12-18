@@ -19,6 +19,7 @@ import {
 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_CANDIDATE_SUMMARY_WINDOW, DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import {
   encodeProjectKey,
   type ProjectKeyOptions,
@@ -27,8 +28,8 @@ import {
 } from "./project-key.js";
 import { redactSecrets, sanitizeCaptureText } from "./quarantine.js";
 
-export const CAPTURE_WINDOW = 120;
-export const CANDIDATE_SUMMARY_WINDOW = 120;
+export const CAPTURE_WINDOW = DEFAULT_CAPTURE_WINDOW;
+export const CANDIDATE_SUMMARY_WINDOW = DEFAULT_CANDIDATE_SUMMARY_WINDOW;
 export const CAPTURE_TOOL_TARGET_LIMIT = 240;
 export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;
 export const CAPTURE_DEDUPE_WINDOW_MS = 10_000;
@@ -412,10 +413,11 @@ export class CaptureStore {
     return { records, unreadable: active.unreadable + archived.unreadable };
   }
 
-  /** Latest CAPTURE_WINDOW active records as the consumable scan window. */
+  /** Latest window active records as the consumable scan window; defaults to CAPTURE_WINDOW. */
   async scanSnapshot(
     projectKey: string,
     signal?: AbortSignal,
+    window: number = CAPTURE_WINDOW,
   ): Promise<{
     total: number;
     outsideWindow: number;
@@ -425,7 +427,7 @@ export class CaptureStore {
     const active = await this.readActive(projectKey, signal);
     throwIfAborted(signal);
     const total = active.records.length;
-    const records = total > CAPTURE_WINDOW ? active.records.slice(-CAPTURE_WINDOW) : active.records;
+    const records = total > window ? active.records.slice(-window) : active.records;
     return {
       total,
       outsideWindow: Math.max(0, total - records.length),
@@ -434,11 +436,14 @@ export class CaptureStore {
     };
   }
 
-  async counts(projectKey: string): Promise<{ active: number; outsideWindow: number }> {
+  async counts(
+    projectKey: string,
+    window: number = CAPTURE_WINDOW,
+  ): Promise<{ active: number; outsideWindow: number }> {
     const active = await this.readActive(projectKey);
     return {
       active: active.records.length,
-      outsideWindow: Math.max(0, active.records.length - CAPTURE_WINDOW),
+      outsideWindow: Math.max(0, active.records.length - window),
     };
   }
 

@@ -106,6 +106,12 @@
       "default": false,
       "description": "Capture assistant thinking blocks into the project T0 buffer. User settings only; default false."
     },
+    "capture.window": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 120,
+      "description": "Latest active T0 capture records included in one dream scan window and consumed by a dream run. User settings only; default 120."
+    },
     "dream.model": {
       "oneOf": [
         { "type": "null" },
@@ -154,6 +160,12 @@
         "enabled": { "type": "boolean", "default": true }
       },
       "description": "pi-durable backed dream runtime; enabled defaults true and requires dream.model. Uses JSONL storage with one durable conversation per project and falls back to the in-process executor with a warning when the package is missing or fails to initialize. User settings only."
+    },
+    "dream.candidateSummaryWindow": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 120,
+      "description": "Maximum number of most recently updated provisional dream candidates included in the dream prompt summary. Does not cap the pool. User settings only; default 120."
     },
     "semantic.provider": {
       "oneOf": [

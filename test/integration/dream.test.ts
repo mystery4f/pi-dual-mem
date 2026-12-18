@@ -9,6 +9,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
@@ -356,6 +357,32 @@ describe("manual dream integration", () => {
       (ctx.testUi.widgets.get("pi-dual-mem-dream-progress") ?? []).join("\n"),
     );
     expect(progress).toContain("pending 1");
+    expect(progress).toContain("model test/dream-1");
+    expect(progress).toContain("project ");
+    const runningProgress = ctx.testUi.widgetComponents.get("pi-dual-mem-dream-progress");
+    expect(runningProgress).toBeDefined();
+    if (runningProgress === undefined) throw new Error("missing running dream progress widget");
+    const collapsedProgress = stripAnsi(runningProgress.render(120).join("\n"));
+    expect(collapsedProgress).toContain("model test/dream-1");
+    expect(collapsedProgress).not.toContain("quarantined 0");
+    for (const width of [120, 80, 40]) {
+      const lines = runningProgress.render(width);
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line).not.toContain("\n");
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+    const repaintsBeforeClick = ctx.testUi.widgetRenderRequests;
+    expect(runningProgress.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(ctx.testUi.widgetRenderRequests).toBe(repaintsBeforeClick + 1);
+    const expandedProgress = stripAnsi(runningProgress.render(120).join("\n"));
+    expect(expandedProgress).toContain("outside 0");
+    expect(expandedProgress).toContain("unreadable 0");
+    expect(expandedProgress).toContain("pending 1");
+    expect(expandedProgress).not.toContain("quarantined 0");
+    expect(runningProgress.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(stripAnsi(runningProgress.render(120).join("\n"))).not.toContain("unreadable 0");
     const runningStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(runningStatus).toBeDefined();
     if (runningStatus === undefined) throw new Error("missing running status widget");

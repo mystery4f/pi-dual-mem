@@ -50,7 +50,7 @@ describe("fillConfigDefaults", () => {
     expect(result.value.configPath).toBe(configPath);
     expect(result.value.backupPath).toBeUndefined();
     expect(result.value.addedKeys[0]).toBe("$schema");
-    expect(result.value.addedKeys).toHaveLength(21);
+    expect(result.value.addedKeys).toHaveLength(23);
 
     const config = await readConfig();
     expect(Object.keys(config)[0]).toBe("$schema");
@@ -69,10 +69,12 @@ describe("fillConfigDefaults", () => {
       "curate.maxPending": 5,
       "capture.assistant": false,
       "capture.thinking": false,
+      "capture.window": 120,
       "dream.model": null,
       "dream.nightly": { enabled: false, at: "03:00" },
       "dream.sessionEnd": { enabled: false },
       "dream.durable": { enabled: true },
+      "dream.candidateSummaryWindow": 120,
       "semantic.provider": null,
       writePolicy: { global: "auto", domain: "auto" },
       projectAliases: {},

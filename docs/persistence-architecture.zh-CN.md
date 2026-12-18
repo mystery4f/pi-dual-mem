@@ -79,6 +79,8 @@ Windows 与 POSIX 的差异：
   },
   "capture.assistant": false,
   "capture.thinking": false,
+  "capture.window": 120,
+  "dream.candidateSummaryWindow": 120,
   "dream.model": null
 }
 ```
@@ -292,7 +294,7 @@ Run `git --no-pager status -sb` before editing files.
 生命周期和失败行为：
 
 - 写入按会话在进程内串行，先写 `<path>.tmp-<pid>-<time>`，再原子重命名为 `<id>.json`；一个活动项目最多 10,000 条记录。去重窗口按会话/kind 为 10 秒；用户/助手文本会脱敏并做注入扫描（正文不截断）；工具 target 在 240 字符截断前脱敏；命中注入规则的文本会被跳过而不是存储；capture 失败在钩子调用方每个会话最多警告一次。
-- 读取忽略缺失目录；损坏或无效 JSON 文件计为 `unreadable` 并留在磁盘上。`scanSnapshot()` 只读取最近 120 条活动记录作为可消费窗口，并报告 `outsideWindow`；`readHistory()` 读取活动加归档，按 id 去重并按时间排序，供 dream 上下文使用。
+- 读取忽略缺失目录；损坏或无效 JSON 文件计为 `unreadable` 并留在磁盘上。`scanSnapshot()` 只读取最近 `capture.window` 条活动记录（默认 120）作为可消费窗口，并报告 `outsideWindow`；`readHistory()` 读取活动加归档，按 id 去重并按时间排序，供 dream 上下文使用。dream 提示词的候选摘要最多包含最近更新的 `dream.candidateSummaryWindow` 条临时候选（默认 120）。
 - `archive()` 原子地把选中的活动文件重命名到 `archive/`；源缺失但目标已存在视为已移动（幂等重试）。移动失败的文件留在活动区。归档文件没有自动保留或清理；删除活动记录会丢失未消费的观察，删除归档记录会改变以后提供给 dream 的历史。
 
 ### T1 临时候选：`<dataDir>/provisional/<encoded-key>/`

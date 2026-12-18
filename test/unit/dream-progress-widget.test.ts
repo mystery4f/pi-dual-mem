@@ -9,6 +9,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import type { DreamProgress } from "../../src/dream.js";
 import { DreamProgressWidget, formatDreamProgress } from "../../src/ui/dream-progress-widget.js";
+import { createMouseEvent } from "../support/fake-pi.js";
 
 function stripAnsi(text: string): string {
   return text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g"), "");
@@ -129,5 +130,123 @@ describe("DreamProgressWidget", () => {
     expect(clipped).toContain("…");
     widget.invalidate();
     expect(widget.render(80)).toEqual(widget.render(80));
+  });
+  it("shows model/project context and expands all details on left click", () => {
+    const widget = new DreamProgressWidget({
+      outcome: "running",
+      stage: "asking-model",
+      model: "magpie/group/free-mini",
+      project: "github.com/mystery4f/pi-dual-mem",
+      total: 5,
+      scanned: 2,
+      outsideWindow: 0,
+      unreadable: 0,
+      consumed: 2,
+      remaining: 3,
+      pending: 0,
+      queued: 1,
+      duplicates: 2,
+      quarantined: 0,
+      skipped: 0,
+      refusedCollision: 0,
+    });
+    let repaints = 0;
+    widget.setRequestRender(() => {
+      repaints += 1;
+    });
+    const collapsedLines = widget.render(120);
+    const collapsed = stripAnsi(collapsedLines.join("\n"));
+    expect(collapsed).toContain("model magpie/group/free-mini");
+    expect(collapsed).toContain("project github.com/mystery4f/pi-dual-mem");
+    expect(collapsed).toContain("records 2/5");
+    expect(collapsed).not.toContain("outside 0");
+    expect(collapsed).not.toContain("unreadable 0");
+    expect(collapsed).not.toContain("quarantined 0");
+
+    expect(widget.handleMouse?.(createMouseEvent({ button: "right" }))).toBeUndefined();
+    expect(repaints).toBe(0);
+    expect(widget.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(repaints).toBe(1);
+    const expandedLines = widget.render(120);
+    const expanded = stripAnsi(expandedLines.join("\n"));
+    expect(expanded).toContain("outside 0");
+    expect(expanded).toContain("unreadable 0");
+    expect(expanded).toContain("consumed 2");
+    expect(expanded).toContain("remaining 3");
+    expect(expanded).toContain("pending 0");
+    expect(expanded).toContain("candidates queued 1");
+    expect(expanded).toContain("duplicates 2");
+    expect(expanded).toContain("quarantined 0");
+    expect(expanded).toContain("skipped 0");
+    expect(expanded).toContain("refusedCollision 0");
+    expect(expandedLines.length).toBeGreaterThan(collapsedLines.length);
+
+    expect(widget.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(repaints).toBe(2);
+    expect(stripAnsi(widget.render(120).join("\n"))).not.toContain("quarantined 0");
+  });
+
+  it("renders the report path for completed runs and exposes all counts when expanded", () => {
+    const widget = new DreamProgressWidget({
+      outcome: "completed",
+      model: "magpie/group/free-mini",
+      project: "github.com/mystery4f/pi-dual-mem",
+      reportPath: "/tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md",
+      total: 3,
+      scanned: 3,
+      outsideWindow: 0,
+      unreadable: 2,
+      consumed: 3,
+      remaining: 0,
+      queued: 4,
+      duplicates: 1,
+      quarantined: 0,
+      skipped: 0,
+      refusedCollision: 0,
+      pending: 4,
+    });
+    const collapsed = stripAnsi(widget.render(120).join("\n"));
+    expect(collapsed).toContain("dream completed");
+    expect(collapsed).toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
+    expect(collapsed).toContain("unreadable 2");
+    expect(collapsed).not.toContain("quarantined 0");
+
+    widget.handleMouse?.(createMouseEvent());
+    const expanded = stripAnsi(widget.render(120).join("\n"));
+    expect(expanded).toContain("quarantined 0");
+    expect(expanded).toContain("skipped 0");
+    expect(expanded).toContain("refusedCollision 0");
+  });
+
+  it("keeps expanded details width-bounded at narrow widths", () => {
+    const widget = new DreamProgressWidget({
+      outcome: "failed",
+      model: "magpie/group/free-mini",
+      project: "github.com/mystery4f/pi-dual-mem",
+      total: 3,
+      scanned: 3,
+      outsideWindow: 1,
+      unreadable: 2,
+      consumed: 3,
+      remaining: 0,
+      pending: 4,
+      queued: 2,
+      duplicates: 1,
+      quarantined: 1,
+      skipped: 1,
+      refusedCollision: 1,
+      error: "provider timed out after 180000ms waiting for the configured model",
+    });
+    widget.handleMouse?.(createMouseEvent());
+    for (const width of [120, 80, 40, 20, 10, 1]) {
+      const lines = widget.render(width);
+      expect(lines.length).toBeGreaterThan(0);
+      for (const line of lines) {
+        expect(line).not.toContain("\n");
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+    expect(widget.render(0)).toEqual([""]);
+    expect(stripAnsi(widget.render(40).join("\n"))).toContain("dream failed");
   });
 });

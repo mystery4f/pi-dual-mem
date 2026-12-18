@@ -98,7 +98,12 @@ describe("dream scan cancellation", () => {
     expect(report.cancelled).toBe(true);
     expect(report.error).toBe("Dream cancelled.");
     expect(report.warnings).toContain("Dream cancelled.");
-    expect(progress.at(-1)).toEqual({ outcome: "skipped", error: "Dream cancelled." });
+    expect(progress.at(-1)).toEqual({
+      outcome: "skipped",
+      error: "Dream cancelled.",
+      model: "test/test",
+      project: "cancel-project",
+    });
     expect(notices).toEqual([{ message: "[pi-dual-mem] Dream cancelled.", type: "info" }]);
     const lock = await captureStore.acquireDreamLock("cancel-project", "other-session");
     expect(lock.ok).toBe(true);
@@ -145,7 +150,13 @@ describe("dream scan cancellation", () => {
     expect(report.ok).toBe(false);
     expect(report.cancelled).toBe(true);
     expect(report.error).toBe("Dream cancelled.");
-    expect(progress.at(-1)).toEqual({ outcome: "skipped", error: "Dream cancelled." });
+    expect(progress.at(-1)).toEqual({
+      outcome: "skipped",
+      error: "Dream cancelled.",
+      model: "test/test",
+      project: "post-model-project",
+      unreadable: 0,
+    });
     await expect(readdir(join(dataDir, "dreams"))).rejects.toMatchObject({ code: "ENOENT" });
     const lock = await captureStore.acquireDreamLock("post-model-project", "other-session");
     expect(lock.ok).toBe(true);

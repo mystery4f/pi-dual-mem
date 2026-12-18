@@ -44,5 +44,10 @@ describe("config schema parity", () => {
       properties: { enabled: { default?: unknown } };
     };
     expect(durable.properties.enabled.default).toBe(true);
+
+    expect((schema.properties["capture.window"] as { default?: unknown }).default).toBe(120);
+    expect(
+      (schema.properties["dream.candidateSummaryWindow"] as { default?: unknown }).default,
+    ).toBe(120);
   });
 });

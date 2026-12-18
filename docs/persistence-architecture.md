@@ -78,6 +78,8 @@ Example:
   },
   "capture.assistant": false,
   "capture.thinking": false,
+  "capture.window": 120,
+  "dream.candidateSummaryWindow": 120,
   "dream.model": null
 }
 ```
@@ -291,7 +293,7 @@ Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessi
 Lifecycle and failure behavior:
 
 - Writes are serialized per session in process, written to `<path>.tmp-<pid>-<time>` and atomically renamed to `<id>.json`; an active project is capped at 10,000 records. The 10-second dedupe window is per session/kind; user/assistant text is redacted and injection-scanned (no body truncation); tool targets are redacted before the 240-character truncation; injection-rule matches are skipped rather than stored; failures warn at most once per session in the hook caller.
-- Reads ignore missing directories; corrupt or invalid JSON files are counted as `unreadable` and left on disk. `scanSnapshot()` reads only the latest 120 active records as the consumable window and reports `outsideWindow`; `readHistory()` reads active plus archive, deduped by id and sorted chronologically, for dream context.
+- Reads ignore missing directories; corrupt or invalid JSON files are counted as `unreadable` and left on disk. `scanSnapshot()` reads only the latest `capture.window` active records (default 120) as the consumable window and reports `outsideWindow`; `readHistory()` reads active plus archive, deduped by id and sorted chronologically, for dream context. The dream prompt summarizes the latest `dream.candidateSummaryWindow` provisional candidates (default 120).
 - `archive()` atomically renames selected active files into `archive/`; a missing source with an existing archive target counts as moved (idempotent retry). Failed moves stay active. Archive files have no automatic retention or pruning; deleting active records loses unconsumed observations and deleting archive records changes the history later fed to dream context.
 
 ### T1 provisional candidates: `<dataDir>/provisional/<encoded-key>/`

@@ -21,6 +21,8 @@ export const DEFAULT_CURATE_HEURISTICS = true;
 export const DEFAULT_CURATE_MAX_PENDING = 5;
 export const DEFAULT_CAPTURE_ASSISTANT = false;
 export const DEFAULT_CAPTURE_THINKING = false;
+export const DEFAULT_CAPTURE_WINDOW = 120;
+export const DEFAULT_CANDIDATE_SUMMARY_WINDOW = 120;
 export const DEFAULT_DREAM_NIGHTLY_AT = "03:00";
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
@@ -36,6 +38,7 @@ export interface CurateConfig {
 export interface CaptureConfig {
   readonly assistant: boolean;
   readonly thinking: boolean;
+  readonly window: number;
 }
 
 export const DREAM_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -66,6 +69,7 @@ export interface DreamConfig {
   readonly nightly: DreamNightlyConfig;
   readonly sessionEnd: DreamSessionEndConfig;
   readonly durable: DreamDurableConfig;
+  readonly candidateSummaryWindow: number;
 }
 export interface SemanticProviderConfig {
   readonly command: string;
@@ -403,6 +407,12 @@ function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[
   return {
     assistant: resolveBool("capture.assistant", DEFAULT_CAPTURE_ASSISTANT),
     thinking: resolveBool("capture.thinking", DEFAULT_CAPTURE_THINKING),
+    window: resolvePositiveLimit(
+      values["capture.window"],
+      DEFAULT_CAPTURE_WINDOW,
+      "capture.window",
+      warnings,
+    ),
   };
 }
 
@@ -411,6 +421,12 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
   let nightly = resolveDreamNightly(values, warnings);
   let sessionEnd = resolveDreamSessionEnd(values, warnings);
   let durable = resolveDreamDurable(values, warnings);
+  const candidateSummaryWindow = resolvePositiveLimit(
+    values["dream.candidateSummaryWindow"],
+    DEFAULT_CANDIDATE_SUMMARY_WINDOW,
+    "dream.candidateSummaryWindow",
+    warnings,
+  );
   if (model === null) {
     if (nightly.enabled) {
       warnings.push(
@@ -433,7 +449,7 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
       durable = { ...durable, enabled: false };
     }
   }
-  return { model, nightly, sessionEnd, durable };
+  return { model, nightly, sessionEnd, durable, candidateSummaryWindow };
 }
 
 function resolveDreamDurable(
@@ -714,10 +730,12 @@ export function defaultUserConfig(
     "curate.maxPending": DEFAULT_CURATE_MAX_PENDING,
     "capture.assistant": DEFAULT_CAPTURE_ASSISTANT,
     "capture.thinking": DEFAULT_CAPTURE_THINKING,
+    "capture.window": DEFAULT_CAPTURE_WINDOW,
     "dream.model": null,
     "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
     "dream.sessionEnd": { enabled: false },
     "dream.durable": { enabled: true },
+    "dream.candidateSummaryWindow": DEFAULT_CANDIDATE_SUMMARY_WINDOW,
     "semantic.provider": null,
     writePolicy: { global: "auto", domain: "auto" },
     projectAliases: {},

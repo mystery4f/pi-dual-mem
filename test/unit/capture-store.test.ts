@@ -146,6 +146,36 @@ describe("capture store", () => {
     expect(history.records[0]?.id).toBe("rec-000");
   });
 
+  it("uses a caller-provided scan window for scanSnapshot and counts", async () => {
+    const { store } = await setup();
+    const recordsDir = store.recordsDir("project-key");
+    await mkdir(recordsDir, { recursive: true });
+    for (let index = 0; index < 8; index += 1) {
+      const id = `rec-${String(index).padStart(3, "0")}`;
+      await writeFile(
+        join(recordsDir, `${id}.json`),
+        JSON.stringify({
+          v: 1,
+          id,
+          projectKey: "project-key",
+          root: "/repo",
+          cwd: "/repo",
+          sessionId: "session-1",
+          createdAt: `2026-12-17T01:00:0${index}.000Z`,
+          kind: "user",
+          text: `message ${index}`,
+        }),
+        "utf8",
+      );
+    }
+    const snapshot = await store.scanSnapshot("project-key", undefined, 5);
+    expect(snapshot.total).toBe(8);
+    expect(snapshot.outsideWindow).toBe(3);
+    expect(snapshot.records).toHaveLength(5);
+    expect(snapshot.records[0]?.id).toBe("rec-003");
+    expect(await store.counts("project-key", 5)).toEqual({ active: 8, outsideWindow: 3 });
+  });
+
   it("acquires and releases the project dream lock", async () => {
     const { store } = await setup();
     const first = await store.acquireDreamLock("project-key", "session-1");

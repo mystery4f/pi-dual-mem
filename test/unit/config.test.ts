@@ -155,15 +155,21 @@ describe("resolveConfig", () => {
 
 describe("capture config", () => {
   it("defaults both capture switches off and accepts booleans", () => {
-    expect(resolveConfig({}).capture).toEqual({ assistant: false, thinking: false });
+    expect(resolveConfig({}).capture).toEqual({ assistant: false, thinking: false, window: 120 });
     expect(resolveConfig({ "capture.assistant": true, "capture.thinking": true }).capture).toEqual({
       assistant: true,
       thinking: true,
+      window: 120,
     });
     expect(resolveConfig({ "capture.assistant": "yes", "capture.thinking": 1 }).capture).toEqual({
       assistant: false,
       thinking: false,
+      window: 120,
     });
+    expect(resolveConfig({ "capture.window": 300 }).capture?.window).toBe(300);
+    const invalid = resolveConfig({ "capture.window": 0 });
+    expect(invalid.capture?.window).toBe(120);
+    expect(invalid.warnings.some((warning) => warning.includes("capture.window"))).toBe(true);
   });
 });
 describe("nightly dream config", () => {
@@ -173,6 +179,7 @@ describe("nightly dream config", () => {
       nightly: { enabled: false, at: "03:00" },
       sessionEnd: { enabled: false },
       durable: { enabled: false },
+      candidateSummaryWindow: 120,
     });
   });
 
@@ -196,6 +203,18 @@ describe("nightly dream config", () => {
     });
     expect(badTime.dream?.nightly).toEqual({ enabled: false, at: "03:00" });
     expect(badTime.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
+  });
+
+  it("defaults the candidate summary window and reads a configured positive integer", () => {
+    expect(resolveConfig({}).dream?.candidateSummaryWindow).toBe(120);
+    expect(
+      resolveConfig({ "dream.candidateSummaryWindow": 300 }).dream?.candidateSummaryWindow,
+    ).toBe(300);
+    const invalid = resolveConfig({ "dream.candidateSummaryWindow": "large" });
+    expect(invalid.dream?.candidateSummaryWindow).toBe(120);
+    expect(
+      invalid.warnings.some((warning) => warning.includes("dream.candidateSummaryWindow")),
+    ).toBe(true);
   });
 });
 
@@ -408,5 +427,11 @@ describe("defaultUserConfig", () => {
 
   it("normalizes a dataDir outside the home directory with forward slashes", () => {
     expect(defaultUserConfig("/opt/agent", "/home/me").dataDir).toBe("/opt/agent/dual-mem");
+  });
+  it("includes the configurable window defaults", () => {
+    expect(defaultUserConfig("/home/me/.pi/agent", "/home/me")).toMatchObject({
+      "capture.window": 120,
+      "dream.candidateSummaryWindow": 120,
+    });
   });
 });

@@ -145,8 +145,8 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 
 ## 固定常量（本轮）
 
-- `CAPTURE_WINDOW = 120`
-- `CANDIDATE_SUMMARY_WINDOW = 120`
+- `CAPTURE_WINDOW = 120`（默认值；用户配置 `capture.window` 覆盖）
+- `CANDIDATE_SUMMARY_WINDOW = 120`（默认值；用户配置 `dream.candidateSummaryWindow` 覆盖）
 - `CAPTURE_TOOL_TARGET_LIMIT = 240`
 - `CAPTURE_DEFAULT_ASSISTANT = false`
 - `CAPTURE_DEFAULT_THINKING = false`
@@ -190,4 +190,5 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 
 ## 后续修订
 
+- 窗口配置化：`capture.window`（dream 扫描 T0 窗口，默认 120）与 `dream.candidateSummaryWindow`（dream 提示词候选摘要条数，默认 120）改为用户级正整数配置键；`CAPTURE_WINDOW` / `CANDIDATE_SUMMARY_WINDOW` 保留为默认常量。
 - 工具调用捕获已由 ADR-0030 移除（`kind: "tool"` 仅保留历史读取兼容）；其余捕获/扫描决定仍有效。

@@ -13,6 +13,7 @@ import { type CaptureAppendInput, CaptureStore, resolveCaptureProject } from "./
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
+  DEFAULT_CAPTURE_WINDOW,
   type DreamModelConfig,
   type DualMemConfig,
   legacySettingsWarning,
@@ -226,7 +227,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     }).catch(() => undefined);
     if (project === undefined) return undefined;
     const [captures, provisional] = await Promise.all([
-      captureStore.counts(project.projectKey).catch(() => undefined),
+      captureStore
+        .counts(project.projectKey, activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW)
+        .catch(() => undefined),
       provisionalStore.counts(project.projectKey).catch(() => undefined),
     ]);
     if (captures === undefined || provisional === undefined) return undefined;
@@ -272,7 +275,14 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       dreamProgressWidget.update(progress);
     }
     const widget = dreamProgressWidget;
-    ctx.ui.setWidget(DREAM_PROGRESS_WIDGET_KEY, () => widget, { placement: "aboveEditor" });
+    ctx.ui.setWidget(
+      DREAM_PROGRESS_WIDGET_KEY,
+      (tui) => {
+        widget.setRequestRender(() => tui.requestRender());
+        return widget;
+      },
+      { placement: "aboveEditor" },
+    );
   };
   const clearDreamProgress = (ctx: ExtensionContext): void => {
     dreamProgressWidget = undefined;
@@ -319,7 +329,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     }));
   };
   const readNightlyStats = async (ctx: ExtensionContext, projectKey: string) => {
-    const snapshot = await captureStore.scanSnapshot(projectKey);
+    const activeConfig = ensureConfig();
+    const snapshot = await captureStore.scanSnapshot(
+      projectKey,
+      undefined,
+      activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW,
+    );
     const libraries = await readDreamFingerprintLibraries(ctx);
     return analyzeDreamInputs(
       libraries,
@@ -507,7 +522,15 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         : error instanceof Error
           ? error.message
           : String(error);
-      showDreamProgress(ctx, { outcome: aborted ? "skipped" : "failed", error: message });
+      const model = input.config.dream?.model;
+      showDreamProgress(ctx, {
+        outcome: aborted ? "skipped" : "failed",
+        error: message,
+        ...(model === undefined || model === null
+          ? {}
+          : { model: `${model.provider}/${model.id}` }),
+        project: input.projectKey,
+      });
       return { ok: false, ...(aborted ? { cancelled: true } : {}), error: message };
     } finally {
       clearDreamProgress(ctx);
@@ -824,7 +847,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       dreamRunning = true;
       const controller = new AbortController();
       activeDreamAbort = controller;
-      showDreamProgress(ctx, { outcome: "running", stage: "scanning" });
+      showDreamProgress(ctx, {
+        outcome: "running",
+        stage: "scanning",
+        model: `${model.provider}/${model.id}`,
+        project: captureProject.projectKey,
+      });
       await refreshStatus(ctx).catch(() => {});
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
       void (async () => {
@@ -870,7 +898,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          showDreamProgress(ctx, { outcome: "failed", error: message });
+          showDreamProgress(ctx, {
+            outcome: "failed",
+            error: message,
+            model: `${model.provider}/${model.id}`,
+            project: captureProject.projectKey,
+          });
           notices.push({
             message: `[pi-dual-mem] Dream failed: ${message}`,
             type: "warning",

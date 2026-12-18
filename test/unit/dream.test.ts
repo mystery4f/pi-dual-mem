@@ -186,6 +186,15 @@ describe("dream prompt", () => {
     );
     expect(prompt).toContain("thinking:\nsecret thought");
   });
+
+  it("uses the configured capture window in the prompt", () => {
+    expect(buildDreamPrompt(promptInput({ captureWindow: 300 }))).toContain(
+      "The latest 300 active T0 records are the scannable window",
+    );
+    expect(buildDreamPrompt(promptInput())).toContain(
+      "The latest 120 active T0 records are the scannable window",
+    );
+  });
 });
 
 describe("dream output validation", () => {
