@@ -314,4 +314,27 @@ describe("dream model provider", () => {
     await expect(provider.complete("prompt")).rejects.toThrow("timed out after 20ms");
     expect(signal?.aborted).toBe(true);
   });
+  it("aborts the model stream when the caller signal aborts", async () => {
+    let streamSignal: AbortSignal | undefined;
+    const ctx = {
+      modelRegistry: {
+        find: () => ({ provider: "magpie", id: "group/free-mini" }),
+        hasConfiguredAuth: () => true,
+        streamSimple: (_model: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
+          streamSignal = options.signal;
+          return { result: () => new Promise<never>(() => {}) };
+        },
+      },
+    } as unknown as ExtensionContext;
+    const provider = createPiDreamProvider(
+      ctx,
+      { provider: "magpie", id: "group/free-mini" },
+      5_000,
+    );
+    const controller = new AbortController();
+    const pending = provider.complete("prompt", controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(streamSignal?.aborted).toBe(true);
+  });
 });

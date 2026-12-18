@@ -23,6 +23,17 @@ export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;
 export const CAPTURE_DEDUPE_WINDOW_MS = 10_000;
 export const CAPTURE_LOCK_STALE_MS = 600_000;
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    const error = new Error("Capture read aborted.");
+    error.name = "AbortError";
+    throw error;
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
 export interface CaptureTool {
   readonly name: string;
   readonly outcome: "ok" | "failed";
@@ -312,26 +323,38 @@ export class CaptureStore {
     };
   }
 
-  async readActive(projectKey: string): Promise<{ records: CaptureRecord[]; unreadable: number }> {
-    return this.readDir(this.recordsDir(projectKey));
+  async readActive(
+    projectKey: string,
+    signal?: AbortSignal,
+  ): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+    return this.readDir(this.recordsDir(projectKey), signal);
   }
 
-  private async readDir(dir: string): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+  private async readDir(
+    dir: string,
+    signal?: AbortSignal,
+  ): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+    throwIfAborted(signal);
     let names: string[] = [];
     try {
       names = await readdir(dir);
-    } catch {
+    } catch (error) {
+      if (isAbortError(error)) throw error;
       return { records: [], unreadable: 0 };
     }
+    throwIfAborted(signal);
     const records: CaptureRecord[] = [];
     let unreadable = 0;
     for (const name of names) {
+      throwIfAborted(signal);
       if (!name.endsWith(".json")) continue;
       try {
         const parsed: unknown = JSON.parse(await readFile(join(dir, name), "utf8"));
+        throwIfAborted(signal);
         if (isCaptureRecord(parsed)) records.push(parsed);
         else unreadable += 1;
-      } catch {
+      } catch (error) {
+        if (isAbortError(error)) throw error;
         unreadable += 1;
       }
     }
@@ -340,9 +363,13 @@ export class CaptureStore {
   }
 
   /** Complete history: archive records plus active records, deduped by id, chronological. */
-  async readHistory(projectKey: string): Promise<{ records: CaptureRecord[]; unreadable: number }> {
-    const active = await this.readActive(projectKey);
-    const archived = await this.readDir(this.archiveDir(projectKey));
+  async readHistory(
+    projectKey: string,
+    signal?: AbortSignal,
+  ): Promise<{ records: CaptureRecord[]; unreadable: number }> {
+    const active = await this.readActive(projectKey, signal);
+    const archived = await this.readDir(this.archiveDir(projectKey), signal);
+    throwIfAborted(signal);
     const byId = new Map<string, CaptureRecord>();
     for (const record of active.records) byId.set(record.id, record);
     for (const record of archived.records) byId.set(record.id, record);
@@ -351,13 +378,17 @@ export class CaptureStore {
   }
 
   /** Latest CAPTURE_WINDOW active records as the consumable scan window. */
-  async scanSnapshot(projectKey: string): Promise<{
+  async scanSnapshot(
+    projectKey: string,
+    signal?: AbortSignal,
+  ): Promise<{
     total: number;
     outsideWindow: number;
     unreadable: number;
     records: CaptureRecord[];
   }> {
-    const active = await this.readActive(projectKey);
+    const active = await this.readActive(projectKey, signal);
+    throwIfAborted(signal);
     const total = active.records.length;
     const records = total > CAPTURE_WINDOW ? active.records.slice(-CAPTURE_WINDOW) : active.records;
     return {

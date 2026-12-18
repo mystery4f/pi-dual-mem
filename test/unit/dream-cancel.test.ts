@@ -1,0 +1,106 @@
+/**
+ * Dream scan cancellation: an AbortSignal stops an in-flight scan without
+ * calling the model, writing a report, or leaving the dream lock held.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CaptureStore } from "../../src/capture-store.js";
+import { resolveConfig } from "../../src/config.js";
+import type { DomainStores } from "../../src/domain-stores.js";
+import { type DreamProgress, runDream } from "../../src/dream.js";
+import { PendingWrites } from "../../src/pending.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+function abortError(): Error {
+  const error = new Error("scan aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+class HangingScanCaptureStore extends CaptureStore {
+  private resolveStarted: (() => void) | undefined;
+  readonly scanStarted: Promise<void>;
+
+  constructor(dataDir: string) {
+    super(dataDir);
+    this.scanStarted = new Promise<void>((resolve) => {
+      this.resolveStarted = resolve;
+    });
+  }
+
+  override async scanSnapshot(projectKey: string, signal?: AbortSignal) {
+    this.resolveStarted?.();
+    await new Promise<void>((_resolve, reject) => {
+      if (signal?.aborted) {
+        reject(abortError());
+        return;
+      }
+      signal?.addEventListener("abort", () => reject(abortError()), { once: true });
+    });
+    return super.scanSnapshot(projectKey, signal);
+  }
+}
+
+describe("dream scan cancellation", () => {
+  it("cancels a dream when the signal aborts during scan", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-cancel-"));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    const captureStore = new HangingScanCaptureStore(dataDir);
+    const controller = new AbortController();
+    const progress: DreamProgress[] = [];
+    const notices: Array<{ message: string; type: "info" | "warning" }> = [];
+    let providerCalls = 0;
+    const ctx = {
+      cwd: root,
+      sessionManager: { getSessionId: () => "cancel-session" },
+      ui: { notify: vi.fn() },
+    } as unknown as ExtensionContext;
+    const domainStores = { resolveAll: async () => [] } as unknown as DomainStores;
+
+    const pending = runDream({
+      ctx,
+      config: resolveConfig({ dataDir }),
+      projectKey: "cancel-project",
+      projectRoot: root,
+      domainStores,
+      captureStore,
+      pendingWrites: new PendingWrites(),
+      provider: {
+        async complete() {
+          providerCalls += 1;
+          return "{}";
+        },
+      },
+      modelLabel: "test/test",
+      signal: controller.signal,
+      onProgress: (value) => progress.push(value),
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+
+    await captureStore.scanStarted;
+    controller.abort();
+    const report = await pending;
+
+    expect(providerCalls).toBe(0);
+    expect(report.ok).toBe(false);
+    expect(report.error).toBe("Dream cancelled.");
+    expect(report.warnings).toContain("Dream cancelled.");
+    expect(progress.at(-1)).toEqual({ outcome: "skipped", error: "Dream cancelled." });
+    expect(notices).toEqual([{ message: "[pi-dual-mem] Dream cancelled.", type: "info" }]);
+    const lock = await captureStore.acquireDreamLock("cancel-project", "other-session");
+    expect(lock.ok).toBe(true);
+    if (lock.ok) await lock.release();
+  });
+});

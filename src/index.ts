@@ -116,6 +116,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let nightlyContext: ExtensionContext | undefined;
   const pendingWrites = new PendingWrites();
   let dreamRunning = false;
+  let activeDreamAbort: AbortController | undefined;
   let captureWarningShown = false;
 
   const recordCapture = async (
@@ -406,6 +407,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly previousError?: string;
       readonly extraNotes?: readonly string[];
       readonly onProgress?: (progress: DreamProgress) => void;
+      readonly signal?: AbortSignal;
     },
   ): Promise<Awaited<ReturnType<typeof runDream>>> => {
     const model = input.config.dream?.model ?? null;
@@ -442,6 +444,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         onChanged: refreshStatus,
         onNotice: (message, type) => notices.push({ message, type }),
         ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
+        ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
       return report;
     } finally {
@@ -464,10 +467,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       return { ok: false, overlap: true, error: "Dream is already running for this project." };
     }
     dreamRunning = true;
+    const controller = new AbortController();
+    activeDreamAbort = controller;
     await refreshStatus(ctx).catch(() => undefined);
     try {
       const report = await runScheduledDream(ctx, {
         ...input,
+        signal: controller.signal,
         onProgress: (progress) => showDreamProgress(ctx, progress),
       });
       const overlap =
@@ -487,6 +493,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       return { ok: false, error: message };
     } finally {
       clearDreamProgress(ctx);
+      if (activeDreamAbort === controller) activeDreamAbort = undefined;
       dreamRunning = false;
       await refreshStatus(ctx).catch(() => undefined);
     }
@@ -594,6 +601,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     await sessionEndScheduler.prepare(ctx).catch(() => undefined);
   });
   pi.on("session_shutdown", async () => {
+    activeDreamAbort?.abort();
+    activeDreamAbort = undefined;
     sessionEndScheduler.stop();
     nightlyScheduler.stop();
     nightlyContext = undefined;
@@ -794,6 +803,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         return;
       }
       dreamRunning = true;
+      const controller = new AbortController();
+      activeDreamAbort = controller;
       showDreamProgress(ctx, { outcome: "running", stage: "scanning" });
       await refreshStatus(ctx).catch(() => {});
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
@@ -832,6 +843,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
               onChanged: refreshStatus,
               onNotice: (message, type) => notices.push({ message, type }),
               onProgress: (progress) => showDreamProgress(ctx, progress),
+              signal: controller.signal,
             });
             await refreshStatus(ctx).catch(() => {});
           } finally {
@@ -846,6 +858,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           });
         } finally {
           clearDreamProgress(ctx);
+          if (activeDreamAbort === controller) activeDreamAbort = undefined;
           dreamRunning = false;
           await refreshStatus(ctx).catch(() => {});
           for (const notice of notices) ctx.ui.notify(notice.message, notice.type);

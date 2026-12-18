@@ -540,4 +540,45 @@ describe("manual dream integration", () => {
       expect((await listFiles(dataDir)).some((file) => file.includes("dream-durable"))).toBe(true);
     });
   });
+  it("aborts an in-flight dream when session_shutdown fires", async () => {
+    let markStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let streamSignal: AbortSignal | undefined;
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      createDreamProvider: () => ({
+        async complete(_prompt, signal) {
+          streamSignal = signal;
+          markStarted?.();
+          await new Promise<never>((_resolve, reject) => {
+            const abort = (): void => {
+              const error = new Error("provider aborted");
+              error.name = "AbortError";
+              reject(error);
+            };
+            if (signal?.aborted) abort();
+            else signal?.addEventListener("abort", abort, { once: true });
+          });
+          return "{}";
+        },
+      }),
+    });
+    const startedResult = await runCommand(fake, ctx, "dream-run");
+    expect(startedResult.message).toContain("Dream started");
+    await started;
+    expect(streamSignal?.aborted).toBe(false);
+
+    await fake.emit("session_shutdown", {}, ctx);
+    const deadline = Date.now() + 15_000;
+    let notice: { message: string; type?: string } | undefined;
+    while (Date.now() < deadline) {
+      notice = ctx.testUi.notifications.find((item) => item.message.includes("Dream cancelled."));
+      if (notice !== undefined) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(notice?.type).toBe("info");
+    expect(streamSignal?.aborted).toBe(true);
+    expect((await listFiles(dataDir)).some((file) => file.includes("dreams"))).toBe(false);
+  });
 });

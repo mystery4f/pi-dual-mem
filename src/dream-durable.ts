@@ -26,6 +26,7 @@ import {
   type DreamExecutorStage,
   type DreamRunInput,
   normalizeCheckpoint,
+  throwIfDreamAborted,
   validateDreamResult,
 } from "./dream.js";
 
@@ -274,7 +275,9 @@ export async function openDurableDreamRuntime(
     const runExecution = async (
       input: DreamRunInput,
       onStage?: (stage: DreamExecutorStage) => void,
+      signal?: AbortSignal,
     ): Promise<DreamExecutorResult> => {
+      throwIfDreamAborted(signal);
       if (input.projectKey !== options.projectKey) {
         throw new DreamExecutorError(
           "provider",
@@ -289,6 +292,7 @@ export async function openDurableDreamRuntime(
         const conversation = await prepareConversation();
         const submission = await conversation.submit({ type: "input", content: prompt }, context);
         const settled = await submission.wait(context);
+        throwIfDreamAborted(signal);
         if (settled.status !== "done") {
           const detail = settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
           throw new DreamExecutorError(
@@ -307,9 +311,11 @@ export async function openDurableDreamRuntime(
           throw new DreamExecutorError("provider", "dream model returned an empty response");
         }
       } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw error;
         if (error instanceof DreamExecutorError) throw error;
         throw new DreamExecutorError("provider", errorText(error));
       }
+      throwIfDreamAborted(signal);
       onStage?.("validation");
       return validateDreamResult(raw, input, {
         ...(options.descriptionLimit === undefined
@@ -359,11 +365,13 @@ export class DurableDreamExecutor implements DreamExecutor {
   async run(
     input: DreamRunInput,
     onStage?: (stage: DreamExecutorStage) => void,
+    signal?: AbortSignal,
   ): Promise<DreamExecutorResult> {
     if (this.runtime === undefined) {
       throw new DreamExecutorError("provider", DREAM_DURABLE_UNAVAILABLE_MESSAGE);
     }
-    return this.runtime.executor.run(input, onStage);
+    throwIfDreamAborted(signal);
+    return this.runtime.executor.run(input, onStage, signal);
   }
 }
 
@@ -425,11 +433,12 @@ export function createDurableDreamSeams(options: DurableDreamFallbackOptions): D
       run: async (
         input: DreamRunInput,
         onStage?: (stage: DreamExecutorStage) => void,
+        signal?: AbortSignal,
       ): Promise<DreamExecutorResult> => {
         const runtime = await getRuntime();
         return runtime === undefined
-          ? options.fallbackExecutor.run(input, onStage)
-          : runtime.executor.run(input, onStage);
+          ? options.fallbackExecutor.run(input, onStage, signal)
+          : runtime.executor.run(input, onStage, signal);
       },
     },
     checkpointStore: {

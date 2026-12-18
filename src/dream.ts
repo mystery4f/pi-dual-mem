@@ -58,7 +58,7 @@ export const DREAM_PROVIDER_TIMEOUT_MS = 180_000;
 export const DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS = 8_192;
 const DREAM_STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
 export interface DreamProvider {
-  complete(prompt: string): Promise<string>;
+  complete(prompt: string, signal?: AbortSignal): Promise<string>;
 }
 
 export interface DreamEntrySnapshot {
@@ -188,6 +188,7 @@ export interface DreamExecutor {
   run(
     input: DreamRunInput,
     onStage?: (stage: DreamExecutorStage) => void,
+    signal?: AbortSignal,
   ): Promise<DreamExecutorResult>;
 }
 
@@ -215,6 +216,7 @@ export interface DreamRunOptions {
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
   readonly onNotice?: (message: string, type: "info" | "warning") => void;
   readonly onProgress?: (progress: DreamProgress) => void;
+  readonly signal?: AbortSignal;
 }
 
 export interface DreamCandidateOptions {
@@ -250,6 +252,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function abortError(): Error {
+  const error = new Error("Dream cancelled.");
+  error.name = "AbortError";
+  return error;
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+export function throwIfDreamAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw abortError();
 }
 
 function normalizeName(name: string): string {
@@ -800,6 +816,8 @@ async function readDreamLibraries(
   ctx: ExtensionContext,
   options: DreamRunOptions,
 ): Promise<DreamLibrarySnapshot[]> {
+  const signal = options.signal;
+  throwIfDreamAborted(signal);
   const resolved = await options.domainStores.resolveAll(ctx);
   const provenanceState: ProvenanceReadState | undefined =
     options.provenance === undefined ? undefined : await options.provenance.read();
@@ -811,7 +829,9 @@ async function readDreamLibraries(
       : (dir: string, name: string) => options.provenance?.keyFor(dir, name) ?? name;
   const libraries: DreamLibrarySnapshot[] = [];
   for (const library of resolved) {
+    throwIfDreamAborted(signal);
     const state = await library.store.read();
+    throwIfDreamAborted(signal);
     const entries: DreamEntrySnapshot[] = state.entries.map((entry) => {
       const counts = usageSummary[usageKey(options.config.dataDir, library.store.dir, entry.name)];
       const provenance =
@@ -1034,14 +1054,18 @@ export class LocalDreamExecutor implements DreamExecutor {
   async run(
     input: DreamRunInput,
     onStage?: (stage: DreamExecutorStage) => void,
+    signal?: AbortSignal,
   ): Promise<DreamExecutorResult> {
     const prompt = buildDreamPrompt(input);
     assertDreamPromptFitsContext(prompt, this.options.contextWindow ?? input.contextWindow);
+    throwIfDreamAborted(signal);
     let raw: string;
     onStage?.("provider");
     try {
-      raw = await this.options.provider.complete(prompt);
+      raw = await this.options.provider.complete(prompt, signal);
+      throwIfDreamAborted(signal);
     } catch (error) {
+      if (isAbortError(error)) throw error;
       throw new DreamExecutorError("provider", errorMessage(error));
     }
     onStage?.("validation");
@@ -1131,6 +1155,7 @@ export async function executeProvisionalCandidate(
 
 export async function runDream(options: DreamRunOptions): Promise<DreamRunReport> {
   const { ctx, config } = options;
+  const signal = options.signal;
   const notify =
     options.onNotice ??
     ((message: string, type: "info" | "warning") => ctx.ui.notify(message, type));
@@ -1154,6 +1179,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     return emptyDreamReport(warning);
   }
   try {
+    throwIfDreamAborted(signal);
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
     if (checkpoint.pendingArchive.length > 0) {
@@ -1165,9 +1191,13 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       };
       await checkpointStore.save(options.projectKey, checkpoint).catch(() => undefined);
     }
-    const snapshot = await captureStore.scanSnapshot(options.projectKey);
-    const history = await captureStore.readHistory(options.projectKey);
+    throwIfDreamAborted(signal);
+    const snapshot = await captureStore.scanSnapshot(options.projectKey, signal);
+    throwIfDreamAborted(signal);
+    const history = await captureStore.readHistory(options.projectKey, signal);
+    throwIfDreamAborted(signal);
     const libraries = await readDreamLibraries(ctx, options);
+    throwIfDreamAborted(signal);
     const findings = computeDeterministicFindings(libraries);
     const activeDomains = resolveActiveDomains(config, options.sessionDomains);
     const definedDomains = Object.keys(config.domainDefinitions);
@@ -1203,6 +1233,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         descriptionLimit: config.descriptionCharLimit,
         bodyLimit: config.entryBodyCharLimit,
       });
+    throwIfDreamAborted(signal);
     reportProgress({
       outcome: "running",
       stage: "asking-model",
@@ -1224,8 +1255,10 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       });
     };
     try {
-      result = await executor.run(input, onStage);
+      result = await executor.run(input, onStage, signal);
+      throwIfDreamAborted(signal);
     } catch (error) {
+      if (isAbortError(error)) throw error;
       const message = errorMessage(error);
       const isValidation = error instanceof DreamExecutorError && error.stage === "validation";
       const warning = (isValidation ? "Dream skipped: " : "Dream failed: ") + message;
@@ -1591,6 +1624,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       unreadable: snapshot.unreadable,
       warnings,
     };
+  } catch (error) {
+    if (!isAbortError(error)) throw error;
+    const warning = "Dream cancelled.";
+    reportProgress({ outcome: "skipped", error: warning });
+    notify(`[pi-dual-mem] ${warning}`, "info");
+    return emptyDreamReport(warning);
   } finally {
     await lock.release().catch(() => undefined);
   }
@@ -1613,7 +1652,8 @@ export function createPiDreamProvider(
   timeoutMs: number = DREAM_PROVIDER_TIMEOUT_MS,
 ): DreamProvider {
   return {
-    async complete(prompt: string): Promise<string> {
+    async complete(prompt: string, signal?: AbortSignal): Promise<string> {
+      throwIfDreamAborted(signal);
       const registry = ctx.modelRegistry;
       if (registry === undefined) throw new Error("pi model registry is unavailable");
       const model = registry.find(modelConfig.provider, modelConfig.id);
@@ -1627,7 +1667,13 @@ export function createPiDreamProvider(
       }
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const timeout = new Promise<never>((_resolve, reject) => {
+      let onAbort: (() => void) | undefined;
+      const aborted = new Promise<never>((_resolve, reject) => {
+        onAbort = () => {
+          controller.abort();
+          reject(abortError());
+        };
+        signal?.addEventListener("abort", onAbort, { once: true });
         timer = setTimeout(() => {
           controller.abort();
           reject(
@@ -1636,6 +1682,7 @@ export function createPiDreamProvider(
             ),
           );
         }, timeoutMs);
+        if (signal?.aborted) onAbort();
       });
       try {
         const stream = registry.streamSimple(
@@ -1657,7 +1704,7 @@ export function createPiDreamProvider(
         );
         const resultPromise = stream.result();
         void resultPromise.catch(() => {});
-        const response = await Promise.race([resultPromise, timeout]);
+        const response = await Promise.race([resultPromise, aborted]);
         if (response.stopReason !== undefined && response.stopReason !== "stop") {
           throw new Error(
             "dream model response stopped with " +
@@ -1674,6 +1721,9 @@ export function createPiDreamProvider(
         return text;
       } finally {
         if (timer !== undefined) clearTimeout(timer);
+        if (signal !== undefined && onAbort !== undefined) {
+          signal.removeEventListener("abort", onAbort);
+        }
       }
     },
   };
