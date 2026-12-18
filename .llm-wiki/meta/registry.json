@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-17T14:49:24.454Z",
+  "last_updated": "2026-12-18T02:45:54.452Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
