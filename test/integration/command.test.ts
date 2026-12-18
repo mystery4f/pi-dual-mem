@@ -389,10 +389,14 @@ describe("status widget", () => {
       expect(plain).not.toContain("…");
     }
 
-    for (const width of [40, 20]) {
-      const line = component.render(width)[0] ?? "";
-      expect(stripAnsi(line).trimEnd().endsWith("…")).toBe(true);
-    }
+    const narrowExpanded = component.render(40)[0] ?? "";
+    expect(stripAnsi(narrowExpanded)).toContain("mem G 0% · S 0% · D 0%");
+    expect(stripAnsi(narrowExpanded)).not.toContain("● self");
+    expect(stripAnsi(narrowExpanded)).not.toContain("…");
+
+    const tinyExpanded = component.render(20)[0] ?? "";
+    expect(stripAnsi(tinyExpanded)).toContain("mem G");
+    expect(stripAnsi(tinyExpanded).trimEnd().endsWith("…")).toBe(true);
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     expect(stripAnsi(component.render(120)[0] ?? "")).not.toContain("%");
@@ -701,5 +705,10 @@ describe("/dual-mem pending panel", () => {
     if (component === undefined) throw new Error("missing status widget component");
     const collapsed = stripAnsi(component.render(120).join("\n"));
     expect(collapsed).toContain("pending 1");
+
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    const expanded = stripAnsi(component.render(120).join("\n"));
+    expect(expanded).toContain("pending: 1");
+    expect(expanded).not.toContain("/dual-mem pending");
   });
 });

@@ -15,10 +15,16 @@ import {
   createBeforeAgentStartEvent,
   createFakeContext,
   createFakePi,
+  createMouseEvent,
 } from "../support/fake-pi.js";
 import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
+
+const ESC = String.fromCharCode(27);
+function stripAnsi(text: string): string {
+  return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
+}
 
 afterEach(async () => {
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
@@ -257,5 +263,20 @@ describe("capture and scan integration", () => {
     expect(provisionalArchive).toHaveLength(1);
     const provenance = await readFile(join(dataDir, "provenance.json"), "utf8");
     expect(provenance).toContain('"source": "curate-model"');
+  });
+  it("shows compact capture stats on the expanded status widget", async () => {
+    const { root, fake, ctx } = await setup();
+    await emitUser(fake, ctx, "Please use pnpm for installs");
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "capture-widget-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    const expanded = stripAnsi(component.render(120).join("\n"));
+    expect(expanded).toContain("capture 1 active");
+    expect(expanded).not.toContain("0 outside");
+    expect(expanded).not.toContain("0 provisional");
+    expect(expanded).not.toContain("0 refused");
   });
 });

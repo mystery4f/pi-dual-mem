@@ -1,13 +1,15 @@
 /**
  * Unit tests for the above-editor status widget: a single width-bounded line
- * that toggles between library entry counts and the full usage status on left
- * click, preserves ANSI colors and truncates with an ellipsis instead of wrapping.
+ * that toggles between library entry counts and the usage status on left click.
+ * The expanded line keeps ANSI colors and drops lower-priority segments
+ * (capture stats, domain badges, then pending writes) as the width shrinks;
+ * only the usage line itself falls back to an ellipsis.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import { StatusWidget } from "../../src/ui/status-widget.js";
+import { type ExpandedStatus, StatusWidget } from "../../src/ui/status-widget.js";
 import { createMouseEvent } from "../support/fake-pi.js";
 
 const ESC = String.fromCharCode(27);
@@ -24,23 +26,34 @@ const COLLAPSED =
   `${MUTED}domains${RESET} ${GREEN}3${RESET}`;
 const PLAIN_COLLAPSED = "mem G 3 · S 1  │  domains 3";
 
-const STATUS =
+const USAGE =
   `${MUTED}mem G${RESET} ${GREEN}12%${RESET} ${MUTED}·${RESET} ` +
-  `${MUTED}S${RESET} ${GREEN}4%${RESET}  ${MUTED}│${RESET}  ` +
-  `${MUTED}domains${RESET}  ${GREEN}● self${RESET}  ${PURPLE}● pi-plugin${RESET}  ` +
-  `${BLUE}● code-style${RESET}`;
+  `${MUTED}S${RESET} ${GREEN}4%${RESET}`;
+const DOMAINS_HEADER = `${MUTED}domains${RESET}`;
+const EXPANDED: ExpandedStatus = {
+  usage: USAGE,
+  domainsLabel: DOMAINS_HEADER,
+  domains: [
+    `${GREEN}● self${RESET}`,
+    `${PURPLE}● pi-plugin${RESET}`,
+    `${BLUE}● code-style${RESET}`,
+  ],
+  domainsCompact: `${DOMAINS_HEADER} ${GREEN}3${RESET}`,
+};
 const PLAIN_STATUS = "mem G 12% · S 4%  │  domains  ● self  ● pi-plugin  ● code-style";
 
 function stripAnsi(text: string): string {
   return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
 }
 
-function createWidget(options: { initialExpanded?: boolean } = {}) {
+function createWidget(
+  options: { initialExpanded?: boolean; expanded?: Partial<ExpandedStatus> } = {},
+) {
   let expanded = options.initialExpanded === true;
   let toggles = 0;
   const widget = new StatusWidget({
     collapsed: COLLAPSED,
-    expanded: STATUS,
+    expanded: { ...EXPANDED, ...options.expanded },
     isExpanded: () => expanded,
     onToggle: () => {
       expanded = !expanded;
@@ -112,24 +125,70 @@ describe("StatusWidget", () => {
     }
   });
 
-  it("truncates with a trailing ellipsis and keeps left-side colors on narrow widths", () => {
-    const { widget } = createWidget({ initialExpanded: true });
-    for (const width of [40, 20]) {
-      const lines = widget.render(width);
-      expect(lines).toHaveLength(1);
-      const line = lines[0] ?? "";
-      expect(line).not.toContain("\n");
-      expect(visibleWidth(line)).toBe(width);
-      const plain = stripAnsi(line);
-      expect(plain).toContain("mem G");
-      expect(plain.trimEnd().endsWith("…")).toBe(true);
-      expect(line).toContain(`${MUTED}mem G${RESET}`);
-      expect(line).toContain(`${GREEN}12%${RESET}`);
-    }
+  it("drops capture stats, then domain badges, then pending writes as the width shrinks", () => {
+    const capture = `${MUTED}capture 2 provisional pending · 6 refused${RESET}`;
+    const pending = `${MUTED}pending: 1 (dream 1)${RESET}`;
+    const { widget } = createWidget({ initialExpanded: true, expanded: { capture, pending } });
 
-    const narrow = widget.render(40)[0] ?? "";
-    expect(stripAnsi(narrow)).toContain("domains");
-    expect(stripAnsi(widget.render(20)[0] ?? "")).not.toContain("domains");
+    const all = widget.render(140)[0] ?? "";
+    expect(visibleWidth(all)).toBe(140);
+    expect(stripAnsi(all)).toContain("capture 2 provisional pending · 6 refused");
+    expect(stripAnsi(all)).toContain("pending: 1 (dream 1)");
+    expect(stripAnsi(all)).not.toContain("…");
+
+    const noCapture = widget.render(120)[0] ?? "";
+    expect(visibleWidth(noCapture)).toBe(120);
+    expect(stripAnsi(noCapture)).not.toContain("capture");
+    expect(stripAnsi(noCapture)).toContain("● code-style");
+    expect(stripAnsi(noCapture)).toContain("pending: 1 (dream 1)");
+    expect(stripAnsi(noCapture)).not.toContain("…");
+
+    const partialBadges = widget.render(80)[0] ?? "";
+    expect(visibleWidth(partialBadges)).toBe(80);
+    const partialPlain = stripAnsi(partialBadges);
+    expect(partialPlain).toContain("● self");
+    expect(partialPlain).toContain("● pi-plugin");
+    expect(partialPlain).toContain("+1");
+    expect(partialPlain).not.toContain("● code-style");
+    expect(partialPlain).toContain("pending: 1 (dream 1)");
+    expect(partialPlain).not.toContain("capture");
+    expect(partialPlain).not.toContain("…");
+
+    const compactDomains = widget.render(60)[0] ?? "";
+    expect(visibleWidth(compactDomains)).toBe(60);
+    const compactPlain = stripAnsi(compactDomains);
+    expect(compactPlain).toContain("domains 3");
+    expect(compactPlain).toContain("pending: 1 (dream 1)");
+    expect(compactPlain).not.toContain("● self");
+    expect(compactPlain).not.toContain("…");
+
+    const pendingOnly = widget.render(50)[0] ?? "";
+    expect(visibleWidth(pendingOnly)).toBe(50);
+    const pendingPlain = stripAnsi(pendingOnly);
+    expect(pendingPlain).toContain("pending: 1 (dream 1)");
+    expect(pendingPlain).not.toContain("domains");
+    expect(pendingPlain).not.toContain("…");
+
+    const domainsWithoutPending = widget.render(40)[0] ?? "";
+    expect(visibleWidth(domainsWithoutPending)).toBe(40);
+    const domainsPlain = stripAnsi(domainsWithoutPending);
+    expect(domainsPlain).toContain("mem G 12% · S 4%  │  domains 3");
+    expect(domainsPlain).not.toContain("pending");
+    expect(domainsPlain).not.toContain("● self");
+
+    const usageOnly = widget.render(20)[0] ?? "";
+    expect(visibleWidth(usageOnly)).toBe(20);
+    expect(stripAnsi(usageOnly).trimEnd()).toBe(" mem G 12% · S 4%");
+  });
+
+  it("truncates the usage line with a trailing ellipsis when even it does not fit", () => {
+    const { widget } = createWidget({ initialExpanded: true });
+    const line = widget.render(10)[0] ?? "";
+    expect(visibleWidth(line)).toBe(10);
+    const plain = stripAnsi(line);
+    expect(plain).toContain("mem G");
+    expect(plain.trimEnd().endsWith("…")).toBe(true);
+    expect(line).toContain(`${MUTED}mem G${RESET}`);
   });
 
   it("keeps the collapsed counts width-bounded on narrow columns", () => {

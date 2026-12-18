@@ -64,7 +64,7 @@ import { createListMemoriesTool } from "./tools/list-memories.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
-import { StatusWidget } from "./ui/status-widget.js";
+import { type ExpandedStatus, MUTED_COLOR, StatusWidget } from "./ui/status-widget.js";
 import { type UsageEntryTarget, UsageStore } from "./usage.js";
 
 const STATUS_WIDGET_KEY = "pi-dual-mem-status";
@@ -814,9 +814,16 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   });
 }
 
+interface CaptureCounts {
+  readonly active: number;
+  readonly outsideWindow: number;
+  readonly pending: number;
+  readonly refused: number;
+}
+
 interface StatusLines {
   readonly collapsed: string;
-  readonly expanded: string;
+  readonly expanded: ExpandedStatus;
 }
 
 async function buildStatus(
@@ -824,12 +831,7 @@ async function buildStatus(
   ctx: ExtensionContext,
   indexLimit: number,
   pending: readonly PendingWrite[] = [],
-  capture?: {
-    readonly active: number;
-    readonly outsideWindow: number;
-    readonly pending: number;
-    readonly refused: number;
-  },
+  capture?: CaptureCounts,
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -862,32 +864,50 @@ async function buildStatus(
     }
     const separator = `\x1b[${MUTED_COLOR}m│\x1b[0m`;
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
-    const badges = renderDomainBadges(libraries.map((library) => library.location));
     const domainCount = libraries.filter((library) => library.location !== "global").length;
     const pendingSuffix =
       pending.length === 0 ? "" : `  ${separator}  ${stylePending("pending", pending.length)}`;
     const pendingDetail =
       pending.length === 0
-        ? ""
-        : `  ${separator}  \x1b[${MUTED_COLOR}m${formatPendingSummary(pending)} · /dual-mem pending\x1b[0m`;
-    const captureDetail =
-      capture === undefined ||
-      (capture.active === 0 &&
-        capture.outsideWindow === 0 &&
-        capture.pending === 0 &&
-        capture.refused === 0)
-        ? ""
-        : `  ${separator}  \x1b[${MUTED_COLOR}mcapture ${capture.active} active · ${capture.outsideWindow} outside · provisional ${capture.pending} pending · ${capture.refused} refused\x1b[0m`;
+        ? undefined
+        : `\x1b[${MUTED_COLOR}m${formatPendingSummary(pending)}\x1b[0m`;
+    const captureDetail = formatCaptureDetail(capture);
+    const expanded: ExpandedStatus = {
+      usage: parts.join(` ${dot} `),
+      domainsLabel: `\x1b[${MUTED_COLOR}mdomains\x1b[0m`,
+      domains: renderDomainBadges(libraries.map((library) => library.location)),
+      domainsCompact: styleCount("domains", domainCount),
+      ...(captureDetail === undefined ? {} : { capture: captureDetail }),
+      ...(pendingDetail === undefined ? {} : { pending: pendingDetail }),
+    };
     return {
       collapsed: `${countParts.join(` ${dot} `)}  ${separator}  ${styleCount("domains", domainCount)}${pendingSuffix}`,
-      expanded: `${parts.join(` ${dot} `)}  ${separator}  ${badges}${captureDetail}${pendingDetail}`,
+      expanded,
     };
   } catch {
-    return { collapsed: "memory unavailable", expanded: "memory unavailable" };
+    return {
+      collapsed: "memory unavailable",
+      expanded: {
+        usage: "memory unavailable",
+        domainsLabel: "",
+        domains: [],
+        domainsCompact: "",
+      },
+    };
   }
 }
 
-const MUTED_COLOR = "38;2;118;129;134";
+function formatCaptureDetail(capture: CaptureCounts | undefined): string | undefined {
+  if (capture === undefined) return undefined;
+  const fields: string[] = [];
+  if (capture.active > 0) fields.push(`${capture.active} active`);
+  if (capture.outsideWindow > 0) fields.push(`${capture.outsideWindow} outside`);
+  if (capture.pending > 0) fields.push(`${capture.pending} provisional pending`);
+  if (capture.refused > 0) fields.push(`${capture.refused} refused`);
+  return fields.length === 0
+    ? undefined
+    : `\x1b[${MUTED_COLOR}mcapture ${fields.join(" · ")}\x1b[0m`;
+}
 
 /** Muted label with a usage percentage colored green, amber or red at 70% and 90%. */
 function styleUsage(label: string, percent: number): string {
@@ -914,12 +934,12 @@ const DOMAIN_BADGE_COLORS = [
 ];
 
 /** Colored badges naming this session's self and active shared domains. */
-function renderDomainBadges(locations: readonly string[]): string {
+function renderDomainBadges(locations: readonly string[]): string[] {
   const badges = ["\x1b[38;2;104;183;141m● self\x1b[0m"];
   const shared = locations.filter((location) => location !== "global" && location !== "self");
   shared.forEach((name, index) => {
     const color = DOMAIN_BADGE_COLORS[index % DOMAIN_BADGE_COLORS.length] ?? "38;2;167;152;215";
     badges.push(`\x1b[${color}m● ${name}\x1b[0m`);
   });
-  return `\x1b[${MUTED_COLOR}mdomains\x1b[0m  ${badges.join("  ")}`;
+  return badges;
 }
