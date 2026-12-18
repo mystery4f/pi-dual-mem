@@ -27,20 +27,20 @@
 - 规则整理在生成候选前先过内容安全扫描；命中以下任一类时不产生普通候选，而是写入隔离区：
   - 注入形状文本：伪造的 `<dual-mem-*>` / section 闭合标签、角色标记（system/developer/assistant）、系统提示覆盖句式。
   - 秘密形状文本：已知 token 前缀、`api_key = ...` / `password: ...` 赋值、Bearer token、私钥 PEM。
-- 隔离区位置：`<dataDir>/quarantine/`，与 `entries/` 分离，不被条目扫描、注入、索引或备份树读取。每个隔离项保存 id、来源（`capture`，兼容保留值 `model`）、命中规则、脱敏后的预览、原文本哈希、创建时间；原秘密不落盘。
+- 隔离区位置：`<dataDir>/quarantine/`，与 `entries/` 分离，不被条目扫描、注入或索引读取。每个隔离项保存 id、来源（`capture`，兼容保留值 `model`）、命中规则、脱敏后的预览、原文本哈希、创建时间；原秘密不落盘。
 - 管理命令：`/dual-mem quarantine` 列出项，`/dual-mem quarantine show <id>` 查看脱敏预览，`/dual-mem quarantine delete <id>` 删除。隔离项不能直接 confirm；需要用户重新手动输入或修正后走 `dual_mem_upsert`。
 - 隔离区不调用模型、不联网，不进入会话快照。
 
 ### 存储
 
-- 新增侧车 `<dataDir>/provenance.json`（版本 1，按“条目目录相对 dataDir 路径 + name”作键），记录 `level`、`source`（`upsert` / `confirm` / `curate-heuristic` / `curate-model`（保留值） / `legacy`）、`createdAt`；不写在条目 frontmatter，不写 `changes.jsonl`，不改 `.bak` 语义。
+- 新增侧车 `<dataDir>/provenance.json`（版本 1，按“条目目录相对 dataDir 路径 + name”作键），记录 `level`、`source`（`upsert` / `confirm` / `curate-heuristic` / `curate-model`（保留值） / `legacy`）、`createdAt`；不写在条目 frontmatter，不写 `changes.jsonl`，不改变改动日志语义。
 - 写入遵循原子替换与锁（`withLock`）；`upsert`、`confirm`、`delete`、`move`、`undo` 维护归属：删除时移除，move 搬迁，undo 跟条目一起回滚或按条目恢复默认 `manual`。
 - 侧车损坏时 fail closed：所有条目标为 `capture` 且不进入注入，`/dual-mem status` 报错路径，允许 `provenance reset` 重建为 legacy/manual。
 - 写入失败不阻塞记忆正文保存，但该条按 `capture` 处理直到来源可确认。
 
 ## 被否决的选项
 
-- **写进 frontmatter**：`parseEntryFile` 拒绝未知键，手改旧文件会失效；每次确认都改条目并刷新 modified，破坏备份与 undo 语义。
+- **写进 frontmatter**：`parseEntryFile` 拒绝未知键，手改旧文件会失效；每次确认都改条目并刷新 modified，破坏 undo 语义。
 - **把隔离项写进 `entries/` 或 pending 队列**：条目扫描、注入和 confirm 都可能碰到它们，等于把不可信文本放进信任边界。
 - **只在展示层加标签、不改注入门禁**：捕获候选一旦被 confirm 就失去来源，无法判断条目是否来自不可信提取。
 - **自动确认低风险候选**：绕过用户确认，违背 #8 的 proposal-only 约束。

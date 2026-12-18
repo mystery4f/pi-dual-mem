@@ -35,7 +35,7 @@
 ### 迁移
 
 - 旧规则下由 `fork` 排在 `origin` 前生成的旧自身域目录（例：`domains/self/github.com__mystery4f__FlClash/`），切换到 #12 规则后有两种迁移方式：
-  - 改名：把目录改成新推导键的编码名（如 `domains/self/github.com__concord-net__FlClash/`），备份目录 `<dataDir>-bak/domains/self/...` 若存在一并改。
+  - 改名：把目录改成新推导键的编码名（如 `domains/self/github.com__concord-net__FlClash/`）；已移除的 `<dataDir>-bak/` 不再需要同步改名。
   - 别名桥接：用户级配置写 `projectAliases: { "github.com/concord-net/FlClash": "github.com/mystery4f/FlClash" }`。解析顺序是推导键、别名目标键、编码、目录，新推导键命中旧目录；之后可改名并删别名。旧 `projects/<旧编码键>/MEMORY.md` 同样被桥接，因为别名在旧布局迁移前应用，首次解析会把旧目录改名并机械转换成条目文件。
 - 多仓库合并：别名只改解析目标，不搬文件。先把各源仓库 `domains/self/<源编码键>/entries/` 的条目文件手工移到目标目录，同名或 slug 冲突人工处理（不自动合并，ADR-0007 / ADR-0015），再配置别名；迁移前保留副本。
 - 回退：删除别名或把目录改回旧编码键即可恢复原样。

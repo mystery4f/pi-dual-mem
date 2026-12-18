@@ -74,8 +74,8 @@ describe("renderSectionsForPrompt", () => {
 
 describe("displayMemoryPath", () => {
   it("shortens the home prefix and uses forward slashes", () => {
-    const home = "C:\\Users\\Administrator";
-    expect(displayMemoryPath("C:\\Users\\Administrator\\.pi\\agent\\dual-mem", home)).toBe(
+    const home = "C:\\Users\\me";
+    expect(displayMemoryPath("C:\\Users\\me\\.pi\\agent\\dual-mem", home)).toBe(
       "~/.pi/agent/dual-mem",
     );
     expect(displayMemoryPath("/home/me/.pi/agent/dual-mem", "/home/me")).toBe(

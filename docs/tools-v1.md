@@ -132,7 +132,7 @@
 ```
 ## 写入行为
 
-- 写入前把当前 `MEMORY.md` 复制为同目录 `MEMORY.md.bak`；复制失败则不写。`/dual-mem status` 显示备份路径。
+- 写入直接在目标文件写盘；v3 起条目为 `entries/<slug>.md`，不保留自动 `.bak` 备份，`/dual-mem status` 也不显示备份路径。
 - 每个 `MEMORY.md` 使用同目录 `.lock`，采用 `proper-lockfile` 语义：等待 2 秒，超过 10 秒视为残留锁；超时返回“另一个会话正在写，稍后重试”，文件不变。
 - 数据目录或文件不可读时，四个工具都返回 `E_MEMORY_UNAVAILABLE`，附路径与修复提示，不写盘；注入侧按空库处理。
 - 文件读写一律 UTF-8 无 BOM、LF；读入接受 CRLF 并归一化，拒绝 UTF-16 并提示转 UTF-8。

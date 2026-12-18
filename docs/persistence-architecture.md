@@ -3,7 +3,7 @@ English | [简体中文](persistence-architecture.zh-CN.md)
 
 This document is the user-facing map of every file and directory `pi-dual-mem` writes or reads as state. It describes the current source, not a future proposal. It is intentionally read-only: no storage format, migration, or behavior is changed by this document.
 
-Verified against the current source on 2026-12-17. Paths under the data directory are shown relative to it unless they are configuration files.
+Verified against the current source on 2026-12-18. Paths under the data directory are shown relative to it unless they are configuration files.
 
 ## TL;DR
 
@@ -30,7 +30,7 @@ Windows/POSIX differences:
 
 | Store | Location | Format | Authority and owner |
 | --- | --- | --- | --- |
-| User config | `<agentDir>/pi-dual-mem.json` | JSON | Plugin settings; written only by `addDomainDefinition()` in `src/config-writer.ts` |
+| User config | `<agentDir>/pi-dual-mem.json` | JSON | Plugin settings; written by `addDomainDefinition()` and `fillConfigDefaults()` in `src/config-writer.ts` |
 | Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Read-only for the plugin; only `domains`, `writePolicy`, and tolerated `$schema` |
 | Schema | repo root `pi-dual-mem.schema.json` | JSON Schema draft-07 | Static package file; referenced by `$schema` URL, never written at runtime |
 | Entries | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
@@ -59,11 +59,11 @@ Purpose: the only file for plugin-wide settings. It is flat JSON (not YAML), rea
 
 Owned keys follow `pi-dual-mem.schema.json`: `dataDir`, four character limits (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `writePolicy`, `curate.*`, `capture.*`, `dream.model`, `dream.nightly`, `dream.sessionEnd`, `dream.durable`, `semantic.provider`, `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, and `domains` (project-level). The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
 
-Writer: `addDomainDefinition()` in `src/config-writer.ts`, reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool. It reads the existing object, validates the new domain name/description and existing `domainDefinitions` shape, then:
+Writers: `addDomainDefinition()` and `fillConfigDefaults()` in `src/config-writer.ts`. `addDomainDefinition()` is reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool; it validates the new domain name/description and existing `domainDefinitions` shape. `fillConfigDefaults()` is reached from `/dual-mem config fill` and adds every missing default key. Both read the existing object and, when the file changes:
 
-- copies an existing file to `<configPath>.bak` (overwriting the previous backup),
-- writes `<configPath>.tmp`,
-- atomically renames the temporary file to the config path.
+- copy an existing file to `<configPath>.bak` (overwriting the previous backup),
+- write `<configPath>.tmp`,
+- atomically rename the temporary file to the config path.
 
 Refusals leave the file byte-for-byte unchanged. There is no lock around this config write. On a failed write a `.tmp` file may remain. The plugin preserves unknown existing keys when rewriting after a successful validation, and writes `$schema` first when setting a domain definition.
 
@@ -74,10 +74,11 @@ Example:
   "$schema": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
   "dataDir": "~/.pi/agent/dual-mem",
   "domainDefinitions": {
-    "pi-plugin": { "name": "pi-plugin", "description": "Knowledge about Pi plugins" }
+    "pi-plugin": "Knowledge about Pi plugins"
   },
-  "capture": { "assistant": false, "thinking": false },
-  "dream": { "model": null }
+  "capture.assistant": false,
+  "capture.thinking": false,
+  "dream.model": null
 }
 ```
 
@@ -103,7 +104,7 @@ Purpose: editor validation for user and project config files. It lives at the pa
 
 `MemoryLocation` is `"global"`, `"self"`, or a shared domain name. Shared stores are resolved in activation order; undefined active domains are skipped with a warning.
 
-Legacy layout: an older `<dataDir>/projects/<encodedKey>/MEMORY.md` (and optional `.dates.json`) is migrated on first resolution if the self-domain directory does not exist. The old directory is renamed to `domains/self/<encodedKey>/`, each `MEMORY.md` line becomes an entry file, and the original is kept as `MEMORY.md.bak` next to the entries directory. If both old and new directories exist, the old one is left untouched with a warning. The migration is idempotent and runs only while the legacy file/directory exists; see `migrateLegacyProject()` and `convertLegacyMemoryFile()` in `src/domain-store.ts`.
+Legacy layout: an older `<dataDir>/projects/<encodedKey>/MEMORY.md` (and optional `.dates.json`) is migrated on first resolution if the self-domain directory does not exist. The old directory is renamed to `domains/self/<encodedKey>/`, each `MEMORY.md` line becomes an entry file, and the original is kept as `MEMORY.md.bak` next to the entries directory. Legacy `notes/`, `MEMORY.md.dates.json`, and dated `MEMORY.md.bak.*` are not converted or moved; they stay inside `domains/self/<encodedKey>/`. If both old and new directories exist, the old one is left untouched with a warning. The migration is idempotent and runs only while the legacy file/directory exists; see `migrateLegacyProject()` and `convertLegacyMemoryFile()` in `src/domain-store.ts`.
 
 ### Entry file format
 
@@ -417,6 +418,7 @@ Authority rules:
 | `dreams/projects/<key>/checkpoint.json` | Do not delete during a run; backup before manual edit | Next load starts a fresh checkpoint; loses rounds and archive-retry state |
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
 | `dreams/session-end/<key>.json` | Safe to delete when no session-end run is active; next session recreates the baseline | Loses last activity baseline and error info; entries/reports unaffected |
+| `dream-durable/<key>/` | Safe to delete when no durable run is active; next session rebuilds the conversation and checkpoint | Loses durable conversation and checkpoint state; entries and reports unaffected |
 | `dreams` lock `captures/<key>/dream.lock` | Leave alone; stale after 10 minutes | Removing while a run is active can allow a duplicate dream run |
 | `domain-detectors/tsconfig.json` | Delete to let plugin regenerate | Editor/type-check config recreated on next load; user `*.domain.ts` files remain |
 | Pi session snapshot/session-domains entries | Reset with `/dual-mem refresh` or `/dual-mem domains`; discard with session | Regenerated or falls back to config; no memory entries changed |

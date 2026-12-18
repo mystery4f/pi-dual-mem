@@ -12,7 +12,7 @@
 import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { DomainDefinition } from "./config.js";
-import { firstSentence, slugForName } from "./entry-file.js";
+import { firstSentence, parseEntryFile, slugForName } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
 import { isMemoryCategory, normalizeLineEndings, parseMemory, stripBom } from "./memory.js";
 import {
@@ -158,7 +158,8 @@ export async function migrateLegacyProject(
  * Convert one line-based MEMORY.md into entry files next to it, then keep the
  * original as MEMORY.md.bak. Each list line becomes one entry: the type is
  * the original category, the name is the first sentence (cut at 120), the
- * whole line (content part) becomes the body. Idempotent through the `.bak`.
+ * whole line (content part) becomes the body. Re-running after an interruption
+ * skips entries already written with the same name, type and body.
  */
 export async function convertLegacyMemoryFile(
   memoryPath: string,
@@ -189,10 +190,30 @@ export async function convertLegacyMemoryFile(
     const slug = slugForName(name);
     let file = join(entriesDir, `${slug}.md`);
     let attempt = 1;
+    let alreadyPresent = false;
     while (await pathExists(file)) {
+      let existingRaw: string | undefined;
+      try {
+        existingRaw = await readFile(file, "utf8");
+      } catch {
+        existingRaw = undefined;
+      }
+      if (existingRaw !== undefined) {
+        const existing = parseEntryFile(existingRaw, file);
+        if (
+          "entry" in existing &&
+          existing.entry.name === name &&
+          existing.entry.type === type &&
+          existing.entry.body === entry.content
+        ) {
+          alreadyPresent = true;
+          break;
+        }
+      }
       attempt += 1;
       file = join(entriesDir, `${slug}-${attempt}.md`);
     }
+    if (alreadyPresent) continue;
     const text = [
       "---",
       `name: ${name}`,

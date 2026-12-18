@@ -214,10 +214,12 @@ describe("EntryStore.read", () => {
     const added = await store.upsert({ name: "fact", type: "gotcha", body: "body" });
     if (!added.ok) throw new Error("expected ok");
     await store.upsert({ name: "fact", type: "gotcha", body: "body two" });
+    await writeFile(join(dir, "fact.md.bak"), "stale backup\n", "utf8");
     const state = await store.read();
     expect(state.entries).toHaveLength(1);
     expect(state.entries[0]?.body ?? "").toBe("body two");
     expect(added.value.file).toContain("fact");
+    expect(state.invalid).toHaveLength(0);
   });
 });
 

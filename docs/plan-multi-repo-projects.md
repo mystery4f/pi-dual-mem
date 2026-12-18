@@ -31,7 +31,7 @@
 ### 旧自身域目录（#12 规则切换）
 
 - 旧规则可能把 `fork` 键写进目录，例如 `domains/self/github.com__mystery4f__FlClash/`；新规则推导出 `github.com/concord-net/FlClash`。
-- 直接改名：把 `domains/self/github.com__mystery4f__FlClash/` 改名为 `domains/self/github.com__concord-net__FlClash/`；备份目录 `<dataDir>-bak/domains/self/...` 若存在一并改名。
+- 直接改名：把 `domains/self/github.com__mystery4f__FlClash/` 改名为 `domains/self/github.com__concord-net__FlClash/`；已移除的 `<dataDir>-bak/` 不再需要同步改名。
 - 别名桥接（不改目录）：在用户级 `pi-dual-mem.json` 写
   `projectAliases: { "github.com/concord-net/FlClash": "github.com/mystery4f/FlClash" }`。
   解析顺序是「推导键 → 别名目标键 → 编码 → 目录」，因此新推导键会命中旧目录；之后可改名并删掉别名恢复干净状态。

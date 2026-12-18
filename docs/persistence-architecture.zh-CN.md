@@ -4,7 +4,7 @@
 
 本文是 `pi-dual-mem` 读取或写入的所有状态文件和目录的用户向地图。它描述当前源码，不是未来提案；本文只读，不改变任何存储格式、迁移或行为。
 
-已按 2026-12-17 的当前源码核对。除非特别说明为配置文件，数据目录下的路径都相对于该目录。
+已按 2026-12-18 的当前源码核对。除非特别说明为配置文件，数据目录下的路径都相对于该目录。
 
 ## 摘要
 
@@ -31,7 +31,7 @@ Windows 与 POSIX 的差异：
 
 | 存储 | 位置 | 格式 | 权威性与所有者 |
 | --- | --- | --- | --- |
-| 用户配置 | `<agentDir>/pi-dual-mem.json` | JSON | 插件设置；只由 `src/config-writer.ts` 中的 `addDomainDefinition()` 写入 |
+| 用户配置 | `<agentDir>/pi-dual-mem.json` | JSON | 插件设置；由 `src/config-writer.ts` 中的 `addDomainDefinition()` 和 `fillConfigDefaults()` 写入 |
 | 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 插件只读；只允许 `domains`、`writePolicy`，以及被容忍的 `$schema` |
 | Schema | 仓库根 `pi-dual-mem.schema.json` | JSON Schema draft-07 | 静态包文件；通过 `$schema` URL 引用，运行时从不写入 |
 | 条目 | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
@@ -60,7 +60,7 @@ Windows 与 POSIX 的差异：
 
 拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`dream.nightly`、`dream.sessionEnd`、`dream.durable`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
 
-写入者：`src/config-writer.ts` 中的 `addDomainDefinition()`，由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发。它读取现有对象，校验新域的名字/说明和现有 `domainDefinitions` 形状，然后：
+写入者：`src/config-writer.ts` 中的 `addDomainDefinition()` 和 `fillConfigDefaults()`。`addDomainDefinition()` 由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发，校验新域的名字/说明和现有 `domainDefinitions` 形状；`fillConfigDefaults()` 由 `/dual-mem config fill` 触发，补上所有缺失的默认键。两者都读取现有对象，并在文件发生变化时：
 
 - 把现有文件复制到 `<configPath>.bak`（覆盖上一个备份）；
 - 写入 `<configPath>.tmp`；
@@ -75,10 +75,11 @@ Windows 与 POSIX 的差异：
   "$schema": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
   "dataDir": "~/.pi/agent/dual-mem",
   "domainDefinitions": {
-    "pi-plugin": { "name": "pi-plugin", "description": "Knowledge about Pi plugins" }
+    "pi-plugin": "Knowledge about Pi plugins"
   },
-  "capture": { "assistant": false, "thinking": false },
-  "dream": { "model": null }
+  "capture.assistant": false,
+  "capture.thinking": false,
+  "dream.model": null
 }
 ```
 
@@ -104,7 +105,7 @@ Windows 与 POSIX 的差异：
 
 `MemoryLocation` 是 `"global"`、`"self"` 或共享域名。共享库按激活顺序解析；未定义的激活域会跳过并警告。
 
-旧布局：较旧的 `<dataDir>/projects/<encodedKey>/MEMORY.md`（以及可选的 `.dates.json`）会在首次解析时迁移，前提是自身域目录不存在。旧目录重命名为 `domains/self/<encodedKey>/`，`MEMORY.md` 的每一行变成一个条目文件，原始文件保留为条目目录旁边的 `MEMORY.md.bak`。如果新旧目录都存在，旧目录保持不动并警告。迁移是幂等的，只在旧文件/目录存在时运行；见 `src/domain-store.ts` 中的 `migrateLegacyProject()` 和 `convertLegacyMemoryFile()`。
+旧布局：较旧的 `<dataDir>/projects/<encodedKey>/MEMORY.md`（以及可选的 `.dates.json`）会在首次解析时迁移，前提是自身域目录不存在。旧目录重命名为 `domains/self/<encodedKey>/`，`MEMORY.md` 的每一行变成一个条目文件，原始文件保留为条目目录旁边的 `MEMORY.md.bak`。旧的 `notes/`、`MEMORY.md.dates.json` 和带日期的 `MEMORY.md.bak.*` 不转换也不移动，留在 `domains/self/<encodedKey>/` 内。如果新旧目录都存在，旧目录保持不动并警告。迁移是幂等的，只在旧文件/目录存在时运行；见 `src/domain-store.ts` 中的 `migrateLegacyProject()` 和 `convertLegacyMemoryFile()`。
 
 ### 条目文件格式
 

@@ -69,9 +69,16 @@ describe("migrateLegacyProject", () => {
       join(legacy, "MEMORY.md"),
       "# Project memory (legacy-key)\n\n- [gotcha] old entry\n",
     );
+    await mkdir(join(legacy, "notes"), { recursive: true });
+    await writeFile(join(legacy, "notes", "detail.md"), "detail\n", "utf8");
+    await writeFile(join(legacy, "MEMORY.md.dates.json"), "{}", "utf8");
+    await writeFile(join(legacy, "MEMORY.md.bak.20260101T000000"), "older\n", "utf8");
     const warnings: string[] = [];
     await migrateLegacyProject(legacy, join(dataDir, "domains", "self", "legacy-key"), warnings);
     const migrated = join(dataDir, "domains", "self", "legacy-key");
+    expect(await readdir(migrated)).toEqual(
+      expect.arrayContaining(["notes", "MEMORY.md.dates.json", "MEMORY.md.bak.20260101T000000"]),
+    );
     expect(await readdir(migrated)).toContain("MEMORY.md.bak");
     expect(await readFile(join(migrated, "MEMORY.md.bak"), "utf8")).toContain("old entry");
     expect(await listEntryFiles(join(migrated, "entries"))).toHaveLength(1);
@@ -99,6 +106,8 @@ describe("convertLegacyMemoryFile", () => {
   it("converts one line-based entry into one entry file and keeps MEMORY.md.bak", async () => {
     const dir = join(dataDir, "conv");
     await mkdir(dir, { recursive: true });
+    await mkdir(join(dir, "entries"), { recursive: true });
+    await writeFile(join(dir, "entries", "ignored.md.bak"), "stale backup\n", "utf8");
     const memoryPath = join(dir, "MEMORY.md");
     await writeFile(
       memoryPath,
@@ -156,6 +165,19 @@ describe("convertLegacyMemoryFile", () => {
       convertLegacyMemoryFile(join(dir, "MEMORY.md"), join(dir, "entries"), warnings),
     ).rejects.toThrow();
     expect(await listEntryFiles(join(dir, "entries"))).toHaveLength(1);
+  });
+
+  it("keeps entries already written when MEMORY.md survives an interrupted conversion", async () => {
+    const dir = join(dataDir, "resume");
+    await mkdir(dir, { recursive: true });
+    const memoryPath = join(dir, "MEMORY.md");
+    const content = "- [gotcha] first line\n- [convention] second line\n";
+    await writeFile(memoryPath, content, "utf8");
+    const warnings: string[] = [];
+    await convertLegacyMemoryFile(memoryPath, join(dir, "entries"), warnings);
+    await writeFile(memoryPath, content, "utf8");
+    await convertLegacyMemoryFile(memoryPath, join(dir, "entries"), warnings);
+    expect(await listEntryFiles(join(dir, "entries"))).toHaveLength(2);
   });
 
   it("returns without touching anything when the memory file has no entries", async () => {

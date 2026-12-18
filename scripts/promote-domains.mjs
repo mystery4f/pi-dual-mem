@@ -72,7 +72,9 @@ async function listEntryFiles(dir) {
   try {
     const children = await readdir(dir, { withFileTypes: true });
     return children
-      .filter((child) => child.isFile() && child.name.endsWith(".md"))
+      .filter(
+        (child) => child.isFile() && child.name.endsWith(".md") && !child.name.endsWith(".md.bak"),
+      )
       .map((child) => join(dir, child.name))
       .sort();
   } catch {

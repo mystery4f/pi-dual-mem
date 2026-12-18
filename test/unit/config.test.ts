@@ -389,9 +389,9 @@ describe("defaultUserConfig", () => {
     expect(defaultUserConfig("/home/me/.pi/agent", "/home/me").dataDir).toBe(
       "~/.pi/agent/dual-mem",
     );
-    expect(
-      defaultUserConfig("C:\\Users\\Administrator\\.pi\\agent", "C:\\Users\\Administrator").dataDir,
-    ).toBe("~/.pi/agent/dual-mem");
+    expect(defaultUserConfig("C:\\Users\\me\\.pi\\agent", "C:\\Users\\me").dataDir).toBe(
+      "~/.pi/agent/dual-mem",
+    );
   });
 
   it("normalizes a dataDir outside the home directory with forward slashes", () => {

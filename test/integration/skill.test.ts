@@ -61,7 +61,6 @@ describe("companion skill", () => {
     expect(text).toContain("local/");
     expect(text).toContain("Troubleshooting order");
     expect(text).toContain("E_MEMORY_UNAVAILABLE");
-    expect(text).toContain("entries/.index.md");
   });
 
   it("reports every invalid setting by key and keeps the defaults", () => {

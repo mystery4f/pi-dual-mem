@@ -25,7 +25,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0028。 |
+| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0031。 |
 | [`docs/semantic-search.md`](docs/semantic-search.md) | 可选语义检索的 provider、排序和隐私说明。 |
 | [`docs/eval-semantic.md`](docs/eval-semantic.md) | 语义检索 holdout 评估及局限。 |
 | [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | dream 周期和 UI 后续工作的交接。 |
@@ -37,7 +37,7 @@
 - **自身域**：每个项目自动激活的专属记忆库。
 - **共享域**：按名字复用的库，例如 `pi-plugin`、`git`、`java`；可显式声明，也可由内置识别器自动激活。
 - **只注入索引**：进入提示词的只有条目名、描述、分类和使用信息；正文按需读取。
-- **写入安全**：可配置 `writePolicy`（`auto`、`confirm`、`off`）、待确认写入、备份、变更日志和撤销。
+- **写入安全**：可配置 `writePolicy`（`auto`、`confirm`、`off`）、待确认写入、配置备份、变更日志和撤销。
 - **信任与审计**：来源标签、注入/读取/列表计数，以及被隔离的不安全候选。
 - **可选检索与 dreaming**：通过外部命令实现本地语义检索；手动 dream 周期只提出候选，不直接写入记忆；可选的夜间调度会在会话打开时运行同一周期。
 
@@ -55,7 +55,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 
 ## 命令与工具
 
-扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`confirm`、`reject`、`curate`、`dream-run`、`quarantine` 和 `refresh`。
+扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`confirm`、`reject`、`pending`、`domain new`、`config fill`、`dream-run`、`quarantine` 和 `refresh`。
 
 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
 

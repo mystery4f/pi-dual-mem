@@ -3,7 +3,7 @@
  * file (`<agentDir>/pi-dual-mem.json`). The definition is what makes a domain name usable from every
  * project; creating it never touches a project's activation list. The tool and
  * `/dual-mem domain new` share the same write path, so both produce exactly the
- * same settings shape and both leave a `settings.json.bak` behind.
+ * same settings shape and both leave a `pi-dual-mem.json.bak` behind.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */

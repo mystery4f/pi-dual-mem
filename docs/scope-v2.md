@@ -8,7 +8,7 @@
 - 候选只是提议：任何候选都进现有的待确认队列，由人用 `/dual-mem confirm <id> [global|self|<domain>]` 落盘；整理器不绕过写策略直接写库（ADR-0010 的状态机，写入安全性见 ADR-0009）。
 - 落点沿用 v3 领域模型：全局库（`global/entries/<slug>.md`）只收绝对通用的事实，不收日志（ADR-0013）；自身域（`domains/self/<编码后的项目键>/entries/<slug>.md`）收本仓库的事实，共享域（`domains/shared/<域名>/entries/<slug>.md`）收一类工作的事实（ADR-0015）。单机、单次的事实不进任何库，整理器也不提议它们。
 - 容量规则沿用 v3：条目正文上限 4,000 字符、描述上限 200、每库索引预算 `indexCharLimit` 12,000、注入总预算 `injectionCharLimit` 30,000；超限时拒绝写入或按预算截断注入索引，不自动摘要、不自动淘汰（ADR-0007/0016）。
-- 注入只发索引行（`dual-mem-global` / `dual-mem-domains` / `dual-mem-guidance`），快照仍按会话冻结（ADR-0004）；确认一条候选等于对目标库的一次普通条目文件写入：写 `entries/<slug>.md`、留 `.bak`、记 `changes.jsonl` 并按索引预算检查。
+- 注入只发索引行（`dual-mem-global` / `dual-mem-domains` / `dual-mem-guidance`），快照仍按会话冻结（ADR-0004）；确认一条候选等于对目标库的一次普通条目文件写入：写 `entries/<slug>.md`、记 `changes.jsonl`（v3 起不生成条目 `.bak`）并按索引预算检查。
 - 默认配置下整场会话零额外模型调用；要花模型调用的那部分必须显式开启并点名模型。
 - 对外名字带前缀（ADR-0012）：新增的只有命令子命令、一个自定义消息类型和一组设置键（`curate.*`），不加工具。
 
@@ -30,7 +30,7 @@
 
 候选复用待确认队列（`src/pending.ts` 的 `PendingWrite`），只多来源与证据两个字段，不另起一套状态机。候选只活在当前进程，会话结束即消失。
 
-确认候选时按普通条目写入落盘：目标库的 `entries/<slug>.md` 出现新文件（或更新同名条目），旧文件留 `.bak`，`changes.jsonl` 记录一条带 `scope` / `domain` / `storePath` 的改动，下一会话或 `/dual-mem refresh` 后新索引行进入注入。
+确认候选时按普通条目写入落盘：目标库的 `entries/<slug>.md` 出现新文件（或更新同名条目），`changes.jsonl` 记录一条带 `scope` / `domain` / `storePath` 的改动（v3 起不生成条目 `.bak`），下一会话或 `/dual-mem refresh` 后新索引行进入注入。
 
 ### 整理器一：规则整理（零模型调用）
 
@@ -87,7 +87,7 @@
 | 带跨项目标记的句子提议为 `global`，点名称已激活共享域的句子提议到该域，其余为自身域 | `test/unit/curate.test.ts` |
 | 含密钥形态字符串的句子不提议 | `test/unit/curate.test.ts` |
 | 会超限的候选在确认前就被标出；确认后库不被写坏，返回与普通写入相同的「未保存」 | `test/integration/command.test.ts` |
-| `/dual-mem confirm <id>` 走普通写入：容量检查、条目 `.bak`、`changes.jsonl` 与卡片都和工具写入一致 | `test/integration/command.test.ts`、`test/integration/render.test.ts` |
+| `/dual-mem confirm <id>` 走普通写入：容量检查、`changes.jsonl` 与卡片都和工具写入一致（v3 起无条目 `.bak`） | `test/integration/command.test.ts`、`test/integration/render.test.ts` |
 | `/dual-mem reject <id>` 之后队列里没有它，库没有变化 | `test/integration/command.test.ts` |
 | 规则整理在标注样本集上达到文档记录的精确率/召回率阈值 | `test/unit/curation-eval.test.ts`、`eval/curation/holdout.jsonl`、`docs/eval-curation.md` |
 | 确定性回放夹具验证候选队列与确认/拒绝落盘决策，且不调用模型 | `test/integration/curation-replay.test.ts`、`eval/curation/replay.json` |
