@@ -1,6 +1,6 @@
 /**
- * Portable display paths for memory output: forward slashes and `~` for the
- * user's home directory.
+ * Portable `~` paths: forward slashes and `~` for the user's home directory.
+ * Used by memory output paths and by config defaults (e.g. `dataDir`).
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */

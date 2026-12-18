@@ -15,6 +15,7 @@ import {
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   DEFAULT_INJECTION_CHAR_LIMIT,
+  defaultUserConfig,
   isValidDomainName,
   legacySettingsWarning,
   loadConfig,
@@ -30,6 +31,8 @@ describe("resolveConfig", () => {
     expect(nested.dataDir).toBe(join(homedir(), "pi-dual-mem-data"));
     const windowsStyle = resolveConfig({ dataDir: "~\\pi-dual-mem-data" });
     expect(windowsStyle.dataDir).toBe(join(homedir(), "pi-dual-mem-data"));
+    const portable = resolveConfig({ dataDir: "~/.pi/agent/dual-mem" });
+    expect(portable.dataDir).toBe(join(homedir(), ".pi", "agent", "dual-mem"));
   });
 
   it("uses the documented defaults when no settings are present", () => {
@@ -378,5 +381,20 @@ describe("loadConfig files", () => {
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.dream?.model ?? null).toBeNull();
     expect(config.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(true);
+  });
+});
+
+describe("defaultUserConfig", () => {
+  it("writes dataDir in portable ~ form when agentDir sits under the home directory", () => {
+    expect(defaultUserConfig("/home/me/.pi/agent", "/home/me").dataDir).toBe(
+      "~/.pi/agent/dual-mem",
+    );
+    expect(
+      defaultUserConfig("C:\\Users\\Administrator\\.pi\\agent", "C:\\Users\\Administrator").dataDir,
+    ).toBe("~/.pi/agent/dual-mem");
+  });
+
+  it("normalizes a dataDir outside the home directory with forward slashes", () => {
+    expect(defaultUserConfig("/opt/agent", "/home/me").dataDir).toBe("/opt/agent/dual-mem");
   });
 });

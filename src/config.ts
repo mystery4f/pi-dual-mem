@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS, type DetectedDomain, detectBuiltInDomains } from "./builtin-domains.js";
+import { displayMemoryPath } from "./display-path.js";
 import { DETECTOR_OS_VALUES, type DetectorOs } from "./domain-detector.js";
 import { detectConfiguredDomains, detectFileDomains } from "./domain-detectors.js";
 import { DOMAIN_NAME_PATTERN, isValidDomainName, RESERVED_DOMAIN_NAMES } from "./domain-name.js";
@@ -694,9 +695,12 @@ export function projectConfigPath(cwd: string): string {
  * `$schema` and `projectKey` are intentionally absent: the writer adds the
  * schema pointer first, and the project key stays derived unless set by hand.
  */
-export function defaultUserConfig(agentDir: string): Record<string, unknown> {
+export function defaultUserConfig(
+  agentDir: string,
+  home: string = homedir(),
+): Record<string, unknown> {
   return {
-    dataDir: join(agentDir, "dual-mem"),
+    dataDir: displayMemoryPath(join(agentDir, "dual-mem"), home),
     domainDefinitions: {},
     domainDetectors: {},
     defaultDomains: [],

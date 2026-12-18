@@ -38,6 +38,8 @@ export interface DomainDefinitionWrite {
 export interface FillConfigDefaultsInput {
   /** The user config file to fill; callers pass `userConfigPath(agentDir)`. */
   readonly configPath: string;
+  /** Overrides the home directory for `~` defaults (tests). */
+  readonly home?: string;
 }
 
 export interface FillConfigDefaultsResult {
@@ -126,7 +128,7 @@ export async function fillConfigDefaults(
   const loaded = await loadConfigDocument(configPath);
   if (!loaded.ok) return loaded;
   const { raw, document } = loaded.value;
-  const defaults = defaultUserConfig(dirname(configPath));
+  const defaults = defaultUserConfig(dirname(configPath), input.home);
   const hasSchema = typeof document.$schema === "string";
   const schema = hasSchema ? (document.$schema as string) : SCHEMA_URL;
   const next: Record<string, unknown> = { $schema: schema };

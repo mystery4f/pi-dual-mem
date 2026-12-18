@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SCHEMA_URL } from "../../src/config.js";
 import { fillConfigDefaults } from "../../src/config-writer.js";
+import { displayMemoryPath } from "../../src/display-path.js";
 
 let root: string;
 let agentDir: string;
@@ -55,7 +56,7 @@ describe("fillConfigDefaults", () => {
     expect(Object.keys(config)[0]).toBe("$schema");
     expect(config).toEqual({
       $schema: SCHEMA_URL,
-      dataDir: join(agentDir, "dual-mem"),
+      dataDir: displayMemoryPath(join(agentDir, "dual-mem")),
       domainDefinitions: {},
       domainDetectors: {},
       defaultDomains: [],
@@ -76,6 +77,20 @@ describe("fillConfigDefaults", () => {
       writePolicy: { global: "auto", domain: "auto" },
       projectAliases: {},
     });
+  });
+
+  it("fills dataDir as a portable ~ path when no dataDir is configured", async () => {
+    const home = await mkdtemp(join(tmpdir(), "pi-dual-mem-home-"));
+    const nestedConfig = join(home, ".pi", "agent", "pi-dual-mem.json");
+    try {
+      const result = await fillConfigDefaults({ configPath: nestedConfig, home });
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const config = JSON.parse(await readFile(nestedConfig, "utf8")) as Record<string, unknown>;
+      expect(config.dataDir).toBe("~/.pi/agent/dual-mem");
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it("keeps existing values, unknown keys and a custom $schema, and writes one backup", async () => {
