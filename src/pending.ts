@@ -1,7 +1,7 @@
 /**
  * In-session queue for writes held by a `confirm` policy. A pending write
- * carries the exact operation closure, so `/dual-mem confirm <id>` applies the
- * same validation, capacity check and change logging as an immediate write.
+ * carries the exact operation closure, so confirming it in `/dual-mem pending`
+ * applies the same validation, capacity check and change logging as an immediate write.
  * Curation candidates reuse the same queue and add a source and the triggering
  * evidence sentence.
  *

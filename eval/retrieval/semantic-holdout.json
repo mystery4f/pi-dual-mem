@@ -77,7 +77,7 @@
       "name": "curation-confirm",
       "type": "workflow",
       "description": "Curation candidates require confirmation",
-      "body": "Pending curation candidates wait for /dual-mem confirm before becoming entries.",
+      "body": "Pending curation candidates wait for confirmation in /dual-mem pending before becoming entries.",
       "tags": [
         "curation",
         "confirmation"

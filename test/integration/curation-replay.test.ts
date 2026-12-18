@@ -11,6 +11,7 @@ import {
   createFakeContext,
   createFakePi,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 interface SeedEntry {
   scope?: "global" | "domain";
@@ -29,7 +30,8 @@ interface StepExpectation {
 }
 
 interface ReplayStep {
-  type: "prompt" | "command";
+  type: "prompt" | "command" | "pending-panel";
+  action?: "confirm" | "reject";
   text?: string;
   args?: string;
   expect?: StepExpectation;
@@ -162,7 +164,10 @@ describe("curation deterministic replay evaluation", () => {
             }
           }
         } else {
-          const result = await runCommand(fake, ctx, step.args ?? "");
+          const result =
+            step.type === "pending-panel"
+              ? await resolvePendingViaPanel(fake, ctx, step.action ?? "confirm")
+              : await runCommand(fake, ctx, step.args ?? "");
           if (step.expect?.type !== undefined) {
             expect(result.type, `${replay.id} command type`).toBe(step.expect.type);
           }

@@ -571,7 +571,7 @@ export async function runHeuristicCuration(
     proposalOnly: true,
     execute: () => performCandidateWrite(store, location, proposal, options),
   });
-  const base = `Curated memory candidate ${pending.id} for ${label} (${proposal.category}, capture): ${proposal.name}. Proposal only; confirm with /dual-mem confirm ${pending.id} or reject with /dual-mem reject ${pending.id}.`;
+  const base = `Curated memory candidate ${pending.id} for ${label} (${proposal.category}, capture): ${proposal.name}. Proposal only; review it in /dual-mem pending.`;
   const text = warnings.length > 0 ? `${base} ${warnings.join(" ")}` : base;
   ctx.ui.notify(`[pi-dual-mem] ${text}`, warnings.length > 0 ? "warning" : "info");
   return {

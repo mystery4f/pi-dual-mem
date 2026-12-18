@@ -132,7 +132,7 @@ The filename is a slug from `slugForName()`: forbidden filename characters becom
 
 Every upsert and delete takes the library lock `<entriesDir>.lock` through `withLock()` in `src/store.ts` (exclusive `open("wx")`, waits up to 2 seconds, treats a lock file as stale after 10 seconds, removes it in `finally`). Writes are direct `writeFile` calls (not temporary-file rename); no automatic backup copy is kept. A write failure can theoretically leave a partially written file because the store does not write through a temporary rename; the parser then reports that file as invalid rather than silently treating it as a valid entry. Deletion removes the entry file. Cross-library moves in `src/entry-move.ts` write the target first, delete the source, and attempt to roll back the target if source deletion fails; the two libraries use separate locks, so a crash between those steps is not atomic across both stores.
 
-Who writes entries: `dual_mem_upsert`, `dual_mem_delete`, `dual_mem_move`, `/dual-mem undo`, confirmed `/dual-mem confirm` pending writes, confirmed heuristic curation, and confirmed dream candidates. Who reads them: injection snapshot construction, `dual_mem_read`, `dual_mem_list_memories`, status/audit, legacy migration, and dream scans.
+Who writes entries: `dual_mem_upsert`, `dual_mem_delete`, `dual_mem_move`, `/dual-mem undo`, pending writes confirmed in `/dual-mem pending`, confirmed heuristic curation, and confirmed dream candidates. Who reads them: injection snapshot construction, `dual_mem_read`, `dual_mem_list_memories`, status/audit, legacy migration, and dream scans.
 
 There is no stored index or capacity counter other than reading the entry files. Deleting entry files is deleting memory. Invalid entry files are never silently removed by the plugin.
 
@@ -386,7 +386,7 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► dream-durable/<project>/ (optional pi-durable conversation + checkpoint)
                              └─► captures/archive/<id>.json (consumed)
                                       │
-provisional candidate + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
+provisional candidate + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
                                       ├─► provisional/archive/<id>.json (confirmed)
                                       └─► provisional/active/<id>.json status=refused (rejected)
 ```

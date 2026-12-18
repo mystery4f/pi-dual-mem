@@ -151,7 +151,7 @@ _避免_: 历史文件、audit log、操作记录。
 
 ## 写入策略（write policy）
 
-按作用域（全局 / 领域）控制写入是否立即落盘的配置，取 `auto`、`confirm`、`off`；`confirm` 产生只在本进程有效的待确认 id，`/dual-mem confirm <id>` 才真正写入（ADR-0010）。
+按作用域（全局 / 领域）控制写入是否立即落盘的配置，取 `auto`、`confirm`、`off`；`confirm` 产生只在本进程有效的待确认 id，`/dual-mem pending` 中确认后才真正写入（ADR-0010）。
 
 _避免_: 写入模式、审批开关、write mode。
 

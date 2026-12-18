@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -546,7 +547,7 @@ describe("dual_mem_delete", () => {
 });
 
 describe("write policies", () => {
-  it("defers a domain write until /dual-mem confirm", async () => {
+  it("defers a domain write until confirmed in the pending panel", async () => {
     const { root, dataDir, fake } = await setup({ writePolicy: { domain: "confirm" } });
     const ctx = createFakeContext({ cwd: root });
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -563,11 +564,8 @@ describe("write policies", () => {
     const details = result?.details as { pendingId?: string };
     expect(details.pendingId).toMatch(/^pending-\d+$/);
 
-    const command = fake.commands.get("dual-mem") as {
-      handler(args: string, ctx: unknown): Promise<void>;
-    };
-    await command.handler(`confirm ${details.pendingId ?? ""}`, ctx);
-    expect(ctx.testUi.notifications.at(-1)?.message).toContain("Saved");
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
+    expect(confirmed.message).toContain("Saved");
     const selfDir = join(dataDir, "domains", "self");
     const keys = await readdir(selfDir);
     const files = (await readdir(join(selfDir, keys[0] ?? "", "entries"))).filter((file) =>

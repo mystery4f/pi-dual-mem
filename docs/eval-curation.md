@@ -74,15 +74,15 @@ npm run eval:curation -- --replay-only
   "seed": [],
   "steps": [
     { "type": "prompt", "text": "以后都别用 pnpm", "expect": { "queued": true } },
-    { "type": "command", "args": "confirm pending-1", "expect": { "type": "info", "messageContains": ["Saved in domain self (convention)"] } }
+    { "type": "pending-panel", "action": "confirm", "expect": { "type": "info", "messageContains": ["Saved in domain self (convention)"] } }
   ],
   "expect": { "pending": 0, "entryCount": 1, "writtenContains": ["以后都别用 pnpm"] }
 }
 ```
 
 - `seed`：预置条目，通过 `dual_mem_upsert` 写入，重放已有条目和去重场景。
-- `steps`：按顺序执行 `prompt`（模拟 `before_agent_start` 用户输入）或 `command`（`/dual-mem` 子命令）。
-- step `expect`：`queued` 表示是否产生 `pi-dual-mem:candidate` 消息；`notificationContains` 为空数组时要求没有新通知；命令检查 `type` / `messageContains`。
+- `steps`：按顺序执行 `prompt`（模拟 `before_agent_start` 用户输入）、`command`（`/dual-mem` 子命令）或 `pending-panel`（在待确认面板中对焦点项执行 `confirm` / `reject`，见 `action`）。
+- step `expect`：`queued` 表示是否产生 `pi-dual-mem:candidate` 消息；`notificationContains` 为空数组时要求没有新通知；`command` / `pending-panel` 检查 `type` / `messageContains`。
 - case `expect`：`pending` 来自 `status` 输出解析；`entryCount` 为数据目录下 `.md` 文件数；`filesContain` 检查相对路径片段；`writtenContains` 检查条目正文；`changesExists` / `changesContains` 检查 `changes.jsonl`。
 - 回放测试只发出 prompt 和命令，不配置模型整理，也不发起模型调用。
 

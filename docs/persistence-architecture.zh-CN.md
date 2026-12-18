@@ -133,7 +133,7 @@ Run `git --no-pager status -sb` before editing files.
 
 每次 upsert 和 delete 都通过 `src/store.ts` 中的 `withLock()` 获取库锁 `<entriesDir>.lock`（独占 `open("wx")`，最多等待 2 秒，锁文件 10 秒后视为陈旧，在 `finally` 中删除）。写入是直接的 `writeFile` 调用（不是临时文件重命名）；不会保留自动备份副本。写失败理论上可能留下部分写入的文件，因为存储不通过临时重命名写入；解析器随后会把该文件报告为无效，而不是静默当作有效条目。删除会移除条目文件。`src/entry-move.ts` 中的跨库搬移先写目标、再删源，如果删源失败会尝试回滚目标；两个库使用不同的锁，因此两步之间崩溃不是跨两个存储的原子操作。
 
-谁写条目：`dual_mem_upsert`、`dual_mem_delete`、`dual_mem_move`、`/dual-mem undo`、确认后的 `/dual-mem confirm` 待写入、确认后的启发式整理，以及确认后的 dream 候选。谁读条目：注入快照构建、`dual_mem_read`、`dual_mem_list_memories`、status/audit、旧布局迁移和 dream 扫描。
+谁写条目：`dual_mem_upsert`、`dual_mem_delete`、`dual_mem_move`、`/dual-mem undo`、在 `/dual-mem pending` 中确认后的待写入、确认后的启发式整理，以及确认后的 dream 候选。谁读条目：注入快照构建、`dual_mem_read`、`dual_mem_list_memories`、status/audit、旧布局迁移和 dream 扫描。
 
 除了读取条目文件，没有保存的索引或容量计数器。删除条目文件就是删除记忆。无效条目文件永远不会被插件静默删除。
 
@@ -387,7 +387,7 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► dream-durable/<project>/（可选 pi-durable conversation + checkpoint）
                              └─► captures/archive/<id>.json（已消费）
                                       │
-provisional 候选 + /dual-mem confirm ──► entries/<slug>.md + provenance + changes + usage
+provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
                                       ├─► provisional/archive/<id>.json（已确认）
                                       └─► provisional/active/<id>.json status=refused（已拒绝）
 ```

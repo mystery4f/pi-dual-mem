@@ -847,7 +847,7 @@ function buildReportFile(input: {
   lines.push("");
   lines.push(...(input.notes.length > 0 ? input.notes.map((note) => `- ${note}`) : ["- (none)"]));
   lines.push("");
-  lines.push("Candidates are proposals only; confirm each with /dual-mem confirm <id>.");
+  lines.push("Candidates are proposals only; review them in /dual-mem pending.");
   lines.push(
     "Merges are not atomic across entries: a merged upsert and its delete candidates confirm separately.",
   );

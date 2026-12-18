@@ -26,6 +26,7 @@ import {
   createFakePi,
   createMouseEvent,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -247,13 +248,13 @@ describe("/dual-mem argument completion", () => {
         "refresh",
         "log",
         "undo",
-        "confirm",
-        "reject",
         "pending",
         "dream-run",
         "config",
       ]),
     );
+    expect(values("")).not.toContain("confirm");
+    expect(values("")).not.toContain("reject");
     expect(values("sh")).toEqual(["show"]);
     expect(values("show ")).toEqual(expect.arrayContaining(["all", "global", "self"]));
     expect(values("show g")).toEqual(["global", "git"]);
@@ -620,20 +621,17 @@ describe("/dual-mem pending queue", () => {
     expect(details.pendingId).toMatch(/^pending-\d+$/);
     const before = await snapshotData(dataDir);
 
-    const message = await runCommand(fake, ctx, `reject ${details.pendingId ?? ""}`);
-    expect(message).toContain(`Rejected pending write ${details.pendingId}`);
+    const rejected = await resolvePendingViaPanel(fake, ctx, "reject");
+    expect(rejected.type).toBe("info");
+    expect(rejected.message).toContain(`Rejected pending write ${details.pendingId}`);
     const after = await snapshotData(dataDir);
     expect([...after.entries()]).toEqual([...before.entries()]);
-
-    const confirm = await runCommand(fake, ctx, `confirm ${details.pendingId ?? ""}`);
-    expect(confirm).toContain("Unknown pending write");
   });
 
-  it("returns a clear error for an unknown pending id", async () => {
+  it("removes the standalone confirm and reject subcommands", async () => {
     const { fake, ctx } = await setup();
-    const message = await runCommand(fake, ctx, "reject pending-99");
-    expect(message).toContain("Unknown pending write: pending-99.");
-    expect(ctx.testUi.notifications.at(-1)?.type).toBe("warning");
+    expect(await runCommand(fake, ctx, "confirm pending-1")).toContain("Usage: /dual-mem");
+    expect(await runCommand(fake, ctx, "reject pending-1")).toContain("Usage: /dual-mem");
   });
 
   it("shows the pending count and per-source breakdown in status", async () => {

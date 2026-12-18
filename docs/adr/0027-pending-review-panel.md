@@ -41,3 +41,7 @@
 - `test/unit/pending-panel.test.ts`：渲染列表、来源计数、滚动窗口与空状态；光标移动、勾选、全选、单条确认/拒绝、批量确认/拒绝、异步结果刷新与失败继续；`Esc`/`q` 关闭。
 - `test/integration/command.test.ts`：`/dual-mem pending` 打开面板并完成一次单条确认、一次单条拒绝、一次批量确认；状态栏折叠/展开在有候选时显示计数与明细，处理后消失。
 - `npm run verify` 通过；`npm run check:english` 通过。
+
+## 修订
+
+- 2026-12-18：`/dual-mem confirm <id>` 与 `/dual-mem reject <id>` 子命令已移除，待确认项统一通过 `/dual-mem pending` 面板确认或拒绝；内部 `confirmPendingWrite` / `rejectPendingWrite` 继续供面板使用。

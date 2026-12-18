@@ -193,7 +193,7 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
             "The write policy is confirm, but the pending queue is unavailable. Nothing was deleted.",
           );
         }
-        const message = `Pending confirmation ${pending.id}: delete from ${describeLocation(location)}. Confirm with /dual-mem confirm ${pending.id}.`;
+        const message = `Pending confirmation ${pending.id}: delete from ${describeLocation(location)}. Review it in /dual-mem pending.`;
         return {
           content: [{ type: "text", text: message }],
           details: { ok: true, location, message, pendingId: pending.id },

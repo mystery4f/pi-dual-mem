@@ -13,6 +13,7 @@ import piDualMemExtension from "../../src/index.js";
 import { ProvenanceStore, provenanceLevel } from "../../src/provenance.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -169,7 +170,7 @@ describe("provenance write paths", () => {
     expect(before.ok).toBe(false);
     expect(before.records["global/entries/confirmed"]).toBeUndefined();
 
-    await runCommand(fake, ctx, `confirm ${String(pending.details?.pendingId)}`);
+    await resolvePendingViaPanel(fake, ctx, "confirm");
     expect((await provenance.read()).records["global/entries/confirmed"]).toMatchObject({
       level: "manual",
       source: "confirm",

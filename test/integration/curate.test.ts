@@ -10,6 +10,7 @@ import {
   createFakeContext,
   createFakePi,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -91,7 +92,7 @@ describe("heuristic curation integration", () => {
   it("confirms a candidate through the normal write path with backup log and status refresh", async () => {
     const { dataDir, fake, ctx } = await setup();
     await emitPrompt(fake, ctx, "以后都别用 pnpm");
-    const confirmed = await runCommand(fake, ctx, "confirm pending-1");
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("info");
     expect(confirmed.message).toContain("Saved in domain self (convention)");
 
@@ -175,7 +176,7 @@ describe("heuristic curation integration", () => {
       defaultDomains: ["frontend"],
     });
     await emitPrompt(fake, ctx, "记住，以后都别用 pnpm，记进 frontend");
-    const result = await runCommand(fake, ctx, "confirm pending-1");
+    const result = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(result.type).toBe("info");
     const files = await listFiles(dataDir);
     expect(
@@ -207,7 +208,7 @@ describe("heuristic curation integration", () => {
     expect(results[0]?.message?.details?.warnings?.join(" ")).toContain("index");
     const notice = ctx.testUi.notifications.at(-1)?.message ?? "";
     expect(notice).toContain("exceed");
-    const confirmed = await runCommand(fake, ctx, "confirm pending-1");
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("error");
     expect(confirmed.message).toContain("index would reach");
     expect((await listFiles(dataDir)).filter((file) => !file.includes("captures"))).toEqual([]);
@@ -219,7 +220,7 @@ describe("heuristic curation integration", () => {
       { message?: { details?: { warnings?: string[] } } } | undefined
     >;
     expect(results[0]?.message?.details?.warnings?.join(" ")).toContain("body");
-    const confirmed = await runCommand(fake, ctx, "confirm pending-1");
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("error");
     expect(confirmed.message).toContain("body");
     expect((await listFiles(dataDir)).filter((file) => !file.includes("captures"))).toEqual([]);

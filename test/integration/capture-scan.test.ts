@@ -16,6 +16,7 @@ import {
   createFakeContext,
   createFakePi,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -244,7 +245,7 @@ describe("capture and scan integration", () => {
     expect(prompts[1]).toContain(`${pendingId} [pending] action=upsert target=global`);
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 1 (dream 1)");
 
-    const confirmed = await runCommand(fake, ctx, `confirm ${pendingId}`);
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("info");
     expect(confirmed.message).toContain("Saved in global (convention)");
     expect(await runCommand(fake, ctx, "status")).toMatchObject({

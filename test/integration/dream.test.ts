@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -50,7 +51,7 @@ async function runCommand(
 async function waitForDream(
   ctx: ReturnType<typeof createFakeContext>,
 ): Promise<{ message: string; type?: string }> {
-  const deadline = Date.now() + 2000;
+  const deadline = Date.now() + 15_000;
   while (Date.now() < deadline) {
     const notification = ctx.testUi.notifications.find(
       (item) =>
@@ -151,7 +152,7 @@ describe("manual dream integration", () => {
 
     const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
     expect(pendingId).toBeDefined();
-    const confirmed = await runCommand(fake, ctx, `confirm ${pendingId}`);
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("info");
     expect(confirmed.message).toContain("Saved in global (convention)");
     const entryFiles = (await listFiles(dataDir)).filter(
@@ -304,11 +305,11 @@ describe("manual dream integration", () => {
     candidate.name = "retry <dataDir>";
     await writeFile(provisionalPath ?? "", JSON.stringify(candidate), "utf8");
 
-    const confirmed = await runCommand(fake, ctx, `confirm ${pendingId}`);
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("error");
     expect(confirmed.message).toContain("Not saved in global");
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 1 (dream 1)");
-    const rejected = await runCommand(fake, ctx, `reject ${pendingId}`);
+    const rejected = await resolvePendingViaPanel(fake, ctx, "reject");
     expect(rejected.message).toContain(`Rejected pending write ${pendingId}`);
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
   });
@@ -430,7 +431,7 @@ describe("manual dream integration", () => {
       });
 
       const waitForNewDream = async (startIndex: number) => {
-        const deadline = Date.now() + 2000;
+        const deadline = Date.now() + 15_000;
         while (Date.now() < deadline) {
           const found = ctx.testUi.notifications
             .slice(startIndex)

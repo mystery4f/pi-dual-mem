@@ -10,6 +10,7 @@ import {
   createFakeContext,
   createFakePi,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -85,7 +86,7 @@ describe("curation provenance and quarantine integration", () => {
     const status = await runCommand(fake, ctx, "status");
     expect(status.message).toContain("pending: 1 (heuristic 1)");
 
-    const confirmed = await runCommand(fake, ctx, "confirm pending-1");
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.message).toContain("Saved in domain self");
     expect(await readProvenance(dataDir)).toContainEqual(
       expect.objectContaining({ level: "manual", source: "curate-heuristic" }),
@@ -118,8 +119,5 @@ describe("curation provenance and quarantine integration", () => {
     expect(record).toMatchObject({ source: "capture", rule: "injection-tag" });
     expect(String(record.preview)).not.toContain("<dual-mem-global>");
     expect(String(record.preview)).toContain("&lt;dual-mem-global&gt;");
-
-    const confirmQuarantine = await runCommand(fake, ctx, `confirm ${String(record.id)}`);
-    expect(confirmQuarantine.message).toContain("Unknown pending write");
   });
 });

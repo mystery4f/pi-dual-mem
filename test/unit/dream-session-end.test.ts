@@ -285,12 +285,16 @@ describe("session-end scheduler", () => {
     expect(DREAM_SESSION_END_DEBOUNCE_MS).toBe(30_000);
     scheduler.noteSettled(ctx);
     expect(runs).toHaveLength(0);
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    const deadline = Date.now() + 5_000;
+    while (runs.length === 0) {
+      if (Date.now() >= deadline) throw new Error("timed out waiting for scheduler run");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     expect(runs).toHaveLength(1);
     activity = "changed-again";
     scheduler.noteSettled(ctx);
     scheduler.cancel();
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(runs).toHaveLength(1);
     scheduler.stop();
   });

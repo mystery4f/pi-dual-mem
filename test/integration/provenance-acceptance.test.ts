@@ -21,6 +21,7 @@ import {
   createFakeContext,
   createFakePi,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -284,7 +285,7 @@ describe("ADR-0024 provenance acceptance", () => {
     const heuristicStatus = await runCommand(heuristic.fake, heuristic.ctx, "status");
     expect(heuristicStatus.message).toContain("pending: 1 (heuristic 1)");
     expect(heuristicStatus.message).toMatch(/- pending-1 \[capture, proposal-only\] · /);
-    await runCommand(heuristic.fake, heuristic.ctx, "confirm pending-1");
+    await resolvePendingViaPanel(heuristic.fake, heuristic.ctx, "confirm");
     expect(Object.values((await heuristic.provenance.read()).records)).toContainEqual(
       expect.objectContaining({ level: "manual", source: "curate-heuristic" }),
     );

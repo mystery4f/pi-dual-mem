@@ -1,5 +1,5 @@
 /**
- * `/dual-mem` command: status, show, domain new, refresh, log, undo, confirm and reject.
+ * `/dual-mem` command: status, show, domain new, refresh, log, undo, pending and more.
  * the human-facing view of every memory library; show prints one library's
  * entries with their sidecar timestamps; the write commands expose the
  * append-only change history.
@@ -89,8 +89,7 @@ interface LibraryReport {
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
   pi.registerCommand("dual-mem", {
-    description:
-      "Show domain memory status, entries, refresh, log, undo, confirm or reject a pending write",
+    description: "Show domain memory status, entries, refresh, log, undo, or review pending writes",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       const parts = prefix.split(/\s+/);
       const trailing = /\s$/.test(prefix);
@@ -172,14 +171,6 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await fillConfigDefaultsCommand(ctx, options);
         return;
       }
-      if (action === "confirm" && parts.length === 2) {
-        await confirm(ctx, options, parts[1] ?? "");
-        return;
-      }
-      if (action === "reject" && parts.length === 2) {
-        await rejectPending(ctx, options, parts[1] ?? "");
-        return;
-      }
       if (action === "pending" && parts.length <= 1) {
         await showPendingPanel(ctx, options);
         return;
@@ -197,7 +188,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem confirm <id> | /dual-mem reject <id> | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run",
         "info",
       );
     },
@@ -691,37 +682,6 @@ async function rejectPendingWrite(
   return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
 }
 
-function pendingOutcomeLevel(outcome: PendingActionResult): "info" | "warning" | "error" {
-  if (outcome.ok) return "info";
-  if (
-    outcome.message.startsWith("Unknown pending write") ||
-    outcome.message.startsWith("No pending write queue")
-  ) {
-    return "warning";
-  }
-  return "error";
-}
-
-async function confirm(
-  ctx: ExtensionCommandContext,
-  options: MemoryCommandOptions,
-  id: string,
-): Promise<void> {
-  const outcome = await confirmPendingWrite(options, id);
-  if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
-  ctx.ui.notify(outcome.message, pendingOutcomeLevel(outcome));
-}
-
-async function rejectPending(
-  ctx: ExtensionCommandContext,
-  options: MemoryCommandOptions,
-  id: string,
-): Promise<void> {
-  const outcome = await rejectPendingWrite(options, id);
-  if (outcome.ok) await options.onChanged?.(ctx).catch(() => {});
-  ctx.ui.notify(outcome.message, pendingOutcomeLevel(outcome));
-}
-
 async function showPendingPanel(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
@@ -854,8 +814,6 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
   { value: "log", label: "log", description: "Recent change-log records" },
   { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
-  { value: "confirm", label: "confirm", description: "Apply one pending write by id" },
-  { value: "reject", label: "reject", description: "Discard one pending write by id" },
   {
     value: "pending",
     label: "pending",

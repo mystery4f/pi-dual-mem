@@ -9,7 +9,7 @@
       "seed": [],
       "steps": [
         { "type": "prompt", "text": "以后都别用 pnpm", "expect": { "queued": true } },
-        { "type": "command", "args": "confirm pending-1", "expect": { "type": "info", "messageContains": ["Saved in domain self (convention)"] } }
+        { "type": "pending-panel", "action": "confirm", "expect": { "type": "info", "messageContains": ["Saved in domain self (convention)"] } }
       ],
       "expect": {
         "pending": 0,
@@ -25,7 +25,7 @@
       "seed": [],
       "steps": [
         { "type": "prompt", "text": "以后都别用 pnpm", "expect": { "queued": true } },
-        { "type": "command", "args": "reject pending-1", "expect": { "messageContains": ["Rejected pending write"] } }
+        { "type": "pending-panel", "action": "reject", "expect": { "messageContains": ["Rejected pending write"] } }
       ],
       "expect": {
         "pending": 0,
@@ -58,7 +58,7 @@
       "seed": [],
       "steps": [
         { "type": "prompt", "text": "记住，以后都别用 pnpm，记进 frontend", "expect": { "queued": true } },
-        { "type": "command", "args": "confirm pending-1", "expect": { "type": "info", "messageContains": ["Saved in domain frontend (convention)"] } }
+        { "type": "pending-panel", "action": "confirm", "expect": { "type": "info", "messageContains": ["Saved in domain frontend (convention)"] } }
       ],
       "expect": {
         "pending": 0,

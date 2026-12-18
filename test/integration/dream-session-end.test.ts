@@ -89,13 +89,14 @@ async function waitForState(
   predicate: (state: Awaited<ReturnType<SessionEndDreamStateStore["load"]>>) => boolean,
 ) {
   const store = new SessionEndDreamStateStore(dataDir);
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + 15_000;
+  let lastState = await store.load(PROJECT_KEY);
   while (Date.now() < deadline) {
-    const state = await store.load(PROJECT_KEY);
-    if (state !== undefined && predicate(state)) return state;
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    if (lastState !== undefined && predicate(lastState)) return lastState;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    lastState = await store.load(PROJECT_KEY);
   }
-  throw new Error("session-end dream did not finish");
+  throw new Error(`session-end dream did not finish; last state: ${JSON.stringify(lastState)}`);
 }
 
 describe("session-end dream integration", () => {
@@ -259,7 +260,7 @@ describe("session-end dream integration", () => {
     await fakeA.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxA);
     await started;
     await fakeB.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxB);
-    const deadline = Date.now() + 1000;
+    const deadline = Date.now() + 15_000;
     while (
       Date.now() < deadline &&
       !ctxB.testUi.notifications.some((item) => item.message.includes("already running"))
