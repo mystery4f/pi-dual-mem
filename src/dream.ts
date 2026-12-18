@@ -7,7 +7,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -1188,6 +1188,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     throwIfDreamAborted(signal);
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
+    let recoveredArchive = false;
     if (checkpoint.pendingArchive.length > 0) {
       await assertLockHeld();
       const flushed = await captureStore.archive(options.projectKey, checkpoint.pendingArchive);
@@ -1197,11 +1198,51 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         updatedAt: new Date().toISOString(),
       };
       await assertLockHeld();
-      await checkpointStore.save(options.projectKey, checkpoint).catch(() => undefined);
+      await checkpointStore.save(options.projectKey, checkpoint);
+      if (flushed.failed.length > 0) {
+        const warning = `Dream recovery could not archive ${flushed.failed.length} pending record(s); next run will retry.`;
+        reportProgress({ outcome: "failed", error: warning });
+        notify(`[pi-dual-mem] ${warning}`, "warning");
+        return emptyDreamReport(warning);
+      }
+      recoveredArchive = true;
     }
     throwIfDreamAborted(signal);
     const snapshot = await captureStore.scanSnapshot(options.projectKey, signal);
     throwIfDreamAborted(signal);
+    if (recoveredArchive && snapshot.records.length === 0) {
+      const message = "Dream recovery archived pending captures; no new captures to scan.";
+      reportProgress({
+        outcome: "completed",
+        total: snapshot.total,
+        scanned: 0,
+        outsideWindow: snapshot.outsideWindow,
+        consumed: 0,
+        remaining: 0,
+        queued: 0,
+        duplicates: 0,
+        refusedCollision: 0,
+        quarantined: 0,
+        skipped: 0,
+        pending: options.pendingWrites.list().length,
+      });
+      notify(`[pi-dual-mem] ${message}`, "info");
+      return {
+        ok: true,
+        queued: 0,
+        quarantined: 0,
+        skipped: 0,
+        duplicates: 0,
+        refusedCollision: 0,
+        totalCaptures: snapshot.total,
+        scanned: 0,
+        outsideWindow: snapshot.outsideWindow,
+        consumed: 0,
+        remaining: 0,
+        unreadable: snapshot.unreadable,
+        warnings: [message],
+      };
+    }
     const history = await captureStore.readHistory(options.projectKey, signal);
     throwIfDreamAborted(signal);
     const libraries = await readDreamLibraries(ctx, options);
@@ -1522,7 +1563,14 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     await assertLockHeld();
     try {
       await mkdir(reportDir, { recursive: true });
-      await writeFile(reportPath, reportText, "utf8");
+      const tempPath = `${reportPath}.tmp-${process.pid}-${Date.now()}`;
+      try {
+        await writeFile(tempPath, reportText, "utf8");
+        await rename(tempPath, reportPath);
+      } catch (error) {
+        await rm(tempPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
     } catch (error) {
       const warning = `Dream report could not be written: ${errorMessage(error)}`;
       reportProgress({
@@ -1541,7 +1589,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       warnings.push(warning);
       notify(`[pi-dual-mem] ${warning}`, "warning");
       return {
-        ok: true,
+        ok: false,
         queued,
         quarantined,
         skipped,
@@ -1552,6 +1600,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         outsideWindow: snapshot.outsideWindow,
         unreadable: snapshot.unreadable,
         warnings,
+        error: warning,
       };
     }
     const nextCheckpoint: DreamCheckpoint = {
@@ -1576,7 +1625,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       updatedAt: new Date().toISOString(),
     };
     await assertLockHeld();
-    await checkpointStore.save(options.projectKey, checkpoint).catch(() => undefined);
+    await checkpointStore.save(options.projectKey, checkpoint);
     const excerpt =
       result.report
         .split(/\r?\n/)

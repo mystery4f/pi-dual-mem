@@ -334,7 +334,7 @@ A run validates the model response before writing anything. On model/validation/
 - update `<dataDir>/dreams/projects/<encoded-key>/checkpoint.json`;
 - move scanned records that were actually consumed from `records/` to `archive/` and clear successfully handled archive ids from the checkpoint's `pendingArchive`.
 
-Report files are written with a direct `writeFile` (not atomic); if report writing fails the run warns and returns before checkpoint update/archive consumption, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
+Report files are written through a temporary file and renamed atomically; if report writing fails the run returns `ok: false`, warns, and stops before checkpoint update or archive consumption, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
 
 Checkpoint format (`DreamCheckpoint`, JSON 2-space, temp+rename on save):
 
@@ -351,6 +351,8 @@ Checkpoint format (`DreamCheckpoint`, JSON 2-space, temp+rename on save):
 ```
 
 A missing or unparseable checkpoint is normalized to a fresh initial checkpoint (version 1, rounds 0, empty id lists), so corruption is silent and loses recovery/idempotence state. Checkpoint files are written under the dream lock; do not delete them while a dream run is active. Reports, checkpoints, and locks are safe to inspect; deleting a checkpoint loses run history/idempotence metadata but not memory entries, while deleting active captures can lose observations that were never scanned.
+
+Recovery is fail-closed and separate from a normal scan. Before scanning active records, a run retries the checkpoint's `pendingArchive` ids: successfully archived ids are cleared and saved; if any id cannot be moved, the pending list is kept, the run returns `ok: false` without calling the model or writing a report, and the lock is released. Checkpoint save errors during recovery or after the final archive propagate instead of being swallowed. When recovery finishes and no active captures remain, the run succeeds without calling the model or writing a report while leaving `rounds` unchanged; if new active records exist, the normal scan continues. If a final checkpoint save fails after archive, the next recovery archives already-moved ids as handled and skips the model.
 
 ### Nightly schedule: `<dataDir>/dreams/schedule/<encoded-key>.json`
 

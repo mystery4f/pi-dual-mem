@@ -1,0 +1,311 @@
+/**
+ * Dream crash recovery: fail-closed pending archive recovery, atomic report
+ * writes, surfaced checkpoint failures, and recovery-only no-model runs.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CaptureStore } from "../../src/capture-store.js";
+import { resolveConfig } from "../../src/config.js";
+import type { DomainStores } from "../../src/domain-stores.js";
+import {
+  type DreamCheckpoint,
+  type DreamExecutor,
+  type DreamProgress,
+  type DreamProvider,
+  type DreamRunInput,
+  type DreamRunOptions,
+  LocalDreamCheckpointStore,
+  runDream,
+} from "../../src/dream.js";
+import { PendingWrites } from "../../src/pending.js";
+
+const roots: string[] = [];
+const PROJECT_KEY = "recovery-project";
+const RECOVERY_SKIP_MESSAGE = "Dream recovery archived pending captures; no new captures to scan.";
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+function recordText(id: string): string {
+  return JSON.stringify({
+    v: 1,
+    id,
+    projectKey: PROJECT_KEY,
+    root: "/tmp/recovery-project",
+    cwd: "/tmp/recovery-project",
+    sessionId: "session-1",
+    createdAt: "2026-12-18T00:00:00.000Z",
+    kind: "user",
+    text: `message ${id}`,
+  });
+}
+
+async function addActive(captureStore: CaptureStore, id: string): Promise<void> {
+  await mkdir(captureStore.recordsDir(PROJECT_KEY), { recursive: true });
+  await writeFile(join(captureStore.recordsDir(PROJECT_KEY), `${id}.json`), recordText(id), "utf8");
+}
+
+function makeCheckpoint(overrides: Partial<DreamCheckpoint> = {}): DreamCheckpoint {
+  return {
+    version: 1,
+    projectKey: PROJECT_KEY,
+    rounds: 1,
+    lastSuccessAt: "2026-12-18T00:00:00.000Z",
+    lastScannedIds: [],
+    pendingArchive: [],
+    updatedAt: "2026-12-18T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeProvider(onCall?: () => void): DreamProvider {
+  return {
+    async complete() {
+      onCall?.();
+      return JSON.stringify({ report: "summary", candidates: [] });
+    },
+  };
+}
+
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-recovery-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const captureStore = new CaptureStore(dataDir);
+  const checkpointStore = new LocalDreamCheckpointStore(dataDir);
+  const pendingWrites = new PendingWrites();
+  const ctx = {
+    cwd: root,
+    sessionManager: { getSessionId: () => "session-1" },
+    ui: { notify: vi.fn() },
+  } as unknown as ExtensionContext;
+  const domainStores = { resolveAll: async () => [] } as unknown as DomainStores;
+  const config = resolveConfig({ dataDir });
+  const run = (overrides: Partial<DreamRunOptions> = {}) =>
+    runDream({
+      ctx,
+      config,
+      projectKey: PROJECT_KEY,
+      projectRoot: root,
+      domainStores,
+      captureStore,
+      checkpointStore,
+      pendingWrites,
+      provider: makeProvider(),
+      modelLabel: "test/test",
+      ...overrides,
+    });
+  return { root, dataDir, captureStore, checkpointStore, pendingWrites, domainStores, config, run };
+}
+
+describe("dream crash recovery", () => {
+  it("fails closed when pending archive recovery cannot move a record", async () => {
+    const env = await setup();
+    await env.checkpointStore.save(
+      PROJECT_KEY,
+      makeCheckpoint({ pendingArchive: ["missing-record"] }),
+    );
+    let providerCalls = 0;
+    const notices: Array<{ message: string; type: string }> = [];
+    const result = await env.run({
+      provider: makeProvider(() => {
+        providerCalls += 1;
+      }),
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(providerCalls).toBe(0);
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("Dream recovery could not archive 1 pending record(s)");
+    expect(notices).toContainEqual({
+      message:
+        "[pi-dual-mem] Dream recovery could not archive 1 pending record(s); next run will retry.",
+      type: "warning",
+    });
+    const saved = await env.checkpointStore.load(PROJECT_KEY);
+    expect(saved.pendingArchive).toEqual(["missing-record"]);
+    expect(
+      await readdir(join(env.dataDir, "dreams")).then((names) =>
+        names.filter((name) => name.endsWith(".md")),
+      ),
+    ).toEqual([]);
+    const lock = await env.captureStore.acquireDreamLock(PROJECT_KEY, "other-session");
+    expect(lock.ok).toBe(true);
+    if (lock.ok) await lock.release();
+  });
+
+  it("surfaces a checkpoint save failure during pending archive recovery", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const localStore = new LocalDreamCheckpointStore(env.dataDir);
+    await localStore.save(PROJECT_KEY, makeCheckpoint({ pendingArchive: ["rec-1"] }));
+    const failingStore = {
+      load: (projectKey: string) => localStore.load(projectKey),
+      save: async () => {
+        throw new Error("checkpoint write failed");
+      },
+    };
+    let providerCalls = 0;
+    await expect(
+      env.run({
+        checkpointStore: failingStore,
+        provider: makeProvider(() => {
+          providerCalls += 1;
+        }),
+      }),
+    ).rejects.toThrow("checkpoint write failed");
+    expect(providerCalls).toBe(0);
+    const lock = await env.captureStore.acquireDreamLock(PROJECT_KEY, "other-session");
+    expect(lock.ok).toBe(true);
+    if (lock.ok) await lock.release();
+  });
+
+  it("returns ok false and leaves captures active when the report cannot be written", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    await mkdir(env.dataDir, { recursive: true });
+    await writeFile(join(env.dataDir, "dreams"), "blocking file", "utf8");
+    const progress: DreamProgress[] = [];
+    const notices: Array<{ message: string; type: string }> = [];
+    const result = await env.run({
+      onProgress: (item) => progress.push(item),
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("Dream report could not be written");
+    expect(result.warnings.join("\n")).toContain("Dream report could not be written");
+    expect(progress.at(-1)).toMatchObject({ outcome: "failed" });
+    expect(notices).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining("Dream report could not be written"),
+        type: "warning",
+      }),
+    );
+    await expect(
+      stat(join(env.captureStore.recordsDir(PROJECT_KEY), "rec-1.json")),
+    ).resolves.toBeDefined();
+    const saved = await env.checkpointStore.load(PROJECT_KEY);
+    expect(saved.rounds).toBe(0);
+  });
+
+  it("writes the report through a temporary file and leaves no temporary file behind", async () => {
+    const env = await setup();
+    const result = await env.run();
+    expect(result.ok).toBe(true);
+    expect(result.reportPath).toBeDefined();
+    const entries = (await readdir(join(env.dataDir, "dreams"))).filter((name) =>
+      name.endsWith(".md"),
+    );
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toBe(result.reportPath?.split("/").pop());
+    expect(entries.some((name) => name.includes(".tmp-"))).toBe(false);
+  });
+
+  it("completes pending archive recovery without calling the model when no active captures remain", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    await env.checkpointStore.save(
+      PROJECT_KEY,
+      makeCheckpoint({ rounds: 3, pendingArchive: ["rec-1"] }),
+    );
+    let providerCalls = 0;
+    const progress: DreamProgress[] = [];
+    const notices: Array<{ message: string; type: string }> = [];
+    const result = await env.run({
+      provider: makeProvider(() => {
+        providerCalls += 1;
+      }),
+      onProgress: (item) => progress.push(item),
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(providerCalls).toBe(0);
+    expect(result.ok).toBe(true);
+    expect(result.warnings).toContain(RECOVERY_SKIP_MESSAGE);
+    expect(progress.at(-1)).toMatchObject({ outcome: "completed", consumed: 0 });
+    expect(notices).toContainEqual({
+      message: `[pi-dual-mem] ${RECOVERY_SKIP_MESSAGE}`,
+      type: "info",
+    });
+    const saved = await env.checkpointStore.load(PROJECT_KEY);
+    expect(saved.pendingArchive).toEqual([]);
+    expect(saved.rounds).toBe(3);
+    await expect(
+      stat(join(env.captureStore.recordsDir(PROJECT_KEY), "rec-1.json")),
+    ).rejects.toThrow();
+    await expect(
+      stat(join(env.captureStore.archiveDir(PROJECT_KEY), "rec-1.json")),
+    ).resolves.toBeDefined();
+    expect(
+      await readdir(join(env.dataDir, "dreams")).then((names) =>
+        names.filter((name) => name.endsWith(".md")),
+      ),
+    ).toEqual([]);
+  });
+
+  it("continues scanning new active captures after pending archive recovery", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "old-1");
+    await addActive(env.captureStore, "new-1");
+    await env.checkpointStore.save(
+      PROJECT_KEY,
+      makeCheckpoint({ rounds: 3, pendingArchive: ["old-1"] }),
+    );
+    const inputs: DreamRunInput[] = [];
+    const executor: DreamExecutor = {
+      async run(input) {
+        inputs.push(input);
+        return { report: "recovered plus new", proposals: [] };
+      },
+    };
+    const result = await env.run({ executor });
+    expect(result.ok).toBe(true);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.window.map((record) => record.id)).toEqual(["new-1"]);
+    expect(inputs[0]?.history.map((record) => record.id)).toEqual(
+      expect.arrayContaining(["old-1", "new-1"]),
+    );
+    const saved = await env.checkpointStore.load(PROJECT_KEY);
+    expect(saved.rounds).toBe(4);
+    expect(saved.pendingArchive).toEqual([]);
+  });
+
+  it("surfaces the final checkpoint save error and recovers archive-only on the next run", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const localStore = new LocalDreamCheckpointStore(env.dataDir);
+    let saves = 0;
+    const flakyStore = {
+      load: (projectKey: string) => localStore.load(projectKey),
+      save: async (projectKey: string, checkpoint: DreamCheckpoint) => {
+        saves += 1;
+        if (saves === 2) throw new Error("final checkpoint write failed");
+        await localStore.save(projectKey, checkpoint);
+      },
+    };
+    await expect(env.run({ checkpointStore: flakyStore })).rejects.toThrow(
+      "final checkpoint write failed",
+    );
+    const afterFailure = await localStore.load(PROJECT_KEY);
+    expect(afterFailure.rounds).toBe(1);
+    expect(afterFailure.pendingArchive).toEqual(["rec-1"]);
+    let providerCalls = 0;
+    const recovered = await env.run({
+      checkpointStore: localStore,
+      provider: makeProvider(() => {
+        providerCalls += 1;
+      }),
+    });
+    expect(providerCalls).toBe(0);
+    expect(recovered.ok).toBe(true);
+    expect(recovered.warnings).toContain(RECOVERY_SKIP_MESSAGE);
+    const finalCheckpoint = await localStore.load(PROJECT_KEY);
+    expect(finalCheckpoint.rounds).toBe(1);
+    expect(finalCheckpoint.pendingArchive).toEqual([]);
+  });
+});

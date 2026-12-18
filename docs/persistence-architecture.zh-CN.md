@@ -335,7 +335,7 @@ Run `git --no-pager status -sb` before editing files.
 - 更新 `<dataDir>/dreams/projects/<encoded-key>/checkpoint.json`；
 - 把实际消费的扫描记录从 `records/` 移动到 `archive/`，并从 checkpoint 的 `pendingArchive` 中清除成功处理的归档 id。
 
-报告用直接 `writeFile` 写入（非原子）；如果报告写入失败，运行会警告并在更新 checkpoint/消费归档之前返回，把 capture 留在活动区供下次尝试。报告是面向用户的历史，不会作为 dream 输入读回。它们会累积且没有自动清理；旧报告可以手动归档或删除，不影响条目或 checkpoint。
+报告通过临时文件 + 重命名原子写入；如果报告写入失败，运行返回 `ok: false`、发出警告，并在更新 checkpoint 或消费归档之前停止，把 capture 留在活动区供下次尝试。报告是面向用户的历史，不会作为 dream 输入读回。它们会累积且没有自动清理；旧报告可以手动归档或删除，不影响条目或 checkpoint。
 
 Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文件+重命名）：
 
@@ -352,6 +352,8 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 ```
 
 缺失或无法解析的 checkpoint 会归一化为全新的初始 checkpoint（version 1、rounds 0、空 id 列表），因此损坏是静默的，并会丢失恢复/幂等状态。Checkpoint 文件在 dream 锁下写入；dream 运行活动期间不要删除它们。报告、checkpoint 和锁可以安全查看；删除 checkpoint 会丢失运行历史/幂等元数据，但不丢失记忆条目；删除活动 capture 可能丢失从未扫描过的观察。
+
+恢复采用失败关闭式，且与正常扫描分开。扫描活跃记录前，运行会先重试 checkpoint 的 `pendingArchive` id：成功归档的 id 会被清空并保存；只要有 id 无法移动，就保留待归档集合，直接返回 `ok: false`，不调用模型、不写报告并释放锁。恢复期间或最终归档后的 checkpoint 保存错误会向上抛出，不再静默吞掉。补归档完成后如果没有活跃 capture，运行会成功结束且不调用模型、不写报告，`rounds` 保持不变；如果还有新的活跃记录，则继续正常扫描。最终归档后 checkpoint 保存失败时，下次恢复会把已移走的 id 当作已处理并跳过模型。
 
 ### 夜间调度：`<dataDir>/dreams/schedule/<encoded-key>.json`
 
