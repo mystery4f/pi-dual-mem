@@ -77,7 +77,7 @@ function fitDomains(expanded: ExpandedStatus, available: number): string | undef
   }
   if (shown > 0 && shown < expanded.domains.length) {
     const rest = expanded.domains.length - shown;
-    return `${expanded.domainsLabel}  ${expanded.domains.slice(0, shown).join("  ")}  +${rest}`;
+    return `${expanded.domainsLabel}  ${expanded.domains.slice(0, shown).join("  ")}  \x1b[${MUTED_COLOR}m+${rest}\x1b[0m`;
   }
   return visibleWidth(expanded.domainsCompact) <= available ? expanded.domainsCompact : undefined;
 }

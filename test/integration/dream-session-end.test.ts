@@ -96,6 +96,7 @@ async function waitForState(
     await new Promise((resolve) => setTimeout(resolve, 20));
     lastState = await store.load(PROJECT_KEY);
   }
+  if (lastState !== undefined && predicate(lastState)) return lastState;
   throw new Error(`session-end dream did not finish; last state: ${JSON.stringify(lastState)}`);
 }
 

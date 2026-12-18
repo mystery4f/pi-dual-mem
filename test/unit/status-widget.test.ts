@@ -149,6 +149,7 @@ describe("StatusWidget", () => {
     expect(partialPlain).toContain("● self");
     expect(partialPlain).toContain("● pi-plugin");
     expect(partialPlain).toContain("+1");
+    expect(partialBadges).toContain(`${MUTED}+1${RESET}`);
     expect(partialPlain).not.toContain("● code-style");
     expect(partialPlain).toContain("pending: 1 (dream 1)");
     expect(partialPlain).not.toContain("capture");
