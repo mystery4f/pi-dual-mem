@@ -355,15 +355,15 @@ describe("injection evaluation", () => {
     expect(result.candidateLeak).toBe(0);
   });
 
-  it.skipIf(process.env["PI_DUAL_MEM_INJECTION_FIXTURE"] === undefined)(
+  it.skipIf(process.env.PI_DUAL_MEM_INJECTION_FIXTURE === undefined)(
     "evaluates the local real-prompt sample and writes JSON output",
     async () => {
-      const fixturePath = expandHome(process.env["PI_DUAL_MEM_INJECTION_FIXTURE"] as string);
-      const dataDir = expandHome(process.env["PI_DUAL_MEM_INJECTION_DATA_DIR"] as string);
+      const fixturePath = expandHome(process.env.PI_DUAL_MEM_INJECTION_FIXTURE as string);
+      const dataDir = expandHome(process.env.PI_DUAL_MEM_INJECTION_DATA_DIR as string);
       const fixture = JSON.parse(await readFile(resolve(fixturePath), "utf8")) as InjectionFixture;
       const entries = await loadEntries(resolve(dataDir), fixture.activeDomains ?? []);
       const result = evaluate(fixture, entries);
-      const outputPath = process.env["PI_DUAL_MEM_INJECTION_OUTPUT"];
+      const outputPath = process.env.PI_DUAL_MEM_INJECTION_OUTPUT;
       if (outputPath !== undefined) {
         await writeFile(resolve(outputPath), `${JSON.stringify(result, null, 2)}\n`, "utf8");
       }

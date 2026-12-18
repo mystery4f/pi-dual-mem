@@ -17,7 +17,7 @@ import {
   CaptureStore,
 } from "./capture-store.js";
 import { type ChangeLog, changeOriginFor } from "./changes.js";
-import type { DreamModelConfig, DualMemConfig } from "./config.js";
+import { DEFAULT_CURATE_MAX_PENDING, type DreamModelConfig, type DualMemConfig } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import { isValidDomainName } from "./domain-name.js";
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
@@ -28,7 +28,12 @@ import {
 } from "./entry-file.js";
 import type { EntryStore } from "./entry-store.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
-import type { PendingToolResult, PendingWrites } from "./pending.js";
+import {
+  countDreamPending,
+  formatPendingBacklogWarning,
+  type PendingToolResult,
+  type PendingWrites,
+} from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import {
   effectiveProvenance,
@@ -842,6 +847,9 @@ function buildReportFile(input: {
   projectKey: string;
   t0Summary: string;
   candidateSummary: string;
+  pendingDreamCount: number;
+  maxPending: number;
+  backlogWarning?: string;
   libraries: readonly DreamLibrarySnapshot[];
   findings: DreamDeterministicFindings;
   report: string;
@@ -855,6 +863,8 @@ function buildReportFile(input: {
   lines.push(`- Project: ${input.projectKey}`);
   lines.push(`- t0: ${input.t0Summary}`);
   lines.push(`- candidates: ${input.candidateSummary}`);
+  lines.push(`- pending dream: ${input.pendingDreamCount} / ${input.maxPending}`);
+  if (input.backlogWarning !== undefined) lines.push(`- warning: ${input.backlogWarning}`);
   lines.push(
     `- Libraries scanned: ${input.libraries.map((library) => `${library.label} (${library.entries.length} entries)`).join(", ") || "(none)"}`,
   );
@@ -1253,10 +1263,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     let skipped = 0;
     let duplicates = 0;
     let refusedCollision = 0;
-    const maxPending = config.curate?.maxPending ?? 5;
-    let pendingCount = options.pendingWrites
-      .list()
-      .filter((item) => item.source === "dream").length;
+    const maxPending = config.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
     reportProgress({
       outcome: "running",
       stage: "queuing",
@@ -1342,11 +1349,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         notes.push(`${label} duplicate: already pending as ${existing.id} (${description})`);
         continue;
       }
-      if (pendingCount >= maxPending) {
-        skipped += 1;
-        notes.push(`${label} skipped: queue is full (max ${maxPending})`);
-        continue;
-      }
       const resolved = await options.domainStores.resolve(ctx, location);
       if (!resolved.ok) {
         skipped += 1;
@@ -1404,7 +1406,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
           await options.onChanged?.(ctx).catch(() => undefined);
         },
       });
-      pendingCount += 1;
       queued += 1;
       notes.push(`${label} queued as ${saved.id}: ${description}`);
     }
@@ -1452,12 +1453,19 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       quarantined +
       " · skipped=" +
       skipped;
+    const pendingNow = options.pendingWrites.list();
+    const pendingDreamCount = countDreamPending(pendingNow);
+    const backlogWarning = formatPendingBacklogWarning(pendingNow, maxPending);
+    if (backlogWarning !== undefined) warnings.push(backlogWarning);
     const reportText = buildReportFile({
       timestamp,
       modelLabel: options.modelLabel,
       projectKey: options.projectKey,
       t0Summary,
       candidateSummary,
+      pendingDreamCount,
+      maxPending,
+      ...(backlogWarning === undefined ? {} : { backlogWarning }),
       libraries,
       findings,
       report: result.report,

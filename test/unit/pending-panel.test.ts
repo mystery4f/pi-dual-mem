@@ -216,4 +216,19 @@ describe("PendingPanel", () => {
     panel.handleInput("\x1b");
     expect(done).toHaveBeenCalledTimes(1);
   });
+
+  it("shows a backlog warning only when dream candidates reach maxPending", () => {
+    const below = makePanel(
+      [makeItem("pending-1"), makeItem("pending-2", { source: "heuristic" })],
+      { maxPending: 2 },
+    );
+    expect(below.panel.render(140).join("\n")).not.toContain("pending dream backlog");
+
+    const at = makePanel([makeItem("pending-1"), makeItem("pending-2", { source: "heuristic" })], {
+      maxPending: 1,
+    });
+    expect(at.panel.render(140).join("\n")).toContain(
+      "pending dream backlog: 1 candidate at or above curate.maxPending (1); dream runs still queue new proposals",
+    );
+  });
 });

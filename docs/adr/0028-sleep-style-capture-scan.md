@@ -112,7 +112,7 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
   - 候选 id 使用稳定格式 `dream-<8位十六进制>`；与规则整理的 `pending-N` 区分。
   - 活跃文件保存完整候选（动作、scope/domain、category、name、description、content、reason、创建时间、更新时间、状态 `pending` / `refused`、来源、关联的扫描窗口计数等）；确认并成功写入后移动到归档；拒绝只在活跃文件上标记 `refused`，保留文本与原因。
   - 待确认面板与 `/dual-mem confirm` / `/dual-mem reject` 继续是唯一审查入口；面板在会话启动时加载当前项目的持久 `pending` 候选，`dream-run` 新产生的候选也先写入暂存池，再进入当前会话的待确认队列。已确认或已拒绝的旧候选在面板中以最新状态为准，不重复显示。
-  - 待确认队列支持外部稳定 id；`curate.maxPending` 只限制规则整理或一次做梦**新产生**的待确认候选数量，不限制从项目暂存池恢复的旧候选数量，避免旧候选把新候选的名额占满。
+  - 待确认队列支持外部稳定 id；`curate.maxPending` 是待确认 dream 候选的积压预警阈值，不是丢弃门槛：不限制从项目暂存池恢复的旧候选，达到或超过阈值时梦运行仍调用模型并继续入队新候选，仅在报告与状态显示积压警告。
 - 拒绝是裁决，不是简单丢队列：`/dual-mem reject` 把持久候选标为 `refused`，保留在活跃池中供模型摘要与审计参考；候选与已拒绝候选按签名比较，签名 = `action + scope + domain + 归一化 name`（NFKC、小写、合并空白）。命中已拒绝签名的新候选不入队，报告记为 `refused-collision`。清除拒绝裁决不在本轮（需要时手工移走对应暂存文件，或以后开票）。
 - 确认晋升走现有写入助手：`upsert` / `delete` 的 provenance、变更日志、用量清理、隔离扫描全部复用；成功后候选文件从 `active/` 移到 `archive/`。若候选在另一个会话已被确认或拒绝，操作返回 stale 并清掉本会话副本，不二次写入。
 
@@ -131,12 +131,13 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 - 扫描开始时固定快照（record id 列表与文件内容）。模型调用期间新写入的记录不属于快照，不被消费。
 - 模型调用失败、超时（保持 180 秒）、模型未找到、未配置认证、返回非法 JSON 或严格校验失败：不写报告、不写候选、不移动任何记录，全部留在 T0。
 - 解析模型响应时必须检查 `stopReason` 与 `errorMessage`：只接受正常完成且内容非空的响应；`error`、`aborted` 或中途失败响应视为模型调用失败，不写报告/候选、不消费任何记录，也不提供流式续传；下一次运行重新扫描窗口。
-- 模型返回通过校验的结果（包括 `candidates: []` 的 “无候选/No proposals” 情况）：写入报告、处理候选与暂存池，然后只把本次扫描快照中实际成功读到的记录从 `records/` 移到 `archive/`；移动失败的记录留在 `records/`，下次可重读。候选因队列满、重复或 `refused-collision` 被跳过不影响消费，因为模型已经成功读取了这些记录。
+- 模型返回通过校验的结果（包括 `candidates: []` 的 “无候选/No proposals” 情况）：写入报告、处理候选与暂存池，然后只把本次扫描快照中实际成功读到的记录从 `records/` 移到 `archive/`；移动失败的记录留在 `records/`，下次可重读。候选因无效、重复或 `refused-collision` 被跳过不影响消费，因为模型已经成功读取了这些记录。
 - 报告/候选写入、checkpoint 更新与归档移动遵循“项目线程与 checkpoint”的顺序与幂等规则；归档移动失败时保留待归档集合，下次运行直接补归档而不重复加入线程。
 - 损坏或无法解析的记录文件不计入扫描，不消费，报告 `unreadable` 数量；留在 `records/`。
 - 报告文件 `<dataDir>/dreams/<timestamp>.md` 增加宿主生成的统计头：
   - `t0: total N · scanned W · outsideWindow O · consumed C · remaining R · unreadable U`
   - `candidates: queued Q · duplicates D · refusedCollision F · quarantined X · skipped S`
+  - `pending dream: P / M`；当 P 达到或超过 M（`curate.maxPending`）时下一行输出 `warning: pending dream backlog: ...`，仅作积压提示，不阻止继续入队与消费
   - 模型返回的 `report` 文本与候选清单继续写在同一份报告里；统计数字由宿主写出，不依赖模型声称。
 - 同一项目多会话并发捕获安全（独立记录文件）；同一项目并发 dream 由文件锁串行化；不同项目未来可并行分别调用模型。
 

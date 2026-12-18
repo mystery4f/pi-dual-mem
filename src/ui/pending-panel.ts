@@ -12,7 +12,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import type { PendingWrite } from "../pending.js";
+import { formatPendingBacklogWarning, type PendingWrite } from "../pending.js";
 
 export interface PendingPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -34,6 +34,8 @@ export interface PendingPanelOptions {
   readonly done: () => void;
   /** Maximum candidate rows shown before the window scrolls (default 10). */
   readonly visibleRows?: number;
+  /** Dream pending backlog warning threshold; omit to hide the warning. */
+  readonly maxPending?: number;
 }
 
 const DEFAULT_VISIBLE_ROWS = 10;
@@ -152,6 +154,10 @@ export class PendingPanel implements Component {
       body.push(this.options.theme.fg("muted", "Esc close"));
     } else {
       body.push(this.options.theme.fg("muted", this.summaryLine()));
+      const backlogWarning = this.backlogWarning();
+      if (backlogWarning !== undefined) {
+        body.push(this.options.theme.fg("warning", backlogWarning));
+      }
       const { start, end } = this.windowRange();
       if (start > 0) body.push(this.options.theme.fg("muted", `… ${start} above`));
       for (let index = start; index < end; index += 1) {
@@ -214,6 +220,12 @@ export class PendingPanel implements Component {
     const marked = this.checked.size;
     if (marked > 0) parts.push(`marked ${marked}`);
     return parts.join(" · ");
+  }
+
+  private backlogWarning(): string | undefined {
+    const maxPending = this.options.maxPending;
+    if (maxPending === undefined) return undefined;
+    return formatPendingBacklogWarning(this.itemsState, maxPending);
   }
 
   private renderItem(item: PendingWrite, index: number, width: number): string {

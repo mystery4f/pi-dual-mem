@@ -319,4 +319,72 @@ describe("capture and scan integration", () => {
     expect(expanded).not.toContain("provisional pending");
     expect(expanded).not.toContain("capture");
   });
+
+  it("treats curate.maxPending as an advisory backlog warning while still running and consuming captures", async () => {
+    let calls = 0;
+    const { dataDir, fake, ctx } = await setup(
+      { "dream.model": { provider: "test", id: "dream-1" }, "curate.maxPending": 1 },
+      {
+        createDreamProvider: () => ({
+          async complete() {
+            calls += 1;
+            return JSON.stringify({
+              report: `Dream run ${calls}.`,
+              candidates: [
+                {
+                  action: "upsert",
+                  scope: "global",
+                  category: "convention",
+                  name: `candidate-${calls}`,
+                  description: `candidate ${calls}`,
+                  content: `Use candidate ${calls}.`,
+                },
+              ],
+            });
+          },
+        }),
+      },
+    );
+    await emitUser(fake, ctx, "First preference");
+    await runCommand(fake, ctx, "dream-run");
+    const first = await waitForDream(ctx);
+    expect(first.message).toContain("Dream report:");
+    expect(calls).toBe(1);
+
+    await emitUser(fake, ctx, "Second preference");
+    ctx.testUi.notifications.length = 0;
+    await runCommand(fake, ctx, "dream-run");
+    const second = await waitForDream(ctx);
+    expect(second.message).toContain("Dream report:");
+    expect(calls).toBe(2);
+
+    const status = await runCommand(fake, ctx, "status");
+    expect(status.message).toContain("pending: 2 (dream 2)");
+    expect(status.message).toContain(
+      "pending dream backlog: 2 candidates at or above curate.maxPending (1); dream runs still queue new proposals",
+    );
+
+    const activeAfter = (await listFiles(join(dataDir, "captures"))).filter(
+      (file) => !file.includes("archive") && file.endsWith(".json"),
+    );
+    expect(activeAfter).toEqual([]);
+    const archived = (await listFiles(join(dataDir, "captures"))).filter(
+      (file) => file.endsWith(".json") && file.includes("archive"),
+    );
+    expect(archived).toHaveLength(2);
+
+    const reportFiles = (await listFiles(join(dataDir, "dreams"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    const reportTexts = await Promise.all(reportFiles.map((file) => readFile(file, "utf8")));
+    expect(
+      reportTexts.some(
+        (text) =>
+          text.includes("- pending dream: 2 / 1") &&
+          text.includes(
+            "warning: pending dream backlog: 2 candidates at or above curate.maxPending (1); dream runs still queue new proposals",
+          ),
+      ),
+    ).toBe(true);
+  });
 });

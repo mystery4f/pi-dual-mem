@@ -13,6 +13,7 @@ import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { indexCapacity } from "../capacity.js";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import {
+  DEFAULT_CURATE_MAX_PENDING,
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   type DualMemConfig,
@@ -24,7 +25,12 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
-import { formatPendingDetails, formatPendingSummary, type PendingWrites } from "../pending.js";
+import {
+  formatPendingBacklogWarning,
+  formatPendingDetails,
+  formatPendingSummary,
+  type PendingWrites,
+} from "../pending.js";
 import {
   effectiveProvenance,
   type ProvenanceLevel,
@@ -439,6 +445,11 @@ async function showStatus(
   }
   lines.push(formatPendingSummary(pendingList));
   lines.push(...formatPendingDetails(pendingList));
+  const pendingBacklogWarning = formatPendingBacklogWarning(
+    pendingList,
+    config?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING,
+  );
+  if (pendingBacklogWarning !== undefined) lines.push(pendingBacklogWarning);
   const snapshotGlobal = countSnapshotEntries(snapshot.global);
   const snapshotDomains = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
   const globalCount = reports[0]?.entries.length ?? 0;
@@ -691,6 +702,8 @@ async function showPendingPanel(
     ctx.ui.notify("No pending write queue is configured.", "warning");
     return;
   }
+  const currentConfig = options.ensureConfig?.();
+  const maxPending = currentConfig?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
   await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
     const render = (): void => {
       (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
@@ -707,6 +720,7 @@ async function showPendingPanel(
       },
       requestRender: render,
       done: () => done(undefined),
+      maxPending,
     });
   });
   if (pendingWrites.list().length === 0) {

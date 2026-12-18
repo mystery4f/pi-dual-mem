@@ -106,6 +106,24 @@ export function formatPendingSummary(pending: readonly PendingWrite[]): string {
   return `pending: ${pending.length} (${parts.join(", ")})`;
 }
 
+/** Count pending dream candidates eligible for the backlog warning threshold. */
+export function countDreamPending(pending: readonly PendingWrite[]): number {
+  return pending.filter((item) => item.source === "dream").length;
+}
+
+/**
+ * Backlog warning for dream candidates. `curate.maxPending` is advisory:
+ * dream runs keep calling the model and queueing new proposals above it.
+ */
+export function formatPendingBacklogWarning(
+  pending: readonly PendingWrite[],
+  maxPending: number,
+): string | undefined {
+  const count = countDreamPending(pending);
+  if (maxPending < 1 || count < maxPending) return undefined;
+  return `pending dream backlog: ${count} candidate${count === 1 ? "" : "s"} at or above curate.maxPending (${maxPending}); dream runs still queue new proposals`;
+}
+
 /** One line per pending item with id, provenance and proposal-only marker. */
 export function formatPendingDetails(pending: readonly PendingWrite[]): string[] {
   return pending.map((item) => {

@@ -61,7 +61,7 @@
 - `upsert` 校验 scope、domain、category、name、description、content 的上限，且共享域必须已定义并处于激活状态；`delete` 的 `name` 必须在目标库存在。
 - `reason` 可选，最多 200 字符；只用于展示，不写入条目。
 - 候选文本（name、description、content、reason）在进入 pending 前过 `scanTextForQuarantine`；命中时写入隔离区（source `model`），不产生普通候选。
-- 候选与队列里已有候选按“动作 + 目标库 + name”去重；队列已满（`curate.maxPending`）时停止入队并在报告中说明。
+- 候选与队列里已有候选按“动作 + 目标库 + name”去重；`curate.maxPending` 是待确认 dream 候选的积压预警阈值，不是丢弃门槛：达到或超过阈值时仍调用模型并继续入队新候选（重复、拒绝冲突、隔离与无效内容过滤保持不变），并在报告与 `/dual-mem status` / `/dual-mem pending` 面板显示待确认 dream 数量与积压警告。
 
 ### 报告与候选
 
@@ -79,7 +79,7 @@
 
 ### 状态与展示
 
-- `/dual-mem status` 的 pending 摘要增加 `dream` 计数（沿用 `formatPendingSummary` 的来源分桶）。
+- `/dual-mem status` 的 pending 摘要增加 `dream` 计数（沿用 `formatPendingSummary` 的来源分桶）；待确认 dream 候选达到或超过 `curate.maxPending` 时显示积压警告（仅提示，仍继续入队新候选）。
 - `/dual-mem` 的用法行、自动补全与技能文档同步加入 `dream`。
 - 不新增 `dream.status` 子命令；最后一份报告的路径由命令输出和 `dreams/` 目录承担。
 

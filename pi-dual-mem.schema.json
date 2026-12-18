@@ -94,7 +94,7 @@
       "type": "integer",
       "minimum": 1,
       "default": 5,
-      "description": "Maximum number of queued heuristic curation candidates; user settings only. Default 5."
+      "description": "Backlog warning threshold for pending dream candidates: when the count reaches or exceeds this value, the dream report and status warn, while dream runs still queue new proposals; user settings only. Default 5."
     },
     "capture.assistant": {
       "type": "boolean",
