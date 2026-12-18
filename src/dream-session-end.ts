@@ -135,6 +135,15 @@ export class SessionEndDreamScheduler {
     this.timer = undefined;
   }
 
+  private schedule(delayMs: number): void {
+    if (this.timer !== undefined) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      void this.tick().catch(() => undefined);
+    }, delayMs);
+    this.timer.unref?.();
+  }
+
   async prepare(ctx: ExtensionContext): Promise<void> {
     const config = this.options.getConfig();
     if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
@@ -158,13 +167,8 @@ export class SessionEndDreamScheduler {
     const config = this.options.getConfig();
     if (config.dream?.sessionEnd?.enabled !== true) return;
     this.context = ctx;
-    if (this.timer !== undefined) clearTimeout(this.timer);
     const debounceMs = this.options.debounceMs ?? DREAM_SESSION_END_DEBOUNCE_MS;
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      void this.tick().catch(() => undefined);
-    }, debounceMs);
-    this.timer.unref?.();
+    this.schedule(debounceMs);
   }
 
   async tick(): Promise<void> {
@@ -194,7 +198,11 @@ export class SessionEndDreamScheduler {
       if (state.lastAttemptAt !== undefined) {
         const last = Date.parse(state.lastAttemptAt);
         const minInterval = this.options.minIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS;
-        if (Number.isFinite(last) && now.getTime() - last < minInterval) return;
+        if (Number.isFinite(last) && now.getTime() - last < minInterval) {
+          const remaining = minInterval - (now.getTime() - last);
+          this.schedule(Math.max(1, Math.min(minInterval, remaining)));
+          return;
+        }
       }
       const result = await this.options.run(ctx, {
         projectKey: project.projectKey,
@@ -205,13 +213,12 @@ export class SessionEndDreamScheduler {
       if (result.cancelled === true) return;
       if (result.overlap === true) return;
       if (result.ok) {
-        const after = await this.options.analyze(ctx, project.projectKey).catch(() => activity);
         await this.options.store.save(project.projectKey, {
           version: 2,
           projectKey: project.projectKey,
           lastAttemptAt: now.toISOString(),
           lastSuccessAt: now.toISOString(),
-          lastActivityKey: after.activityKey,
+          lastActivityKey: activity.activityKey,
           ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
         });
         return;
@@ -220,7 +227,7 @@ export class SessionEndDreamScheduler {
         version: 2,
         projectKey: project.projectKey,
         lastAttemptAt: now.toISOString(),
-        lastActivityKey: activity.activityKey,
+        lastActivityKey: state.lastActivityKey,
         lastError: result.error ?? "session-end dream failed",
         ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
         ...(state.lastReportPath === undefined ? {} : { lastReportPath: state.lastReportPath }),

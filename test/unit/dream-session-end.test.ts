@@ -194,7 +194,7 @@ describe("session-end scheduler", () => {
     scheduler.stop();
   });
 
-  it("records failures and carries the previous error on retry", async () => {
+  it("keeps the previous baseline on failure and retries the same activity after cooldown", async () => {
     const root = await makeRoot();
     let activity = "initial";
     let now = new Date(2026, 11, 17, 12, 0, 0);
@@ -217,19 +217,19 @@ describe("session-end scheduler", () => {
     expect(runs).toHaveLength(1);
     expect(await store.load("project")).toMatchObject({
       lastError: "provider failed",
-      lastActivityKey: "first",
+      lastActivityKey: "initial",
     });
     scheduler.noteSettled(ctx);
     scheduler.cancel();
     await scheduler.tick();
     expect(runs).toHaveLength(1);
-    activity = "second";
     now = new Date(now.getTime() + DREAM_SESSION_END_MIN_INTERVAL_MS);
     scheduler.noteSettled(ctx);
     scheduler.cancel();
     await scheduler.tick();
     expect(runs).toHaveLength(2);
     expect(runs[1]?.previousError).toBe("provider failed");
+    expect(await store.load("project")).toMatchObject({ lastActivityKey: "first" });
     expect((await store.load("project"))?.lastError).toBeUndefined();
     scheduler.stop();
   });
@@ -356,6 +356,65 @@ describe("session-end scheduler", () => {
       lastSuccessAt: expect.any(String),
       lastActivityKey: "changed",
     });
+    scheduler.stop();
+  });
+
+  it("saves the pre-run activity baseline when captures arrive during the run", async () => {
+    const root = await makeRoot();
+    let activity = "initial";
+    const { scheduler, store, runs } = makeScheduler({
+      dataDir: root,
+      debounceMs: 10_000,
+      minIntervalMs: 0,
+      analyze: async () => ({ activityKey: activity }),
+      run: async (_ctx, input) => {
+        runs.push(input);
+        activity = "during-run";
+        return { ok: true };
+      },
+    });
+    await scheduler.prepare(ctx);
+    activity = "first";
+    scheduler.noteSettled(ctx);
+    scheduler.cancel();
+    await scheduler.tick();
+    expect(runs).toHaveLength(1);
+    expect(await store.load("project")).toMatchObject({ lastActivityKey: "first" });
+    scheduler.noteSettled(ctx);
+    scheduler.cancel();
+    await scheduler.tick();
+    expect(runs).toHaveLength(2);
+    expect(await store.load("project")).toMatchObject({ lastActivityKey: "during-run" });
+    scheduler.stop();
+  });
+
+  it("schedules a delayed retry when new activity arrives during cooldown", async () => {
+    const root = await makeRoot();
+    let activity = "initial";
+    const { scheduler, store, runs } = makeScheduler({
+      dataDir: root,
+      debounceMs: 5,
+      minIntervalMs: 80,
+      analyze: async () => ({ activityKey: activity }),
+    });
+    await scheduler.prepare(ctx);
+    activity = "first";
+    scheduler.noteSettled(ctx);
+    scheduler.cancel();
+    await scheduler.tick();
+    expect(runs).toHaveLength(1);
+    activity = "second";
+    scheduler.noteSettled(ctx);
+    scheduler.cancel();
+    await scheduler.tick();
+    expect(runs).toHaveLength(1);
+    const deadline = Date.now() + 2_000;
+    while (runs.length < 2) {
+      if (Date.now() >= deadline) throw new Error("timed out waiting for cooldown retry");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(runs).toHaveLength(2);
+    expect(await store.load("project")).toMatchObject({ lastActivityKey: "second" });
     scheduler.stop();
   });
 });

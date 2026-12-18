@@ -361,11 +361,11 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 `src/dream-nightly.ts` 的 `NightlyDreamScheduler` 使用会话内 timer，不安装系统任务。文件保存 `version: 1`、`projectKey`、`nextRunAt`、`nextRunKind`（`nightly` 或 `retry`）、可选的 `lastAttemptAt` / `lastSuccessAt` / `lastError` / `lastFingerprint` / `lastReportPath`、`failureCount`，以及最多 20 条 `skipped` 记录（`missed`、`overlap`、`budget`、`unchanged`）。写入使用临时文件+重命名。
 
-文件缺失或损坏时，下一次 `session_start` 会在下一个本地 `dream.nightly.at` 创建新调度；它不是记忆来源，只负责触发。删除它会丢失退避/重试和跳过历史，不影响条目或报告；timer 在 `session_shutdown` 停止，错过的槽记录为跳过，不会补跑。
+文件缺失或损坏时，下一次 `session_start` 会在下一个本地 `dream.nightly.at` 创建新调度；它不是记忆来源，只负责触发。删除它会丢失退避/重试和跳过历史，不影响条目或报告；timer 在 `session_shutdown` 停止，错过的槽记录为跳过，不会补跑。被跳过的重试槽记录跳过原因并回到下一个夜间槽；取消运行视为状态无操作。
 
 ### 会话结束触发：`<dataDir>/dreams/session-end/<encoded-key>.json`
 
-`src/dream-session-end.ts` 的 `SessionEndDreamScheduler` 由 Pi 的 `agent_settled` 事件武装，并持有去抖 timer（默认 30 秒；仅测试覆盖）。文件保存 `version: 2`、`projectKey`、可选的 `lastAttemptAt`、`lastSuccessAt`、`lastActivityKey`、`lastError` 和 `lastReportPath`。活动键哈希当前项目 T0 会话 capture ID（排除工具记录）；当会话 settle 时的活动键与上次尝试一致时，不调用模型。基线在 `session_start` 和 `before_agent_start` 准备，因此启用触发器时已有会话历史不会立即触发模型调用，直到会话 capture 发生变化。运行复用与手动、夜间相同的 dream 锁和报告写入器；重叠运行会被跳过且不修改状态文件。最小间隔默认 10 分钟；`dream.sessionEnd.enabled` 默认 false，且要求 `dream.model`。timer 在 `before_agent_start`、`session_tree` 和 `session_shutdown` 取消。删除状态文件会在下个会话重新建立基线，不影响条目或报告。
+`src/dream-session-end.ts` 的 `SessionEndDreamScheduler` 由 Pi 的 `agent_settled` 事件武装，并持有去抖 timer（默认 30 秒；仅测试覆盖）。文件保存 `version: 2`、`projectKey`、可选的 `lastAttemptAt`、`lastSuccessAt`、`lastActivityKey`、`lastError` 和 `lastReportPath`。活动键哈希当前项目 T0 会话 capture ID（排除工具记录）；当会话 settle 时的活动键与存储的基线一致时，不调用模型。基线在 `session_start` 和 `before_agent_start` 准备，因此启用触发器时已有会话历史不会立即触发模型调用，直到会话 capture 发生变化。成功运行保存运行前的活动键，因此模型运行期间新写入的 capture 会在后续 settle 时触发新的运行；失败运行保留之前的基线并记录 `lastError` 与 `lastAttemptAt`，同一活动可在冷却后重试。最小间隔默认 10 分钟，冷却期间到来的新活动会安排延迟 timer 在剩余间隔后重试。运行复用与手动、夜间相同的 dream 锁和报告写入器；重叠运行会被跳过且不修改状态文件；取消运行视为状态无操作。`dream.sessionEnd.enabled` 默认 false，且要求 `dream.model`。timer 在 `before_agent_start`、`session_tree` 和 `session_shutdown` 取消。删除状态文件会在下个会话重新建立基线，不影响条目或报告。
 
 ### Durable dream 运行时：`<dataDir>/dream-durable/<encoded-key>/`
 

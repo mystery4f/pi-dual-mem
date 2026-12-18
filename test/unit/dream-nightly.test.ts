@@ -157,6 +157,56 @@ describe("nightly planning", () => {
     ).toMatchObject({ action: "skip", reason: "unchanged" });
   });
 
+  it("runs unchanged retry slots but skips busy or over-budget retries to the next nightly", () => {
+    const retryState = {
+      ...dueState(),
+      nextRunKind: "retry" as const,
+      failureCount: 1,
+      lastError: "provider failed",
+      lastSuccessAt: localDate(16, 3).toISOString(),
+      lastFingerprint: "same",
+    };
+    expect(
+      planNightlyTick({
+        state: retryState,
+        at: "03:00",
+        now,
+        busy: false,
+        unchanged: true,
+        entryCount: 10,
+        inputChars: 100,
+      }),
+    ).toMatchObject({ action: "run", previousError: "provider failed" });
+    const overlap = planNightlyTick({
+      state: retryState,
+      at: "03:00",
+      now,
+      busy: true,
+      unchanged: false,
+      entryCount: 10,
+      inputChars: 100,
+    });
+    expect(overlap).toMatchObject({ action: "skip", reason: "overlap" });
+    if (overlap.action === "skip") {
+      expect(overlap.state.nextRunKind).toBe("nightly");
+      expect(overlap.state.nextRunAt).toBe(nextNightlyRun("03:00", now).toISOString());
+    }
+    const budget = planNightlyTick({
+      state: retryState,
+      at: "03:00",
+      now,
+      busy: false,
+      unchanged: false,
+      entryCount: 201,
+      inputChars: 100,
+    });
+    expect(budget).toMatchObject({ action: "skip", reason: "budget" });
+    if (budget.action === "skip") {
+      expect(budget.state.nextRunKind).toBe("nightly");
+      expect(budget.state.nextRunAt).toBe(nextNightlyRun("03:00", now).toISOString());
+    }
+  });
+
   it("returns none before the scheduled slot", () => {
     expect(
       planNightlyTick({
