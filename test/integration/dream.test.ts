@@ -349,21 +349,17 @@ describe("manual dream integration", () => {
     expect(started.message).toContain("Dream started");
 
     await vi.waitFor(() => {
-      const progress = stripAnsi(
-        (ctx.testUi.widgets.get("pi-dual-mem-dream-progress") ?? []).join("\n"),
-      );
+      const progress = stripAnsi((ctx.testUi.widgets.get("pi-dual-mem-status") ?? []).join("\n"));
       expect(progress).toContain("dream running");
       expect(progress).toContain("asking model");
     });
-    const progress = stripAnsi(
-      (ctx.testUi.widgets.get("pi-dual-mem-dream-progress") ?? []).join("\n"),
-    );
+    const progress = stripAnsi((ctx.testUi.widgets.get("pi-dual-mem-status") ?? []).join("\n"));
     expect(progress).toContain("pending 1");
     expect(progress).not.toContain("model test/dream-1");
     expect(progress).not.toContain("project ");
-    const runningProgress = ctx.testUi.widgetComponents.get("pi-dual-mem-dream-progress");
+    const runningProgress = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(runningProgress).toBeDefined();
-    if (runningProgress === undefined) throw new Error("missing running dream progress widget");
+    if (runningProgress === undefined) throw new Error("missing running status widget");
     const collapsedProgress = stripAnsi(runningProgress.render(120).join("\n"));
     expect(collapsedProgress).not.toContain("model test/dream-1");
     expect(collapsedProgress).not.toContain("quarantined 0");
@@ -376,7 +372,7 @@ describe("manual dream integration", () => {
       }
     }
     const repaintsBeforeClick = ctx.testUi.widgetRenderRequests;
-    expect(runningProgress.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(runningProgress.handleMouse?.(createMouseEvent({ y: 2 }))).toEqual({ handled: true });
     expect(ctx.testUi.widgetRenderRequests).toBe(repaintsBeforeClick + 1);
     const expandedProgress = stripAnsi(runningProgress.render(120).join("\n"));
     expect(expandedProgress).toContain("model test/dream-1");
@@ -385,12 +381,12 @@ describe("manual dream integration", () => {
     expect(expandedProgress).toContain("unreadable 0");
     expect(expandedProgress).toContain("pending 1");
     expect(expandedProgress).not.toContain("quarantined 0");
-    expect(runningProgress.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    expect(runningProgress.handleMouse?.(createMouseEvent({ y: 2 }))).toEqual({ handled: true });
     expect(stripAnsi(runningProgress.render(120).join("\n"))).not.toContain("unreadable 0");
     const runningStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(runningStatus).toBeDefined();
     if (runningStatus === undefined) throw new Error("missing running status widget");
-    expect(stripAnsi(runningStatus.render(120)[0] ?? "")).not.toContain("dream running");
+    expect(stripAnsi(runningStatus.render(120).join("\n"))).toContain("dream running");
 
     if (release === undefined) throw new Error("missing dream provider gate");
     release(
@@ -417,7 +413,7 @@ describe("manual dream integration", () => {
     const finalStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(finalStatus).toBeDefined();
     if (finalStatus === undefined) throw new Error("missing final status widget");
-    const folded = stripAnsi(finalStatus.render(120)[0] ?? "");
+    const folded = stripAnsi(finalStatus.render(120).join("\n"));
     expect(folded).not.toContain("dream running");
     expect(folded).toContain("pending 2");
     expect(finalStatus.handleMouse?.(createMouseEvent())).toEqual({ handled: true });

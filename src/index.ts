@@ -77,17 +77,11 @@ import { createListMemoriesTool } from "./tools/list-memories.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
-import { DreamProgressWidget } from "./ui/dream-progress-widget.js";
-import {
-  type ExpandedStatus,
-  type FoldedStatus,
-  MUTED_COLOR,
-  StatusWidget,
-} from "./ui/status-widget.js";
+import { PanelWidget } from "./ui/panel-widget.js";
+import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 import { type UsageEntryTarget, UsageStore } from "./usage.js";
 
 const STATUS_WIDGET_KEY = "pi-dual-mem-status";
-const DREAM_PROGRESS_WIDGET_KEY = "pi-dual-mem-dream-progress";
 
 export interface ExtensionOptions {
   /** pi agent directory holding `pi-dual-mem.json`; defaults to pi's own agent dir. */
@@ -280,26 +274,52 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   );
 
   const statusExpanded = new Map<string, boolean>();
-  let dreamProgressWidget: DreamProgressWidget | undefined;
-  const showDreamProgress = (ctx: ExtensionContext, progress: DreamProgress): void => {
-    if (dreamProgressWidget === undefined) {
-      dreamProgressWidget = new DreamProgressWidget(progress);
-    } else {
-      dreamProgressWidget.update(progress);
-    }
-    const widget = dreamProgressWidget;
+  let currentStatus: StatusLines | undefined;
+  let currentProgress: DreamProgress | undefined;
+  let progressExpanded = false;
+  const fallbackStatus: StatusLines = {
+    folded: { usage: "memory unavailable" },
+    expanded: {
+      usage: "memory unavailable",
+      domainsLabel: "",
+      domains: [],
+      domainsCompact: "",
+    },
+  };
+  const renderPanel = (ctx: ExtensionContext): void => {
+    const status = currentStatus ?? fallbackStatus;
+    const progress = currentProgress;
     ctx.ui.setWidget(
-      DREAM_PROGRESS_WIDGET_KEY,
-      (tui) => {
-        widget.setRequestRender(() => tui.requestRender());
-        return widget;
+      STATUS_WIDGET_KEY,
+      (tui) =>
+        new PanelWidget({
+          status,
+          ...(progress === undefined ? {} : { progress }),
+          isStatusExpanded: () => statusExpanded.get(STATUS_WIDGET_KEY) === true,
+          onToggleStatus: () => {
+            statusExpanded.set(STATUS_WIDGET_KEY, statusExpanded.get(STATUS_WIDGET_KEY) !== true);
+            tui.requestRender();
+          },
+          isProgressExpanded: () => progressExpanded,
+          onToggleProgress: () => {
+            progressExpanded = !progressExpanded;
+            tui.requestRender();
+          },
+        }),
+      {
+        placement: "aboveEditor",
       },
-      { placement: "aboveEditor" },
     );
   };
+  const showDreamProgress = (ctx: ExtensionContext, progress: DreamProgress): void => {
+    if (currentProgress === undefined) progressExpanded = false;
+    currentProgress = progress;
+    renderPanel(ctx);
+  };
   const clearDreamProgress = (ctx: ExtensionContext): void => {
-    dreamProgressWidget = undefined;
-    ctx.ui.setWidget(DREAM_PROGRESS_WIDGET_KEY, undefined);
+    currentProgress = undefined;
+    progressExpanded = false;
+    renderPanel(ctx);
   };
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
@@ -310,22 +330,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       pendingWrites.list(),
       await readCaptureStatus(ctx).catch(() => undefined),
     );
-    ctx.ui.setWidget(
-      STATUS_WIDGET_KEY,
-      (tui) =>
-        new StatusWidget({
-          folded: status.folded,
-          expanded: status.expanded,
-          isExpanded: () => statusExpanded.get(STATUS_WIDGET_KEY) === true,
-          onToggle: () => {
-            statusExpanded.set(STATUS_WIDGET_KEY, statusExpanded.get(STATUS_WIDGET_KEY) !== true);
-            tui.requestRender();
-          },
-        }),
-      {
-        placement: "aboveEditor",
-      },
-    );
+    currentStatus = status;
+    renderPanel(ctx);
   };
   const readDreamFingerprintLibraries = async (ctx: ExtensionContext) => {
     const libraries = await domainStores.resolveAll(ctx);

@@ -1,6 +1,6 @@
 # ADR-0032 — status widget 改为折叠单行 + 多行卡片，并新增 dream 运行进度 widget
 
-状态：已实现（issue #48，2026-12-18；2026-12-19 补充 open dream progress）
+状态：已实现（issue #48，2026-12-18；2026-12-19 补充 open dream progress；2026-12-19 合并为单框面板）
 
 ## 背景
 
@@ -20,6 +20,17 @@
 - 完成后仍按原决定**不保留** widget：`clearDreamProgress` 在 finally 清除，空闲/完成后无残留；最终报告与错误通过通知及报告文件呈现。不修改 `pi-dual-mem-status` 的折叠/展开语义与左键切换。
 - `/dual-mem status` 文本命令保持不变，仍输出 provisional pending / refused 计数；变化仅限编辑器上方 widget。
 
+
+## 2026-12-19 更新 — status 与 dream 进度合并为单框面板
+
+- 新增 `src/ui/panel-widget.ts`：用一个带标题 `pi-dual-mem` 的圆角边框同时包住 status widget 与可选 dream progress widget，避免两个 widget 作为独立块堆叠；status 折叠/展开与 progress 折叠/展开的语义、配色和 transient 生命周期保持不变。
+- 生产注册只保留 `pi-dual-mem-status` 一个 widget key（`panel-widget`），不再单独注册 `pi-dual-mem-dream-progress`；progress 结束或清除时只移除进度行，边框与 status 仍在。
+- 鼠标点击按内容区域路由：点击 progress 内容区切换 progress 展开，点击 status 内容区或边框切换 status 展开；两个展开状态分别在刷新重建和进度更新后保留。
+- 任意宽度（包括窄到无法放标题或边框时）都保证每行不超过可见宽度；极窄宽度回退为无框文本行。
+
+## 验收链接（单框面板补充）
+
+- `test/unit/panel-widget.test.ts` — 单框标题与边框、status/progress 合并渲染、按区域点击切换、无进度时三行盒子与多宽度安全。
 ## 被否决的选项
 
 - **保留单行展开并在窄宽度丢段**：用量和 pending 可以保留，但无法稳定展示共享/本地 pending 与 refused 明细，也放不下多行语义。
@@ -40,3 +51,4 @@
 - `test/integration/command.test.ts` — status widget 折叠/展开、多宽度与重建后展开状态。
 - `test/integration/capture-scan.test.ts` — capture 统计不含 provisional pending，refused 进入操作片段。
 - `test/integration/dream.test.ts` — dream 运行时进度 widget 的 model/project、点击展开/收起、120/80/40 列宽度安全与完成后清理，保留通知/报告及 pending shared/local 明细。
+- `test/unit/panel-widget.test.ts` — 单框面板渲染、点击区域路由与多宽度约束。

@@ -281,7 +281,7 @@ describe("status widget", () => {
     expect(component).toBeDefined();
     if (component === undefined) throw new Error("missing status widget component");
 
-    const foldedLine = component.render(120)[0] ?? "";
+    const foldedLine = component.render(120).join("\n");
     const foldedPlain = stripAnsi(foldedLine);
     expect(foldedPlain).toMatch(/mem G \d+% · S 0%/);
     expect(foldedPlain).toContain("domains 1");
@@ -306,7 +306,7 @@ describe("status widget", () => {
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     expect(sessionCtx.testUi.widgetRenderRequests).toBe(2);
-    const collapsedAgain = component.render(120)[0] ?? "";
+    const collapsedAgain = component.render(120).join("\n");
     expect(stripAnsi(collapsedAgain)).toMatch(/mem G \d+% · S 0%/);
     expect(stripAnsi(collapsedAgain)).toContain("domains 1");
     expect(collapsedAgain).not.toContain("● self");
@@ -329,7 +329,7 @@ describe("status widget", () => {
     expect(component).toBeDefined();
     if (component === undefined) throw new Error("missing status widget component");
 
-    const collapsedLine = component.render(120)[0] ?? "";
+    const collapsedLine = component.render(120).join("\n");
     const collapsedPlain = stripAnsi(collapsedLine);
     expect(collapsedPlain).toContain("mem G 0% · S 0% · D 0%");
     expect(collapsedPlain).toContain("domains 3");
@@ -348,7 +348,7 @@ describe("status widget", () => {
     expect(line).toContain("● code-style");
     expect(line).toContain("\x1b[38;2;");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
-    const collapsedAgain = stripAnsi(component.render(120)[0] ?? "");
+    const collapsedAgain = stripAnsi(component.render(120).join("\n"));
     expect(collapsedAgain).toContain("mem G 0% · S 0% · D 0%");
     expect(collapsedAgain).toContain("domains 3");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
@@ -369,14 +369,16 @@ describe("status widget", () => {
 
     for (const width of [120, 80, 40, 20]) {
       const lines = component.render(width);
-      expect(lines).toHaveLength(1);
-      const line = lines[0] ?? "";
-      expect(line).not.toContain("\n");
-      expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      expect(lines).toHaveLength(3);
+      for (const line of lines) {
+        expect(line).not.toContain("\n");
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+        expect(line).toContain(`${ESC}[38;2;`);
+      }
+      const line = lines.join("\n");
       const plain = stripAnsi(line);
       expect(plain).toContain("mem G");
       expect(plain).toContain("%");
-      expect(line).toContain(`${ESC}[38;2;`);
     }
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
@@ -408,17 +410,18 @@ describe("status widget", () => {
     expect(mediumExpanded).not.toContain("…");
 
     const tinyLines = component.render(20);
-    const tinyUsage = stripAnsi(tinyLines[0] ?? "");
+    const tinyUsage = stripAnsi(tinyLines[1] ?? "");
     expect(tinyUsage).toContain("mem G");
-    expect(tinyUsage.trimEnd().endsWith("…")).toBe(true);
+    expect(tinyUsage).toContain("…");
     expect(stripAnsi(tinyLines.join("\n"))).toContain("domains 2");
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const foldedAgain = component.render(120);
-    expect(foldedAgain).toHaveLength(1);
-    expect(stripAnsi(foldedAgain[0] ?? "")).toMatch(/mem G 0% · S 0% · D 0%/);
-    expect(stripAnsi(foldedAgain[0] ?? "")).toContain("domains 2");
-    expect(stripAnsi(foldedAgain[0] ?? "")).not.toContain("● self");
+    expect(foldedAgain).toHaveLength(3);
+    const foldedAgainText = stripAnsi(foldedAgain.join("\n"));
+    expect(foldedAgainText).toMatch(/mem G 0% · S 0% · D 0%/);
+    expect(foldedAgainText).toContain("domains 2");
+    expect(foldedAgainText).not.toContain("● self");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
   it("keeps the expanded state when the widget is rebuilt by a refresh", async () => {
@@ -449,9 +452,10 @@ describe("status widget", () => {
 
     expect(rebuilt.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const collapsedAgain = rebuilt.render(120);
-    expect(collapsedAgain).toHaveLength(1);
-    expect(stripAnsi(collapsedAgain[0] ?? "")).toMatch(/mem G \d+% · S 0%/);
-    expect(stripAnsi(collapsedAgain[0] ?? "")).not.toContain("● self");
+    expect(collapsedAgain).toHaveLength(3);
+    const collapsedAgainText = stripAnsi(collapsedAgain.join("\n"));
+    expect(collapsedAgainText).toMatch(/mem G \d+% · S 0%/);
+    expect(collapsedAgainText).not.toContain("● self");
   });
 });
 
