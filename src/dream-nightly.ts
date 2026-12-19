@@ -1,17 +1,27 @@
 /**
  * Nightly dream trigger: configuration helpers, persisted schedule state and a
- * session-scoped timer. The timer is owned by one Pi session; missed windows are
- * recorded as skipped and are never queued for a later manual run.
+ * coordinator-owned timer. Missed windows are recorded as internal skips and
+ * are never queued for a later manual run; without a live session no daemon
+ * exists, so the next session start deterministically advances a missed slot.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
+import type { DreamRerunRequestStore } from "./dream-activity.js";
+import { withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
+function sessionIdOf(ctx: ExtensionContext): string {
+  try {
+    return ctx.sessionManager.getSessionId();
+  } catch {
+    return "unknown-session";
+  }
+}
 export const DREAM_NIGHTLY_DEFAULT_AT = "03:00";
 export const DREAM_NIGHTLY_POLL_MS = 60_000;
 export const DREAM_NIGHTLY_MISSED_GRACE_MS = 5 * 60_000;
@@ -225,7 +235,8 @@ export function planNightlyTick(input: NightlyPlanInput): NightlyPlan {
     state: input.state,
     scheduledFor: input.state.nextRunAt,
     ...(input.state.lastError === undefined ? {} : { previousError: input.state.lastError }),
-    notes: input.state.skipped.map(formatNightlySkip),
+    // Internal scheduling skip reasons stay out of next-run prompt notes.
+    notes: [],
   };
 }
 
@@ -370,9 +381,31 @@ export class NightlyScheduleStore {
   async save(projectKey: string, state: NightlyScheduleState): Promise<void> {
     const path = this.pathFor(projectKey);
     await mkdir(dirname(path), { recursive: true });
-    const temp = `${path}.tmp`;
-    await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-    await rename(temp, path);
+    await withFileLock(`${path}.lock`, () => this.writeUnlocked(path, state));
+  }
+
+  async update(
+    projectKey: string,
+    updater: (current: NightlyScheduleState | undefined) => NightlyScheduleState,
+  ): Promise<NightlyScheduleState> {
+    const path = this.pathFor(projectKey);
+    await mkdir(dirname(path), { recursive: true });
+    return withFileLock(`${path}.lock`, async () => {
+      const current = await this.load(projectKey);
+      const next = updater(current);
+      await this.writeUnlocked(path, next);
+      return next;
+    });
+  }
+
+  private async writeUnlocked(path: string, state: NightlyScheduleState): Promise<void> {
+    const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+    try {
+      await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
+      await rename(temp, path);
+    } finally {
+      await rm(temp, { force: true }).catch(() => undefined);
+    }
   }
 }
 
@@ -406,6 +439,8 @@ export interface NightlyDreamSchedulerOptions {
     ctx: ExtensionContext,
     input: NightlySchedulerRunInput,
   ) => Promise<NightlySchedulerRunResult>;
+  readonly rerunStore?: DreamRerunRequestStore;
+  readonly onTrigger?: () => void;
   readonly now?: () => Date;
   readonly pollMs?: number;
 }
@@ -414,6 +449,7 @@ export class NightlyDreamScheduler {
   private readonly options: NightlyDreamSchedulerOptions;
   private timer: ReturnType<typeof setInterval> | undefined;
   private ticking = false;
+  private lastEnqueuedScheduledFor: string | undefined;
 
   constructor(options: NightlyDreamSchedulerOptions) {
     this.options = options;
@@ -432,6 +468,7 @@ export class NightlyDreamScheduler {
   stop(): void {
     if (this.timer !== undefined) clearInterval(this.timer);
     this.timer = undefined;
+    this.lastEnqueuedScheduledFor = undefined;
   }
 
   async tick(): Promise<void> {
@@ -457,8 +494,19 @@ export class NightlyDreamScheduler {
         );
         return;
       }
+      if (
+        this.lastEnqueuedScheduledFor !== undefined &&
+        state.nextRunAt !== this.lastEnqueuedScheduledFor
+      ) {
+        this.lastEnqueuedScheduledFor = undefined;
+      }
       if (Date.parse(state.nextRunAt) > now.getTime()) return;
-
+      if (
+        this.options.rerunStore !== undefined &&
+        this.lastEnqueuedScheduledFor === state.nextRunAt
+      ) {
+        return;
+      }
       const stats = await this.options.analyze(ctx, project.projectKey);
       const unchanged =
         state.lastSuccessAt !== undefined && state.lastFingerprint === stats.fingerprint;
@@ -466,7 +514,7 @@ export class NightlyDreamScheduler {
         state,
         at: nightly.at,
         now,
-        busy: this.options.isBusy(),
+        busy: this.options.rerunStore === undefined && this.options.isBusy(),
         unchanged,
         entryCount: stats.entryCount,
         inputChars: stats.inputChars,
@@ -482,7 +530,20 @@ export class NightlyDreamScheduler {
         await this.options.store.save(project.projectKey, plan.state);
         return;
       }
-
+      if (this.options.rerunStore !== undefined) {
+        // The coordinator dispatcher owns the run and both schedule files.
+        if (this.lastEnqueuedScheduledFor !== plan.scheduledFor) {
+          await this.options.rerunStore.enqueue({
+            projectKey: project.projectKey,
+            sessionId: sessionIdOf(ctx),
+            reason: "nightly",
+            scheduledFor: plan.scheduledFor,
+            ...(this.options.now === undefined ? {} : { now: this.options.now }),
+          });
+          this.lastEnqueuedScheduledFor = plan.scheduledFor;
+        }
+        return;
+      }
       const result = await this.options.run(ctx, {
         projectKey: project.projectKey,
         projectRoot: project.root,
@@ -525,6 +586,7 @@ export class NightlyDreamScheduler {
       );
     } finally {
       this.ticking = false;
+      this.options.onTrigger?.();
     }
   }
 }

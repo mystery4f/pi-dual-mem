@@ -1,0 +1,494 @@
+/**
+ * Project-wide trigger coalescing integration: cross-session quiet window,
+ * coalesced rerun after an active run, schedule single-writer state, and
+ * deterministic missed nightly slots without a live session.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it } from "vitest";
+import { DreamProjectActivityStore, DreamRerunRequestStore } from "../../src/dream-activity.js";
+import { initialNightlyState, NightlyScheduleStore } from "../../src/dream-nightly.js";
+import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
+import { DreamManualRequestStore } from "../../src/dream-state.js";
+import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
+import {
+  createBeforeAgentStartEvent,
+  createFakeContext,
+  createFakePi,
+} from "../support/fake-pi.js";
+
+const PROJECT_KEY = "trigger-coalescing-project";
+const roots: string[] = [];
+const sessions: Array<{
+  sessionId: string;
+  fake: ReturnType<typeof createFakePi>;
+  ctx: ReturnType<typeof createFakeContext>;
+}> = [];
+
+afterEach(async () => {
+  for (const session of sessions) {
+    await session.fake
+      .emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, session.ctx)
+      .catch(() => undefined);
+  }
+  sessions.length = 0;
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+async function setup(config: Record<string, unknown>) {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-trigger-coalescing-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const { agentDir } = await seedUserConfig(root, { dataDir, ...config });
+  return { root, dataDir, agentDir };
+}
+
+function createSession(
+  root: string,
+  agentDir: string,
+  options: Omit<ExtensionOptions, "agentDir" | "cwd">,
+  sessionId: string,
+) {
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root, ...options });
+  const ctx = createFakeContext({ cwd: root, sessionId });
+  const session = { sessionId, fake, ctx };
+  sessions.push(session);
+  return session;
+}
+
+async function command(
+  session: { fake: ReturnType<typeof createFakePi>; ctx: ReturnType<typeof createFakeContext> },
+  args: string,
+): Promise<string> {
+  const commandEntry = session.fake.commands.get("dual-mem") as {
+    handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
+  };
+  const before = session.ctx.testUi.notifications.length;
+  await commandEntry.handler(args, session.ctx as unknown as ExtensionCommandContext);
+  return session.ctx.testUi.notifications
+    .slice(before)
+    .map((item) => item.message)
+    .join("\n");
+}
+
+async function waitUntil(
+  predicate: () => boolean | Promise<boolean>,
+  label: string,
+  timeoutMs = 10_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+const coordinatorOptions = {
+  coordinatorHeartbeatMs: 25,
+  coordinatorTtlMs: 1000,
+  coordinatorRetryMs: 25,
+};
+
+function dreamConfig(extra: Record<string, unknown> = {}) {
+  return {
+    model: { provider: "test", id: "dream-1" },
+    durable: { enabled: false },
+    ...extra,
+  };
+}
+
+describe("project trigger coalescing", () => {
+  it("runs once after a project-wide quiet window across two settling sessions", async () => {
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({ sessionEnd: { enabled: true } }),
+    });
+    let prompts = 0;
+    const provider = () => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "quiet window report", candidates: [] });
+      },
+    });
+    const options = {
+      ...coordinatorOptions,
+      sessionEndDebounceMs: 60,
+      sessionEndMinIntervalMs: 0,
+      sessionEndPollMs: 10,
+      createDreamProvider: provider,
+      now: () => new Date(2026, 11, 17, 12, 0, 0),
+    };
+    const sessionA = createSession(root, agentDir, options, "quiet-a");
+    const sessionB = createSession(root, agentDir, options, "quiet-b");
+    await sessionA.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionA.ctx,
+    );
+    await sessionB.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionB.ctx,
+    );
+
+    await sessionA.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "quiet prompt from A" },
+      sessionA.ctx,
+    );
+    await sessionB.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "quiet prompt from B" },
+      sessionB.ctx,
+    );
+    await sessionA.fake.emit(
+      "agent_settled",
+      { type: "agent_settled", aborted: false },
+      sessionA.ctx,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await sessionB.fake.emit(
+      "agent_settled",
+      { type: "agent_settled", aborted: false },
+      sessionB.ctx,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(prompts).toBe(0);
+
+    await waitUntil(() => prompts === 1, "session-end quiet window run");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(prompts).toBe(1);
+    const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+    expect(state?.lastSuccessAt).toBe(new Date(2026, 11, 17, 12, 0, 0).toISOString());
+    const marker = await new DreamProjectActivityStore(dataDir).load(PROJECT_KEY);
+    expect(marker?.captureCount).toBe(2);
+    expect(await new DreamRerunRequestStore(dataDir).load(PROJECT_KEY)).toBeUndefined();
+    for (const session of [sessionA, sessionB]) {
+      expect(
+        session.ctx.testUi.notifications.some(
+          (item) =>
+            item.message.includes("already running") ||
+            item.message.includes("Scheduled dream skipped"),
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it("coalesces activity and simultaneous manual/nightly/session-end triggers into one rerun", async () => {
+    const now = new Date(2026, 11, 17, 3, 1, 0, 0);
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({
+        sessionEnd: { enabled: true },
+        nightly: { enabled: true, at: "03:00" },
+      }),
+    });
+    const nightlyStore = new NightlyScheduleStore(dataDir);
+    await nightlyStore.save(PROJECT_KEY, {
+      ...initialNightlyState(PROJECT_KEY, "03:00", new Date(2026, 11, 16, 3, 0, 0, 0)),
+      nextRunAt: new Date(2026, 11, 18, 3, 0, 0, 0).toISOString(),
+    });
+    let releaseFirst!: (value: string) => void;
+    const firstGate = new Promise<string>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let markFirstStarted!: () => void;
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve;
+    });
+    let promptsA = 0;
+    let promptsB = 0;
+    const optionsA: ExtensionOptions = {
+      ...coordinatorOptions,
+      sessionEndDebounceMs: 15,
+      sessionEndMinIntervalMs: 0,
+      sessionEndPollMs: 5,
+      nightlyPollMs: 10,
+      now: () => now,
+      createDreamProvider: () => ({
+        async complete(_prompt, signal) {
+          promptsA += 1;
+          if (promptsA === 1) {
+            markFirstStarted();
+            return await new Promise<string>((resolve, reject) => {
+              const abort = (): void => {
+                const error = new Error("provider aborted");
+                error.name = "AbortError";
+                reject(error);
+              };
+              if (signal?.aborted) {
+                abort();
+                return;
+              }
+              signal?.addEventListener("abort", abort, { once: true });
+              void firstGate.then((value) => {
+                signal?.removeEventListener("abort", abort);
+                resolve(value);
+              });
+            });
+          }
+          return JSON.stringify({ report: "coalesced follow-up report", candidates: [] });
+        },
+      }),
+    };
+    const sessionA = createSession(root, agentDir, optionsA, "coalesce-a");
+    const sessionB = createSession(
+      root,
+      agentDir,
+      {
+        ...optionsA,
+        createDreamProvider: () => ({
+          async complete() {
+            promptsB += 1;
+            return JSON.stringify({ report: "non-leader report", candidates: [] });
+          },
+        }),
+      },
+      "coalesce-b",
+    );
+    await sessionA.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionA.ctx,
+    );
+    await sessionB.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionB.ctx,
+    );
+
+    const started = await command(sessionA, "dream-run");
+    expect(started).toContain("Dream started using test/dream-1.");
+    await firstStarted;
+    const dueNow = await nightlyStore.load(PROJECT_KEY);
+    if (dueNow !== undefined) {
+      await nightlyStore.save(PROJECT_KEY, {
+        ...dueNow,
+        nextRunAt: new Date(2026, 11, 17, 3, 0, 0, 0).toISOString(),
+      });
+    }
+
+    await sessionB.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "coalesced activity prompt" },
+      sessionB.ctx,
+    );
+    await sessionB.fake.emit(
+      "agent_settled",
+      { type: "agent_settled", aborted: false },
+      sessionB.ctx,
+    );
+    const queued = await command(sessionB, "dream-run");
+    expect(queued).toContain("Manual request queued.");
+    const rerunStore = new DreamRerunRequestStore(dataDir);
+    await waitUntil(async () => {
+      const request = await rerunStore.load(PROJECT_KEY);
+      return (
+        request?.reasons.includes("nightly") === true &&
+        request.reasons.includes("session-end") === true
+      );
+    }, "coalesced rerun request");
+
+    releaseFirst(JSON.stringify({ report: "initial report", candidates: [] }));
+    await waitUntil(async () => {
+      if (promptsA !== 2) return false;
+      const sessionEndState = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+      const nightlyState = await nightlyStore.load(PROJECT_KEY);
+      return (
+        sessionEndState?.lastSuccessAt !== undefined && nightlyState?.lastSuccessAt !== undefined
+      );
+    }, "coalesced follow-up completion");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+
+    expect(promptsA).toBe(2);
+    expect(promptsB).toBe(0);
+    expect(await rerunStore.load(PROJECT_KEY)).toBeUndefined();
+    expect(await new DreamManualRequestStore(dataDir).load(PROJECT_KEY)).toBeUndefined();
+    const sessionEndState = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+    expect(sessionEndState?.lastSuccessAt).toBe(now.toISOString());
+    const nightlyState = await nightlyStore.load(PROJECT_KEY);
+    expect(nightlyState?.lastSuccessAt).toBe(now.toISOString());
+    expect(nightlyState?.nextRunKind).toBe("nightly");
+    expect(nightlyState?.skipped).toEqual([]);
+  });
+
+  it("keeps nightly and session-end schedule state single-writer and consistent across sessions", async () => {
+    const now = new Date(2026, 11, 17, 3, 1, 0, 0);
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({ nightly: { enabled: true, at: "03:00" } }),
+    });
+    const nightlyStore = new NightlyScheduleStore(dataDir);
+    await nightlyStore.save(PROJECT_KEY, {
+      ...initialNightlyState(PROJECT_KEY, "03:00", new Date(2026, 11, 16, 3, 0, 0, 0)),
+      nextRunAt: new Date(2026, 11, 17, 3, 0, 0, 0).toISOString(),
+    });
+    let promptsA = 0;
+    let promptsB = 0;
+    const optionsA: ExtensionOptions = {
+      ...coordinatorOptions,
+      nightlyPollMs: 10,
+      now: () => now,
+      createDreamProvider: () => ({
+        async complete() {
+          promptsA += 1;
+          return JSON.stringify({ report: "single writer report", candidates: [] });
+        },
+      }),
+    };
+    const sessionA = createSession(root, agentDir, optionsA, "writer-a");
+    const sessionB = createSession(
+      root,
+      agentDir,
+      {
+        ...optionsA,
+        createDreamProvider: () => ({
+          async complete() {
+            promptsB += 1;
+            return JSON.stringify({ report: "non-owner report", candidates: [] });
+          },
+        }),
+      },
+      "writer-b",
+    );
+    await sessionA.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionA.ctx,
+    );
+    await sessionB.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionB.ctx,
+    );
+    await waitUntil(
+      async () => (await nightlyStore.load(PROJECT_KEY))?.lastSuccessAt !== undefined,
+      "nightly run",
+    );
+    expect(promptsA).toBe(1);
+    expect(promptsB).toBe(0);
+    const settled = await nightlyStore.load(PROJECT_KEY);
+    expect(settled?.lastSuccessAt).toBe(now.toISOString());
+    expect(settled?.nextRunAt).toBe(new Date(2026, 11, 18, 3, 0, 0, 0).toISOString());
+
+    const sessionEndStore = new SessionEndDreamStateStore(dataDir);
+    await sessionEndStore.save(PROJECT_KEY, {
+      version: 2,
+      projectKey: PROJECT_KEY,
+      lastActivityKey: "baseline",
+      lastSuccessAt: now.toISOString(),
+    });
+    await sessionB.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionB.ctx,
+    );
+    await sessionB.fake.emit(
+      "agent_settled",
+      { type: "agent_settled", aborted: false },
+      sessionB.ctx,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect((await sessionEndStore.load(PROJECT_KEY))?.lastActivityKey).toBe("baseline");
+    expect((await nightlyStore.load(PROJECT_KEY))?.lastSuccessAt).toBe(now.toISOString());
+    expect(promptsB).toBe(0);
+
+    const storeLeft = new NightlyScheduleStore(dataDir);
+    const storeRight = new NightlyScheduleStore(dataDir);
+    const lockKey = "single-writer-lock-project";
+    await storeLeft.save(lockKey, initialNightlyState(lockKey, "03:00", now));
+    await Promise.all(
+      Array.from({ length: 12 }, (_, index) =>
+        (index % 2 === 0 ? storeLeft : storeRight).update(lockKey, (current) => ({
+          ...(current ?? initialNightlyState(lockKey, "03:00", now)),
+          failureCount: (current?.failureCount ?? 0) + 1,
+        })),
+      ),
+    );
+    expect((await storeLeft.load(lockKey))?.failureCount).toBe(12);
+
+    const sessionEndLeft = new SessionEndDreamStateStore(dataDir);
+    const sessionEndRight = new SessionEndDreamStateStore(dataDir);
+    await sessionEndLeft.save(lockKey, { version: 2, projectKey: lockKey });
+    await Promise.all(
+      Array.from({ length: 10 }, (_, index) =>
+        (index % 2 === 0 ? sessionEndLeft : sessionEndRight).update(lockKey, (current) => ({
+          version: 2,
+          projectKey: lockKey,
+          lastError: `error-${(Number(current?.lastError?.slice(6) ?? 0) + 1).toString()}`,
+        })),
+      ),
+    );
+    expect((await sessionEndLeft.load(lockKey))?.lastError).toBe("error-10");
+  });
+
+  it("deterministically advances a missed nightly slot without a live session and keeps skip reasons out of prompts", async () => {
+    let now = new Date(2026, 11, 17, 4, 0, 0, 0);
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({ nightly: { enabled: true, at: "03:00" } }),
+    });
+    const nightlyStore = new NightlyScheduleStore(dataDir);
+    const missedDue = new Date(2026, 11, 17, 3, 0, 0, 0);
+    await nightlyStore.save(PROJECT_KEY, {
+      ...initialNightlyState(PROJECT_KEY, "03:00", new Date(2026, 11, 16, 3, 0, 0, 0)),
+      nextRunAt: missedDue.toISOString(),
+    });
+    const prompts: string[] = [];
+    const session = createSession(
+      root,
+      agentDir,
+      {
+        ...coordinatorOptions,
+        nightlyPollMs: 10,
+        now: () => now,
+        createDreamProvider: () => ({
+          async complete(prompt) {
+            prompts.push(prompt);
+            return JSON.stringify({ report: "next nightly report", candidates: [] });
+          },
+        }),
+      },
+      "missed-window",
+    );
+    await session.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      session.ctx,
+    );
+    const expectedNext = new Date(2026, 11, 18, 3, 0, 0, 0).toISOString();
+    await waitUntil(async () => {
+      const state = await nightlyStore.load(PROJECT_KEY);
+      return state?.nextRunAt === expectedNext && state.skipped.at(-1)?.reason === "missed";
+    }, "missed slot advanced");
+    expect(prompts).toHaveLength(0);
+    expect(
+      session.ctx.testUi.notifications.some(
+        (item) => item.message.includes("missed") || item.message.includes("skipped"),
+      ),
+    ).toBe(false);
+
+    now = new Date(2026, 11, 18, 3, 1, 0, 0);
+    await waitUntil(async () => {
+      if (prompts.length !== 1) return false;
+      const state = await nightlyStore.load(PROJECT_KEY);
+      return state?.lastSuccessAt === now.toISOString();
+    }, "next nightly run after missed slot");
+    expect(prompts[0]).not.toContain("Scheduled dream skipped");
+    expect(prompts[0]).not.toContain("(missed)");
+    const state = await nightlyStore.load(PROJECT_KEY);
+    expect(state).toMatchObject({
+      lastSuccessAt: now.toISOString(),
+      nextRunKind: "nightly",
+      skipped: [],
+    });
+  });
+});

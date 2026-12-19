@@ -15,7 +15,6 @@ import {
   applyNightlyOutcome,
   DREAM_NIGHTLY_BACKOFF_BASE_MS,
   DREAM_NIGHTLY_BACKOFF_MAX_MS,
-  formatNightlySkip,
   initialNightlyState,
   NightlyDreamScheduler,
   NightlyScheduleStore,
@@ -103,9 +102,7 @@ describe("nightly planning", () => {
     expect(plan.action).toBe("run");
     if (plan.action !== "run") return;
     expect(plan.previousError).toBe("provider failed");
-    const skipped = state.skipped[0];
-    if (skipped === undefined) throw new Error("expected a skipped record");
-    expect(plan.notes).toEqual([formatNightlySkip(skipped)]);
+    expect(plan.notes).toEqual([]);
   });
 
   it("skips missed, overlap, budget and unchanged slots", () => {
