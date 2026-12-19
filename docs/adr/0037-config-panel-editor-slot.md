@@ -8,7 +8,7 @@
 
 - `/dual-mem config` 通过 `ctx.ui.custom()` 打开 `ConfigPanel`，运行在 editor slot（不启用 overlay）；`/dual-mem config fill` 保留为非交互补默认值命令。
 - 面板加载 `loadConfigDraft()`：读取现有用户配置文件，保留已有值、未知键和自定义 `$schema`，只在内存中叠加缺失默认值，不提前写盘。
-- 面板按分组展示全部用户配置项：文本/整数/布尔/枚举/可选枚举直接编辑；字符串列表（默认域、激活域、语义参数、hostnames）、域定义映射、项目别名映射、检测器规则（描述、OS 多选、hostname）和 dream model / semantic provider 使用子页；`writePolicy` 旧键保留为可清空的可选字段。
+- 面板顶部显示分组 tab（第一项为 All，其余按字段分组），Tab/Shift+Tab 切换分组并过滤根字段列表；按分组展示全部用户配置项：文本/整数/布尔/枚举/可选枚举直接编辑；字符串列表（默认域、激活域、语义参数、hostnames）、域定义映射、项目别名映射、检测器规则（描述、OS 多选、hostname）和 dream model / semantic provider 使用子页；`writePolicy` 旧键保留为可清空的可选字段。
 - 所有输入在提交前做行内校验（正整数、24 小时时间、域名格式、非空值等）；错误留在状态行并保持编辑态，不写入草稿。
 - 只有按 `s` 显式保存才调用 `saveConfigDraft()`：重新读取磁盘以发现损坏，按 `resolveConfig()` 校验整份文档，任何警告都拒绝写入（`E_INVALID`），未变化不重写，变化前写 `<file>.bak`，再写入临时文件并原子替换。
 - 保存成功后刷新配置、快照和实时状态；刷新失败只提示警告，配置本身已落盘。脏草稿按 Esc 需要第二次 Esc 才丢弃；编辑子页 Esc 只返回上一级。

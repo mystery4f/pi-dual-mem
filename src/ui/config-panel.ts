@@ -288,12 +288,17 @@ const ROOT_FIELDS: readonly RootField[] = [
     options: ["unset", ...WRITE_POLICIES],
   },
 ];
+const ALL_GROUP = "All";
+const ROOT_GROUP_TABS: readonly string[] = [
+  ALL_GROUP,
+  ...new Set(ROOT_FIELDS.map((field) => field.group)),
+];
 
 type ListItemKind = "domain" | "hostname" | "arg";
 type MapKind = "definitions" | "aliases";
 
 type Page =
-  | { kind: "root"; cursor: number; scroll: number }
+  | { kind: "root"; tab: number; cursor: number; scroll: number }
   | {
       kind: "list";
       path: string;
@@ -394,7 +399,12 @@ export class ConfigPanel implements Component {
   private readonly theme: Theme;
   private readonly keybindings: ConfigPanelKeybindings;
   private readonly visibleRows: number;
-  private readonly rootPage: Page = { kind: "root", cursor: 0, scroll: 0 };
+  private readonly rootPage: Extract<Page, { kind: "root" }> = {
+    kind: "root",
+    tab: 0,
+    cursor: 0,
+    scroll: 0,
+  };
   private readonly pages: Page[] = [this.rootPage];
   private edit?: EditState;
   private status?: PanelStatus;
@@ -436,6 +446,7 @@ export class ConfigPanel implements Component {
       return;
     }
     this.discardArmed = false;
+    if (this.handleRootTabInput(data)) return;
     if (data === "s" || data === "S") {
       void this.save();
       return;
@@ -472,6 +483,7 @@ export class ConfigPanel implements Component {
         lines.push(`${border("│")} ${this.pad(wrapped, contentWidth)} ${border("│")}`);
       }
     };
+    if (page.kind === "root") push(this.rootTabText(page));
     for (const line of body) push(line);
     if (this.status !== undefined) {
       const color =
@@ -514,6 +526,47 @@ export class ConfigPanel implements Component {
     return (
       data === "\x1b" || data === "\x03" || this.keybindings.matches(data, "tui.select.cancel")
     );
+  }
+  private activeRootTab(page: Extract<Page, { kind: "root" }>): string {
+    return ROOT_GROUP_TABS[page.tab] ?? ROOT_GROUP_TABS[0] ?? ALL_GROUP;
+  }
+
+  private rootFields(page: Extract<Page, { kind: "root" }>): readonly RootField[] {
+    const active = this.activeRootTab(page);
+    return active === ALL_GROUP
+      ? ROOT_FIELDS
+      : ROOT_FIELDS.filter((field) => field.group === active);
+  }
+
+  private rootTabText(page: Extract<Page, { kind: "root" }>): string {
+    const active = this.activeRootTab(page);
+    return ROOT_GROUP_TABS.map((tab) =>
+      tab === active ? this.theme.fg("accent", `[${tab}]`) : this.theme.fg("muted", tab),
+    ).join("  ");
+  }
+
+  private handleRootTabInput(data: string): boolean {
+    const page = this.currentPage();
+    if (page.kind !== "root") return false;
+    if (data === "\x1b[Z") {
+      this.switchRootTab(-1);
+      return true;
+    }
+    if (data === "\t" || this.keybindings.matches(data, "tui.input.tab")) {
+      this.switchRootTab(1);
+      return true;
+    }
+    return false;
+  }
+
+  private switchRootTab(delta: number): void {
+    const page = this.rootPage;
+    if (ROOT_GROUP_TABS.length <= 1) return;
+    page.tab = (page.tab + delta + ROOT_GROUP_TABS.length) % ROOT_GROUP_TABS.length;
+    page.cursor = 0;
+    page.scroll = 0;
+    this.status = undefined;
+    this.requestRender();
   }
 
   private currentPage(): Page {
@@ -666,7 +719,7 @@ export class ConfigPanel implements Component {
   private pageRowCount(page: Page): number {
     switch (page.kind) {
       case "root":
-        return ROOT_FIELDS.length;
+        return this.rootFields(page).length;
       case "list":
         return this.listRaw(page.path).length;
       case "map":
@@ -694,7 +747,7 @@ export class ConfigPanel implements Component {
     const space = data === " ";
     switch (page.kind) {
       case "root": {
-        const field = ROOT_FIELDS[page.cursor];
+        const field = this.rootFields(page)[page.cursor];
         if (field === undefined) return;
         if (field.kind === "boolean") {
           if (confirm || space) this.toggleRootBoolean(field);
@@ -1259,7 +1312,7 @@ export class ConfigPanel implements Component {
       case "root": {
         const lines: LayoutLine[] = [{ text: this.theme.fg("muted", this.options.configPath) }];
         let lastGroup = "";
-        ROOT_FIELDS.forEach((field, index) => {
+        this.rootFields(page).forEach((field, index) => {
           if (field.group !== lastGroup) {
             lines.push({ text: this.theme.fg("accent", field.group) });
             lastGroup = field.group;
@@ -1502,7 +1555,7 @@ export class ConfigPanel implements Component {
   private footerHint(page: Page): string {
     switch (page.kind) {
       case "root":
-        return "↑↓ move · Enter edit/open · Space toggle · s save · Esc close";
+        return "↑↓ move · Tab group · Enter edit/open · Space toggle · s save · Esc close";
       case "list":
         return "↑↓ move · Enter edit · a add · d delete · s save · Esc back";
       case "map":

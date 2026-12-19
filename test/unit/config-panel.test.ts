@@ -168,6 +168,41 @@ describe("ConfigPanel", () => {
     }
   });
 
+  it("shows group tabs, filters root fields, and cycles tabs with Tab", () => {
+    const { panel } = makeHarness({ visibleRows: 80 });
+    let screen = render(panel);
+    expect(screen).toContain("[All]");
+    expect(screen).toContain("Storage & limits");
+    expect(screen).toContain("Heuristic curation");
+
+    panel.handleInput("\t");
+    screen = render(panel);
+    expect(screen).toContain("[Storage & limits]");
+    expect(screen).toContain("Data directory");
+    expect(screen).not.toContain("Heuristic curation");
+
+    panel.handleInput("\t");
+    panel.handleInput("\t");
+    panel.handleInput("\t");
+    screen = render(panel);
+    expect(screen).toContain("[Dream]");
+    expect(screen).toContain("Dream model");
+    expect(screen).not.toContain("Data directory");
+    expect(screen).toContain("❯ Dream model");
+
+    panel.handleInput("\t");
+    panel.handleInput("\t");
+    panel.handleInput("\t");
+    panel.handleInput("\t");
+    screen = render(panel);
+    expect(screen).toContain("[All]");
+    expect(screen).toContain("Heuristic curation");
+
+    panel.handleInput("\x1b[Z");
+    screen = render(panel);
+    expect(screen).toContain("[Write policy]");
+  });
+
   it("toggles a boolean, saves explicitly and reports the close result", async () => {
     const { panel, document, saved, results } = makeHarness();
     expect(valueAt(document, "curate.heuristics")).toBe(true);
