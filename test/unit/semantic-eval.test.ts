@@ -100,9 +100,11 @@ describe("semantic retrieval fresh holdout", () => {
     const lexical = await createHarness();
     await seedFixtureEntries(lexical.dataDir, fixture);
     const semantic = await createHarness({
-      "semantic.provider": {
-        command: process.execPath,
-        args: [providerPath, fixturePath],
+      semantic: {
+        provider: {
+          command: process.execPath,
+          args: [providerPath, fixturePath],
+        },
       },
     });
     await seedFixtureEntries(semantic.dataDir, fixture);
@@ -174,9 +176,11 @@ describe("semantic retrieval fresh holdout", () => {
     const lexical = await createHarness();
     await seedFixtureEntries(lexical.dataDir, fixture);
     const failing = await createHarness({
-      "semantic.provider": {
-        command: process.execPath,
-        args: [resolve(cwd, "eval/retrieval/missing-provider.mjs")],
+      semantic: {
+        provider: {
+          command: process.execPath,
+          args: [resolve(cwd, "eval/retrieval/missing-provider.mjs")],
+        },
       },
     });
     await seedFixtureEntries(failing.dataDir, fixture);

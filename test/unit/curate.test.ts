@@ -132,14 +132,13 @@ describe("curate config", () => {
   });
 
   it("reads valid curate keys", () => {
-    const config = resolveConfig({ "curate.heuristics": false, "curate.maxPending": 3 });
+    const config = resolveConfig({ curate: { heuristics: false, maxPending: 3 } });
     expect(config.curate).toEqual({ heuristics: false, maxPending: 3 });
   });
 
   it("warns and falls back to defaults for invalid curate keys", () => {
     const config = resolveConfig({
-      "curate.heuristics": "yes",
-      "curate.maxPending": 0,
+      curate: { heuristics: "yes", maxPending: 0 },
     });
     expect(config.curate).toEqual({ heuristics: true, maxPending: 5 });
     expect(config.warnings.some((warning) => warning.includes("curate.heuristics"))).toBe(true);

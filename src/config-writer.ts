@@ -4,9 +4,9 @@
  * up once to `<file>.bak` and replaced atomically. Refusals leave the file
  * byte-for-byte unchanged.
  *
- * The file is flat (`dataDir`, `domainDefinitions`, ...) and carries a
- * `$schema` pointer to the shipped JSON Schema, so an editor validates it
- * without any extra setup.
+ * The file contains top-level scalar keys plus nested groups (limits, domains,
+ * project, curate, capture, dream, semantic) and carries a `$schema` pointer to the shipped
+ * JSON Schema, so an editor validates it without any extra setup.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -44,7 +44,7 @@ export interface FillConfigDefaultsInput {
 
 export interface FillConfigDefaultsResult {
   readonly configPath: string;
-  /** Keys added by this call, including `$schema` when it was missing. */
+  /** Keys added by this call, including nested paths such as `dream.nightly` and `$schema` when missing. */
   readonly addedKeys: readonly string[];
   /** Backup path written before the change, absent when nothing changed or the file did not exist yet. */
   readonly backupPath?: string;
@@ -87,16 +87,28 @@ export async function addDomainDefinition(
   const loaded = await loadConfigDocument(configPath);
   if (!loaded.ok) return loaded;
   const { raw, document } = loaded.value;
-  const existingDefinitions = document.domainDefinitions;
+  const existingDomains = document.domains;
+  let domains: Record<string, unknown>;
+  if (existingDomains === undefined) {
+    domains = {};
+  } else if (isPlainObject(existingDomains)) {
+    domains = { ...existingDomains };
+  } else {
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `"domains" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
+    );
+  }
+  const existingDefinitions = domains.definitions;
   let definitions: Record<string, unknown>;
   if (existingDefinitions === undefined) {
     definitions = {};
   } else if (isPlainObject(existingDefinitions)) {
-    definitions = existingDefinitions;
+    definitions = { ...existingDefinitions };
   } else {
     return failure(
       "E_MEMORY_UNAVAILABLE",
-      `"domainDefinitions" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
+      `"domains.definitions" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
     );
   }
   if (Object.hasOwn(definitions, name)) {
@@ -107,7 +119,7 @@ export async function addDomainDefinition(
   }
   definitions[name] = description;
   const schema = typeof document.$schema === "string" ? document.$schema : SCHEMA_URL;
-  const next = { $schema: schema, ...document, domainDefinitions: definitions };
+  const next = { $schema: schema, ...document, domains: { ...domains, definitions } };
   const written = await writeConfigDocument(configPath, raw, next, "The domain was not created.");
   if (!written.ok) return written;
   return {
@@ -137,11 +149,7 @@ export async function fillConfigDefaults(
   }
   const addedKeys: string[] = [];
   if (!hasSchema) addedKeys.push("$schema");
-  for (const [key, value] of Object.entries(defaults)) {
-    if (Object.hasOwn(document, key)) continue;
-    next[key] = value;
-    addedKeys.push(key);
-  }
+  addMissingDefaults(next, defaults, "", addedKeys);
   if (addedKeys.length === 0) {
     return { ok: true, value: { configPath, addedKeys } };
   }
@@ -153,6 +161,25 @@ export async function fillConfigDefaults(
   );
   if (!written.ok) return written;
   return { ok: true, value: { configPath, addedKeys, backupPath: written.value } };
+}
+
+function addMissingDefaults(
+  target: Record<string, unknown>,
+  defaults: Record<string, unknown>,
+  prefix: string,
+  addedKeys: string[],
+): void {
+  for (const [key, value] of Object.entries(defaults)) {
+    const path = prefix === "" ? key : `${prefix}.${key}`;
+    if (!Object.hasOwn(target, key)) {
+      target[key] = value;
+      addedKeys.push(path);
+      continue;
+    }
+    if (isPlainObject(value) && isPlainObject(target[key])) {
+      addMissingDefaults(target[key] as Record<string, unknown>, value, path, addedKeys);
+    }
+  }
 }
 
 async function loadConfigDocument(configPath: string): Promise<MemoryResult<LoadedConfig>> {

@@ -28,10 +28,12 @@ describe("nightly dream integration", () => {
     const dataDir = join(root, "data");
     const { agentDir } = await seedUserConfig(root, {
       dataDir,
-      projectKey: PROJECT_KEY,
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.durable": { enabled: false },
-      "dream.nightly": { enabled: true, at: "03:00" },
+      project: { key: PROJECT_KEY },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        durable: { enabled: false },
+        nightly: { enabled: true, at: "03:00" },
+      },
     });
     const fake = createFakePi();
     const now = new Date(2026, 11, 17, 3, 1, 0, 0);

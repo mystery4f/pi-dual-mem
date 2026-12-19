@@ -95,8 +95,10 @@ async function listFiles(dir: string): Promise<string[]> {
   return files;
 }
 
-const DEFAULT_DREAM_MODEL = { "dream.model": { provider: "test", id: "dream-1" } };
-const DREAM_MODEL = { ...DEFAULT_DREAM_MODEL, "dream.durable": { enabled: false } };
+const DEFAULT_DREAM_MODEL = { dream: { model: { provider: "test", id: "dream-1" } } };
+const DREAM_MODEL = {
+  dream: { model: { provider: "test", id: "dream-1" }, durable: { enabled: false } },
+};
 
 describe("manual dream integration", () => {
   it("reports disabled when dream.model is not configured", async () => {
@@ -439,7 +441,7 @@ describe("manual dream integration", () => {
 
     it("falls back to the in-process executor with a warning when durable init fails", async () => {
       const { fake, ctx } = await setup(
-        { ...DREAM_MODEL, "dream.durable": { enabled: true } },
+        { ...DREAM_MODEL, dream: { ...DREAM_MODEL.dream, durable: { enabled: true } } },
         {
           createDreamProvider: () => ({
             async complete() {

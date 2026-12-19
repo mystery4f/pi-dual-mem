@@ -59,7 +59,7 @@ describe("addDomainDefinition", () => {
     expect(result.value.backupPath).toBeUndefined();
     expect(await readConfig()).toEqual({
       $schema: SCHEMA_URL,
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      domains: { definitions: { "pi-plugin": "Building pi extensions" } },
     });
   });
 
@@ -83,7 +83,7 @@ describe("addDomainDefinition", () => {
       $schema: SCHEMA_URL,
       dataDir: "/data",
       writePolicy: { global: "confirm" },
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      domains: { definitions: { "pi-plugin": "Building pi extensions" } },
     });
   });
 
@@ -115,7 +115,7 @@ describe("addDomainDefinition", () => {
   });
 
   it("refuses an already-defined domain and leaves the file untouched", async () => {
-    const original = `${JSON.stringify({ domainDefinitions: { "pi-plugin": "old" } }, null, 2)}\n`;
+    const original = `${JSON.stringify({ domains: { definitions: { "pi-plugin": "old" } } }, null, 2)}\n`;
     await writeFile(configPath, original, "utf8");
     const result = await addDomainDefinition({
       name: "pi-plugin",
@@ -137,7 +137,7 @@ describe("addDomainDefinition", () => {
   });
 
   it("refuses a domainDefinitions key that is not an object", async () => {
-    await writeFile(configPath, `${JSON.stringify({ domainDefinitions: [] })}\n`, "utf8");
+    await writeFile(configPath, `${JSON.stringify({ domains: { definitions: [] } })}\n`, "utf8");
     const result = await addDomainDefinition({ name: "pi-plugin", description: "x", configPath });
     expect(result.ok).toBe(false);
   });
@@ -166,7 +166,7 @@ describe("dual_mem_create_domain", () => {
     expect(JSON.parse(await readFile(seededPath, "utf8"))).toEqual({
       $schema: SCHEMA_URL,
       dataDir: join(root, "data"),
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      domains: { definitions: { "pi-plugin": "Building pi extensions" } },
     });
     const details = result?.details as { ok: boolean; entriesDir: string };
     expect(details.entriesDir).toBe(
@@ -175,7 +175,7 @@ describe("dual_mem_create_domain", () => {
   });
 
   it("reports a refusal as a tool error", async () => {
-    const { fake } = await setup({ domainDefinitions: { "pi-plugin": "already" } });
+    const { fake } = await setup({ domains: { definitions: { "pi-plugin": "already" } } });
     const tool = fake.tools.get("dual_mem_create_domain");
     const result = await tool?.execute(
       "create-2",
@@ -192,8 +192,10 @@ describe("dual_mem_create_domain", () => {
 describe("dual_mem_list_domains", () => {
   it("lists defined domains, activation and entry counts", async () => {
     const { dataDir, fake } = await setup({
-      domainDefinitions: { "pi-plugin": "Building pi extensions", rust: "Rust services" },
-      defaultDomains: ["pi-plugin"],
+      domains: {
+        definitions: { "pi-plugin": "Building pi extensions", rust: "Rust services" },
+        defaults: ["pi-plugin"],
+      },
     });
     const entriesDir = join(dataDir, "domains", "shared", "pi-plugin", "entries");
     await mkdir(entriesDir, { recursive: true });

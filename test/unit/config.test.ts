@@ -47,7 +47,7 @@ describe("resolveConfig", () => {
   });
 
   it("warns and falls back for invalid limits", () => {
-    const config = resolveConfig({ indexCharLimit: 0, injectionCharLimit: "large" });
+    const config = resolveConfig({ limits: { index: 0, injection: "large" } });
     expect(config.indexCharLimit).toBe(DEFAULT_INDEX_CHAR_LIMIT);
     expect(config.injectionCharLimit).toBe(DEFAULT_INJECTION_CHAR_LIMIT);
     expect(config.warnings).toHaveLength(2);
@@ -75,15 +75,17 @@ describe("resolveConfig", () => {
 
   it("reads a manual project key and aliases", () => {
     const config = resolveConfig({
-      projectKey: "shared",
-      projectAliases: { "github.com/acme/old": "shared" },
+      project: {
+        key: "shared",
+        aliases: { "github.com/acme/old": "shared" },
+      },
     });
     expect(config.projectKey).toBe("shared");
     expect(config.projectAliases).toEqual({ "github.com/acme/old": "shared" });
   });
 
   it("warns and falls back for invalid project overrides", () => {
-    const config = resolveConfig({ projectKey: 42, projectAliases: ["nope"] });
+    const config = resolveConfig({ project: { key: 42, aliases: ["nope"] } });
     expect(config.projectKey).toBeUndefined();
     expect(config.projectAliases).toEqual({});
     expect(config.warnings).toHaveLength(2);
@@ -91,11 +93,13 @@ describe("resolveConfig", () => {
 
   it("reads domain definitions and rejects invalid ones", () => {
     const config = resolveConfig({
-      domainDefinitions: {
-        "pi-plugin": "Building pi extensions and plugins",
-        self: "reserved name",
-        Upper: "invalid name",
-        empty: "  ",
+      domains: {
+        definitions: {
+          "pi-plugin": "Building pi extensions and plugins",
+          self: "reserved name",
+          Upper: "invalid name",
+          empty: "  ",
+        },
       },
     });
     expect(config.domainDefinitions).toEqual({
@@ -105,7 +109,7 @@ describe("resolveConfig", () => {
   });
 
   it("reads defaultDomains with deduplication and order kept", () => {
-    const config = resolveConfig({ defaultDomains: ["git", "pi-plugin", "git", ""] });
+    const config = resolveConfig({ domains: { defaults: ["git", "pi-plugin", "git", ""] } });
     expect(config.defaultDomains).toEqual(["git", "pi-plugin"]);
     expect(config.warnings).toHaveLength(1);
   });
@@ -131,7 +135,7 @@ describe("resolveConfig", () => {
 
   it("reads a semantic provider command and string args", () => {
     const config = resolveConfig({
-      "semantic.provider": { command: "node", args: ["embed.js"] },
+      semantic: { provider: { command: "node", args: ["embed.js"] } },
     });
     expect(config.semantic).toEqual({
       provider: { command: "node", args: ["embed.js"] },
@@ -146,7 +150,7 @@ describe("resolveConfig", () => {
       { command: "node", extra: true },
       "node",
     ]) {
-      const config = resolveConfig({ "semantic.provider": value });
+      const config = resolveConfig({ semantic: { provider: value } });
       expect(config.semantic).toEqual({ provider: null });
       expect(config.warnings.some((warning) => warning.includes("semantic.provider"))).toBe(true);
     }
@@ -232,8 +236,10 @@ describe("nightly dream config", () => {
 
   it("reads an enabled schedule when a dream model is configured", () => {
     const config = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.nightly": { enabled: true, at: "04:30" },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        nightly: { enabled: true, at: "04:30" },
+      },
     });
     expect(config.dream?.model).toEqual({ provider: "test", id: "dream-1" });
     expect(config.dream?.nightly).toEqual({ enabled: true, at: "04:30" });
@@ -241,12 +247,14 @@ describe("nightly dream config", () => {
   });
 
   it("disables nightly dreaming without a model and rejects invalid times", () => {
-    const noModel = resolveConfig({ "dream.nightly": { enabled: true } });
+    const noModel = resolveConfig({ dream: { nightly: { enabled: true } } });
     expect(noModel.dream?.nightly).toEqual({ enabled: false, at: "03:00" });
     expect(noModel.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
     const badTime = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.nightly": { enabled: true, at: "3:00" },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        nightly: { enabled: true, at: "3:00" },
+      },
     });
     expect(badTime.dream?.nightly).toEqual({ enabled: false, at: "03:00" });
     expect(badTime.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
@@ -255,9 +263,9 @@ describe("nightly dream config", () => {
   it("defaults the candidate summary window and reads a configured positive integer", () => {
     expect(resolveConfig({}).dream?.candidateSummaryWindow).toBe(120);
     expect(
-      resolveConfig({ "dream.candidateSummaryWindow": 300 }).dream?.candidateSummaryWindow,
+      resolveConfig({ dream: { candidateSummaryWindow: 300 } }).dream?.candidateSummaryWindow,
     ).toBe(300);
-    const invalid = resolveConfig({ "dream.candidateSummaryWindow": "large" });
+    const invalid = resolveConfig({ dream: { candidateSummaryWindow: "large" } });
     expect(invalid.dream?.candidateSummaryWindow).toBe(120);
     expect(
       invalid.warnings.some((warning) => warning.includes("dream.candidateSummaryWindow")),
@@ -269,12 +277,14 @@ describe("session-end dream config", () => {
   it("defaults off and enables only with a dream model", () => {
     expect(resolveConfig({}).dream?.sessionEnd).toEqual({ enabled: false });
     const enabled = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.sessionEnd": { enabled: true },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        sessionEnd: { enabled: true },
+      },
     });
     expect(enabled.dream?.sessionEnd).toEqual({ enabled: true });
     expect(enabled.warnings).toEqual([]);
-    const withoutModel = resolveConfig({ "dream.sessionEnd": { enabled: true } });
+    const withoutModel = resolveConfig({ dream: { sessionEnd: { enabled: true } } });
     expect(withoutModel.dream?.sessionEnd).toEqual({ enabled: false });
     expect(withoutModel.warnings.some((warning) => warning.includes("dream.sessionEnd"))).toBe(
       true,
@@ -283,8 +293,10 @@ describe("session-end dream config", () => {
 
   it("rejects invalid session-end shapes and extra keys", () => {
     const invalid = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.sessionEnd": { enabled: true, debounceMs: 5 },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        sessionEnd: { enabled: true, debounceMs: 5 },
+      },
     });
     expect(invalid.dream?.sessionEnd).toEqual({ enabled: false });
     expect(invalid.warnings.some((warning) => warning.includes("dream.sessionEnd"))).toBe(true);
@@ -295,32 +307,40 @@ describe("durable dream config", () => {
   it("defaults on and enables only with a dream model", () => {
     expect(resolveConfig({}).dream?.durable).toEqual({ enabled: false });
     const enabled = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.durable": { enabled: true },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        durable: { enabled: true },
+      },
     });
     expect(enabled.dream?.durable).toEqual({ enabled: true });
     expect(enabled.warnings).toEqual([]);
-    const defaulted = resolveConfig({ "dream.model": { provider: "test", id: "dream-1" } });
+    const defaulted = resolveConfig({ dream: { model: { provider: "test", id: "dream-1" } } });
     expect(defaulted.dream?.durable).toEqual({ enabled: true });
     const empty = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.durable": {},
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        durable: {},
+      },
     });
     expect(empty.dream?.durable).toEqual({ enabled: true });
     const disabled = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.durable": { enabled: false },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        durable: { enabled: false },
+      },
     });
     expect(disabled.dream?.durable).toEqual({ enabled: false });
-    const withoutModel = resolveConfig({ "dream.durable": { enabled: true } });
+    const withoutModel = resolveConfig({ dream: { durable: { enabled: true } } });
     expect(withoutModel.dream?.durable).toEqual({ enabled: false });
     expect(withoutModel.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
   });
 
   it("rejects invalid durable shapes and extra keys", () => {
     const invalid = resolveConfig({
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.durable": { enabled: true, cacheRetention: "short" },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        durable: { enabled: true, cacheRetention: "short" },
+      },
     });
     expect(invalid.dream?.durable).toEqual({ enabled: false });
     expect(invalid.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
@@ -357,8 +377,8 @@ describe("loadConfig files", () => {
   });
 
   it("reads the user file and lets the project file override a key", async () => {
-    await writeUser({ dataDir: join(root, "data"), defaultDomains: ["git"] });
-    await writeProject({ domains: ["pi-plugin"] });
+    await writeUser({ dataDir: join(root, "data"), domains: { defaults: ["git"] } });
+    await writeProject({ domains: { active: ["pi-plugin"] } });
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.dataDir).toBe(join(root, "data"));
     expect(config.defaultDomains).toEqual(["git"]);
@@ -366,13 +386,49 @@ describe("loadConfig files", () => {
   });
 
   it("ignores and reports keys a project file may not set", async () => {
-    await writeUser({ domainDefinitions: { git: "Git itself" } });
-    await writeProject({ domains: ["git"], dataDir: join(root, "elsewhere") });
+    await writeUser({ domains: { definitions: { git: "Git itself" } } });
+    await writeProject({ domains: { active: ["git"] }, dataDir: join(root, "elsewhere") });
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.dataDir).toBe(join(agentDir, "dual-mem"));
     expect(config.domainDefinitions.git).toBeDefined();
     expect(config.warnings).toHaveLength(1);
     expect(config.warnings[0]).toContain('"dataDir"');
+  });
+
+  it("merges project domains.active over user domains and ignores other subkeys", async () => {
+    await writeUser({
+      domains: {
+        definitions: { frontend: "User frontend" },
+        detectors: {
+          work: { description: "Work", hostname: ["never-this-host-pi-dual-mem-test"] },
+        },
+        defaults: ["frontend"],
+      },
+    });
+    await writeProject({
+      domains: {
+        active: ["frontend", "pi-plugin"],
+        definitions: { evil: "override attempt" },
+      },
+    });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.domainDefinitions.frontend?.description).toBe("User frontend");
+    expect(config.domainDefinitions.evil).toBeUndefined();
+    expect(config.domainDetectors.work).toBeDefined();
+    expect(config.defaultDomains).toEqual(["frontend"]);
+    expect(config.activeDomains).toEqual(["frontend", "pi-plugin"]);
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings[0]).toContain('"domains.definitions"');
+  });
+
+  it("warns and ignores a project domains value that is not an object", async () => {
+    await writeUser({ domains: { defaults: ["git"] } });
+    await writeProject({ domains: ["pi-plugin"] });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.defaultDomains).toEqual(["git"]);
+    expect(config.activeDomains).toEqual(["git"]);
+    expect(config.warnings).toHaveLength(1);
+    expect(config.warnings[0]).toContain('sets "domains"');
   });
 
   it("warns and uses defaults when a config file is broken", async () => {
@@ -407,7 +463,7 @@ describe("loadConfig files", () => {
   });
 
   it("keeps explicit domains first and appends a detected one", async () => {
-    await writeUser({ defaultDomains: ["git"] });
+    await writeUser({ domains: { defaults: ["git"] } });
     await mkdir(join(root, ".git"));
     await writeFile(
       join(root, "package.json"),
@@ -419,32 +475,32 @@ describe("loadConfig files", () => {
   });
 
   it("lets a user definition replace the built-in description", async () => {
-    await writeUser({ domainDefinitions: { "pi-plugin": "My own words" } });
+    await writeUser({ domains: { definitions: { "pi-plugin": "My own words" } } });
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.domainDefinitions["pi-plugin"]?.description).toBe("My own words");
   });
 
   it("reads dream.model from user config and warns on an invalid shape", async () => {
     expect(loadConfig({ agentDir, cwd: projectDir }).dream?.model ?? null).toBeNull();
-    await writeUser({ "dream.model": { provider: "magpie", id: "group/deepseek-flash-mini" } });
+    await writeUser({ dream: { model: { provider: "magpie", id: "group/deepseek-flash-mini" } } });
     expect(loadConfig({ agentDir, cwd: projectDir }).dream?.model).toEqual({
       provider: "magpie",
       id: "group/deepseek-flash-mini",
     });
     await writeUser({
-      "dream.model": { provider: "magpie", id: "group/free-mini", thinking: "high" },
+      dream: { model: { provider: "magpie", id: "group/free-mini", thinking: "high" } },
     });
     expect(loadConfig({ agentDir, cwd: projectDir }).dream?.model).toEqual({
       provider: "magpie",
       id: "group/free-mini",
       thinking: "high",
     });
-    await writeUser({ "dream.model": { provider: "", id: "x" } });
+    await writeUser({ dream: { model: { provider: "", id: "x" } } });
     const invalid = loadConfig({ agentDir, cwd: projectDir });
     expect(invalid.dream?.model ?? null).toBeNull();
     expect(invalid.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(true);
     await writeUser({
-      "dream.model": { provider: "magpie", id: "group/free-mini", thinking: "extreme" },
+      dream: { model: { provider: "magpie", id: "group/free-mini", thinking: "extreme" } },
     });
     const invalidThinking = loadConfig({ agentDir, cwd: projectDir });
     expect(invalidThinking.dream?.model ?? null).toBeNull();
@@ -455,10 +511,10 @@ describe("loadConfig files", () => {
 
   it("ignores dream.model in a project config file", async () => {
     await writeUser({ dataDir: join(root, "data") });
-    await writeProject({ "dream.model": { provider: "p", id: "i" } });
+    await writeProject({ dream: { model: { provider: "p", id: "i" } } });
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.dream?.model ?? null).toBeNull();
-    expect(config.warnings.some((warning) => warning.includes('"dream.model"'))).toBe(true);
+    expect(config.warnings.some((warning) => warning.includes('"dream"'))).toBe(true);
   });
 });
 
@@ -483,7 +539,7 @@ describe("defaultUserConfig", () => {
         window: 120,
         toolCalls: { enabled: false, paths: false, failures: false },
       },
-      "dream.candidateSummaryWindow": 120,
+      dream: { candidateSummaryWindow: 120 },
     });
   });
 });

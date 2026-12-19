@@ -139,48 +139,60 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const values: Record<string, unknown> = isRecord(input) ? input : {};
   const warnings: string[] = [];
 
+  const limits = resolveConfigGroup(
+    values,
+    "limits",
+    ["index", "injection", "entryBody", "description"],
+    warnings,
+  );
   const indexCharLimit = resolvePositiveLimit(
-    values.indexCharLimit,
+    limits.index,
     DEFAULT_INDEX_CHAR_LIMIT,
-    "indexCharLimit",
+    "limits.index",
     warnings,
   );
   const injectionCharLimit = resolvePositiveLimit(
-    values.injectionCharLimit,
+    limits.injection,
     DEFAULT_INJECTION_CHAR_LIMIT,
-    "injectionCharLimit",
+    "limits.injection",
     warnings,
   );
   const entryBodyCharLimit = resolvePositiveLimit(
-    values.entryBodyCharLimit,
+    limits.entryBody,
     DEFAULT_ENTRY_BODY_CHAR_LIMIT,
-    "entryBodyCharLimit",
+    "limits.entryBody",
     warnings,
   );
   const descriptionCharLimit = resolvePositiveLimit(
-    values.descriptionCharLimit,
+    limits.description,
     DEFAULT_DESCRIPTION_CHAR_LIMIT,
-    "descriptionCharLimit",
+    "limits.description",
     warnings,
   );
   const dataDir = resolveDataDir(values.dataDir, warnings);
   const writePolicy = resolveWritePolicy(values.writePolicy, warnings);
-  const projectKey = resolveProjectKeySetting(values.projectKey, warnings);
-  const projectAliases = resolveProjectAliases(values.projectAliases, warnings);
-  const domainDefinitions = resolveDomainDefinitions(values.domainDefinitions, warnings);
-  const domainDetectors = resolveDomainDetectors(values.domainDetectors, warnings);
+
+  const project = resolveConfigGroup(values, "project", ["key", "aliases"], warnings);
+  const projectKey = resolveProjectKeySetting(project.key, warnings);
+  const projectAliases = resolveProjectAliases(project.aliases, warnings);
+
+  const domains = resolveConfigGroup(
+    values,
+    "domains",
+    ["definitions", "detectors", "defaults", "active"],
+    warnings,
+  );
+  const domainDefinitions = resolveDomainDefinitions(domains.definitions, warnings);
+  const domainDetectors = resolveDomainDetectors(domains.detectors, warnings);
   const curate = resolveCurateConfig(values, warnings);
   const dream = resolveDreamConfig(values, warnings);
   const capture = resolveCaptureConfig(values, warnings);
   const semantic = resolveSemanticConfig(values, warnings);
-  const defaultDomains = resolveDomainList(values.defaultDomains, "defaultDomains", warnings);
-  // pi merges global and project settings; a project-level "domains" array
-  // replaces the global defaultDomains wholesale (deepMerge keeps arrays intact).
-  const projectDomains =
-    values.domains === undefined
-      ? undefined
-      : resolveDomainList(values.domains, "domains", warnings);
-  const activeDomains = projectDomains ?? defaultDomains;
+  const defaultDomains = resolveDomainList(domains.defaults, "domains.defaults", warnings);
+  const activeDomains =
+    domains.active === undefined
+      ? defaultDomains
+      : resolveDomainList(domains.active, "domains.active", warnings);
 
   return {
     indexCharLimit,
@@ -210,7 +222,7 @@ function resolveDomainDefinitions(
   if (value === undefined) return {};
   if (!isRecord(value)) {
     warnings.push(
-      `Invalid pi-dual-mem setting "domainDefinitions": expected an object mapping domain names to descriptions, got ${describe(value)}; using no domains.`,
+      `Invalid pi-dual-mem setting "domains.definitions": expected an object mapping domain names to descriptions, got ${describe(value)}; using no domains.`,
     );
     return {};
   }
@@ -218,14 +230,14 @@ function resolveDomainDefinitions(
   for (const [name, raw] of Object.entries(value)) {
     if (!isValidDomainName(name)) {
       warnings.push(
-        `Invalid pi-dual-mem setting "domainDefinitions.${name}": expected a name matching ${DOMAIN_NAME_PATTERN}, not a reserved name (${RESERVED_DOMAIN_NAMES.join(", ")}); ignoring this definition.`,
+        `Invalid pi-dual-mem setting "domains.definitions.${name}": expected a name matching ${DOMAIN_NAME_PATTERN}, not a reserved name (${RESERVED_DOMAIN_NAMES.join(", ")}); ignoring this definition.`,
       );
       continue;
     }
     const description = typeof raw === "string" ? raw.trim() : "";
     if (description === "") {
       warnings.push(
-        `Invalid pi-dual-mem setting "domainDefinitions.${name}": expected a non-empty description; ignoring this definition.`,
+        `Invalid pi-dual-mem setting "domains.definitions.${name}": expected a non-empty description; ignoring this definition.`,
       );
       continue;
     }
@@ -241,13 +253,13 @@ function resolveDomainDetectors(
   if (value === undefined) return {};
   if (!isRecord(value)) {
     warnings.push(
-      `Invalid pi-dual-mem setting "domainDetectors": expected an object mapping domain names to rules, got ${describe(value)}; using no detector rules.`,
+      `Invalid pi-dual-mem setting "domains.detectors": expected an object mapping domain names to rules, got ${describe(value)}; using no detector rules.`,
     );
     return {};
   }
   const rules: Record<string, DomainDetectorRule> = {};
   for (const [name, raw] of Object.entries(value)) {
-    const key = `domainDetectors.${name}`;
+    const key = `domains.detectors.${name}`;
     if (!isValidDomainName(name)) {
       warnings.push(
         `Invalid pi-dual-mem setting "${key}": expected a name matching ${DOMAIN_NAME_PATTERN}, not a reserved name (${RESERVED_DOMAIN_NAMES.join(", ")}); ignoring this rule.`,
@@ -387,9 +399,25 @@ function resolvePositiveLimit(
   return fallback;
 }
 
+function resolveConfigGroup(
+  values: Record<string, unknown>,
+  key: string,
+  fields: readonly string[],
+  warnings: string[],
+): Record<string, unknown> {
+  const raw = values[key];
+  if (raw === undefined) return {};
+  if (isRecord(raw)) return raw;
+  warnings.push(
+    `Invalid pi-dual-mem setting "${key}": expected an object with ${fields.join(", ")}, got ${describe(raw)}; using defaults.`,
+  );
+  return {};
+}
+
 function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]): CurateConfig {
+  const curate = resolveConfigGroup(values, "curate", ["heuristics", "maxPending"], warnings);
   let heuristics = DEFAULT_CURATE_HEURISTICS;
-  const rawHeuristics = values["curate.heuristics"];
+  const rawHeuristics = curate.heuristics;
   if (rawHeuristics !== undefined) {
     if (typeof rawHeuristics === "boolean") heuristics = rawHeuristics;
     else {
@@ -399,7 +427,7 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
     }
   }
   const maxPending = resolvePositiveLimit(
-    values["curate.maxPending"],
+    curate.maxPending,
     DEFAULT_CURATE_MAX_PENDING,
     "curate.maxPending",
     warnings,
@@ -498,12 +526,18 @@ function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[
 }
 
 function resolveDreamConfig(values: Record<string, unknown>, warnings: string[]): DreamConfig {
-  const model = resolveDreamModel(values, warnings);
-  let nightly = resolveDreamNightly(values, warnings);
-  let sessionEnd = resolveDreamSessionEnd(values, warnings);
-  let durable = resolveDreamDurable(values, warnings);
+  const dream = resolveConfigGroup(
+    values,
+    "dream",
+    ["model", "nightly", "sessionEnd", "durable", "candidateSummaryWindow"],
+    warnings,
+  );
+  const model = resolveDreamModel(dream, warnings);
+  let nightly = resolveDreamNightly(dream, warnings);
+  let sessionEnd = resolveDreamSessionEnd(dream, warnings);
+  let durable = resolveDreamDurable(dream, warnings);
   const candidateSummaryWindow = resolvePositiveLimit(
-    values["dream.candidateSummaryWindow"],
+    dream.candidateSummaryWindow,
     DEFAULT_CANDIDATE_SUMMARY_WINDOW,
     "dream.candidateSummaryWindow",
     warnings,
@@ -522,7 +556,7 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
       sessionEnd = { ...sessionEnd, enabled: false };
     }
     if (durable.enabled) {
-      if (values["dream.durable"] !== undefined) {
+      if (dream.durable !== undefined) {
         warnings.push(
           'pi-dual-mem setting "dream.durable" requires a valid "dream.model"; durable dreaming is disabled.',
         );
@@ -534,10 +568,10 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
 }
 
 function resolveDreamDurable(
-  values: Record<string, unknown>,
+  dream: Record<string, unknown>,
   warnings: string[],
 ): DreamDurableConfig {
-  const value = values["dream.durable"];
+  const value = dream.durable;
   if (value === undefined) return { enabled: true };
   if (
     !isRecord(value) ||
@@ -553,11 +587,11 @@ function resolveDreamDurable(
 }
 
 function resolveDreamSessionEnd(
-  values: Record<string, unknown>,
+  dream: Record<string, unknown>,
   warnings: string[],
 ): DreamSessionEndConfig {
   const fallback: DreamSessionEndConfig = { enabled: false };
-  const value = values["dream.sessionEnd"];
+  const value = dream.sessionEnd;
   if (value === undefined) return fallback;
   if (
     !isRecord(value) ||
@@ -573,10 +607,10 @@ function resolveDreamSessionEnd(
 }
 
 function resolveDreamModel(
-  values: Record<string, unknown>,
+  dream: Record<string, unknown>,
   warnings: string[],
 ): DreamModelConfig | null {
-  const value = values["dream.model"];
+  const value = dream.model;
   if (value === undefined || value === null) return null;
   const thinkingRaw = isRecord(value) ? value.thinking : undefined;
   const thinking =
@@ -606,11 +640,11 @@ function resolveDreamModel(
 }
 
 function resolveDreamNightly(
-  values: Record<string, unknown>,
+  dream: Record<string, unknown>,
   warnings: string[],
 ): DreamNightlyConfig {
   const fallback: DreamNightlyConfig = { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT };
-  const value = values["dream.nightly"];
+  const value = dream.nightly;
   if (value === undefined) return fallback;
   if (!isRecord(value) || Object.keys(value).some((key) => key !== "enabled" && key !== "at")) {
     warnings.push(
@@ -637,7 +671,8 @@ function resolveSemanticConfig(
   values: Record<string, unknown>,
   warnings: string[],
 ): SemanticConfig {
-  const value = values["semantic.provider"];
+  const semantic = resolveConfigGroup(values, "semantic", ["provider"], warnings);
+  const value = semantic.provider;
   if (value === undefined || value === null) return { provider: null };
   if (
     !isRecord(value) ||
@@ -701,7 +736,7 @@ function resolveProjectKeySetting(value: unknown, warnings: string[]): string | 
   if (value === undefined) return undefined;
   if (typeof value !== "string" || value.trim() === "") {
     warnings.push(
-      `Invalid pi-dual-mem setting "projectKey": expected a non-empty string, got ${describe(value)}; using the derived key.`,
+      `Invalid pi-dual-mem setting "project.key": expected a non-empty string, got ${describe(value)}; using the derived key.`,
     );
     return undefined;
   }
@@ -712,7 +747,7 @@ function resolveProjectAliases(value: unknown, warnings: string[]): Record<strin
   if (value === undefined) return {};
   if (!isRecord(value)) {
     warnings.push(
-      `Invalid pi-dual-mem setting "projectAliases": expected an object mapping keys to keys, got ${describe(value)}; using no aliases.`,
+      `Invalid pi-dual-mem setting "project.aliases": expected an object mapping keys to keys, got ${describe(value)}; using no aliases.`,
     );
     return {};
   }
@@ -720,7 +755,7 @@ function resolveProjectAliases(value: unknown, warnings: string[]): Record<strin
   for (const [alias, target] of Object.entries(value)) {
     if (alias.trim() === "" || typeof target !== "string" || target.trim() === "") {
       warnings.push(
-        `Invalid pi-dual-mem setting "projectAliases.${alias}": expected a non-empty target key; ignoring this alias.`,
+        `Invalid pi-dual-mem setting "project.aliases.${alias}": expected a non-empty target key; ignoring this alias.`,
       );
       continue;
     }
@@ -766,9 +801,9 @@ export const SCHEMA_URL =
 /** Project-relative location of the project config file. */
 export const PROJECT_CONFIG_FILE = join(".pi", CONFIG_FILE_NAME);
 /**
- * The only keys a project config may set. A project file that names anything
- * else gets one warning and that key is ignored: definitions and limits are
- * user-level, so a checkout cannot silently redefine every project's memory.
+ * The only top-level keys a project config may set. Inside them a project may
+ * only set `domains.active` and `writePolicy`: definitions, limits and
+ * detectors are user-level, so a checkout cannot silently redefine memory.
  */
 export const PROJECT_CONFIG_KEYS: readonly string[] = ["domains", "writePolicy"];
 
@@ -790,7 +825,7 @@ export function projectConfigPath(cwd: string): string {
 
 /**
  * Default values a user config file can spell out, keyed as in the file.
- * `$schema` and `projectKey` are intentionally absent: the writer adds the
+ * `$schema` and `project.key` are intentionally absent: the writer adds the
  * schema pointer first, and the project key stays derived unless set by hand.
  */
 export function defaultUserConfig(
@@ -799,16 +834,22 @@ export function defaultUserConfig(
 ): Record<string, unknown> {
   return {
     dataDir: displayMemoryPath(join(agentDir, "dual-mem"), home),
-    domainDefinitions: {},
-    domainDetectors: {},
-    defaultDomains: [],
-    domains: [],
-    indexCharLimit: DEFAULT_INDEX_CHAR_LIMIT,
-    injectionCharLimit: DEFAULT_INJECTION_CHAR_LIMIT,
-    entryBodyCharLimit: DEFAULT_ENTRY_BODY_CHAR_LIMIT,
-    descriptionCharLimit: DEFAULT_DESCRIPTION_CHAR_LIMIT,
-    "curate.heuristics": DEFAULT_CURATE_HEURISTICS,
-    "curate.maxPending": DEFAULT_CURATE_MAX_PENDING,
+    limits: {
+      index: DEFAULT_INDEX_CHAR_LIMIT,
+      injection: DEFAULT_INJECTION_CHAR_LIMIT,
+      entryBody: DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+      description: DEFAULT_DESCRIPTION_CHAR_LIMIT,
+    },
+    domains: {
+      definitions: {},
+      detectors: {},
+      defaults: [],
+      active: [],
+    },
+    curate: {
+      heuristics: DEFAULT_CURATE_HEURISTICS,
+      maxPending: DEFAULT_CURATE_MAX_PENDING,
+    },
     capture: {
       assistant: DEFAULT_CAPTURE_ASSISTANT,
       thinking: DEFAULT_CAPTURE_THINKING,
@@ -819,14 +860,15 @@ export function defaultUserConfig(
         failures: DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
       },
     },
-    "dream.model": null,
-    "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
-    "dream.sessionEnd": { enabled: false },
-    "dream.durable": { enabled: true },
-    "dream.candidateSummaryWindow": DEFAULT_CANDIDATE_SUMMARY_WINDOW,
-    "semantic.provider": null,
+    dream: {
+      model: null,
+      nightly: { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
+      sessionEnd: { enabled: false },
+      candidateSummaryWindow: DEFAULT_CANDIDATE_SUMMARY_WINDOW,
+    },
+    semantic: { provider: null },
     writePolicy: { global: "auto", domain: "auto" },
-    projectAliases: {},
+    project: { aliases: {} },
   };
 }
 
@@ -855,7 +897,7 @@ export function loadConfig(input: LoadConfigInput = {}): DualMemConfig {
       );
       for (const key of ignored) delete projectValues[key];
     }
-    values = { ...userValues, ...projectValues };
+    values = mergeProjectConfig(userValues, projectValues, projectPath, warnings);
   }
   const seeded =
     values.dataDir === undefined && input.agentDir !== undefined
@@ -872,11 +914,41 @@ export function loadConfig(input: LoadConfigInput = {}): DualMemConfig {
   return { ...applied, warnings: [...warnings, ...applied.warnings] };
 }
 
+function mergeProjectConfig(
+  userValues: Record<string, unknown>,
+  projectValues: Record<string, unknown>,
+  projectPath: string,
+  warnings: string[],
+): Record<string, unknown> {
+  const values: Record<string, unknown> = { ...userValues };
+  if (projectValues.writePolicy !== undefined) values.writePolicy = projectValues.writePolicy;
+  if (projectValues.domains !== undefined) {
+    const rawDomains = projectValues.domains;
+    if (!isRecord(rawDomains)) {
+      warnings.push(
+        `${projectPath} sets "domains" to ${describe(rawDomains)}; a project config may only set "domains.active" and "writePolicy", so the project domains setting is ignored.`,
+      );
+    } else {
+      const extraKeys = Object.keys(rawDomains).filter((key) => key !== "active");
+      if (extraKeys.length > 0) {
+        warnings.push(
+          `${projectPath} sets ${extraKeys.map((key) => `"domains.${key}"`).join(", ")}; a project config may only set "domains.active" and "writePolicy", so those keys are ignored.`,
+        );
+      }
+      if (rawDomains.active !== undefined) {
+        const userDomains = isRecord(userValues.domains) ? { ...userValues.domains } : {};
+        values.domains = { ...userDomains, active: rawDomains.active };
+      }
+    }
+  }
+  return values;
+}
+
 /**
  * Seed the built-in definitions, seed detector descriptions, and append every
  * detected domain to the activation list. Explicit entries keep their order
  * (it is the injection order); detected ones go last, so a project list is
- * never silently reordered. A user `domainDefinitions` entry always wins over
+ * never silently reordered. A user `domains.definitions` entry always wins over
  * a detector description for the same name.
  */
 function withDetectedDomains(
@@ -908,7 +980,7 @@ function withDetectedDomains(
  */
 export function legacySettingsWarning(settings: unknown): string | undefined {
   if (!isRecord(settings) || !Object.hasOwn(settings, SETTINGS_KEY)) return undefined;
-  return `The "pi-dual-mem" key in settings.json is no longer read; move its contents into ${CONFIG_FILE_NAME} in the pi agent directory (or .pi/${CONFIG_FILE_NAME} in a project, for "domains" and "writePolicy" only).`;
+  return `The "pi-dual-mem" key in settings.json is no longer read; move its contents into ${CONFIG_FILE_NAME} in the pi agent directory (or .pi/${CONFIG_FILE_NAME} in a project, for "domains.active" and "writePolicy" only).`;
 }
 
 function readConfigObject(

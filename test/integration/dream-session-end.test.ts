@@ -52,10 +52,12 @@ async function setup(
   const dataDir = join(root, "data");
   const { agentDir } = await seedUserConfig(root, {
     dataDir,
-    projectKey: PROJECT_KEY,
-    "dream.model": { provider: "test", id: "dream-1" },
-    "dream.durable": { enabled: false },
-    "dream.sessionEnd": { enabled: true },
+    project: { key: PROJECT_KEY },
+    dream: {
+      model: { provider: "test", id: "dream-1" },
+      durable: { enabled: false },
+      sessionEnd: { enabled: true },
+    },
     ...extraConfig,
   });
   const fake = createFakePi();
@@ -259,10 +261,12 @@ describe("session-end dream integration", () => {
     const dataDir = join(root, "data");
     const { agentDir } = await seedUserConfig(root, {
       dataDir,
-      projectKey: PROJECT_KEY,
-      "dream.model": { provider: "test", id: "dream-1" },
-      "dream.durable": { enabled: false },
-      "dream.sessionEnd": { enabled: true },
+      project: { key: PROJECT_KEY },
+      dream: {
+        model: { provider: "test", id: "dream-1" },
+        durable: { enabled: false },
+        sessionEnd: { enabled: true },
+      },
     });
     let promptsA = 0;
     let promptsB = 0;

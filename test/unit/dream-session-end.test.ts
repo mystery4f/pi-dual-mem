@@ -38,8 +38,10 @@ async function makeRoot(): Promise<string> {
 function enabledConfig(dataDir: string): DualMemConfig {
   return resolveConfig({
     dataDir,
-    "dream.model": { provider: "test", id: "dream-1" },
-    "dream.sessionEnd": { enabled: true },
+    dream: {
+      model: { provider: "test", id: "dream-1" },
+      sessionEnd: { enabled: true },
+    },
   });
 }
 

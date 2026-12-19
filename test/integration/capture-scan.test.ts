@@ -41,7 +41,7 @@ async function setup(
   const { agentDir } = await seedUserConfig(root, {
     dataDir,
     projectKey: "capture-scan-project",
-    "curate.heuristics": false,
+    curate: { heuristics: false },
     ...config,
   });
   const fake = createFakePi();
@@ -331,7 +331,7 @@ describe("capture and scan integration", () => {
   it("consumes scanned T0 records, keeps full history in the next prompt and reuses pending candidates", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(
-      { "dream.model": { provider: "test", id: "dream-1" }, "dream.durable": { enabled: false } },
+      { dream: { model: { provider: "test", id: "dream-1" }, durable: { enabled: false } } },
       {
         createDreamProvider: () => ({
           async complete(prompt) {
@@ -421,7 +421,7 @@ describe("capture and scan integration", () => {
   });
   it("moves refused candidates into actions and omits provisional pending from capture stats", async () => {
     const { root, fake, ctx } = await setup(
-      { "dream.model": { provider: "test", id: "dream-1" }, "dream.durable": { enabled: false } },
+      { dream: { model: { provider: "test", id: "dream-1" }, durable: { enabled: false } } },
       {
         createDreamProvider: () => ({
           async complete() {
@@ -464,9 +464,11 @@ describe("capture and scan integration", () => {
     let calls = 0;
     const { dataDir, fake, ctx } = await setup(
       {
-        "dream.model": { provider: "test", id: "dream-1" },
-        "curate.maxPending": 1,
-        "dream.durable": { enabled: false },
+        curate: { maxPending: 1 },
+        dream: {
+          model: { provider: "test", id: "dream-1" },
+          durable: { enabled: false },
+        },
       },
       {
         createDreamProvider: () => ({

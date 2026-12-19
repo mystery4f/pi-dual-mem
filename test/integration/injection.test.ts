@@ -184,8 +184,10 @@ describe("domains section injection", () => {
 
   it("injects declared shared domains before the self domain with an Active domains index", async () => {
     const { fake, root } = await setup({
-      domainDefinitions: { "pi-plugin": "Building pi extensions and plugins" },
-      defaultDomains: ["pi-plugin"],
+      domains: {
+        definitions: { "pi-plugin": "Building pi extensions and plugins" },
+        defaults: ["pi-plugin"],
+      },
     });
     const dataDir = join(root, "data");
     await writeEntry(
@@ -247,8 +249,10 @@ describe("domains section injection", () => {
 
   it("keeps an active domain with no entries in the Active domains index only", async () => {
     const { fake, root } = await setup({
-      domainDefinitions: { "pi-plugin": "Building pi extensions and plugins" },
-      defaultDomains: ["pi-plugin"],
+      domains: {
+        definitions: { "pi-plugin": "Building pi extensions and plugins" },
+        defaults: ["pi-plugin"],
+      },
     });
     await writeEntry(
       join(root, "data", "domains", "self", selfDirName(root), "entries"),
@@ -490,7 +494,7 @@ describe("snapshot compatibility", () => {
   });
 
   it("warns when global and self exceed the injection budget and records budget state", async () => {
-    const { fake, root } = await setup({ injectionCharLimit: 20 });
+    const { fake, root } = await setup({ limits: { injection: 20 } });
     await writeEntry(
       join(root, "data", "global", "entries"),
       "global-entry",
@@ -526,7 +530,7 @@ describe("snapshot compatibility", () => {
   });
 
   it("bounds fallback descriptions in injected lines by descriptionCharLimit", async () => {
-    const { fake, root } = await setup({ descriptionCharLimit: 24 });
+    const { fake, root } = await setup({ limits: { description: 24 } });
     await writeEntry(
       join(root, "data", "domains", "self", selfDirName(root), "entries"),
       "long-entry",

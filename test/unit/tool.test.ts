@@ -60,14 +60,14 @@ async function declareDomain(root: string, name: string): Promise<void> {
   await mkdir(join(root, ".pi"), { recursive: true });
   await writeFile(
     join(root, ".pi", "pi-dual-mem.json"),
-    JSON.stringify({ domains: [name] }),
+    JSON.stringify({ domains: { active: [name] } }),
     "utf8",
   );
 }
 
 /** A domain must be defined in the user config for the project activation to take effect. */
 function withDomain(name: string, description: string): Record<string, unknown> {
-  return { domainDefinitions: { [name]: description }, defaultDomains: [name] };
+  return { domains: { definitions: { [name]: description }, defaults: [name] } };
 }
 
 function textOf(result: { content: Array<{ type: string; text?: string }> } | undefined): string {
@@ -212,7 +212,7 @@ describe("dual_mem_read", () => {
   });
 
   it("reports a full index instead of hiding the limit", async () => {
-    const { root, dataDir, fake } = await setup({ indexCharLimit: 10 });
+    const { root, dataDir, fake } = await setup({ limits: { index: 10 } });
     await seedEntry(dataDir, "global", "tight", "gotcha", "body");
     const read = fake.tools.get("dual_mem_read");
     const result = await read?.execute(
@@ -259,8 +259,10 @@ describe("dual_mem_upsert", () => {
 
   it("writes to a declared shared domain by name", async () => {
     const { root, dataDir, fake } = await setup({
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
+      domains: {
+        definitions: { "pi-plugin": "Building pi extensions" },
+        defaults: ["pi-plugin"],
+      },
     });
     const upsert = fake.tools.get("dual_mem_upsert");
     const result = await upsert?.execute(
@@ -627,8 +629,10 @@ describe("dual_mem_move", () => {
 
   it("moves a shared-domain entry to the self domain", async () => {
     const { root, dataDir, fake } = await setup({
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
+      domains: {
+        definitions: { "pi-plugin": "Building pi extensions" },
+        defaults: ["pi-plugin"],
+      },
     });
     await seedEntry(
       dataDir,

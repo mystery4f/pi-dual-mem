@@ -45,25 +45,25 @@ _避免_: 全局域、公共库、共享项目记忆。
 
 ## 域定义（domain definition）
 
-用户级设置 `pi-dual-mem.domainDefinitions` 里的一条：域名加一句说明。说明会进 `dual-mem-domains` 开头的 Active domains 索引，模型据此选择写入哪个域；没有定义、也没有检测器说明的域名不能激活。
+用户级设置 `domains.definitions` 里的一条：域名加一句说明。说明会进 `dual-mem-domains` 开头的 Active domains 索引，模型据此选择写入哪个域；没有定义、也没有检测器说明的域名不能激活。
 
 _避免_: 领域声明、domain config、域注册。
 
 ## 内置域（built-in domain）
 
-定义随插件发布的共享域，不写进 `domainDefinitions`，由识别规则自动激活；内置域本身不带描述，说明可由用户 `domainDefinitions` 或域识别器补上。现有四个：`pi-plugin`（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git`（cwd 位于带 `.git` 的仓库内）、`java`（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript`（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置定义（ADR-0018）。
+定义随插件发布的共享域，不写进 `domains.definitions`，由识别规则自动激活；内置域本身不带描述，说明可由用户 `domains.definitions` 或域识别器补上。现有四个：`pi-plugin`（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git`（cwd 位于带 `.git` 的仓库内）、`java`（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript`（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置定义（ADR-0018）。
 
 _避免_: 默认域、系统域、内置库。
 
 ## 域识别器（domain detector）
 
-用户提供的共享域自动识别：配置 `domainDetectors` 的零代码规则（`os` / `hostname`，字段间 AND、数组内 OR），或 `<agentDir>/dual-mem/domain-detectors/*.domain.ts` 默认导出的 `{ name, description, detect(): boolean }`。检测器只返回布尔值，不接收上下文；插件按显式列表 → 内置域 → 配置规则 → 文件检测器顺序激活并去重，状态显示 `(auto: …)`；用户 `domainDefinitions` 的说明优先于检测器 `description`。
+用户提供的共享域自动识别：配置 `domains.detectors` 的零代码规则（`os` / `hostname`，字段间 AND、数组内 OR），或 `<agentDir>/dual-mem/domain-detectors/*.domain.ts` 默认导出的 `{ name, description, detect(): boolean }`。检测器只返回布尔值，不接收上下文；插件按显式列表 → 内置域 → 配置规则 → 文件检测器顺序激活并去重，状态显示 `(auto: …)`；用户 `domains.definitions` 的说明优先于检测器 `description`。
 
 _避免_: 自动域、auto domain、detector 插件、域脚本。
 
 ## 域激活（domain activation）
 
-决定某个项目注入哪些共享域的列表：项目设置 `pi-dual-mem.domains`；项目里没有这个键时用用户级默认 `pi-dual-mem.defaultDomains`，项目列表存在则整份替换默认。顺序即索引顺序；自身域永远激活，不写进列表；内置域按识别规则自动激活，追加在列表末尾。
+决定某个项目注入哪些共享域的列表：项目设置 `domains.active`；项目里没有这个键时用用户级默认 `domains.defaults`，项目列表存在则整份替换默认。顺序即索引顺序；自身域永远激活，不写进列表；内置域按识别规则自动激活，追加在列表末尾。
 
 _避免_: 挂载、订阅、enabled domains。
 
@@ -90,7 +90,7 @@ _避免_: 层级、level、target。
 _避免_: 项目名、仓库名、project id。
 ## 项目分组（project group）
 
-多仓库共享记忆的诉求由领域记忆覆盖（2026-12-14）：同一手写 `projectKey` 落进同一自身域，或激活同一共享域；不再单独设计分组声明，见 `docs/plan-multi-repo-projects.md`。
+多仓库共享记忆的诉求由领域记忆覆盖（2026-12-14）：同一手写 `project.key` 落进同一自身域，或激活同一共享域；不再单独设计分组声明，见 `docs/plan-multi-repo-projects.md`。
 
 _避免_: 多仓库项目、共享项目、workspace、monorepo（那只是分组的一种形态）。
 
@@ -122,12 +122,12 @@ _避免_: 记忆提示词、guidance 文案、规则块。
 
 v2 起要提供的能力：插件在对话过程中自己找出值得长期保存的内容，形成候选条目，不依赖模型显式调用 `dual_mem_upsert`。候选只进待确认队列（带来源 `heuristic` 与触发它的用户原句 `evidence`），确认后才按普通条目写入落到目标库：全局库（`global/entries/<slug>.md`）、自身域（`domains/self/<编码后的项目键>/entries/<slug>.md`）或共享域（`domains/shared/<域名>/entries/<slug>.md`）。注入只发索引行，快照仍按会话冻结。范围与完整规则见 `docs/scope-v2.md`。
 
-设置键都写在用户级 `<agentDir>/pi-dual-mem.json`（扁平键；项目级 `.pi/pi-dual-mem.json` 只允许 `domains` / `writePolicy`，不能设置这些键）：
+设置键都写在用户级 `<agentDir>/pi-dual-mem.json` 的 `curate` 对象中（嵌套对象；项目级 `.pi/pi-dual-mem.json` 只允许 `domains` / `writePolicy`，不能设置这些键）：
 
 - `curate.heuristics`（布尔）：规则整理开关，零模型调用。
 - `curate.maxPending`（正整数）：待确认队列的候选上限。
 
-非法值启动时告警并回退默认。排查顺序：先 `/dual-mem status` 看待确认条目、来源与容量，并读启动告警；再查 `<agentDir>/pi-dual-mem.json` 的 `curate.*`（项目配置不能覆盖）；然后 `/dual-mem log [n]` 看已确认写入；候选不出现时检查原句是否用户亲口说、是否含线索词、是否命中密钥规则或去重；确认后的索引变化要新会话、压缩或 `/dual-mem refresh` 才进注入。
+非法值启动时告警并回退默认。排查顺序：先 `/dual-mem status` 看待确认条目、来源与容量，并读启动告警；再查 `<agentDir>/pi-dual-mem.json` 的 `curate` 组（项目配置不能覆盖）；然后 `/dual-mem log [n]` 看已确认写入；候选不出现时检查原句是否用户亲口说、是否含线索词、是否命中密钥规则或去重；确认后的索引变化要新会话、压缩或 `/dual-mem refresh` 才进注入。
 
 _避免_: 自动收集、auto-collection、自动记忆、后台记忆提取、自动学习。
 

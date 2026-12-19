@@ -234,10 +234,10 @@ describe("usage counters integration", () => {
   });
   it("does not count entries hidden by the injection budget", async () => {
     const { root, dataDir, fake, ctx } = await setup({
-      injectionCharLimit: 10,
-      domainDefinitions: { "pi-plugin": "Pi plugin work" },
+      limits: { injection: 10 },
+      domains: { definitions: { "pi-plugin": "Pi plugin work" } },
     });
-    await seedProjectConfig(root, { domains: ["pi-plugin"] });
+    await seedProjectConfig(root, { domains: { active: ["pi-plugin"] } });
     await save(fake, ctx, { scope: "global", category: "preference", name: "alpha", content: "a" });
     await save(fake, ctx, { category: "preference", name: "beta", content: "b" });
     await save(fake, ctx, {

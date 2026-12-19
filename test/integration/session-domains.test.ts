@@ -33,14 +33,16 @@ async function setup() {
   const dataDir = join(root, "data");
   const { agentDir } = await seedUserConfig(root, {
     dataDir,
-    domainDefinitions: {
-      "pi-plugin": "Building pi extensions and plugins",
-      git: "Git conventions",
-      typescript: "TypeScript conventions",
+    domains: {
+      definitions: {
+        "pi-plugin": "Building pi extensions and plugins",
+        git: "Git conventions",
+        typescript: "TypeScript conventions",
+      },
+      defaults: ["git"],
     },
-    defaultDomains: ["git"],
   });
-  const projectConfigPath = await seedProjectConfig(root, { domains: ["git"] });
+  const projectConfigPath = await seedProjectConfig(root, { domains: { active: ["git"] } });
   await writeFile(
     join(root, "package.json"),
     JSON.stringify({ pi: { extensions: ["./index.ts"] } }),

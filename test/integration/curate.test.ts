@@ -109,7 +109,7 @@ describe("heuristic curation integration", () => {
   });
 
   it("does not duplicate a repeated sentence or queue when the queue cap is reached", async () => {
-    const { fake, ctx } = await setup({ "curate.maxPending": 1 });
+    const { fake, ctx } = await setup({ curate: { maxPending: 1 } });
     await emitPrompt(fake, ctx, "以后都别用 pnpm");
     const second = await emitPrompt(fake, ctx, "以后都别用 pnpm");
     expect((second[0] as { message?: unknown } | undefined)?.message).toBeUndefined();
@@ -172,8 +172,10 @@ describe("heuristic curation integration", () => {
 
   it("routes a named active shared domain and writes there after confirm", async () => {
     const { dataDir, fake, ctx } = await setup({
-      domainDefinitions: { frontend: "frontend conventions" },
-      defaultDomains: ["frontend"],
+      domains: {
+        definitions: { frontend: "frontend conventions" },
+        defaults: ["frontend"],
+      },
     });
     await emitPrompt(fake, ctx, "记住，以后都别用 pnpm，记进 frontend");
     const result = await resolvePendingViaPanel(fake, ctx, "confirm");
@@ -186,8 +188,10 @@ describe("heuristic curation integration", () => {
 
   it("drops candidates for inactive or unknown shared domain names", async () => {
     const { fake, ctx } = await setup({
-      domainDefinitions: { frontend: "frontend conventions", backend: "backend conventions" },
-      defaultDomains: ["frontend"],
+      domains: {
+        definitions: { frontend: "frontend conventions", backend: "backend conventions" },
+        defaults: ["frontend"],
+      },
     });
     for (const prompt of [
       "记住，以后都别用 pnpm，记进 backend",
@@ -201,7 +205,7 @@ describe("heuristic curation integration", () => {
   });
 
   it("warns about capacity overage before confirm and refuses a corrupting write", async () => {
-    const { dataDir, fake, ctx } = await setup({ indexCharLimit: 10 });
+    const { dataDir, fake, ctx } = await setup({ limits: { index: 10 } });
     const results = (await emitPrompt(fake, ctx, "以后都别用 pnpm")) as Array<
       { message?: { details?: { warnings?: string[] } } } | undefined
     >;
@@ -215,7 +219,7 @@ describe("heuristic curation integration", () => {
   });
 
   it("warns about body overage before confirm and refuses the invalid write", async () => {
-    const { dataDir, fake, ctx } = await setup({ entryBodyCharLimit: 5 });
+    const { dataDir, fake, ctx } = await setup({ limits: { entryBody: 5 } });
     const results = (await emitPrompt(fake, ctx, "以后都别用 pnpm")) as Array<
       { message?: { details?: { warnings?: string[] } } } | undefined
     >;
@@ -227,7 +231,7 @@ describe("heuristic curation integration", () => {
   });
 
   it("disables the collector when curate.heuristics is false", async () => {
-    const { fake, ctx } = await setup({ "curate.heuristics": false });
+    const { fake, ctx } = await setup({ curate: { heuristics: false } });
     const results = await emitPrompt(fake, ctx, "以后都别用 pnpm");
     expect((results[0] as { message?: unknown } | undefined)?.message).toBeUndefined();
     expect(ctx.testUi.notifications).toEqual([]);

@@ -20,11 +20,7 @@ const schema = JSON.parse(
 
 describe("config schema parity", () => {
   it("lists exactly the user config keys the plugin reads", () => {
-    const expected = [
-      "$schema",
-      "projectKey",
-      ...Object.keys(defaultUserConfig("/tmp/agent")),
-    ].sort();
+    const expected = ["$schema", ...Object.keys(defaultUserConfig("/tmp/agent"))].sort();
     expect(Object.keys(schema.properties).sort()).toEqual(expected);
   });
 
@@ -40,9 +36,13 @@ describe("config schema parity", () => {
     }
   });
   it("defaults durable dreaming on in the schema", () => {
-    const durable = schema.properties["dream.durable"] as {
-      properties: { enabled: { default?: unknown } };
+    const dream = schema.properties.dream as {
+      properties: {
+        durable: { properties: { enabled: { default?: unknown } } };
+        candidateSummaryWindow: { default?: unknown };
+      };
     };
+    const durable = dream.properties.durable;
     expect(durable.properties.enabled.default).toBe(true);
 
     const capture = schema.properties.capture as {
@@ -57,8 +57,6 @@ describe("config schema parity", () => {
     expect(capture.properties.toolCalls.properties.enabled?.default).toBe(false);
     expect(capture.properties.toolCalls.properties.paths?.default).toBe(false);
     expect(capture.properties.toolCalls.properties.failures?.default).toBe(false);
-    expect(
-      (schema.properties["dream.candidateSummaryWindow"] as { default?: unknown }).default,
-    ).toBe(120);
+    expect(dream.properties.candidateSummaryWindow.default).toBe(120);
   });
 });

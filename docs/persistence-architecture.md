@@ -55,11 +55,11 @@ At this revision there are no remaining ADR-0028 storage paths that are only pla
 
 ### User config: `<agentDir>/pi-dual-mem.json`
 
-Purpose: the only file for plugin-wide settings. It is flat JSON (not YAML), read by `loadConfig()` in `src/config.ts` through `userConfigPath(agentDir)`.
+Purpose: the only file for plugin-wide settings. It is JSON (not YAML) with top-level scalars and nested groups, read by `loadConfig()` in `src/config.ts` through `userConfigPath(agentDir)`.
 
-Owned keys follow `pi-dual-mem.schema.json`: `dataDir`, four character limits (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `writePolicy`, `curate.*`, `capture.*`, `dream.model`, `dream.nightly`, `dream.sessionEnd`, `dream.durable`, `semantic.provider`, `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, and `domains` (project-level). The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
+Owned keys follow `pi-dual-mem.schema.json`: top-level `dataDir` and `writePolicy`, plus grouped objects `limits` (`index`, `injection`, `entryBody`, `description`), `project` (`key`, `aliases`), `domains` (`definitions`, `detectors`, `defaults`, `active`), `curate` (`heuristics`, `maxPending`), `capture` (`assistant`, `thinking`, `window`, `toolCalls`), `dream` (`model`, `nightly`, `sessionEnd`, `durable`, `candidateSummaryWindow`) and `semantic` (`provider`). Group fields are addressed as dotted paths in prose below; the old top-level limit keys (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, the old `domains` array, and old flat dotted keys (`curate.*`, `dream.*`, `semantic.provider`) are not read or aliased. The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
 
-Writers: `addDomainDefinition()` and `fillConfigDefaults()` in `src/config-writer.ts`. `addDomainDefinition()` is reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool; it validates the new domain name/description and existing `domainDefinitions` shape. `fillConfigDefaults()` is reached from `/dual-mem config fill` and adds every missing default key. Both read the existing object and, when the file changes:
+Writers: `addDomainDefinition()` and `fillConfigDefaults()` in `src/config-writer.ts`. `addDomainDefinition()` is reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool; it validates the new domain name/description and existing `domains.definitions` shape. `fillConfigDefaults()` is reached from `/dual-mem config fill` and adds every missing default key. Both read the existing object and, when the file changes:
 
 - copy an existing file to `<configPath>.bak` (overwriting the previous backup),
 - write `<configPath>.tmp`,
@@ -73,8 +73,22 @@ Example:
 {
   "$schema": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
   "dataDir": "~/.pi/agent/dual-mem",
-  "domainDefinitions": {
-    "pi-plugin": "Knowledge about Pi plugins"
+  "limits": {
+    "index": 12000,
+    "injection": 30000,
+    "entryBody": 4000,
+    "description": 200
+  },
+  "domains": {
+    "definitions": {
+      "pi-plugin": "Knowledge about Pi plugins"
+    },
+    "detectors": {},
+    "defaults": [],
+    "active": []
+  },
+  "project": {
+    "aliases": {}
   },
   "capture": {
     "assistant": false,
@@ -82,14 +96,21 @@ Example:
     "window": 120,
     "toolCalls": { "enabled": false, "paths": false, "failures": false }
   },
-  "dream.candidateSummaryWindow": 120,
-  "dream.model": null
+  "curate": { "heuristics": true, "maxPending": 5 },
+  "dream": {
+    "model": null,
+    "nightly": { "enabled": false, "at": "03:00" },
+    "sessionEnd": { "enabled": false },
+    "durable": { "enabled": true },
+    "candidateSummaryWindow": 120
+  },
+  "semantic": { "provider": null }
 }
 ```
 
 ### Project config: `<project>/.pi/pi-dual-mem.json`
 
-Purpose: per-project overrides read by `projectConfigPath(cwd)` in `src/config.ts`. Only keys in `PROJECT_CONFIG_KEYS` are accepted: `domains` and `writePolicy`; `$schema` is tolerated and ignored for validation. Other keys produce a warning and are deleted from the effective project values. Arrays replace the user-level array wholesale. The file is read-only for the plugin; no code writes it, so activating a domain in a project is a manual edit (or a `/dual-mem domains` session override stored in the session JSONL).
+Purpose: per-project overrides read by `projectConfigPath(cwd)` in `src/config.ts`. Only top-level keys in `PROJECT_CONFIG_KEYS` are accepted: `domains` and `writePolicy`; `$schema` is tolerated and ignored for validation. Inside `domains` a project file may set only `active`; other subkeys warn and are ignored, and project `domains.active` replaces the user-level `domains.defaults` wholesale while preserving user definitions and detectors. Other top-level keys produce a warning and are deleted from the effective project values. Arrays replace the user-level array wholesale. The file is read-only for the plugin; no code writes it, so activating a domain in a project is a manual edit (or a `/dual-mem domains` session override stored in the session JSONL).
 
 A missing file is normal. Invalid JSON or a non-object value produces a warning and is treated as absent; invalid individual values warn and use defaults. The legacy `settings.json` key `"pi-dual-mem"` is no longer read; a warning points to the new config file.
 

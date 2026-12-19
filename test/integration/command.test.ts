@@ -130,7 +130,7 @@ describe("/dual-mem status", () => {
     expect(message).toContain("Domain pi-plugin (auto: package.json pi manifest)");
   });
   it("shows snapshot budget hidden and over-limit counts", async () => {
-    const { fake, ctx } = await setup({ injectionCharLimit: 20 });
+    const { fake, ctx } = await setup({ limits: { injection: 20 } });
     await upsertEntry(fake, ctx, "budget-1", {
       scope: "global",
       category: "preference",
@@ -146,7 +146,7 @@ describe("/dual-mem status", () => {
   });
 
   it("reports near-full index usage in status and audit", async () => {
-    const { fake, ctx } = await setup({ indexCharLimit: 30 });
+    const { fake, ctx } = await setup({ limits: { index: 30 } });
     await upsertEntry(fake, ctx, "near-1", {
       scope: "global",
       category: "gotcha",
@@ -188,8 +188,10 @@ describe("/dual-mem show", () => {
 
   it("groups global, shared and self in order and marks empty domains", async () => {
     const { fake, ctx } = await setup({
-      domainDefinitions: { rust: "Rust services" },
-      defaultDomains: ["rust", "git"],
+      domains: {
+        definitions: { rust: "Rust services" },
+        defaults: ["rust", "git"],
+      },
     });
     await upsertEntry(fake, ctx, "show-g", {
       scope: "global",
@@ -312,12 +314,14 @@ describe("status widget", () => {
   });
   it("shows active shared domains as colored badges once expanded", async () => {
     const { root, fake } = await setup({
-      projectKey: "local",
-      domainDefinitions: {
-        "pi-plugin": "Building pi extensions",
-        "code-style": "Shared code style notes",
+      project: { key: "local" },
+      domains: {
+        definitions: {
+          "pi-plugin": "Building pi extensions",
+          "code-style": "Shared code style notes",
+        },
+        defaults: ["pi-plugin", "code-style"],
       },
-      defaultDomains: ["pi-plugin", "code-style"],
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-domains-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
@@ -351,9 +355,11 @@ describe("status widget", () => {
   });
   it("renders width-bounded folded and expanded rows at 120, 80, 40 and 20 columns", async () => {
     const { root, fake } = await setup({
-      projectKey: "local",
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
-      defaultDomains: ["pi-plugin"],
+      project: { key: "local" },
+      domains: {
+        definitions: { "pi-plugin": "Building pi extensions" },
+        defaults: ["pi-plugin"],
+      },
     });
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "status-width-session" });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
@@ -511,7 +517,7 @@ describe("/dual-mem domain new", () => {
     expect(config).toEqual({
       $schema: SCHEMA_URL,
       dataDir: join(root, "data"),
-      domainDefinitions: { "pi-plugin": "Building pi extensions" },
+      domains: { definitions: { "pi-plugin": "Building pi extensions" } },
     });
     expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
     const again = await runCommand(fake, ctx, "domain new pi-plugin Other");
@@ -521,7 +527,7 @@ describe("/dual-mem domain new", () => {
 
 describe("/dual-mem config fill", () => {
   it("fills missing defaults into the user config and preserves existing values", async () => {
-    const { root, fake, ctx } = await setup({ indexCharLimit: 500, customKey: "keep" });
+    const { root, fake, ctx } = await setup({ limits: { index: 500 }, customKey: "keep" });
     const configPath = join(root, "agent", "pi-dual-mem.json");
     const original = await readFile(configPath, "utf8");
     const message = await runCommand(fake, ctx, "config fill");
@@ -530,10 +536,16 @@ describe("/dual-mem config fill", () => {
     expect(message).toContain("$schema");
     const config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
     expect(config.$schema).toBe(SCHEMA_URL);
-    expect(config.indexCharLimit).toBe(500);
+    expect(config.limits).toEqual({
+      index: 500,
+      injection: 30000,
+      entryBody: 4000,
+      description: 200,
+    });
     expect(config.customKey).toBe("keep");
-    expect(config["dream.model"]).toBeNull();
-    expect(config["dream.nightly"]).toEqual({ enabled: false, at: "03:00" });
+    const dream = config.dream as Record<string, unknown>;
+    expect(dream.model).toBeNull();
+    expect(dream.nightly).toEqual({ enabled: false, at: "03:00" });
     expect(config.writePolicy).toEqual({ global: "auto", domain: "auto" });
     expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
     const again = await runCommand(fake, ctx, "config fill");

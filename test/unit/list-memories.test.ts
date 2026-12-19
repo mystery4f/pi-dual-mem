@@ -97,9 +97,11 @@ async function seedThreeEntries(dataDir: string) {
 
 function defaultSettings(projectKey: string) {
   return {
-    projectKey,
-    domainDefinitions: { "pi-plugin": "Building pi extensions" },
-    defaultDomains: ["pi-plugin"],
+    project: { key: projectKey },
+    domains: {
+      definitions: { "pi-plugin": "Building pi extensions" },
+      defaults: ["pi-plugin"],
+    },
   };
 }
 
@@ -291,7 +293,7 @@ describe("dual_mem_list_memories", () => {
   });
 
   it("segments Chinese queries and ranks description matches by weighted terms", async () => {
-    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    const { root, dataDir, fake } = await setup({ project: { key: "local" } });
     await seedEntry(dataDir, "global", {
       name: "memory rules",
       type: "decision",
@@ -368,7 +370,7 @@ describe("dual_mem_list_memories", () => {
   });
 
   it("sorts by updated, created and name, with default order unchanged", async () => {
-    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    const { root, dataDir, fake } = await setup({ project: { key: "local" } });
     await seedEntry(dataDir, "global", {
       name: "zeta",
       type: "preference",
@@ -406,7 +408,7 @@ describe("dual_mem_list_memories", () => {
   });
 
   it("paginates with limit and offset and caps the default page at 50", async () => {
-    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    const { root, dataDir, fake } = await setup({ project: { key: "local" } });
     await seedEntry(dataDir, "global", {
       name: "zeta",
       type: "preference",
@@ -518,7 +520,7 @@ describe("dual_mem_list_memories", () => {
   });
 
   it("reports invalid entry files in details and the compact listing", async () => {
-    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    const { root, dataDir, fake } = await setup({ project: { key: "local" } });
     await seedEntry(dataDir, "global", {
       name: "use pnpm",
       type: "preference",
@@ -558,7 +560,7 @@ describe("dual_mem_list_memories", () => {
   });
 
   it("rejects invalid parameter combinations with teaching errors", async () => {
-    const { root, dataDir, fake } = await setup({ projectKey: "local" });
+    const { root, dataDir, fake } = await setup({ project: { key: "local" } });
     await seedThreeEntries(dataDir);
     const tool = fake.tools.get("dual_mem_list_memories");
     const run = (params: Record<string, unknown>) =>
@@ -603,7 +605,7 @@ describe("dual_mem_list_memories", () => {
   });
 
   it("marks empty libraries as (empty) and renders domain badges in cards", async () => {
-    const { root, fake } = await setup({ projectKey: "local" });
+    const { root, fake } = await setup({ project: { key: "local" } });
     const tool = fake.tools.get("dual_mem_list_memories");
     const empty = await tool?.execute(
       "list-empty",
@@ -640,7 +642,7 @@ describe("dual_mem_list_memories", () => {
       "let input='';process.stdin.on('data', d => input += d).on('end', () => {const { texts } = JSON.parse(input);const vectors = texts.map((text) => [String(text).toLowerCase().includes('feline') || String(text).toLowerCase().includes('cat') ? 1 : 0, 0]);process.stdout.write(JSON.stringify(vectors));});";
     const { root, dataDir, fake } = await setup({
       ...defaultSettings("local"),
-      "semantic.provider": { command: process.execPath, args: ["-e", script] },
+      semantic: { provider: { command: process.execPath, args: ["-e", script] } },
     });
     await seedEntry(dataDir, "global", {
       name: "cat-care",
@@ -692,7 +694,7 @@ describe("dual_mem_list_memories", () => {
   it("falls back to lexical results with a warning when the provider fails", async () => {
     const { root, dataDir, fake } = await setup({
       ...defaultSettings("local"),
-      "semantic.provider": { command: "/definitely/not/a/real/semantic-provider" },
+      semantic: { provider: { command: "/definitely/not/a/real/semantic-provider" } },
     });
     await seedEntry(dataDir, "global", {
       name: "cat-care",

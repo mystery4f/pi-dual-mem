@@ -52,8 +52,10 @@
       "id": "route-shared-domain-confirm",
       "description": "An active shared domain is routed and written after confirm.",
       "config": {
-        "domainDefinitions": { "frontend": "frontend conventions" },
-        "defaultDomains": ["frontend"]
+        "domains": {
+          "definitions": { "frontend": "frontend conventions" },
+          "defaults": ["frontend"]
+        }
       },
       "seed": [],
       "steps": [
@@ -86,8 +88,10 @@
       "id": "inactive-shared-domain-dropped",
       "description": "A named domain that is defined but not active is dropped.",
       "config": {
-        "domainDefinitions": { "frontend": "frontend conventions", "backend": "backend conventions" },
-        "defaultDomains": ["frontend"]
+        "domains": {
+          "definitions": { "frontend": "frontend conventions", "backend": "backend conventions" },
+          "defaults": ["frontend"]
+        }
       },
       "seed": [],
       "steps": [

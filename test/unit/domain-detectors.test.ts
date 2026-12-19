@@ -48,11 +48,13 @@ function userAgentDir(root: string): string {
 describe("domainDetectors config", () => {
   it("reads valid rules and deduplicates values", () => {
     const config = resolveConfig({
-      domainDetectors: {
-        work: {
-          description: " Work laptop ",
-          os: ["windows", "windows"],
-          hostname: ["MY-LAPTOP", "my-laptop"],
+      domains: {
+        detectors: {
+          work: {
+            description: " Work laptop ",
+            os: ["windows", "windows"],
+            hostname: ["MY-LAPTOP", "my-laptop"],
+          },
         },
       },
     });
@@ -64,15 +66,17 @@ describe("domainDetectors config", () => {
 
   it("rejects invalid names, descriptions, values and empty rules", () => {
     const config = resolveConfig({
-      domainDetectors: {
-        self: { description: "reserved", os: ["windows"] },
-        Upper: { description: "bad name", os: ["windows"] },
-        "no-description": { os: ["windows"] },
-        "bad-os": { description: "Bad OS", os: ["solaris"] },
-        "empty-os": { description: "Empty OS", os: [] },
-        "bad-hostname": { description: "Bad hostname", hostname: ["  "] },
-        "no-condition": { description: "No condition" },
-        "not-an-object": "nope",
+      domains: {
+        detectors: {
+          self: { description: "reserved", os: ["windows"] },
+          Upper: { description: "bad name", os: ["windows"] },
+          "no-description": { os: ["windows"] },
+          "bad-os": { description: "Bad OS", os: ["solaris"] },
+          "empty-os": { description: "Empty OS", os: [] },
+          "bad-hostname": { description: "Bad hostname", hostname: ["  "] },
+          "no-condition": { description: "No condition" },
+          "not-an-object": "nope",
+        },
       },
     });
     expect(config.domainDetectors).toEqual({});
@@ -81,19 +85,21 @@ describe("domainDetectors config", () => {
 
   it("matches os and hostname with AND and OR semantics", () => {
     const rules = resolveConfig({
-      domainDetectors: {
-        windows: { description: "Windows", os: ["windows"] },
-        mac: { description: "Mac", os: ["macos"] },
-        "work-laptop": { description: "Work laptop", hostname: ["my-laptop"] },
-        "windows-laptop": {
-          description: "Windows laptop",
-          os: ["windows", "linux"],
-          hostname: ["MY-LAPTOP"],
-        },
-        "mac-laptop": {
-          description: "Mac laptop",
-          os: ["macos"],
-          hostname: ["MY-LAPTOP"],
+      domains: {
+        detectors: {
+          windows: { description: "Windows", os: ["windows"] },
+          mac: { description: "Mac", os: ["macos"] },
+          "work-laptop": { description: "Work laptop", hostname: ["my-laptop"] },
+          "windows-laptop": {
+            description: "Windows laptop",
+            os: ["windows", "linux"],
+            hostname: ["MY-LAPTOP"],
+          },
+          "mac-laptop": {
+            description: "Mac laptop",
+            os: ["macos"],
+            hostname: ["MY-LAPTOP"],
+          },
         },
       },
     }).domainDetectors;
@@ -117,11 +123,13 @@ describe("domainDetectors config", () => {
     writeFileSync(
       join(agentDir, "pi-dual-mem.json"),
       JSON.stringify({
-        domainDetectors: {
-          work: {
-            description: "Work laptop",
-            os: [friendlyOs],
-            hostname: [hostname()],
+        domains: {
+          detectors: {
+            work: {
+              description: "Work laptop",
+              os: [friendlyOs],
+              hostname: [hostname()],
+            },
           },
         },
       }),
@@ -146,8 +154,10 @@ describe("domainDetectors config", () => {
     writeFileSync(
       join(agentDir, "pi-dual-mem.json"),
       JSON.stringify({
-        domainDefinitions: { work: "User description" },
-        domainDetectors: { work: { description: "Detector description", os: [friendlyOs] } },
+        domains: {
+          definitions: { work: "User description" },
+          detectors: { work: { description: "Detector description", os: [friendlyOs] } },
+        },
       }),
       "utf8",
     );
@@ -163,12 +173,14 @@ describe("domainDetectors config", () => {
     mkdirSync(join(projectDir, ".pi"), { recursive: true });
     writeFileSync(
       join(projectDir, ".pi", "pi-dual-mem.json"),
-      JSON.stringify({ domainDetectors: { work: { description: "Work", os: ["windows"] } } }),
+      JSON.stringify({
+        domains: { detectors: { work: { description: "Work", os: ["windows"] } } },
+      }),
       "utf8",
     );
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.domainDetectors).toEqual({});
-    expect(config.warnings.some((warning) => warning.includes('"domainDetectors"'))).toBe(true);
+    expect(config.warnings.some((warning) => warning.includes('"domains.detectors"'))).toBe(true);
   });
 });
 

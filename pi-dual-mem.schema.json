@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
   "title": "pi-dual-mem config",
-  "description": "Config for the pi-dual-mem pi extension. The user file is <agentDir>/pi-dual-mem.json (default ~/.pi/agent/pi-dual-mem.json). A project file <project>/.pi/pi-dual-mem.json may set only \"domains\" and \"writePolicy\"; its values override the user file.",
+  "description": "Config for the pi-dual-mem pi extension. The user file is <agentDir>/pi-dual-mem.json (default ~/.pi/agent/pi-dual-mem.json). A project file <project>/.pi/pi-dual-mem.json may set only \"domains.active\" and \"writePolicy\"; its values override the user file.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -15,86 +15,111 @@
       "description": "Memory data directory. \"~\" and \"~/x\" expand to the home directory; defaults to <agentDir>/dual-mem.",
       "examples": ["~/.pi/agent/dual-mem"]
     },
-    "domainDefinitions": {
+    "limits": {
       "type": "object",
-      "description": "Shared domains this user can activate anywhere: name to one-sentence description. Built-in domains ship without a description; an entry of the same name replaces the built-in definition.",
-      "propertyNames": {
-        "pattern": "^[a-z][a-z0-9-]{0,63}$",
-        "not": { "enum": ["self", "global"] }
-      },
-      "additionalProperties": { "type": "string", "minLength": 1 }
-    },
-    "domainDetectors": {
-      "type": "object",
-      "description": "Zero-code auto-detection rules for shared domains: name to { description, os, hostname }. Fields are ANDed, array entries are ORed, at least one of os/hostname is required. User-level only; a project file cannot set this key.",
-      "propertyNames": {
-        "pattern": "^[a-z][a-z0-9-]{0,63}$",
-        "not": { "enum": ["self", "global"] }
-      },
-      "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["description"],
-        "properties": {
-          "description": { "type": "string", "minLength": 1 },
-          "os": {
-            "type": "array",
-            "items": { "enum": ["linux", "macos", "windows"] },
-            "minItems": 1,
-            "uniqueItems": true
-          },
-          "hostname": {
-            "type": "array",
-            "items": { "type": "string", "minLength": 1 },
-            "minItems": 1,
-            "uniqueItems": true
-          }
+      "description": "Character budgets for injected memory, indexes and entry fields; user settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 12000,
+          "description": "Character budget for one library index injected into the prompt. Default 12000."
         },
-        "anyOf": [{ "required": ["os"] }, { "required": ["hostname"] }]
+        "injection": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 30000,
+          "description": "Character budget for all memory sections together. Default 30000."
+        },
+        "entryBody": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 4000,
+          "description": "Character limit for one entry body. Default 4000."
+        },
+        "description": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 200,
+          "description": "Character limit for one entry description. Default 200."
+        }
       }
     },
-    "defaultDomains": {
-      "type": "array",
-      "description": "Shared domains active in every project that does not set \"domains\".",
-      "items": { "type": "string" },
-      "uniqueItems": true
-    },
     "domains": {
-      "type": "array",
-      "description": "Activation list. In the project file it replaces defaultDomains wholesale; in the user file it does the same for every project without its own list.",
-      "items": { "type": "string" },
-      "uniqueItems": true
+      "type": "object",
+      "description": "Shared domain definitions, auto-detection rules and activation lists; user settings only except domains.active in a project file.",
+      "additionalProperties": false,
+      "properties": {
+        "definitions": {
+          "type": "object",
+          "description": "Shared domains this user can activate anywhere: name to one-sentence description. Built-in domains ship without a description; an entry of the same name replaces the built-in definition.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "not": { "enum": ["self", "global"] }
+          },
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        },
+        "detectors": {
+          "type": "object",
+          "description": "Zero-code auto-detection rules for shared domains: name to { description, os, hostname }. Fields are ANDed, array entries are ORed, at least one of os/hostname is required. User-level only; a project file cannot set this key.",
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9-]{0,63}$",
+            "not": { "enum": ["self", "global"] }
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["description"],
+            "properties": {
+              "description": { "type": "string", "minLength": 1 },
+              "os": {
+                "type": "array",
+                "items": { "enum": ["linux", "macos", "windows"] },
+                "minItems": 1,
+                "uniqueItems": true
+              },
+              "hostname": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            },
+            "anyOf": [{ "required": ["os"] }, { "required": ["hostname"] }]
+          }
+        },
+        "defaults": {
+          "type": "array",
+          "description": "Shared domains active in every project that does not set domains.active.",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        },
+        "active": {
+          "type": "array",
+          "description": "Activation list. A project file may set only this field and replaces domains.defaults wholesale; in the user file it does the same for every project without its own list.",
+          "items": { "type": "string" },
+          "uniqueItems": true
+        }
+      }
     },
-    "indexCharLimit": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Character budget for one library index injected into the prompt. Default 12000."
-    },
-    "injectionCharLimit": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Character budget for all memory sections together. Default 30000."
-    },
-    "entryBodyCharLimit": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Character limit for one entry body. Default 4000."
-    },
-    "descriptionCharLimit": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Character limit for one entry description. Default 200."
-    },
-    "curate.heuristics": {
-      "type": "boolean",
-      "default": true,
-      "description": "Enable rule-based memory curation from user turns; user settings only. Default true."
-    },
-    "curate.maxPending": {
-      "type": "integer",
-      "minimum": 1,
-      "default": 5,
-      "description": "Backlog warning threshold for pending dream candidates: when the count reaches or exceeds this value, the dream report and status warn, while dream runs still queue new proposals; user settings only. Default 5."
+    "curate": {
+      "type": "object",
+      "description": "Rule-based curation and pending backlog settings; user settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "heuristics": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable rule-based memory curation from user turns; user settings only. Default true."
+        },
+        "maxPending": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 5,
+          "description": "Backlog warning threshold for pending dream candidates: when the count reaches or exceeds this value, the dream report and status warn, while dream runs still queue new proposals; user settings only. Default 5."
+        }
+      }
     },
     "capture": {
       "type": "object",
@@ -141,76 +166,90 @@
         }
       }
     },
-    "dream.model": {
-      "oneOf": [
-        { "type": "null" },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["provider", "id"],
-          "properties": {
-            "provider": { "type": "string", "minLength": 1 },
-            "id": { "type": "string", "minLength": 1 },
-            "thinking": {
-              "type": "string",
-              "enum": ["minimal", "low", "medium", "high", "xhigh", "max"]
+    "dream": {
+      "type": "object",
+      "description": "Dream cycle settings: model, schedules, durable runtime and candidate summary window; user settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "model": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["provider", "id"],
+              "properties": {
+                "provider": { "type": "string", "minLength": 1 },
+                "id": { "type": "string", "minLength": 1 },
+                "thinking": {
+                  "type": "string",
+                  "enum": ["minimal", "low", "medium", "high", "xhigh", "max"]
+                }
+              }
             }
-          }
-        }
-      ],
-      "default": null,
-      "description": "Optional model for the manual /dual-mem dream-run cycle, as { provider, id, thinking? }; optional thinking sets the provider reasoning effort (minimal, low, medium, high, xhigh, max; omit for provider default). null or absent disables dreaming with zero model calls. User settings only."
-    },
-    "dream.nightly": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean", "default": false },
-        "at": {
-          "type": "string",
-          "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
-          "default": "03:00"
-        }
-      },
-      "description": "Optional nightly dream schedule in local time; enabled defaults false and requires dream.model. The trigger runs only while a Pi session is open; a missed or overlapping window is skipped and recorded, never queued. User settings only."
-    },
-    "dream.sessionEnd": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean", "default": false }
-      },
-      "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when project T0 conversation captures changed since the last attempt (tool records excluded), skips overlapping runs, and leaves candidates pending. User settings only."
-    },
-    "dream.durable": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean", "default": true }
-      },
-      "description": "pi-durable backed dream runtime; enabled defaults true and requires dream.model. Uses JSONL storage with one durable conversation per project and falls back to the in-process executor with a warning when the package is missing or fails to initialize. User settings only."
-    },
-    "dream.candidateSummaryWindow": {
-      "type": "integer",
-      "minimum": 1,
-      "default": 120,
-      "description": "Maximum number of most recently updated provisional dream candidates included in the dream prompt summary. Does not cap the pool. User settings only; default 120."
-    },
-    "semantic.provider": {
-      "oneOf": [
-        { "type": "null" },
-        {
+          ],
+          "default": null,
+          "description": "Optional model for the manual /dual-mem dream-run cycle, as { provider, id, thinking? }; optional thinking sets the provider reasoning effort (minimal, low, medium, high, xhigh, max; omit for provider default). null or absent disables dreaming with zero model calls. User settings only."
+        },
+        "nightly": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["command"],
           "properties": {
-            "command": { "type": "string", "minLength": 1 },
-            "args": { "type": "array", "items": { "type": "string" } }
-          }
+            "enabled": { "type": "boolean", "default": false },
+            "at": {
+              "type": "string",
+              "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+              "default": "03:00"
+            }
+          },
+          "description": "Optional nightly dream schedule in local time; enabled defaults false and requires dream.model. The trigger runs only while a Pi session is open; a missed or overlapping window is skipped and recorded, never queued. User settings only."
+        },
+        "sessionEnd": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": false }
+          },
+          "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when project T0 conversation captures changed since the last attempt (tool records excluded), skips overlapping runs, and leaves candidates pending. User settings only."
+        },
+        "durable": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true }
+          },
+          "description": "pi-durable backed dream runtime; enabled defaults true and requires dream.model. Uses JSONL storage with one durable conversation per project and falls back to the in-process executor with a warning when the package is missing or fails to initialize. User settings only."
+        },
+        "candidateSummaryWindow": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120,
+          "description": "Maximum number of most recently updated provisional dream candidates included in the dream prompt summary. Does not cap the pool. User settings only; default 120."
         }
-      ],
-      "default": null,
-      "description": "Optional semantic search provider for dual_mem_list_memories, as { command, args? }; null or absent disables it with zero provider spawns and uses lexical search only. The command receives {\"texts\":[...]} on stdin and must print a JSON array of equal-length numeric vectors on stdout; execFile without a shell, 30s timeout, and failures fall back to lexical search with a warning. The query and every category-filtered candidate entry's name, description and body are sent to the command only for a query when a provider is configured; the plugin itself makes no network calls or downloads models. User settings only."
+      }
+    },
+    "semantic": {
+      "type": "object",
+      "description": "Optional semantic search settings; user settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["command"],
+              "properties": {
+                "command": { "type": "string", "minLength": 1 },
+                "args": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          ],
+          "default": null,
+          "description": "Optional semantic search provider for dual_mem_list_memories, as { command, args? }; null or absent disables it with zero provider spawns and uses lexical search only. The command receives {\"texts\":[...]} on stdin and must print a JSON array of equal-length numeric vectors on stdout; execFile without a shell, 30s timeout, and failures fall back to lexical search with a warning. The query and every category-filtered candidate entry's name, description and body are sent to the command only for a query when a provider is configured; the plugin itself makes no network calls or downloads models. User settings only."
+        }
+      }
     },
     "writePolicy": {
       "type": "object",
@@ -223,14 +262,21 @@
         "project": { "$ref": "#/definitions/writePolicyValue" }
       }
     },
-    "projectKey": {
-      "type": "string",
-      "description": "Manual project key for the self domain instead of the key derived from git remote or path."
-    },
-    "projectAliases": {
+    "project": {
       "type": "object",
-      "description": "Map a derived project key to a manual one, one hop only.",
-      "additionalProperties": { "type": "string" }
+      "description": "Project identity settings for the self domain; user settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string",
+          "description": "Manual project key for the self domain instead of the key derived from git remote or path."
+        },
+        "aliases": {
+          "type": "object",
+          "description": "Map a derived project key to a manual one, one hop only.",
+          "additionalProperties": { "type": "string" }
+        }
+      }
     }
   },
   "definitions": {

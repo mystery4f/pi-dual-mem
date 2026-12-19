@@ -42,20 +42,19 @@ async function writeMemory(filePath: string, body: string): Promise<void> {
 }
 
 describe("companion skill", () => {
-  it("names both stores, every setting and the troubleshooting order", async () => {
+  it("names both stores, points settings to the schema and the troubleshooting order", async () => {
     const text = await readFile(skillPath, "utf8");
     expect(text).toContain("~/.pi/agent/dual-mem/global/entries/");
     expect(text).toContain("domains/self/<encoded project key>/entries/");
     expect(text).toContain("domains/shared/<domain name>/entries/");
-    expect(text).toContain("domainDefinitions");
-    expect(text).toContain("defaultDomains");
+    expect(text).toContain("pi-dual-mem.schema.json");
+    expect(text).toContain("$schema");
+    expect(text).toContain("domains.active");
+    expect(text).toContain("domains.definitions");
+    expect(text).toContain("domains.defaults");
     expect(text).toContain(".pi/pi-dual-mem.json");
-    expect(text).toContain("indexCharLimit");
-    expect(text).toContain("12000");
-    expect(text).toContain("injectionCharLimit");
-    expect(text).toContain("30000");
     expect(text).toContain("dataDir");
-    expect(text).toContain("<agentDir>/dual-mem");
+    expect(text).not.toContain("| Key | Default | Purpose |");
     expect(text).toContain("git remote");
     expect(text).toContain("host[:port]/path");
     expect(text).toContain("local/");
@@ -64,28 +63,27 @@ describe("companion skill", () => {
   });
 
   it("reports every invalid setting by key and keeps the defaults", () => {
-    const config = resolveConfig({ indexCharLimit: "large", injectionCharLimit: -1, dataDir: 42 });
+    const config = resolveConfig({ limits: { index: "large", injection: -1 }, dataDir: 42 });
     expect(config.indexCharLimit).toBe(12000);
     expect(config.injectionCharLimit).toBe(30000);
     expect(config.warnings).toHaveLength(3);
-    expect(config.warnings[0]).toContain("indexCharLimit");
-    expect(config.warnings[1]).toContain("injectionCharLimit");
+    expect(config.warnings[0]).toContain("limits.index");
+    expect(config.warnings[1]).toContain("limits.injection");
     expect(config.warnings[2]).toContain("dataDir");
   });
 
   it("warns at session start about every invalid setting", async () => {
     const root = await tempRoot("pi-dual-mem-warn-");
     const { agentDir } = await seedUserConfig(root, {
-      indexCharLimit: 0,
-      injectionCharLimit: "large",
+      limits: { index: 0, injection: "large" },
     });
     const fake = createFakePi();
     piDualMemExtension(fake.api, { agentDir, cwd: root });
     const ctx = createFakeContext({ cwd: root });
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     const warnings = ctx.testUi.notifications.filter((entry) => entry.type === "warning");
-    expect(warnings.some((entry) => entry.message.includes("indexCharLimit"))).toBe(true);
-    expect(warnings.some((entry) => entry.message.includes("injectionCharLimit"))).toBe(true);
+    expect(warnings.some((entry) => entry.message.includes("limits.index"))).toBe(true);
+    expect(warnings.some((entry) => entry.message.includes("limits.injection"))).toBe(true);
   });
 
   it("lets a manual file edit appear in the next session", async () => {

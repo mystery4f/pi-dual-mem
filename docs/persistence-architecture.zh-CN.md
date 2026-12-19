@@ -56,11 +56,11 @@ Windows 与 POSIX 的差异：
 
 ### 用户配置：`<agentDir>/pi-dual-mem.json`
 
-用途：插件级设置的唯一文件。它是扁平 JSON（不是 YAML），由 `src/config.ts` 中的 `loadConfig()` 通过 `userConfigPath(agentDir)` 读取。
+用途：插件级设置的唯一文件。它是 JSON（不是 YAML），顶层为标量键和嵌套组，由 `src/config.ts` 中的 `loadConfig()` 通过 `userConfigPath(agentDir)` 读取。
 
-拥有的键遵循 `pi-dual-mem.schema.json`：`dataDir`、四个字符上限（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`writePolicy`、`curate.*`、`capture.*`、`dream.model`、`dream.nightly`、`dream.sessionEnd`、`dream.durable`、`semantic.provider`、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains` 和 `domains`（项目级）。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
+拥有的键遵循 `pi-dual-mem.schema.json`：顶层 `dataDir` 和 `writePolicy`，以及分组对象 `limits`（`index`、`injection`、`entryBody`、`description`）、`project`（`key`、`aliases`）、`domains`（`definitions`、`detectors`、`defaults`、`active`）、`curate`（`heuristics`、`maxPending`）、`capture`（`assistant`、`thinking`、`window`、`toolCalls`）、`dream`（`model`、`nightly`、`sessionEnd`、`durable`、`candidateSummaryWindow`）和 `semantic`（`provider`）。下文用点号路径指代组内字段；旧的顶层上限键（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains`、旧的 `domains` 数组，以及旧的顶层点号键（`curate.*`、`dream.*`、`semantic.provider`）不读取也不兼容。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
 
-写入者：`src/config-writer.ts` 中的 `addDomainDefinition()` 和 `fillConfigDefaults()`。`addDomainDefinition()` 由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发，校验新域的名字/说明和现有 `domainDefinitions` 形状；`fillConfigDefaults()` 由 `/dual-mem config fill` 触发，补上所有缺失的默认键。两者都读取现有对象，并在文件发生变化时：
+写入者：`src/config-writer.ts` 中的 `addDomainDefinition()` 和 `fillConfigDefaults()`。`addDomainDefinition()` 由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发，校验新域的名字/说明和现有 `domains.definitions` 形状；`fillConfigDefaults()` 由 `/dual-mem config fill` 触发，补上所有缺失的默认键。两者都读取现有对象，并在文件发生变化时：
 
 - 把现有文件复制到 `<configPath>.bak`（覆盖上一个备份）；
 - 写入 `<configPath>.tmp`；
@@ -74,8 +74,22 @@ Windows 与 POSIX 的差异：
 {
   "$schema": "https://raw.githubusercontent.com/mystery4f/pi-dual-mem/main/pi-dual-mem.schema.json",
   "dataDir": "~/.pi/agent/dual-mem",
-  "domainDefinitions": {
-    "pi-plugin": "Knowledge about Pi plugins"
+  "limits": {
+    "index": 12000,
+    "injection": 30000,
+    "entryBody": 4000,
+    "description": 200
+  },
+  "domains": {
+    "definitions": {
+      "pi-plugin": "Knowledge about Pi plugins"
+    },
+    "detectors": {},
+    "defaults": [],
+    "active": []
+  },
+  "project": {
+    "aliases": {}
   },
   "capture": {
     "assistant": false,
@@ -83,14 +97,21 @@ Windows 与 POSIX 的差异：
     "window": 120,
     "toolCalls": { "enabled": false, "paths": false, "failures": false }
   },
-  "dream.candidateSummaryWindow": 120,
-  "dream.model": null
+  "curate": { "heuristics": true, "maxPending": 5 },
+  "dream": {
+    "model": null,
+    "nightly": { "enabled": false, "at": "03:00" },
+    "sessionEnd": { "enabled": false },
+    "durable": { "enabled": true },
+    "candidateSummaryWindow": 120
+  },
+  "semantic": { "provider": null }
 }
 ```
 
 ### 项目配置：`<project>/.pi/pi-dual-mem.json`
 
-用途：按项目覆盖，由 `src/config.ts` 中的 `projectConfigPath(cwd)` 读取。只接受 `PROJECT_CONFIG_KEYS` 中的键：`domains` 和 `writePolicy`；`$schema` 被容忍，但不参与校验。其他键会产生警告，并从有效项目值中删除。数组会整份替换用户级数组。插件对这个文件只读；没有代码写入它，因此在项目中激活域需要手动编辑（或使用 `/dual-mem domains` 的会话覆盖，存入会话 JSONL）。
+用途：按项目覆盖，由 `src/config.ts` 中的 `projectConfigPath(cwd)` 读取。只接受 `PROJECT_CONFIG_KEYS` 中的顶层键：`domains` 和 `writePolicy`；`$schema` 被容忍，但不参与校验。`domains` 对象中项目只能设置 `active`；其他子键会警告并被忽略，项目 `domains.active` 整份替换用户级 `domains.defaults`，同时保留用户的 `definitions` 和 `detectors`。其他顶层键会产生警告，并从有效项目值中删除。数组会整份替换用户级数组。插件对这个文件只读；没有代码写入它，因此在项目中激活域需要手动编辑（或使用 `/dual-mem domains` 的会话覆盖，存入会话 JSONL）。
 
 文件缺失是正常情况。JSON 非法或值不是对象会产生警告并按缺失处理；单个值非法会警告并使用默认值。旧的 `settings.json` 键 `"pi-dual-mem"` 不再读取；会有一条警告指向新配置文件。
 

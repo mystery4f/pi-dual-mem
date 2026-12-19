@@ -1,21 +1,22 @@
 ---
 name: pi-dual-mem-domain-detector
-description: "Write or debug pi-dual-mem custom domain detectors — triggers: domain detector, domainDetectors, auto-activate a shared domain, *.domain.ts, domain detection by os or hostname, detector tsconfig, detector warning."
+description: "Write or debug pi-dual-mem custom domain detectors — triggers: domain detector, domains.detectors, auto-activate a shared domain, *.domain.ts, domain detection by os or hostname, detector tsconfig, detector warning."
 metadata:
   author: mystery4f
-  version: "1.0"
+  version: "1.1"
 created: 2026-12-15T17:35
-updated: 2026-12-15T17:35
+updated: 2026-12-19T16:49
 ---
 # pi-dual-mem domain detectors
-A domain detector activates a shared memory domain without a project `domains` entry. Two forms exist; start with the config rule unless the condition needs real code.
+A domain detector activates a shared memory domain without a project `domains.active` entry. Two forms exist; start with the config rule unless the condition needs real code.
 
 ## Config rule (no TypeScript)
 Use the user-level config, `<agentDir>/pi-dual-mem.json` (default `~/.pi/agent/pi-dual-mem.json`). The project file may not set this key:
 
 ```json
 {
-  "domainDetectors": {
+  "domains": {
+    "detectors": {
     "work-laptop": {
       "description": "Work laptop setup",
       "os": ["windows"],
@@ -24,6 +25,7 @@ Use the user-level config, `<agentDir>/pi-dual-mem.json` (default `~/.pi/agent/p
     "linux-box": {
       "description": "Linux build box",
       "os": ["linux"]
+    }
     }
   }
 }
@@ -36,7 +38,7 @@ Use the user-level config, `<agentDir>/pi-dual-mem.json` (default `~/.pi/agent/p
 | `os` | Array of `linux` / `macos` / `windows`; entries are ORed |
 | `hostname` | Array of hostnames, case-insensitive; entries are ORed |
 
-`os` and `hostname` are ANDed; at least one is required. A bad rule is reported at startup and skipped. `domainDefinitions` of the same name wins for the description.
+`os` and `hostname` are ANDed; at least one is required. A bad rule is reported at startup and skipped. `domains.definitions` of the same name wins for the description.
 
 ## TypeScript detector
 Put a top-level `*.domain.ts` file in `<agentDir>/dual-mem/domain-detectors/` (default `~/.pi/agent/dual-mem/domain-detectors/`). The default export implements the public type:
@@ -62,7 +64,7 @@ export default {
 - Two files with the same `name`: the first by file name wins and the later one is reported. Config rules and file detectors may share a name; activation is deduplicated.
 
 ## Activation and status
-Order: explicit `domains` / `defaultDomains` → built-in domains → `domainDetectors` → `*.domain.ts`, deduplicated. Detected domains appear in `Active domains` and `/dual-mem status`:
+Order: explicit `domains.active` / `domains.defaults` → built-in domains → `domains.detectors` → `*.domain.ts`, deduplicated. Detected domains appear in `Active domains` and `/dual-mem status`:
 
 ```text
 Domain work-laptop (auto: os windows, hostname MY-LAPTOP)

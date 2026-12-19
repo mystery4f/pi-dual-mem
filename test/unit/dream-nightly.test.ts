@@ -38,8 +38,10 @@ function localDate(hours: number, minutes = 0, day = 17): Date {
 
 function enabledConfig(): DualMemConfig {
   return resolveConfig({
-    "dream.model": { provider: "test", id: "dream-1" },
-    "dream.nightly": { enabled: true, at: "03:00" },
+    dream: {
+      model: { provider: "test", id: "dream-1" },
+      nightly: { enabled: true, at: "03:00" },
+    },
   });
 }
 
@@ -429,7 +431,7 @@ describe("NightlyDreamScheduler", () => {
   });
 
   it("does nothing while nightly is disabled", async () => {
-    const config = resolveConfig({ "dream.model": { provider: "test", id: "dream-1" } });
+    const config = resolveConfig({ dream: { model: { provider: "test", id: "dream-1" } } });
     let runs = 0;
     const { scheduler } = await createScheduler({
       config,

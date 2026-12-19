@@ -50,37 +50,63 @@ describe("fillConfigDefaults", () => {
     expect(result.value.configPath).toBe(configPath);
     expect(result.value.backupPath).toBeUndefined();
     expect(result.value.addedKeys[0]).toBe("$schema");
-    expect(result.value.addedKeys).toHaveLength(21);
+    expect(result.value.addedKeys).toHaveLength(10);
 
     const config = await readConfig();
     expect(Object.keys(config)[0]).toBe("$schema");
     expect(config).toEqual({
       $schema: SCHEMA_URL,
       dataDir: displayMemoryPath(join(agentDir, "dual-mem")),
-      domainDefinitions: {},
-      domainDetectors: {},
-      defaultDomains: [],
-      domains: [],
-      indexCharLimit: 12000,
-      injectionCharLimit: 30000,
-      entryBodyCharLimit: 4000,
-      descriptionCharLimit: 200,
-      "curate.heuristics": true,
-      "curate.maxPending": 5,
+      limits: {
+        index: 12000,
+        injection: 30000,
+        entryBody: 4000,
+        description: 200,
+      },
+      domains: {
+        definitions: {},
+        detectors: {},
+        defaults: [],
+        active: [],
+      },
+      curate: {
+        heuristics: true,
+        maxPending: 5,
+      },
       capture: {
         assistant: false,
         thinking: false,
         window: 120,
         toolCalls: { enabled: false, paths: false, failures: false },
       },
-      "dream.model": null,
-      "dream.nightly": { enabled: false, at: "03:00" },
-      "dream.sessionEnd": { enabled: false },
-      "dream.durable": { enabled: true },
-      "dream.candidateSummaryWindow": 120,
-      "semantic.provider": null,
+      dream: {
+        model: null,
+        nightly: { enabled: false, at: "03:00" },
+        sessionEnd: { enabled: false },
+        candidateSummaryWindow: 120,
+      },
+      semantic: { provider: null },
       writePolicy: { global: "auto", domain: "auto" },
-      projectAliases: {},
+      project: { aliases: {} },
+    });
+  });
+
+  it("fills missing nested fields inside existing groups without overwriting values", async () => {
+    await writeConfig(
+      `${JSON.stringify({ dream: { model: { provider: "test", id: "m" } } }, null, 2)}\n`,
+    );
+    const result = await fillConfigDefaults({ configPath });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.addedKeys).toContain("dream.nightly");
+    expect(result.value.addedKeys).toContain("dream.sessionEnd");
+    expect(result.value.addedKeys).toContain("dream.candidateSummaryWindow");
+    const config = await readConfig();
+    expect(config.dream).toEqual({
+      model: { provider: "test", id: "m" },
+      nightly: { enabled: false, at: "03:00" },
+      sessionEnd: { enabled: false },
+      candidateSummaryWindow: 120,
     });
   });
 
@@ -103,7 +129,7 @@ describe("fillConfigDefaults", () => {
       {
         $schema: "https://example.test/schema.json",
         dataDir: "/custom/data",
-        indexCharLimit: 500,
+        limits: { index: 500 },
         writePolicy: { global: "confirm" },
         customKey: { keep: true },
       },
@@ -116,22 +142,30 @@ describe("fillConfigDefaults", () => {
     if (!result.ok) return;
     expect(result.value.backupPath).toBe(`${configPath}.bak`);
     expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
-    expect(result.value.addedKeys).toContain("domainDefinitions");
-    expect(result.value.addedKeys).toContain("dream.nightly");
+    expect(result.value.addedKeys).toContain("domains");
+    expect(result.value.addedKeys).toContain("dream");
     expect(result.value.addedKeys).not.toContain("$schema");
     expect(result.value.addedKeys).not.toContain("dataDir");
-    expect(result.value.addedKeys).not.toContain("indexCharLimit");
+    expect(result.value.addedKeys).not.toContain("limits.index");
     expect(result.value.addedKeys).not.toContain("writePolicy");
 
     const config = await readConfig();
     expect(Object.keys(config)[0]).toBe("$schema");
     expect(config.$schema).toBe("https://example.test/schema.json");
     expect(config.dataDir).toBe("/custom/data");
-    expect(config.indexCharLimit).toBe(500);
-    expect(config.writePolicy).toEqual({ global: "confirm" });
+    expect(config.limits).toEqual({
+      index: 500,
+      injection: 30000,
+      entryBody: 4000,
+      description: 200,
+    });
+    expect(config.writePolicy).toEqual({ global: "confirm", domain: "auto" });
     expect(config.customKey).toEqual({ keep: true });
-    expect(config.domainDefinitions).toEqual({});
-    expect(config["dream.nightly"]).toEqual({ enabled: false, at: "03:00" });
+    expect((config.domains as Record<string, unknown>).definitions).toEqual({});
+    expect((config.dream as Record<string, unknown>).nightly).toEqual({
+      enabled: false,
+      at: "03:00",
+    });
   });
 
   it("adds $schema first when it was missing", async () => {

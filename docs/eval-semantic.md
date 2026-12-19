@@ -14,7 +14,7 @@ for this evaluation; it was not tuned against the lexical results.
   (semantically related terms with no lexical overlap) and `mixed`.
 - Group A: default `dual_mem_list_memories` mode, no provider configured,
   lexical ranking only.
-- Group B: configured `semantic.provider` running
+- Group B: configured `semantic.provider` (inside the `semantic` group) running
   `eval/retrieval/tag-provider.mjs` over the holdout tags. Semantic tags were
   generated once with `group/free-mini` at `thinking: low` from a fixed
   30-tag vocabulary; two tags per text. The eval-only provider maps tags to
