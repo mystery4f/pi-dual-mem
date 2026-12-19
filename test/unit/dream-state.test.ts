@@ -1,0 +1,140 @@
+/**
+ * Shared dream project state and coalesced manual request files.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { DreamManualRequestStore, DreamProjectStateStore } from "../../src/dream-state.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-state-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  return {
+    dataDir,
+    projectStore: new DreamProjectStateStore(dataDir),
+    requestStore: new DreamManualRequestStore(dataDir),
+  };
+}
+
+describe("dream project state", () => {
+  it("stores active progress, preserves last across active writes, and clears active on finish", async () => {
+    const { projectStore } = await setup();
+    await projectStore.updateActive("project-a", {
+      runId: "run-1",
+      sessionId: "session-a",
+      pid: 7,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:05.000Z",
+      heartbeatAt: "2026-01-02T03:04:06.000Z",
+      stage: "scanning",
+      domains: ["git"],
+      total: 3,
+    });
+    const active = await projectStore.load("project-a");
+    expect(active?.active?.runId).toBe("run-1");
+    expect(active?.active?.domains).toEqual(["git"]);
+
+    await projectStore.finish("project-a", {
+      outcome: "completed",
+      finishedAt: "2026-01-02T03:04:07.000Z",
+      domains: ["git"],
+      queued: 1,
+    });
+    const finished = await projectStore.load("project-a");
+    expect(finished?.active).toBeUndefined();
+    expect(finished?.last?.outcome).toBe("completed");
+
+    await projectStore.updateActive("project-a", {
+      runId: "run-2",
+      sessionId: "session-a",
+      pid: 7,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:08.000Z",
+      heartbeatAt: "2026-01-02T03:04:08.000Z",
+    });
+    const next = await projectStore.load("project-a");
+    expect(next?.active?.runId).toBe("run-2");
+    expect(next?.last?.outcome).toBe("completed");
+  });
+
+  it("ignores corrupt state files without inventing active or last values", async () => {
+    const { projectStore } = await setup();
+    const path = projectStore.pathFor("project-a");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "not json", "utf8");
+    expect(await projectStore.load("project-a")).toBeUndefined();
+  });
+});
+
+describe("dream manual request store", () => {
+  it("coalesces concurrent requests into one and consumes it at most once", async () => {
+    const { requestStore } = await setup();
+    const results = await Promise.all([
+      requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-a",
+        domains: ["git"],
+      }),
+      requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-b",
+        domains: ["typescript"],
+      }),
+      requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-c",
+        domains: ["git"],
+      }),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(
+      await requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-d",
+      }),
+    ).toBe(false);
+
+    const firstTake = await requestStore.take("project-a");
+    expect(firstTake?.projectKey).toBe("project-a");
+    expect(firstTake?.domains).toBeDefined();
+    expect(await requestStore.take("project-a")).toBeUndefined();
+    expect(await requestStore.load("project-a")).toBeUndefined();
+
+    expect(
+      await requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-e",
+        domains: ["typescript"],
+      }),
+    ).toBe(true);
+    const secondTake = await requestStore.take("project-a");
+    expect(secondTake?.sessionId).toBe("session-e");
+    expect(secondTake?.domains).toEqual(["typescript"]);
+  });
+
+  it("replaces an invalid request file when a new request arrives", async () => {
+    const { requestStore } = await setup();
+    const path = requestStore.pathFor("project-a");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, "{broken", "utf8");
+    expect(
+      await requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-a",
+      }),
+    ).toBe(true);
+    const request = await requestStore.take("project-a");
+    expect(request?.sessionId).toBe("session-a");
+  });
+});

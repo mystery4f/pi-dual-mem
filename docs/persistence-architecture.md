@@ -427,6 +427,9 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► dreams/<timestamp>.md
                              ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json (nightly trigger state)
+                             ├─► dreams/coordinator/<project>.json (project coordinator lease)
+                             ├─► dreams/state/<project>.json (shared project dream active/last state)
+                             ├─► dreams/requests/<project>.json (coalesced manual dream request)
                              ├─► dreams/session-end/<project>.json (session-end trigger state)
                              ├─► dream-durable/<project>/ (default pi-durable conversation + checkpoint)
                              └─► captures/archive/<id>.json (consumed)
@@ -464,6 +467,9 @@ Authority rules:
 | `dreams/projects/<key>/checkpoint.json` | Do not delete during a run; backup before manual edit | Next load starts a fresh checkpoint; loses rounds and archive-retry state |
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
 | `dreams/session-end/<key>.json` | Safe to delete when no session-end run is active; next session recreates the baseline | Loses last activity baseline and error info; entries/reports unaffected |
+| `dreams/coordinator/<key>.json` | Delete only when no dream run or coordinator session is active; the next leader recreates it | Lease ownership is lost; a still-running session can recreate its lease with a new token and lose write authority |
+| `dreams/state/<key>.json` | Delete when no dream is active | Active run marker, last outcome and interrupted record are lost; entries/reports unaffected |
+| `dreams/requests/<key>.json` | Delete when no manual request is pending | A coalesced manual request and its domain snapshot are lost |
 | `dream-durable/<key>/` | Safe to delete when no durable run is active; next session rebuilds the conversation and checkpoint | Loses durable conversation and checkpoint state; entries and reports unaffected |
 | `dreams` lock `captures/<key>/dream.lock` | Leave alone while a run is active; mtime refreshes every 30 seconds and it is stale only after 10 minutes without a refresh | Stale takeover is atomic and token-guarded, but deleting an active lock can still allow a duplicate dream run |
 | `domain-detectors/tsconfig.json` | Delete to let plugin regenerate | Editor/type-check config recreated on next load; user `*.domain.ts` files remain |
@@ -478,6 +484,6 @@ Authority rules:
 - Session state: `src/snapshot.ts`, `src/session-domains.ts`, `src/pending.ts`, `src/index.ts`.
 - Detectors: `src/domain-detectors.ts`, `src/domain-detector.ts`.
 - Dream/capture pipeline: `src/capture-store.ts`, `src/provisional-store.ts`, `src/dream.ts`, `src/dream-durable.ts`, `src/curate.ts`, `src/commands/memory.ts`.
-- Nightly trigger: `src/dream-nightly.ts`.
+- Project dream coordination: `src/dream-coordinator.ts`, `src/dream-state.ts`; nightly trigger: `src/dream-nightly.ts`.
 - Session-end trigger: `src/dream-session-end.ts`.
 - User-facing commands/tools: `src/tools/*.ts`, `src/commands/memory.ts`.

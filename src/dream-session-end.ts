@@ -104,6 +104,7 @@ export interface SessionEndDreamSchedulerOptions {
   ) => Promise<{ projectKey: string; root: string } | undefined>;
   readonly analyze: (ctx: ExtensionContext, projectKey: string) => Promise<{ activityKey: string }>;
   readonly isBusy: () => boolean;
+  readonly canWriteState?: () => boolean;
   readonly run: (
     ctx: ExtensionContext,
     input: SessionEndDreamRunInput,
@@ -145,6 +146,7 @@ export class SessionEndDreamScheduler {
   }
 
   async prepare(ctx: ExtensionContext): Promise<void> {
+    if (this.options.canWriteState?.() === false) return;
     const config = this.options.getConfig();
     if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
     const project = await this.options.getProject(ctx);
@@ -154,6 +156,7 @@ export class SessionEndDreamScheduler {
     const existing = await this.options.store.load(project.projectKey);
     if (existing === undefined) {
       const activity = await this.options.analyze(ctx, project.projectKey);
+      if (this.options.canWriteState?.() === false) return;
       await this.options.store.save(project.projectKey, {
         version: 2,
         projectKey: project.projectKey,
@@ -164,6 +167,7 @@ export class SessionEndDreamScheduler {
   }
 
   noteSettled(ctx: ExtensionContext): void {
+    if (this.options.canWriteState?.() === false) return;
     const config = this.options.getConfig();
     if (config.dream?.sessionEnd?.enabled !== true) return;
     this.context = ctx;
@@ -172,6 +176,7 @@ export class SessionEndDreamScheduler {
   }
 
   async tick(): Promise<void> {
+    if (this.options.canWriteState?.() === false) return;
     if (this.ticking) return;
     const ctx = this.context;
     if (ctx === undefined) return;
@@ -187,6 +192,7 @@ export class SessionEndDreamScheduler {
       const activity = await this.options.analyze(ctx, project.projectKey);
       const state = await this.options.store.load(project.projectKey);
       if (state === undefined) {
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(project.projectKey, {
           version: 2,
           projectKey: project.projectKey,
@@ -213,6 +219,7 @@ export class SessionEndDreamScheduler {
       if (result.cancelled === true) return;
       if (result.overlap === true) return;
       if (result.ok) {
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(project.projectKey, {
           version: 2,
           projectKey: project.projectKey,
@@ -223,6 +230,7 @@ export class SessionEndDreamScheduler {
         });
         return;
       }
+      if (this.options.canWriteState?.() === false) return;
       await this.options.store.save(project.projectKey, {
         version: 2,
         projectKey: project.projectKey,

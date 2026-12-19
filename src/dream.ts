@@ -206,6 +206,13 @@ export interface DreamExecutor {
   ): Promise<DreamExecutorResult>;
 }
 
+export interface DreamRunRuntime {
+  readonly executor: DreamExecutor;
+  readonly checkpointStore?: DreamCheckpointStore;
+  readonly progressRecord?: DreamProgressRecord;
+  close?(): Promise<void>;
+}
+
 export interface DreamRunOptions {
   readonly ctx: ExtensionContext;
   readonly config: DualMemConfig;
@@ -223,7 +230,7 @@ export interface DreamRunOptions {
   readonly provenance?: ProvenanceStore;
   readonly quarantine?: QuarantineStore;
   readonly usage?: UsageStore;
-  readonly provider: DreamProvider;
+  readonly provider?: DreamProvider;
   readonly modelLabel: string;
   readonly previousError?: string;
   readonly extraNotes?: readonly string[];
@@ -232,6 +239,10 @@ export interface DreamRunOptions {
   readonly onProgress?: (progress: DreamProgress) => void;
   /** Persist progress for a read-only observer (the durable runtime document). */
   readonly progressRecord?: DreamProgressRecord;
+  /** Open writable executor/runtime only after the dream lock and ownership check succeed. */
+  readonly openRuntime?: () => Promise<DreamRunRuntime>;
+  /** Verify the caller still owns the project dream coordinator before each write. */
+  readonly assertOwnership?: () => Promise<void>;
   readonly signal?: AbortSignal;
 }
 
@@ -1198,9 +1209,10 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     options.onNotice ??
     ((message: string, type: "info" | "warning") => ctx.ui.notify(message, type));
   let snapshotUnreadable: number | undefined;
+  let progressRecord = options.progressRecord;
   const reportProgress = (progress: DreamProgress): void => {
     // Recorded for the read-only viewer; never blocks or fails the run.
-    void options.progressRecord?.record(progress).catch(() => undefined);
+    void progressRecord?.record(progress).catch(() => undefined);
     options.onProgress?.({
       model: options.modelLabel,
       project: options.projectKey,
@@ -1215,7 +1227,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const candidateSummaryWindow =
     config.dream?.candidateSummaryWindow ?? DEFAULT_CANDIDATE_SUMMARY_WINDOW;
   const provisionalStore = options.provisionalStore ?? new ProvisionalStore(config.dataDir);
-  const checkpointStore = options.checkpointStore ?? new LocalDreamCheckpointStore(config.dataDir);
+  let checkpointStore = options.checkpointStore ?? new LocalDreamCheckpointStore(config.dataDir);
   let sessionId = "unknown-session";
   try {
     sessionId = ctx.sessionManager.getSessionId();
@@ -1238,11 +1250,18 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     throw new Error("Dream lock was lost; another dream may be running for this project.");
   };
   const assertWritable = async (): Promise<void> => {
+    await options.assertOwnership?.();
     await assertLockHeld();
     throwIfDreamAborted(signal);
   };
+  let runtime: DreamRunRuntime | undefined;
   try {
     await assertWritable();
+    runtime = await options.openRuntime?.();
+    if (runtime !== undefined) {
+      if (runtime.checkpointStore !== undefined) checkpointStore = runtime.checkpointStore;
+      if (runtime.progressRecord !== undefined) progressRecord = runtime.progressRecord;
+    }
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
     let recoveredArchive = false;
@@ -1337,14 +1356,18 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       captureWindow,
       ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
     };
-    const executor =
-      options.executor ??
-      new LocalDreamExecutor({
+    let executor = runtime?.executor ?? options.executor;
+    if (executor === undefined) {
+      if (options.provider === undefined) {
+        throw new Error("dream requires a provider or an opened runtime executor");
+      }
+      executor = new LocalDreamExecutor({
         provider: options.provider,
         ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
         descriptionLimit: config.descriptionCharLimit,
         bodyLimit: config.entryBodyCharLimit,
       });
+    }
     throwIfDreamAborted(signal);
     reportProgress({
       outcome: "running",
@@ -1777,6 +1800,13 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     notify(`[pi-dual-mem] ${warning}`, "info");
     return { ...emptyDreamReport(warning), cancelled: true };
   } finally {
+    if (runtime?.close !== undefined) {
+      try {
+        await runtime.close();
+      } catch (error) {
+        notify(`[pi-dual-mem] Dream runtime close failed: ${errorMessage(error)}`, "warning");
+      }
+    }
     await lock.release().catch(() => undefined);
   }
 }

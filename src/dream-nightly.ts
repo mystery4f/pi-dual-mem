@@ -401,6 +401,7 @@ export interface NightlyDreamSchedulerOptions {
   ) => Promise<{ projectKey: string; root: string } | undefined>;
   readonly analyze: (ctx: ExtensionContext, projectKey: string) => Promise<DreamInputStats>;
   readonly isBusy: () => boolean;
+  readonly canWriteState?: () => boolean;
   readonly run: (
     ctx: ExtensionContext,
     input: NightlySchedulerRunInput,
@@ -440,6 +441,7 @@ export class NightlyDreamScheduler {
     const config = this.options.getConfig();
     const nightly = config.dream?.nightly;
     if (nightly === undefined || !nightly.enabled) return;
+    if (this.options.canWriteState?.() === false) return;
 
     this.ticking = true;
     try {
@@ -448,6 +450,7 @@ export class NightlyDreamScheduler {
       const now = this.options.now?.() ?? new Date();
       const state = await this.options.store.load(project.projectKey);
       if (state === undefined) {
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(
           project.projectKey,
           initialNightlyState(project.projectKey, nightly.at, now),
@@ -470,10 +473,12 @@ export class NightlyDreamScheduler {
       });
       if (plan.action === "none") return;
       if (plan.action === "initialize") {
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(project.projectKey, plan.state);
         return;
       }
       if (plan.action === "skip") {
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(project.projectKey, plan.state);
         return;
       }
@@ -487,6 +492,7 @@ export class NightlyDreamScheduler {
       });
       if (result.cancelled === true) return;
       if (result.overlap === true) {
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(
           project.projectKey,
           applyNightlyOutcome(plan.state, nightly.at, now, {
@@ -498,6 +504,7 @@ export class NightlyDreamScheduler {
       }
       if (result.ok) {
         const after = await this.options.analyze(ctx, project.projectKey);
+        if (this.options.canWriteState?.() === false) return;
         await this.options.store.save(
           project.projectKey,
           applyNightlyOutcome(plan.state, nightly.at, now, {
@@ -508,6 +515,7 @@ export class NightlyDreamScheduler {
         );
         return;
       }
+      if (this.options.canWriteState?.() === false) return;
       await this.options.store.save(
         project.projectKey,
         applyNightlyOutcome(plan.state, nightly.at, now, {
