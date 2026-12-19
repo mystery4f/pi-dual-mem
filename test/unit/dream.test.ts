@@ -50,7 +50,7 @@ const validationOptions = {
 };
 
 describe("dream deterministic findings", () => {
-  it("reports duplicates, never-used entries, stale entries and over-budget indexes", () => {
+  it("reports duplicates, stale entries and over-budget indexes, counting injections as use", () => {
     const now = new Date("2026-12-17T00:00:00.000Z");
     const libraries: DreamLibrarySnapshot[] = [
       library({
@@ -87,9 +87,25 @@ describe("dream deterministic findings", () => {
 
     const findings = computeDeterministicFindings(libraries, now);
     expect(findings.duplicates).toEqual(['duplicate name "pnpm" in global: PNPM, self: pnpm']);
-    expect(findings.neverUsed).toEqual(["global: PNPM (injections=5, reads=0, lists=0)"]);
+    expect(findings.neverUsed).toEqual([]);
     expect(findings.stale).toEqual(["global: PNPM (lastUsedAt=2026-10-01T00:00:00.000Z)"]);
     expect(findings.overBudget).toEqual(["global: index 3600/4000 characters (90%)"]);
+  });
+
+  it("reports never-used entries only when injections, reads and lists are all zero", () => {
+    const libraries: DreamLibrarySnapshot[] = [
+      library({
+        entries: [
+          entry({ name: "unused", injections: 0, reads: 0, lists: 0 }),
+          entry({ name: "injected", injections: 1, reads: 0, lists: 0 }),
+          entry({ name: "read", injections: 0, reads: 1, lists: 0 }),
+          entry({ name: "listed", injections: 0, reads: 0, lists: 1 }),
+        ],
+      }),
+    ];
+
+    const findings = computeDeterministicFindings(libraries, new Date("2026-12-17T00:00:00.000Z"));
+    expect(findings.neverUsed).toEqual(["self: unused (injections=0, reads=0, lists=0)"]);
   });
 });
 
@@ -231,6 +247,51 @@ describe("dream prompt", () => {
     expect(buildDreamPrompt(promptInput())).toContain(
       "The latest 120 active T0 records are the scannable window",
     );
+  });
+
+  it("caps deterministic findings per section and summarizes omitted counts", () => {
+    const many = Array.from({ length: 9 }, (_, index) => `item-${index}`);
+    const prompt = buildDreamPrompt(
+      promptInput({
+        findings: { duplicates: many, neverUsed: many, stale: many, overBudget: many },
+      }),
+    );
+    expect(prompt).toContain("- duplicate: item-0");
+    expect(prompt).toContain("- never used: item-0");
+    expect(prompt).toContain("- stale: item-0");
+    expect(prompt).toContain("- index near or over budget: item-0");
+    expect(prompt).not.toContain("item-8");
+    expect(prompt).toContain("- duplicate: ... and 1 more (9 total, omitted)");
+    expect(prompt).toContain("- never used: ... and 1 more (9 total, omitted)");
+    expect(prompt).toContain("- stale: ... and 1 more (9 total, omitted)");
+    expect(prompt).toContain("- index near or over budget: ... and 1 more (9 total, omitted)");
+  });
+
+  it("states durable memory admission rules and treats refused candidates as negative examples", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        candidateSummaries: [
+          {
+            id: "dream-refused",
+            projectKey: "project-key",
+            action: "upsert",
+            scope: "domain",
+            category: "architecture",
+            name: "ADR pointer",
+            description: "see ADR-0015",
+            status: "refused",
+            source: "dream",
+            createdAt: "2026-12-17T01:00:00.000Z",
+            updatedAt: "2026-12-17T01:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    expect(prompt).toContain("Memory admission:");
+    expect(prompt).toContain("Never propose repository changelog or status content");
+    expect(prompt).toContain("commit hashes");
+    expect(prompt).toContain("Refused candidates are negative examples");
+    expect(prompt).toContain("[refused] action=upsert target=self");
   });
 });
 
