@@ -3,13 +3,13 @@ name: pi-dual-mem
 description: "Inspect and maintain pi-dual-mem's domain memory and memory curation — triggers: pi-dual-mem, where are memories stored, entry files, domain memory details, activate a shared domain, edit a memory entry by hand, memory curation, curate, dream, dream cycle, capture, capture.assistant, capture.thinking, capture.window, capture.toolCalls, tool call capture, T0 capture, provisional candidates, manual dream cycle, memory troubleshooting, migrate legacy memory, import-legacy, promote domains, memory section missing from the model's prompt, probe-wire, probe-load, semantic search, semantic, list-memories, usage counters, status reset, pending panel, config panel, provenance, quarantine, trust labels, dream-view, durable transcripts, dream transcript viewer."
 metadata:
   author: mystery4f
-  version: "2.24"
+  version: "2.25"
 created: 2026-12-12T23:57
-updated: 2026-12-20T04:20
+updated: 2026-12-20T05:04
 ---
 # pi-dual-mem maintenance
 pi-dual-mem keeps long-term memory as **domain memory**: one global store, plus domains. A domain is one line of work — a pi plugin, a Java service, git practice — not one repository. A project reads its own self domain and every shared domain activated in its settings; a shared domain is one set of files read by every project that activates it.
-The model reads and writes through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` / `dual_mem_move` / `dual_mem_list_memories` / `dual_mem_list_domains` / `dual_mem_create_domain`; users can also edit files directly.
+The model reads and writes through `dual_mem_upsert` / `dual_mem_delete` / `dual_mem_read` / `dual_mem_move` / `dual_mem_list_memories` / `dual_mem_list_domains` / `dual_mem_create_domain`; it locates, reads and edits entries only through those tools (never grep, find or hand-edit files under the data directory; tool results already include the entry file path). Users can also edit files directly.
 ## File layout
 The default root is `~/.pi/agent/dual-mem` (change it with `dataDir` in `<agentDir>/pi-dual-mem.json`):
 | Store | Default directory |

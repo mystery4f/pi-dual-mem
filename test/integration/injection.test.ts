@@ -147,6 +147,11 @@ describe("global memory injection", () => {
     expect(guidance).toContain("declared but inactive domain is rejected");
     expect(guidance).toContain("memory-detail or notes layer");
     expect(guidance).toContain("repository docs");
+    expect(guidance).toContain(
+      "Locate, read and edit memory entries only through the dual_mem_* tools",
+    );
+    expect(guidance).toContain("never grep, find or hand-edit files under the data directory");
+    expect(guidance).toContain("Tool results already include each entry's file path");
   });
 });
 
