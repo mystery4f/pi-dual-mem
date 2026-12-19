@@ -22,6 +22,9 @@ export const DEFAULT_CURATE_MAX_PENDING = 5;
 export const DEFAULT_CAPTURE_ASSISTANT = false;
 export const DEFAULT_CAPTURE_THINKING = false;
 export const DEFAULT_CAPTURE_WINDOW = 120;
+export const DEFAULT_CAPTURE_TOOL_CALLS_ENABLED = false;
+export const DEFAULT_CAPTURE_TOOL_CALLS_PATHS = false;
+export const DEFAULT_CAPTURE_TOOL_CALLS_FAILURES = false;
 export const DEFAULT_CANDIDATE_SUMMARY_WINDOW = 120;
 export const DEFAULT_DREAM_NIGHTLY_AT = "03:00";
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
@@ -34,11 +37,21 @@ export interface CurateConfig {
   readonly maxPending: number;
 }
 
-/** Optional assistant/thinking capture switches; both default off. */
+/** Grouped T0 capture switches; every switch defaults off (window defaults to 120). */
+export interface CaptureToolCallsConfig {
+  /** Master switch; when false no tool record is written whatever the sub-switches say. */
+  readonly enabled: boolean;
+  /** Capture successful tool calls that expose an explicit path. */
+  readonly paths: boolean;
+  /** Capture failed tool calls (with or without a path) and a short error excerpt. */
+  readonly failures: boolean;
+}
+
 export interface CaptureConfig {
   readonly assistant: boolean;
   readonly thinking: boolean;
   readonly window: number;
+  readonly toolCalls: CaptureToolCallsConfig;
 }
 
 export const DREAM_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -394,25 +407,93 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
   return { heuristics, maxPending };
 }
 
+/** Read one boolean field of an object, warning and falling back on a non-boolean. */
+function resolveConfigBool(
+  source: Record<string, unknown>,
+  field: string,
+  key: string,
+  fallback: boolean,
+  warnings: string[],
+): boolean {
+  const raw = source[field];
+  if (raw === undefined) return fallback;
+  if (typeof raw === "boolean") return raw;
+  warnings.push(
+    `Invalid pi-dual-mem setting "${key}": expected a boolean, got ${describe(raw)}; using ${fallback}.`,
+  );
+  return fallback;
+}
+
+/**
+ * Read the grouped `capture` object. It is user-level only and strict: the old
+ * flat `capture.*` keys are not read, so a leftover flat key simply has no
+ * effect (the schema rejects it).
+ */
 function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[]): CaptureConfig {
-  const resolveBool = (key: string, fallback: boolean): boolean => {
-    const raw = values[key];
-    if (raw === undefined) return fallback;
-    if (typeof raw === "boolean") return raw;
-    warnings.push(
-      `Invalid pi-dual-mem setting "${key}": expected a boolean, got ${describe(raw)}; using ${fallback}.`,
-    );
-    return fallback;
-  };
+  const raw = values.capture;
+  let capture: Record<string, unknown> = {};
+  if (raw !== undefined) {
+    if (isRecord(raw)) capture = raw;
+    else {
+      warnings.push(
+        `Invalid pi-dual-mem setting "capture": expected an object with assistant, thinking, window and toolCalls, got ${describe(raw)}; using defaults.`,
+      );
+    }
+  }
+  const rawToolCalls = capture.toolCalls;
+  let toolCalls: Record<string, unknown> = {};
+  if (rawToolCalls !== undefined) {
+    if (isRecord(rawToolCalls)) toolCalls = rawToolCalls;
+    else {
+      warnings.push(
+        `Invalid pi-dual-mem setting "capture.toolCalls": expected an object with enabled, paths and failures, got ${describe(rawToolCalls)}; using defaults.`,
+      );
+    }
+  }
   return {
-    assistant: resolveBool("capture.assistant", DEFAULT_CAPTURE_ASSISTANT),
-    thinking: resolveBool("capture.thinking", DEFAULT_CAPTURE_THINKING),
+    assistant: resolveConfigBool(
+      capture,
+      "assistant",
+      "capture.assistant",
+      DEFAULT_CAPTURE_ASSISTANT,
+      warnings,
+    ),
+    thinking: resolveConfigBool(
+      capture,
+      "thinking",
+      "capture.thinking",
+      DEFAULT_CAPTURE_THINKING,
+      warnings,
+    ),
     window: resolvePositiveLimit(
-      values["capture.window"],
+      capture.window,
       DEFAULT_CAPTURE_WINDOW,
       "capture.window",
       warnings,
     ),
+    toolCalls: {
+      enabled: resolveConfigBool(
+        toolCalls,
+        "enabled",
+        "capture.toolCalls.enabled",
+        DEFAULT_CAPTURE_TOOL_CALLS_ENABLED,
+        warnings,
+      ),
+      paths: resolveConfigBool(
+        toolCalls,
+        "paths",
+        "capture.toolCalls.paths",
+        DEFAULT_CAPTURE_TOOL_CALLS_PATHS,
+        warnings,
+      ),
+      failures: resolveConfigBool(
+        toolCalls,
+        "failures",
+        "capture.toolCalls.failures",
+        DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
+        warnings,
+      ),
+    },
   };
 }
 
@@ -728,9 +809,16 @@ export function defaultUserConfig(
     descriptionCharLimit: DEFAULT_DESCRIPTION_CHAR_LIMIT,
     "curate.heuristics": DEFAULT_CURATE_HEURISTICS,
     "curate.maxPending": DEFAULT_CURATE_MAX_PENDING,
-    "capture.assistant": DEFAULT_CAPTURE_ASSISTANT,
-    "capture.thinking": DEFAULT_CAPTURE_THINKING,
-    "capture.window": DEFAULT_CAPTURE_WINDOW,
+    capture: {
+      assistant: DEFAULT_CAPTURE_ASSISTANT,
+      thinking: DEFAULT_CAPTURE_THINKING,
+      window: DEFAULT_CAPTURE_WINDOW,
+      toolCalls: {
+        enabled: DEFAULT_CAPTURE_TOOL_CALLS_ENABLED,
+        paths: DEFAULT_CAPTURE_TOOL_CALLS_PATHS,
+        failures: DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
+      },
+    },
     "dream.model": null,
     "dream.nightly": { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
     "dream.sessionEnd": { enabled: false },

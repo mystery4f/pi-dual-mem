@@ -9,6 +9,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { CaptureStore } from "../../src/capture-store.js";
 import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { ProvisionalStore } from "../../src/provisional-store.js";
@@ -131,6 +132,50 @@ describe("session-end dream integration", () => {
     }));
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     await upsertEntry(fake, ctx, "session-entry-only");
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(prompts).toBe(0);
+    expect(
+      (await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY))?.lastAttemptAt,
+    ).toBeUndefined();
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("does not trigger on tool capture records alone", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(
+      () => ({
+        async complete() {
+          prompts += 1;
+          return JSON.stringify({ report: "unexpected", candidates: [] });
+        },
+      }),
+      { capture: { toolCalls: { enabled: true, paths: true, failures: true } } },
+    );
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await fake.emit(
+      "tool_execution_start",
+      {
+        type: "tool_execution_start",
+        toolCallId: "call-1",
+        toolName: "read",
+        args: { file_path: "/repo/a.ts" },
+      },
+      ctx,
+    );
+    await fake.emit(
+      "tool_execution_end",
+      {
+        type: "tool_execution_end",
+        toolCallId: "call-1",
+        toolName: "read",
+        isError: false,
+        result: { content: [], details: undefined },
+      },
+      ctx,
+    );
+    const captures = await new CaptureStore(dataDir).readHistory(PROJECT_KEY);
+    expect(captures.records.filter((item) => item.kind === "tool")).toHaveLength(1);
     await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(prompts).toBe(0);

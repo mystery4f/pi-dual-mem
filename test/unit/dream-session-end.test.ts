@@ -409,9 +409,11 @@ describe("session-end scheduler", () => {
     await scheduler.tick();
     expect(runs).toHaveLength(1);
     const deadline = Date.now() + 2_000;
-    while (runs.length < 2) {
+    let state = await store.load("project");
+    while (runs.length < 2 || state?.lastActivityKey !== "second") {
       if (Date.now() >= deadline) throw new Error("timed out waiting for cooldown retry");
       await new Promise((resolve) => setTimeout(resolve, 5));
+      state = await store.load("project");
     }
     expect(runs).toHaveLength(2);
     expect(await store.load("project")).toMatchObject({ lastActivityKey: "second" });

@@ -154,22 +154,69 @@ describe("resolveConfig", () => {
 });
 
 describe("capture config", () => {
-  it("defaults both capture switches off and accepts booleans", () => {
-    expect(resolveConfig({}).capture).toEqual({ assistant: false, thinking: false, window: 120 });
-    expect(resolveConfig({ "capture.assistant": true, "capture.thinking": true }).capture).toEqual({
-      assistant: true,
-      thinking: true,
-      window: 120,
-    });
-    expect(resolveConfig({ "capture.assistant": "yes", "capture.thinking": 1 }).capture).toEqual({
+  it("defaults every grouped capture switch off and accepts booleans", () => {
+    expect(resolveConfig({}).capture).toEqual({
       assistant: false,
       thinking: false,
       window: 120,
+      toolCalls: { enabled: false, paths: false, failures: false },
     });
-    expect(resolveConfig({ "capture.window": 300 }).capture?.window).toBe(300);
-    const invalid = resolveConfig({ "capture.window": 0 });
+    expect(
+      resolveConfig({
+        capture: {
+          assistant: true,
+          thinking: true,
+          window: 300,
+          toolCalls: { enabled: true, paths: true, failures: true },
+        },
+      }).capture,
+    ).toEqual({
+      assistant: true,
+      thinking: true,
+      window: 300,
+      toolCalls: { enabled: true, paths: true, failures: true },
+    });
+    expect(
+      resolveConfig({ capture: { assistant: "yes", thinking: 1, window: 0 } }).capture,
+    ).toEqual({
+      assistant: false,
+      thinking: false,
+      window: 120,
+      toolCalls: { enabled: false, paths: false, failures: false },
+    });
+    const invalid = resolveConfig({ capture: { window: 0 } });
     expect(invalid.capture?.window).toBe(120);
     expect(invalid.warnings.some((warning) => warning.includes("capture.window"))).toBe(true);
+  });
+  it("warns and falls back when capture or toolCalls is not an object", () => {
+    const notObject = resolveConfig({ capture: "on" });
+    expect(notObject.capture).toEqual({
+      assistant: false,
+      thinking: false,
+      window: 120,
+      toolCalls: { enabled: false, paths: false, failures: false },
+    });
+    expect(notObject.warnings.some((warning) => warning.includes('"capture"'))).toBe(true);
+    const badToolCalls = resolveConfig({ capture: { toolCalls: { enabled: "yes" } } });
+    expect(badToolCalls.capture?.toolCalls).toEqual({
+      enabled: false,
+      paths: false,
+      failures: false,
+    });
+    expect(
+      badToolCalls.warnings.some((warning) => warning.includes("capture.toolCalls.enabled")),
+    ).toBe(true);
+    const badGroup = resolveConfig({ capture: { toolCalls: [] } });
+    expect(badGroup.warnings.some((warning) => warning.includes('"capture.toolCalls"'))).toBe(true);
+  });
+  it("ignores the removed flat capture.* keys", () => {
+    const config = resolveConfig({ "capture.assistant": true, "capture.window": 300 });
+    expect(config.capture).toEqual({
+      assistant: false,
+      thinking: false,
+      window: 120,
+      toolCalls: { enabled: false, paths: false, failures: false },
+    });
   });
 });
 describe("nightly dream config", () => {
@@ -430,7 +477,12 @@ describe("defaultUserConfig", () => {
   });
   it("includes the configurable window defaults", () => {
     expect(defaultUserConfig("/home/me/.pi/agent", "/home/me")).toMatchObject({
-      "capture.window": 120,
+      capture: {
+        assistant: false,
+        thinking: false,
+        window: 120,
+        toolCalls: { enabled: false, paths: false, failures: false },
+      },
       "dream.candidateSummaryWindow": 120,
     });
   });

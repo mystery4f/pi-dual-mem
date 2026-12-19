@@ -417,7 +417,7 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
       } else if (record.kind === "tool") {
         const tool = record.tool;
         historyLines.push(
-          `tool: ${tool?.name ?? "(unknown)"} · outcome=${tool?.outcome ?? "unknown"}${tool?.target === undefined ? "" : ` · target=${tool.target}`}`,
+          `tool: ${tool?.name ?? "(unknown)"} · outcome=${tool?.outcome ?? "unknown"}${tool?.path === undefined ? "" : ` · path=${tool.path}`}${tool?.error === undefined ? "" : ` · error=${tool.error}`}${tool?.target === undefined ? "" : ` · target=${tool.target}`}`,
         );
       } else {
         if (record.text !== undefined) {

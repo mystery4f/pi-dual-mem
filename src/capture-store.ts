@@ -70,9 +70,15 @@ function throwIfAborted(signal?: AbortSignal): void {
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
+/**
+ * One tool observation. New records carry `path` and/or `error`; `target` is the
+ * pre-ADR-0034 field and stays readable on legacy records only.
+ */
 export interface CaptureTool {
   readonly name: string;
   readonly outcome: "ok" | "failed";
+  readonly path?: string;
+  readonly error?: string;
   readonly target?: string;
 }
 
@@ -151,33 +157,90 @@ function oneLine(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-const TARGET_KEYS = [
-  "file_path",
-  "path",
-  "filePath",
-  "command",
-  "pattern",
-  "query",
-  "url",
-  "uri",
-  "target",
-  "name",
-];
+/** Explicit path keys, in priority order; every other argument key is ignored. */
+const TOOL_PATH_KEYS = ["file_path", "path", "notebook_path", "filePath"] as const;
 
-/** Pick a representative, redacted, single-line target from tool args. */
-export function captureToolTarget(args: unknown): string | undefined {
+export const CAPTURE_TOOL_ERROR_LIMIT = 400;
+
+/** Single-line, secret-redacted text capped at `limit` characters (ellipsis included). */
+function boundedOneLine(value: string, limit: number): string {
+  const redacted = oneLine(redactSecrets(value));
+  return redacted.length > limit ? `${redacted.slice(0, limit - 3)}...` : redacted;
+}
+
+/** Sanitize an optional tool field the same way as paths: one redacted line, capped. */
+function sanitizeToolField(value: string | undefined, limit: number): string | undefined {
+  if (value === undefined) return undefined;
+  const sanitized = boundedOneLine(value, limit);
+  return sanitized === "" ? undefined : sanitized;
+}
+
+/**
+ * Extract the first non-empty explicit path from tool args, trimmed to one
+ * redacted line capped at the 240-character tool limit. Commands, patterns,
+ * queries, URLs and other argument values are never returned.
+ */
+export function captureToolPath(args: unknown): string | undefined {
   if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
   const record = args as Record<string, unknown>;
-  for (const key of TARGET_KEYS) {
+  for (const key of TOOL_PATH_KEYS) {
     const value = record[key];
     if (typeof value === "string" && value.trim() !== "") {
-      const redacted = oneLine(redactSecrets(value));
-      return redacted.length > CAPTURE_TOOL_TARGET_LIMIT
-        ? `${redacted.slice(0, CAPTURE_TOOL_TARGET_LIMIT - 3)}...`
-        : redacted;
+      const path = boundedOneLine(value, CAPTURE_TOOL_TARGET_LIMIT);
+      if (path !== "") return path;
     }
   }
   return undefined;
+}
+
+/**
+ * Read a legacy tool target from tool args (pre-ADR-0034 records). Kept so old
+ * callers and tests still describe the historical shape; new capture never
+ * writes it.
+ */
+export function captureToolTarget(args: unknown): string | undefined {
+  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
+  const record = args as Record<string, unknown>;
+  for (const key of [
+    ...TOOL_PATH_KEYS,
+    "command",
+    "pattern",
+    "query",
+    "url",
+    "uri",
+    "target",
+    "name",
+  ]) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim() !== "") {
+      return boundedOneLine(value, CAPTURE_TOOL_TARGET_LIMIT);
+    }
+  }
+  return undefined;
+}
+
+/** Best-effort one-line error excerpt from a failed tool result, capped at 400 characters. */
+export function captureToolError(result: unknown): string | undefined {
+  const text = toolResultText(result);
+  if (text === undefined) return undefined;
+  const excerpt = boundedOneLine(text, CAPTURE_TOOL_ERROR_LIMIT);
+  return excerpt === "" ? undefined : excerpt;
+}
+
+/** Join the text content of a tool result; images and structured details are ignored. */
+function toolResultText(result: unknown): string | undefined {
+  if (typeof result === "string") return result;
+  if (result === null || typeof result !== "object") return undefined;
+  const content = (result as { content?: unknown }).content;
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const block of content) {
+    if (block === null || typeof block !== "object") continue;
+    const entry = block as Record<string, unknown>;
+    if (entry.type === "text" && typeof entry.text === "string") parts.push(entry.text);
+  }
+  if (parts.length === 0) return undefined;
+  return parts.join("\n");
 }
 
 function isCaptureRecord(value: unknown): value is CaptureRecord {
@@ -299,22 +362,24 @@ export class CaptureStore {
     } else {
       const toolName = oneLine(input.tool.name);
       if (toolName === "") return { ok: false, reason: "empty" };
-      let target = input.tool.target;
-      if (target !== undefined) {
-        target = oneLine(redactSecrets(target));
-        if (target.length > CAPTURE_TOOL_TARGET_LIMIT) {
-          target = `${target.slice(0, CAPTURE_TOOL_TARGET_LIMIT - 3)}...`;
-        }
-        if (target === "") target = undefined;
-      }
-      const key = `tool\n${toolName}\n${input.tool.outcome}\n${target ?? ""}`;
+      const path = sanitizeToolField(input.tool.path, CAPTURE_TOOL_TARGET_LIMIT);
+      const error = sanitizeToolField(input.tool.error, CAPTURE_TOOL_ERROR_LIMIT);
+      // Legacy `target` is accepted on append for compatibility but never
+      // written beside the new fields.
+      const legacyTarget =
+        path === undefined && error === undefined
+          ? sanitizeToolField(input.tool.target, CAPTURE_TOOL_TARGET_LIMIT)
+          : undefined;
+      const key = `tool\n${toolName}\n${input.tool.outcome}\n${path ?? ""}\n${error ?? ""}\n${legacyTarget ?? ""}`;
       if (this.dedupe(sessionId, key)) return { ok: false, reason: "duplicate" };
       record = {
         ...this.base(project, sessionId, "tool"),
         tool: {
           name: toolName,
           outcome: input.tool.outcome,
-          ...(target === undefined ? {} : { target }),
+          ...(path === undefined ? {} : { path }),
+          ...(error === undefined ? {} : { error }),
+          ...(legacyTarget === undefined ? {} : { target: legacyTarget }),
         },
       };
     }

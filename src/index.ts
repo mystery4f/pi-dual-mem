@@ -9,7 +9,13 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { indexCapacity } from "./capacity.js";
-import { type CaptureAppendInput, CaptureStore, resolveCaptureProject } from "./capture-store.js";
+import {
+  type CaptureAppendInput,
+  CaptureStore,
+  captureToolError,
+  captureToolPath,
+  resolveCaptureProject,
+} from "./capture-store.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
@@ -124,6 +130,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let dreamRunning = false;
   let activeDreamAbort: AbortController | undefined;
   let captureWarningShown = false;
+  // Minimal start state per tool call: never the full argument object, and
+  // bounded so a long session cannot grow it without limit.
+  const toolStarts = new Map<string, { toolName: string; path?: string }>();
+  const TOOL_STARTS_LIMIT = 2048;
+  const clearToolStarts = (): void => {
+    toolStarts.clear();
+  };
 
   const recordCapture = async (
     ctx: ExtensionContext,
@@ -342,7 +355,17 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         id: record.id,
         ...(record.text === undefined ? {} : { text: record.text }),
         ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
-        ...(record.tool === undefined ? {} : { tool: record.tool }),
+        ...(record.tool === undefined
+          ? {}
+          : {
+              tool: {
+                name: record.tool.name,
+                outcome: record.tool.outcome,
+                ...(record.tool.path === undefined ? {} : { path: record.tool.path }),
+                ...(record.tool.error === undefined ? {} : { error: record.tool.error }),
+                ...(record.tool.target === undefined ? {} : { target: record.tool.target }),
+              },
+            }),
       })),
     );
   };
@@ -587,6 +610,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     domainLayout.clear();
     domainStores.clear();
     captureWarningShown = false;
+    clearToolStarts();
     sessionEndScheduler.stop();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: activeConfig.projectKey,
@@ -729,6 +753,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     // snapshot stored on the new branch instead of reusing the cache.
     snapshots.reset();
     captureWarningShown = false;
+    clearToolStarts();
     sessionEndScheduler.cancel();
     await refreshStatus(ctx).catch(() => {});
   });
@@ -752,6 +777,43 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       kind: "assistant",
       ...(text.trim() !== "" ? { text } : {}),
       ...(thinking.trim() !== "" ? { thinking } : {}),
+    });
+  });
+  pi.on("tool_execution_start", async (event) => {
+    if (event.toolName.startsWith("dual_mem_")) return;
+    const path = captureToolPath(event.args);
+    if (toolStarts.size >= TOOL_STARTS_LIMIT) {
+      const oldest = toolStarts.keys().next().value;
+      if (oldest !== undefined) toolStarts.delete(oldest);
+    }
+    toolStarts.set(event.toolCallId, {
+      toolName: event.toolName,
+      ...(path === undefined ? {} : { path }),
+    });
+  });
+  pi.on("tool_execution_end", async (event, ctx) => {
+    const started = toolStarts.get(event.toolCallId);
+    toolStarts.delete(event.toolCallId);
+    const toolName = started?.toolName ?? event.toolName;
+    if (toolName.startsWith("dual_mem_")) return;
+    const active = ensureConfig();
+    const switches = active.capture?.toolCalls;
+    if (switches?.enabled !== true) return;
+    const failed = event.isError === true;
+    if (failed ? switches.failures !== true : switches.paths !== true) return;
+    // A path is written only under paths=true: successful records always have
+    // one, failed records only when the call supplied one.
+    const path = switches.paths === true ? started?.path : undefined;
+    if (!failed && path === undefined) return;
+    const error = failed ? captureToolError(event.result) : undefined;
+    await recordCapture(ctx, active, {
+      kind: "tool",
+      tool: {
+        name: toolName,
+        outcome: failed ? "failed" : "ok",
+        ...(path === undefined ? {} : { path }),
+        ...(error === undefined ? {} : { error }),
+      },
     });
   });
 

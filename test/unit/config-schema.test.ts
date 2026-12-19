@@ -45,7 +45,18 @@ describe("config schema parity", () => {
     };
     expect(durable.properties.enabled.default).toBe(true);
 
-    expect((schema.properties["capture.window"] as { default?: unknown }).default).toBe(120);
+    const capture = schema.properties.capture as {
+      properties: {
+        window: { default?: unknown };
+        toolCalls: {
+          properties: Record<string, { default?: unknown } | undefined>;
+        };
+      };
+    };
+    expect(capture.properties.window.default).toBe(120);
+    expect(capture.properties.toolCalls.properties.enabled?.default).toBe(false);
+    expect(capture.properties.toolCalls.properties.paths?.default).toBe(false);
+    expect(capture.properties.toolCalls.properties.failures?.default).toBe(false);
     expect(
       (schema.properties["dream.candidateSummaryWindow"] as { default?: unknown }).default,
     ).toBe(120);

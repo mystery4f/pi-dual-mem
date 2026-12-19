@@ -171,6 +171,43 @@ describe("dream prompt", () => {
     expect(prompt).toContain("### [self] pnpm");
   });
 
+  it("formats structured path/error tool records and keeps legacy target lines", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        history: [
+          record({
+            id: "rec-1",
+            kind: "tool",
+            tool: { name: "read", outcome: "ok", path: "src/a.ts" },
+          }),
+          record({
+            id: "rec-2",
+            createdAt: "2026-12-17T01:01:00.000Z",
+            kind: "tool",
+            tool: { name: "bash", outcome: "failed", error: "exit code 1" },
+          }),
+          record({
+            id: "rec-3",
+            createdAt: "2026-12-17T01:02:00.000Z",
+            kind: "tool",
+            tool: { name: "grep", outcome: "failed", path: "src/b.ts", error: "ENOENT" },
+          }),
+          record({
+            id: "rec-4",
+            createdAt: "2026-12-17T01:03:00.000Z",
+            kind: "tool",
+            tool: { name: "legacy", outcome: "ok", target: "old/target.ts" },
+          }),
+        ],
+        total: 4,
+      }),
+    );
+    expect(prompt).toContain("tool: read · outcome=ok · path=src/a.ts");
+    expect(prompt).toContain("tool: bash · outcome=failed · error=exit code 1");
+    expect(prompt).toContain("tool: grep · outcome=failed · path=src/b.ts · error=ENOENT");
+    expect(prompt).toContain("tool: legacy · outcome=ok · target=old/target.ts");
+  });
+
   it("renders assistant text and thinking without requiring either", () => {
     const prompt = buildDreamPrompt(
       promptInput({

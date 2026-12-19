@@ -96,21 +96,50 @@
       "default": 5,
       "description": "Backlog warning threshold for pending dream candidates: when the count reaches or exceeds this value, the dream report and status warn, while dream runs still queue new proposals; user settings only. Default 5."
     },
-    "capture.assistant": {
-      "type": "boolean",
-      "default": false,
-      "description": "Capture assistant reply text blocks into the project T0 buffer. User settings only; default false."
-    },
-    "capture.thinking": {
-      "type": "boolean",
-      "default": false,
-      "description": "Capture assistant thinking blocks into the project T0 buffer. User settings only; default false."
-    },
-    "capture.window": {
-      "type": "integer",
-      "minimum": 1,
-      "default": 120,
-      "description": "Latest active T0 capture records included in one dream scan window and consumed by a dream run. User settings only; default 120."
+    "capture": {
+      "type": "object",
+      "description": "Grouped T0 capture switches. User settings only; every switch defaults off and the window defaults to 120.",
+      "additionalProperties": false,
+      "properties": {
+        "assistant": {
+          "type": "boolean",
+          "default": false,
+          "description": "Capture assistant reply text blocks into the project T0 buffer. Default false."
+        },
+        "thinking": {
+          "type": "boolean",
+          "default": false,
+          "description": "Capture assistant thinking blocks into the project T0 buffer. Default false."
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 120,
+          "description": "Latest active T0 capture records included in one dream scan window and consumed by a dream run. Default 120."
+        },
+        "toolCalls": {
+          "type": "object",
+          "description": "Tool-call capture. Only the tool name, an explicit path and a short error excerpt are stored; commands, other arguments and full results never are.",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "description": "Master switch. When false no tool record is captured whatever paths or failures say. Default false."
+            },
+            "paths": {
+              "type": "boolean",
+              "default": false,
+              "description": "Capture successful tool calls that expose an explicit path (file_path, path, notebook_path, filePath), and the path of failed calls. Default false."
+            },
+            "failures": {
+              "type": "boolean",
+              "default": false,
+              "description": "Capture failed tool calls, with or without a path, plus a short redacted error excerpt. Default false."
+            }
+          }
+        }
+      }
     },
     "dream.model": {
       "oneOf": [

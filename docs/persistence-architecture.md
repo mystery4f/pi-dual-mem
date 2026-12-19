@@ -76,9 +76,12 @@ Example:
   "domainDefinitions": {
     "pi-plugin": "Knowledge about Pi plugins"
   },
-  "capture.assistant": false,
-  "capture.thinking": false,
-  "capture.window": 120,
+  "capture": {
+    "assistant": false,
+    "thinking": false,
+    "window": 120,
+    "toolCalls": { "enabled": false, "paths": false, "failures": false }
+  },
   "dream.candidateSummaryWindow": 120,
   "dream.model": null
 }
@@ -273,7 +276,7 @@ Layout and ownership:
 Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessionId`, `createdAt`, `kind`, plus kind-specific fields):
 
 - `kind: "user"`: `text` = the user prompt after secret redaction and injection scan.
-- `kind: "tool"`: legacy records written before tool capture was removed; still readable for compatibility. `tool: { name, outcome: "ok"|"failed", target? }`; new tool calls are not captured.
+- `kind: "tool"`: a bounded tool observation, only when `capture.toolCalls` allows it. `tool: { name, outcome: "ok"|"failed", path?, error? }`; `path` comes only from `file_path`/`path`/`notebook_path`/`filePath` (written when `paths` is on), `error` is a one-line redacted excerpt of at most 400 characters for failed calls. Legacy records with `target` stay readable and unmodified.
 - `kind: "assistant"`: optional `text` and/or `thinking`, only when `capture.assistant` / `capture.thinking` are enabled (both default `false`).
 
 ```json
@@ -292,7 +295,7 @@ Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessi
 
 Lifecycle and failure behavior:
 
-- Writes are serialized per session in process, written to `<path>.tmp-<pid>-<time>` and atomically renamed to `<id>.json`; an active project is capped at 10,000 records. The 10-second dedupe window is per session/kind; user/assistant text is redacted and injection-scanned (no body truncation); tool targets are redacted before the 240-character truncation; injection-rule matches are skipped rather than stored; failures warn at most once per session in the hook caller.
+- Writes are serialized per session in process, written to `<path>.tmp-<pid>-<time>` and atomically renamed to `<id>.json`; an active project is capped at 10,000 records. The 10-second dedupe window is per session/kind; user/assistant text is redacted and injection-scanned (no body truncation); tool record path (240 characters), error (400 characters) and legacy target fields are redacted and collapsed to one line before truncation; injection-rule matches are skipped rather than stored; failures warn at most once per session in the hook caller.
 - Reads ignore missing directories; corrupt or invalid JSON files are counted as `unreadable` and left on disk. `scanSnapshot()` reads only the latest `capture.window` active records (default 120) as the consumable window and reports `outsideWindow`; `readHistory()` reads active plus archive, deduped by id and sorted chronologically, for dream context. The dream prompt summarizes the latest `dream.candidateSummaryWindow` provisional candidates (default 120).
 - `archive()` atomically renames selected active files into `archive/`; a missing source with an existing archive target counts as moved (idempotent retry). Failed moves stay active. Archive files have no automatic retention or pruning; deleting active records loses unconsumed observations and deleting archive records changes the history later fed to dream context.
 

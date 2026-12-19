@@ -146,7 +146,147 @@ describe("capture and scan integration", () => {
     ]);
     expect(captured.filter((item) => item.kind === "tool")).toEqual([]);
   });
+  it("captures tool calls only when the master switch and a sub-switch allow it", async () => {
+    const emission = async (
+      fake: ReturnType<typeof createFakePi>,
+      ctx: ReturnType<typeof createFakeContext>,
+      call: {
+        id: string;
+        name: string;
+        args?: unknown;
+        isError?: boolean;
+        result?: unknown;
+        parent?: string;
+      },
+    ) => {
+      await fake.emit(
+        "tool_execution_start",
+        {
+          type: "tool_execution_start",
+          toolCallId: call.id,
+          toolName: call.name,
+          args: call.args ?? {},
+          ...(call.parent === undefined ? {} : { parentToolCallId: call.parent }),
+        },
+        ctx,
+      );
+      await fake.emit(
+        "tool_execution_end",
+        {
+          type: "tool_execution_end",
+          toolCallId: call.id,
+          toolName: call.name,
+          isError: call.isError ?? false,
+          result: call.result ?? { content: [], details: undefined },
+          ...(call.parent === undefined ? {} : { parentToolCallId: call.parent }),
+        },
+        ctx,
+      );
+    };
+    type ToolRecord = {
+      tool?: { name?: string; outcome?: string; path?: string; error?: string; target?: string };
+    };
+    const toolRecords = async (dataDir: string) =>
+      (await records(dataDir)).filter((item) => item.kind === "tool") as Array<ToolRecord>;
 
+    const off = await setup();
+    await emission(off.fake, off.ctx, {
+      id: "c1",
+      name: "read",
+      args: { file_path: "/repo/a.ts" },
+    });
+    expect(await toolRecords(off.dataDir)).toEqual([]);
+
+    const masterOnly = await setup({
+      capture: { toolCalls: { enabled: true, paths: false, failures: false } },
+    });
+    await emission(masterOnly.fake, masterOnly.ctx, {
+      id: "c1",
+      name: "read",
+      args: { file_path: "/repo/a.ts" },
+    });
+    await emission(masterOnly.fake, masterOnly.ctx, {
+      id: "c2",
+      name: "bash",
+      isError: true,
+      result: { content: [{ type: "text", text: "command failed" }] },
+    });
+    expect(await toolRecords(masterOnly.dataDir)).toEqual([]);
+
+    const subWithoutMaster = await setup({
+      capture: { toolCalls: { enabled: false, paths: true, failures: true } },
+    });
+    await emission(subWithoutMaster.fake, subWithoutMaster.ctx, {
+      id: "c1",
+      name: "read",
+      args: { file_path: "/repo/a.ts" },
+    });
+    expect(await toolRecords(subWithoutMaster.dataDir)).toEqual([]);
+
+    const paths = await setup({
+      capture: { toolCalls: { enabled: true, paths: true, failures: false } },
+    });
+    // Successful path-bearing call, then a pathless success that must be skipped.
+    await emission(paths.fake, paths.ctx, {
+      id: "c1",
+      name: "read",
+      args: { file_path: "/repo/a.ts" },
+    });
+    await emission(paths.fake, paths.ctx, { id: "c2", name: "bash", args: { command: "ls" } });
+    // A nested call carrying a parent id follows the same rules.
+    await emission(paths.fake, paths.ctx, {
+      id: "c3",
+      name: "grep",
+      args: { path: "/repo/b.ts" },
+      parent: "c1",
+    });
+    // dual_mem_* calls are skipped.
+    await emission(paths.fake, paths.ctx, {
+      id: "c4",
+      name: "dual_mem_read",
+      args: { path: "/repo/c.ts" },
+    });
+    // A failed call is skipped while failures is off.
+    await emission(paths.fake, paths.ctx, {
+      id: "c5",
+      name: "read",
+      args: { file_path: "/repo/d.ts" },
+      isError: true,
+      result: { content: [{ type: "text", text: "ENOENT" }] },
+    });
+    const pathRecords = await toolRecords(paths.dataDir);
+    expect(pathRecords.map((item) => item.tool)).toEqual([
+      { name: "read", outcome: "ok", path: "/repo/a.ts" },
+      { name: "grep", outcome: "ok", path: "/repo/b.ts" },
+    ]);
+
+    const failures = await setup({
+      capture: { toolCalls: { enabled: true, paths: false, failures: true } },
+    });
+    await emission(failures.fake, failures.ctx, {
+      id: "c1",
+      name: "read",
+      args: { file_path: "/repo/a.ts" },
+      isError: true,
+      result: { content: [{ type: "text", text: "ENOENT: no such file token=supersecret" }] },
+    });
+    await emission(failures.fake, failures.ctx, {
+      id: "c2",
+      name: "bash",
+      isError: true,
+      result: { content: [{ type: "text", text: "exit code 1" }] },
+    });
+    const failureRecords = await toolRecords(failures.dataDir);
+    expect(failureRecords).toHaveLength(2);
+    const readFailure = failureRecords.find((item) => item.tool?.name === "read");
+    const bashFailure = failureRecords.find((item) => item.tool?.name === "bash");
+    // paths is off, so even the failed call that had a path records none.
+    expect(readFailure?.tool?.path).toBeUndefined();
+    expect(readFailure?.tool?.error).toContain("ENOENT");
+    expect(readFailure?.tool?.error).not.toContain("supersecret");
+    expect(bashFailure?.tool).toMatchObject({ name: "bash", outcome: "failed" });
+    expect(bashFailure?.tool?.path).toBeUndefined();
+  });
   it("keeps assistant text and thinking off by default and captures them when enabled", async () => {
     const off = await setup();
     await off.fake.emit(
@@ -165,7 +305,7 @@ describe("capture and scan integration", () => {
     );
     expect(await records(off.dataDir)).toEqual([]);
 
-    const on = await setup({ "capture.assistant": true, "capture.thinking": true });
+    const on = await setup({ capture: { assistant: true, thinking: true } });
     await on.fake.emit(
       "message_end",
       {

@@ -61,6 +61,8 @@ export interface DreamFingerprintCapture {
   readonly tool?: {
     readonly name: string;
     readonly outcome: string;
+    readonly path?: string;
+    readonly error?: string;
     readonly target?: string;
   };
 }
@@ -293,6 +295,8 @@ export function analyzeDreamInputs(
           : {
               name: capture.tool.name,
               outcome: capture.tool.outcome,
+              path: capture.tool.path ?? "",
+              error: capture.tool.error ?? "",
               target: capture.tool.target ?? "",
             },
     }))
@@ -312,7 +316,11 @@ export function analyzeDreamInputs(
     inputChars += capture.text.length + capture.thinking.length;
     if (capture.tool !== undefined) {
       inputChars +=
-        capture.tool.name.length + capture.tool.outcome.length + capture.tool.target.length;
+        capture.tool.name.length +
+        capture.tool.outcome.length +
+        capture.tool.path.length +
+        capture.tool.error.length +
+        capture.tool.target.length;
     }
   }
   return { fingerprint, entryCount, inputChars };

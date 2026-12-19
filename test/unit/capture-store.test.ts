@@ -13,6 +13,8 @@ import {
   CAPTURE_WINDOW,
   type CaptureProject,
   CaptureStore,
+  captureToolError,
+  captureToolPath,
   captureToolTarget,
 } from "../../src/capture-store.js";
 
@@ -87,7 +89,7 @@ describe("capture store", () => {
       tool: {
         name: "bash",
         outcome: "ok",
-        target: "curl -H 'Authorization: password=supersecret'",
+        path: "curl -H 'Authorization: password=supersecret'",
       },
     });
     expect(tool.ok).toBe(true);
@@ -97,18 +99,99 @@ describe("capture store", () => {
     expect(assistantRecord?.text).toBe("answer body");
     expect(assistantRecord?.thinking).toBe("reasoning body");
     const toolRecord = active.records.find((item) => item.kind === "tool");
-    expect(toolRecord?.tool?.target).toContain("[REDACTED]");
-    expect(toolRecord?.tool?.target).not.toContain("supersecret");
+    expect(toolRecord?.tool?.path).toContain("[REDACTED]");
+    expect(toolRecord?.tool?.path).not.toContain("supersecret");
+    expect(toolRecord?.tool?.target).toBeUndefined();
   });
 
-  it("picks a single-line redacted target from tool args", () => {
-    expect(captureToolTarget({ file_path: "/repo/src/a.ts" })).toBe("/repo/src/a.ts");
-    expect(captureToolTarget({ command: "echo sk-1234567890abcdefghijklmnop" })).toBe(
-      "echo [REDACTED]",
+  it("writes path and a bounded redacted error, deduping on both", async () => {
+    const { store } = await setup();
+    const input = {
+      kind: "tool" as const,
+      tool: {
+        name: "read",
+        outcome: "failed" as const,
+        path: `  /repo/src/a.ts\n `,
+        error: `boom\n  second line token=supersecretvalue ${"x".repeat(500)}`,
+      },
+    };
+    const first = await store.append(project, "session-1", input);
+    expect(first.ok).toBe(true);
+    expect(await store.append(project, "session-1", input)).toEqual({
+      ok: false,
+      reason: "duplicate",
+    });
+    const changed = await store.append(project, "session-1", {
+      ...input,
+      tool: { ...input.tool, error: "different failure" },
+    });
+    expect(changed.ok).toBe(true);
+    const active = await store.readActive("project-key");
+    const failed = active.records.filter((item) => item.kind === "tool");
+    expect(failed).toHaveLength(2);
+    const longError = failed.find((item) => item.tool?.error !== "different failure");
+    expect(longError?.tool?.path).toBe("/repo/src/a.ts");
+    expect(longError?.tool?.error?.length).toBe(400);
+    expect(longError?.tool?.error).not.toContain("supersecretvalue");
+    expect(longError?.tool?.error).not.toContain("\n");
+    expect(longError?.tool?.target).toBeUndefined();
+    expect(failed.some((item) => item.tool?.error === "different failure")).toBe(true);
+  });
+
+  it("extracts only explicit path keys, in priority order, sanitized and capped", () => {
+    expect(captureToolPath({ file_path: "/repo/src/a.ts" })).toBe("/repo/src/a.ts");
+    expect(captureToolPath({ file_path: "  ", path: "/repo/b.ts" })).toBe("/repo/b.ts");
+    expect(captureToolPath({ notebook_path: "/repo/c.ipynb" })).toBe("/repo/c.ipynb");
+    expect(captureToolPath({ filePath: "/repo/d.ts" })).toBe("/repo/d.ts");
+    expect(captureToolPath({ path: "/repo/e.ts", file_path: "/repo/f.ts" })).toBe("/repo/f.ts");
+    expect(
+      captureToolPath({ command: "ls -la", pattern: "foo", query: "bar", url: "https://x" }),
+    ).toBeUndefined();
+    expect(captureToolPath({ path: `/repo/${"a".repeat(300)}.ts` })?.length).toBe(240);
+    expect(captureToolPath({ path: "token=supersecretvalue" })).not.toContain("supersecretvalue");
+    expect(captureToolPath({ path: "/repo/a.ts\nmore" })).toBe("/repo/a.ts more");
+    expect(captureToolPath(null)).toBeUndefined();
+    expect(captureToolPath("string")).toBeUndefined();
+  });
+
+  it("extracts a bounded error excerpt from a failed tool result", () => {
+    expect(captureToolError({ content: [{ type: "text", text: "ENOENT: no such file" }] })).toBe(
+      "ENOENT: no such file",
     );
-    expect(captureToolTarget({ pattern: `${"a".repeat(300)}` })?.length).toBe(240);
-    expect(captureToolTarget(null)).toBeUndefined();
-    expect(captureToolTarget({ other: "value" })).toBeUndefined();
+    expect(captureToolError("plain failure")).toBe("plain failure");
+    expect(
+      captureToolError({
+        content: [
+          { type: "text", text: "line one\nline two" },
+          { type: "text", text: "sk-1234567890abcdefghijklmnop" },
+        ],
+      }),
+    ).toBe("line one line two [REDACTED]");
+    expect(captureToolError({ content: [{ type: "text", text: "y".repeat(600) }] })?.length).toBe(
+      400,
+    );
+    expect(captureToolError({ content: [{ type: "image", data: "zzz" }] })).toBeUndefined();
+    expect(captureToolError(undefined)).toBeUndefined();
+  });
+
+  it("keeps a legacy target readable and never writes it beside new fields", async () => {
+    const { store } = await setup();
+    const legacy = await store.append(project, "session-1", {
+      kind: "tool",
+      tool: { name: "bash", outcome: "ok", target: "ls -la" },
+    });
+    expect(legacy.ok).toBe(true);
+    const active = await store.readActive("project-key");
+    expect(active.records[0]?.tool?.target).toBe("ls -la");
+    expect(captureToolTarget({ file_path: "/repo/a.ts" })).toBe("/repo/a.ts");
+    expect(captureToolTarget({ command: "ls -la" })).toBe("ls -la");
+    const withPath = await store.append(project, "session-1", {
+      kind: "tool",
+      tool: { name: "read", outcome: "ok", path: "/repo/a.ts" },
+    });
+    expect(withPath.ok).toBe(true);
+    const records = (await store.readActive("project-key")).records;
+    expect(records.find((item) => item.tool?.path === "/repo/a.ts")?.tool?.target).toBeUndefined();
   });
 
   it("keeps archived records in history while the scan window covers only the latest active records", async () => {
