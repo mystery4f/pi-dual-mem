@@ -28,3 +28,14 @@ The five canonical triage roles use their default label strings (`needs-triage`,
 ### Domain docs
 
 Single-context: one `GLOSSARY.md` plus `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+### Review gate
+
+A non-trivial change needs an independent review before it is pushed or its issue is closed. The implementer cannot self-approve.
+
+- Give the reviewer a fresh context, the issue or ADR acceptance criteria, the exact commit range (`git diff <base>..HEAD`), and the verification command.
+- Use the `code-review` skill when it is available; otherwise use a read-only reviewer with no edit access.
+- Require findings grouped as blocking or non-blocking, each with a file and line reference.
+- Fix every blocking finding, add a regression test when the finding is behavioural, and re-run `npm run verify`.
+- Record the reviewer, commit range, findings and resolution in the issue or handoff.
+- A docs-only or typo-only change may skip the gate; state the reason in the commit or handoff.
