@@ -400,7 +400,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     });
   };
   const panelProgress = (): DreamProgress | undefined =>
-    sharedProgressForPanel() ?? currentProgress;
+    currentProgress ?? sharedProgressForPanel();
   const renderPanel = (ctx: ExtensionContext): void => {
     const status = currentStatus ?? fallbackStatus;
     const progress = panelProgress();
@@ -465,8 +465,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (projectKey === undefined) return;
     if (sharedStateProjectKey !== projectKey) selectSharedProject(projectKey);
     const loaded = await projectStateStore.load(projectKey).catch(() => undefined);
-    if (loaded === undefined) return;
-    sharedStateProjectKey = projectKey;
+    if (sharedStateProjectKey !== projectKey) return;
     sharedStateCacheKey = projectKey;
     sharedStateCache = loaded;
   };
@@ -535,11 +534,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (projectKey === undefined) return;
     const before = JSON.stringify(sharedProgressForPanel());
     const loaded = await projectStateStore.load(projectKey).catch(() => undefined);
-    if (loaded !== undefined) {
-      sharedStateProjectKey = projectKey;
-      sharedStateCacheKey = projectKey;
-      sharedStateCache = loaded;
-    }
+    if ((coordinatorProjectKey ?? sharedStateProjectKey) !== projectKey) return;
+    sharedStateProjectKey = projectKey;
+    sharedStateCacheKey = projectKey;
+    sharedStateCache = loaded;
     if (JSON.stringify(sharedProgressForPanel()) !== before) renderPanel(ctx);
   };
   const stopSharedStatePoll = (): void => {

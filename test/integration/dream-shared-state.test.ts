@@ -274,6 +274,38 @@ describe("shared project dream state across sessions", () => {
     expect(text).not.toContain("dream running");
   });
 
+  it("clears stale shared running state when its file disappears during polling", async () => {
+    const { root, agentDir, dataDir } = await setup(baseConfig());
+    const stateStore = new DreamProjectStateStore(dataDir);
+    const now = new Date().toISOString();
+    await stateStore.updateActive(PROJECT_KEY, {
+      runId: "vanished-run",
+      sessionId: "vanished-session",
+      pid: 42,
+      hostname: "host",
+      startedAt: now,
+      heartbeatAt: now,
+      stage: "asking-model",
+    });
+    const session = createSession(
+      root,
+      agentDir,
+      { ...coordinatorOptions, dreamStatePollMs: 20 },
+      "vanished-reader",
+    );
+    await session.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      session.ctx,
+    );
+    await waitUntil(() => statusText(session).includes("dream running"), "shared running state");
+    await rm(stateStore.pathFor(PROJECT_KEY), { force: true });
+    await waitUntil(
+      () => !statusText(session).includes("dream running"),
+      "stale shared state cleared",
+    );
+  });
+
   it("treats corrupt shared state as missing without breaking the status widget", async () => {
     const { root, agentDir, dataDir } = await setup(baseConfig());
     const stateStore = new DreamProjectStateStore(dataDir);
