@@ -1,7 +1,7 @@
 /**
  * Unit tests for the above-editor status widget: a compact folded line and a
- * multi-line expanded card. The folded line keeps usage, pending and dream
- * activity while dropping the domain count first; the expanded card renders
+ * multi-line expanded card. The folded line keeps usage, pending and the domain
+ * count, dropping the domain count first when narrow; the expanded card renders
  * semantic rows (usage, actions, domains/capture) and never drops an entire
  * actionable row because the terminal is narrow.
  *
@@ -32,7 +32,6 @@ const FOLDED: FoldedStatus = {
   usage: USAGE,
   domains: `${DOMAINS_HEADER} ${GREEN}3${RESET}`,
   pending: `${MUTED}pending${RESET} ${AMBER}1${RESET}`,
-  dream: `${MUTED}dream${RESET} ${BLUE}running${RESET}`,
 };
 const EXPANDED: ExpandedStatus = {
   usage: USAGE,
@@ -82,7 +81,6 @@ describe("StatusWidget", () => {
     expect(foldedPlain).toContain("mem G 12% · S 4%");
     expect(foldedPlain).toContain("domains 3");
     expect(foldedPlain).toContain("pending 1");
-    expect(foldedPlain).toContain("dream running");
     expect(foldedPlain).not.toContain("● self");
     expect(foldedPlain).not.toContain("capture");
     expect(toggles()).toBe(0);
@@ -141,7 +139,7 @@ describe("StatusWidget", () => {
     }
   });
 
-  it("folds away the domain count first and keeps pending and dream activity", () => {
+  it("folds away the domain count first and keeps pending", () => {
     const { widget } = createWidget();
     for (const width of [120, 60]) {
       const line = widget.render(width)[0] ?? "";
@@ -149,15 +147,13 @@ describe("StatusWidget", () => {
       const plain = stripAnsi(line);
       expect(plain).toContain("domains 3");
       expect(plain).toContain("pending 1");
-      expect(plain).toContain("dream running");
     }
-    const narrow = widget.render(50)[0] ?? "";
-    expect(visibleWidth(narrow)).toBe(50);
+    const narrow = widget.render(40)[0] ?? "";
+    expect(visibleWidth(narrow)).toBe(40);
     const narrowPlain = stripAnsi(narrow);
     expect(narrowPlain).not.toContain("domains");
     expect(narrowPlain).toContain("mem G 12%");
     expect(narrowPlain).toContain("pending 1");
-    expect(narrowPlain).toContain("dream running");
     expect(narrowPlain).not.toContain("…");
 
     const tiny = widget.render(20)[0] ?? "";

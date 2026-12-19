@@ -32,8 +32,6 @@ export interface FoldedStatus {
   readonly domains?: string;
   /** Colored pending summary; kept ahead of the domain count. */
   readonly pending?: string;
-  /** Colored dream activity; kept ahead of the domain count. */
-  readonly dream?: string;
 }
 
 export interface ExpandedStatus {
@@ -158,13 +156,13 @@ function domainRowLines(status: ExpandedStatus, available: number): string[] {
 /** Build the folded line, dropping the domain count before truncating the rest. */
 export function formatFolded(status: FoldedStatus, width: number): string {
   if (width < 1) return "";
-  const sections = [status.usage, status.domains, status.pending, status.dream].filter(
+  const sections = [status.usage, status.domains, status.pending].filter(
     (value): value is string => value !== undefined && value !== "",
   );
   if (sections.length === 0) return "";
   const full = sections.join(SECTION_SEPARATOR);
   if (visibleWidth(full) <= width) return full;
-  const withoutDomains = [status.usage, status.pending, status.dream]
+  const withoutDomains = [status.usage, status.pending]
     .filter((value): value is string => value !== undefined && value !== "")
     .join(SECTION_SEPARATOR);
   if (visibleWidth(withoutDomains) <= width) return withoutDomains;

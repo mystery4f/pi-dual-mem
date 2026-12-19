@@ -9,12 +9,12 @@
 ## 决定
 
 - `src/ui/status-widget.ts` 拆成 `FoldedStatus` 与 `ExpandedStatus` 两套模型：
-  - 折叠态固定单行，显示 `mem G/S/D` 用量百分比、pending 总数（非零时）、`dream running`（dream 运行期间）和 `domains <数量>`；超宽先丢 domains 段，仍超宽再省略号截断。
+  - 折叠态固定单行，显示 `mem G/S/D` 用量百分比、pending 总数（非零时）和 `domains <数量>`；超宽先丢 domains 段，仍超宽再省略号截断。dream 运行状态只由 progress widget 显示，不在 status 折叠行重复。
   - 展开态为多行语义卡片：用量行；操作片段行（`pending: N (...)` 摘要、`shared N`、`local N`、`refused N`，按 ` · ` 换行）；域徽标行（放不下先 `+k`，再退成 `domains N`）；capture 统计行（只保留 `active` / `outside`，不再显示 provisional pending，`refused` 移到操作片段）。
   - 保留 ANSI 配色、左键切换、按 widget key 保存的展开状态和任意宽度不越界；最终超宽才用省略号截断。
 - `src/dream.ts` 增加 `DreamProgress` 与 `onProgress` 回调，覆盖 `scanning` / `asking-model` / `validating` / `queuing` / `saving` 阶段和记录数、pending 数、候选计数；`LocalDreamExecutor` 与 durable executor 通过 `DreamExecutor.run` 的 `onStage` 上报 validation 阶段。
 - 新增 `src/ui/dream-progress-widget.ts`（`pi-dual-mem-dream-progress`）：负责 transient 的 `dream running/completed/skipped/failed` 卡片，始终显示 outcome 与运行阶段；`DreamProgress` 扩展为同时携带 `model`、`project`、`unreadable` 与 `reportPath`，未知字段省略，错误文本按行显示并截断。手动、夜间和会话结束 dream 开始后显示，结束时（含失败/取消）清除，最终通知与报告仍由原通知机制发出。
-- dream progress 默认折叠态保留现有信息密度：阶段行下增加 `model ...` / `project ...` 上下文行（有则显示），并继续显示 records / outside / unreadable / consumed / remaining / pending / candidates 与错误；若存在 `reportPath` 同时显示 report 行。
+- dream progress 默认折叠态固定为单行：显示 outcome、运行阶段、records 计数，以及非零的 pending 与候选计数；model、project、零值计数和 reportPath 只在展开态显示，错误文本追加在折叠行末尾并随宽度截断。
 - dream progress 支持左键点击展开/收起（`handleMouse` 只处理 left click，返回 `{ handled: true }` 并通过 `tui.requestRender()` 重绘）：展开态分行展示 model、project、完整记录计数（包括 0 值）、pending、`candidates queued ... · duplicates ... · quarantined ... · skipped ... · refusedCollision ...`、report 与 error；同一轮进度更新保留展开状态，新的 dream 从折叠态开始。
 - `runDream` 的所有 `onProgress` 事件自动带上 `modelLabel` / `projectKey`，扫描完成后补充 `unreadable`，成功完成事件补充 `reportPath`；`index.ts` 的初始 scanning 与异常兜底事件也带 model / project。
 - 完成后仍按原决定**不保留** widget：`clearDreamProgress` 在 finally 清除，空闲/完成后无残留；最终报告与错误通过通知及报告文件呈现。不修改 `pi-dual-mem-status` 的折叠/展开语义与左键切换。
@@ -28,10 +28,10 @@
 
 ## 后果
 
-- 折叠态信息密度提高（百分比、pending、dream running 与 domains 同屏），但超宽时 domains 仍可省略。
+- 折叠态信息密度提高（百分比、pending 与 domains 同屏），但超宽时 domains 仍可省略。
 - expanded 卡片不再是一行，测试需要验证多行宽度约束与各语义行。
 - dream 运行过程可观察；状态由 transient widget 承担，不需要额外持久化。
-- open 后的 dream progress 在折叠态多出 model/project 上下文行，展开态按宽度换行/截断；`pi-dual-mem-status` 的折叠/展开语义保持不变，只有 dream progress 开放更多运行字段与点击展开。
+- dream progress 折叠态收敛为单行，展开态按宽度换行/截断并展示 model/project、完整计数、候选明细、report 与 error；`pi-dual-mem-status` 折叠行不再重复 dream 状态。
 
 ## 验收链接
 

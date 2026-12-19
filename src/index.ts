@@ -309,7 +309,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       activeConfig.indexCharLimit,
       pendingWrites.list(),
       await readCaptureStatus(ctx).catch(() => undefined),
-      dreamRunning,
     );
     ctx.ui.setWidget(
       STATUS_WIDGET_KEY,
@@ -1000,7 +999,6 @@ async function buildStatus(
   indexLimit: number,
   pending: readonly PendingWrite[] = [],
   capture?: CaptureCounts,
-  dreamRunning = false,
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -1048,9 +1046,6 @@ async function buildStatus(
       usage,
       domains: domainCountStyled,
       ...(pending.length === 0 ? {} : { pending: stylePending("pending", pending.length) }),
-      ...(dreamRunning
-        ? { dream: `\x1b[${MUTED_COLOR}mdream\x1b[0m \x1b[38;2;105;173;208mrunning\x1b[0m` }
-        : {}),
     };
     return { folded, expanded };
   } catch {

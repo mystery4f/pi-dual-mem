@@ -359,13 +359,13 @@ describe("manual dream integration", () => {
       (ctx.testUi.widgets.get("pi-dual-mem-dream-progress") ?? []).join("\n"),
     );
     expect(progress).toContain("pending 1");
-    expect(progress).toContain("model test/dream-1");
-    expect(progress).toContain("project ");
+    expect(progress).not.toContain("model test/dream-1");
+    expect(progress).not.toContain("project ");
     const runningProgress = ctx.testUi.widgetComponents.get("pi-dual-mem-dream-progress");
     expect(runningProgress).toBeDefined();
     if (runningProgress === undefined) throw new Error("missing running dream progress widget");
     const collapsedProgress = stripAnsi(runningProgress.render(120).join("\n"));
-    expect(collapsedProgress).toContain("model test/dream-1");
+    expect(collapsedProgress).not.toContain("model test/dream-1");
     expect(collapsedProgress).not.toContain("quarantined 0");
     for (const width of [120, 80, 40]) {
       const lines = runningProgress.render(width);
@@ -379,6 +379,8 @@ describe("manual dream integration", () => {
     expect(runningProgress.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     expect(ctx.testUi.widgetRenderRequests).toBe(repaintsBeforeClick + 1);
     const expandedProgress = stripAnsi(runningProgress.render(120).join("\n"));
+    expect(expandedProgress).toContain("model test/dream-1");
+    expect(expandedProgress).toContain("project ");
     expect(expandedProgress).toContain("outside 0");
     expect(expandedProgress).toContain("unreadable 0");
     expect(expandedProgress).toContain("pending 1");
@@ -388,7 +390,7 @@ describe("manual dream integration", () => {
     const runningStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(runningStatus).toBeDefined();
     if (runningStatus === undefined) throw new Error("missing running status widget");
-    expect(stripAnsi(runningStatus.render(120)[0] ?? "")).toContain("dream running");
+    expect(stripAnsi(runningStatus.render(120)[0] ?? "")).not.toContain("dream running");
 
     if (release === undefined) throw new Error("missing dream provider gate");
     release(

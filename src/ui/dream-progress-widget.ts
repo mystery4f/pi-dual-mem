@@ -81,32 +81,28 @@ function recordParts(progress: DreamProgress, includeZeros: boolean): string[] {
   return parts;
 }
 
-function candidateFields(progress: DreamProgress, includeZeros: boolean): string[] {
-  const fields: string[] = [];
-  if (progress.queued !== undefined) {
-    fields.push(`queued ${progress.queued}`);
-  }
-  if (progress.duplicates !== undefined && (includeZeros || progress.duplicates > 0)) {
-    fields.push(`duplicates ${progress.duplicates}`);
-  }
-  if (progress.quarantined !== undefined && (includeZeros || progress.quarantined > 0)) {
-    fields.push(`quarantined ${progress.quarantined}`);
-  }
-  if (progress.skipped !== undefined && (includeZeros || progress.skipped > 0)) {
-    fields.push(`skipped ${progress.skipped}`);
-  }
-  if (progress.refusedCollision !== undefined && (includeZeros || progress.refusedCollision > 0)) {
-    fields.push(`refusedCollision ${progress.refusedCollision}`);
-  }
-  return fields;
-}
-
 function collapsedCountParts(progress: DreamProgress): string[] {
-  const parts = recordParts(progress, false);
-  if (progress.pending !== undefined) {
+  const parts: string[] = [];
+  if (progress.scanned !== undefined || progress.total !== undefined) {
+    parts.push(muted(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`));
+  }
+  if (progress.pending !== undefined && progress.pending > 0) {
     parts.push(muted(`pending ${progress.pending}`));
   }
-  const fields = candidateFields(progress, false);
+  const fields: string[] = [];
+  if (progress.queued !== undefined && progress.queued > 0)
+    fields.push(`queued ${progress.queued}`);
+  if (progress.duplicates !== undefined && progress.duplicates > 0) {
+    fields.push(`duplicates ${progress.duplicates}`);
+  }
+  if (progress.quarantined !== undefined && progress.quarantined > 0) {
+    fields.push(`quarantined ${progress.quarantined}`);
+  }
+  if (progress.skipped !== undefined && progress.skipped > 0)
+    fields.push(`skipped ${progress.skipped}`);
+  if (progress.refusedCollision !== undefined && progress.refusedCollision > 0) {
+    fields.push(`refusedCollision ${progress.refusedCollision}`);
+  }
   if (fields.length > 0) {
     parts.push(muted(`candidates ${fields.join(" · ")}`));
   }
@@ -145,6 +141,14 @@ function reportLine(progress: DreamProgress, width: number): string | undefined 
   return truncateToWidth(`${muted("report")} ${progress.reportPath}`, width, "…", false);
 }
 
+function headerLine(progress: DreamProgress): string {
+  let header = `${muted("dream")} ${styled(progress.outcome, outcomeColor(progress.outcome))}`;
+  if (progress.outcome === "running" && progress.stage !== undefined) {
+    header = `${header} ${muted("·")} ${muted(STAGE_LABELS[progress.stage])}`;
+  }
+  return header;
+}
+
 /** Build the progress card rows for the available content width. */
 export function formatDreamProgress(
   progress: DreamProgress,
@@ -152,32 +156,26 @@ export function formatDreamProgress(
   expanded = false,
 ): string[] {
   if (width < 1) return [];
-  let header = `${muted("dream")} ${styled(progress.outcome, outcomeColor(progress.outcome))}`;
-  if (progress.outcome === "running" && progress.stage !== undefined) {
-    header = `${header} ${muted("·")} ${muted(STAGE_LABELS[progress.stage])}`;
+  const header = headerLine(progress);
+  if (!expanded) {
+    const parts = [header, ...collapsedCountParts(progress)];
+    if (progress.error !== undefined && progress.error !== "") {
+      parts.push(`${muted("error")} ${styled(progress.error, RED)}`);
+    }
+    return [truncateToWidth(parts.join(` ${muted("·")} `), width, "…", false)];
   }
   const lines: string[] = [header];
   const context = contextParts(progress);
-
-  if (expanded) {
-    for (const part of context) lines.push(...packParts([part], width));
-    const records = recordParts(progress, true);
-    if (records.length > 0) lines.push(...packParts(records, width));
-    if (progress.pending !== undefined) {
-      lines.push(...packParts([muted(`pending ${progress.pending}`)], width));
-    }
-    const candidates = expandedCandidateParts(progress);
-    if (candidates.length > 0) lines.push(...packParts(candidates, width));
-    const report = reportLine(progress, width);
-    if (report !== undefined) lines.push(report);
-  } else {
-    if (context.length > 0) lines.push(...packParts(context, width));
-    const countParts = collapsedCountParts(progress);
-    if (countParts.length > 0) lines.push(...packParts(countParts, width));
-    const report = reportLine(progress, width);
-    if (report !== undefined) lines.push(report);
+  if (context.length > 0) lines.push(...packParts(context, width));
+  const records = recordParts(progress, true);
+  if (records.length > 0) lines.push(...packParts(records, width));
+  if (progress.pending !== undefined) {
+    lines.push(...packParts([muted(`pending ${progress.pending}`)], width));
   }
-
+  const candidates = expandedCandidateParts(progress);
+  if (candidates.length > 0) lines.push(...packParts(candidates, width));
+  const report = reportLine(progress, width);
+  if (report !== undefined) lines.push(report);
   const error = errorLine(progress, width);
   if (error !== undefined) lines.push(error);
   return lines.length === 0 ? [""] : lines;

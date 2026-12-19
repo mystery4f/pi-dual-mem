@@ -30,8 +30,8 @@ describe("DreamProgressWidget", () => {
     expect(plain).toContain("dream running");
     expect(plain).toContain("asking model");
     expect(plain).toContain("records 2/5");
-    expect(plain).toContain("outside 1");
     expect(plain).toContain("pending 2");
+    expect(plain).not.toContain("outside 1");
     for (const line of lines) {
       expect(line).not.toContain("\n");
       expect(visibleWidth(line)).toBe(120);
@@ -54,16 +54,23 @@ describe("DreamProgressWidget", () => {
       refusedCollision: 1,
       pending: 3,
     });
-    const plain = stripAnsi(widget.render(120).join("\n"));
-    expect(plain).toContain("dream completed");
-    expect(plain).toContain("records 5/5");
-    expect(plain).toContain("consumed 5");
-    expect(plain).toContain("remaining 0");
-    expect(plain).toContain("pending 3");
-    expect(plain).toContain(
+    const collapsed = stripAnsi(widget.render(120).join("\n"));
+    expect(collapsed).toContain("dream completed");
+    expect(collapsed).toContain("records 5/5");
+    expect(collapsed).toContain("pending 3");
+    expect(collapsed).toContain(
       "candidates queued 1 · duplicates 2 · quarantined 1 · refusedCollision 1",
     );
-    expect(plain).not.toContain("probing");
+    expect(collapsed).not.toContain("consumed 5");
+    expect(collapsed).not.toContain("remaining 0");
+    expect(collapsed).not.toContain("skipped 0");
+    expect(collapsed).not.toContain("probing");
+
+    widget.handleMouse?.(createMouseEvent());
+    const expanded = stripAnsi(widget.render(120).join("\n"));
+    expect(expanded).toContain("consumed 5");
+    expect(expanded).toContain("remaining 0");
+    expect(expanded).toContain("skipped 0");
   });
 
   it("maps every stage to a readable label and omits stages on final states", () => {
@@ -156,11 +163,16 @@ describe("DreamProgressWidget", () => {
     });
     const collapsedLines = widget.render(120);
     const collapsed = stripAnsi(collapsedLines.join("\n"));
-    expect(collapsed).toContain("model magpie/group/free-mini");
-    expect(collapsed).toContain("project github.com/mystery4f/pi-dual-mem");
+    expect(collapsedLines).toHaveLength(1);
+    expect(collapsed).toContain("dream running");
+    expect(collapsed).toContain("asking model");
     expect(collapsed).toContain("records 2/5");
+    expect(collapsed).toContain("candidates queued 1 · duplicates 2");
+    expect(collapsed).not.toContain("model magpie/group/free-mini");
+    expect(collapsed).not.toContain("project github.com/mystery4f/pi-dual-mem");
     expect(collapsed).not.toContain("outside 0");
     expect(collapsed).not.toContain("unreadable 0");
+    expect(collapsed).not.toContain("pending 0");
     expect(collapsed).not.toContain("quarantined 0");
 
     expect(widget.handleMouse?.(createMouseEvent({ button: "right" }))).toBeUndefined();
@@ -169,6 +181,8 @@ describe("DreamProgressWidget", () => {
     expect(repaints).toBe(1);
     const expandedLines = widget.render(120);
     const expanded = stripAnsi(expandedLines.join("\n"));
+    expect(expanded).toContain("model magpie/group/free-mini");
+    expect(expanded).toContain("project github.com/mystery4f/pi-dual-mem");
     expect(expanded).toContain("outside 0");
     expect(expanded).toContain("unreadable 0");
     expect(expanded).toContain("consumed 2");
@@ -207,12 +221,17 @@ describe("DreamProgressWidget", () => {
     });
     const collapsed = stripAnsi(widget.render(120).join("\n"));
     expect(collapsed).toContain("dream completed");
-    expect(collapsed).toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
-    expect(collapsed).toContain("unreadable 2");
+    expect(collapsed).toContain("records 3/3");
+    expect(collapsed).toContain("pending 4");
+    expect(collapsed).toContain("candidates queued 4 · duplicates 1");
+    expect(collapsed).not.toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
+    expect(collapsed).not.toContain("unreadable 2");
     expect(collapsed).not.toContain("quarantined 0");
 
     widget.handleMouse?.(createMouseEvent());
     const expanded = stripAnsi(widget.render(120).join("\n"));
+    expect(expanded).toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
+    expect(expanded).toContain("unreadable 2");
     expect(expanded).toContain("quarantined 0");
     expect(expanded).toContain("skipped 0");
     expect(expanded).toContain("refusedCollision 0");
