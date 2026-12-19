@@ -11,6 +11,7 @@ import { join, relative } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import { indexCapacity } from "../capacity.js";
+import { resolveCaptureProject } from "../capture-store.js";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import {
   DEFAULT_CURATE_MAX_PENDING,
@@ -756,7 +757,13 @@ async function showDreamView(
     ctx.ui.notify("Dream transcripts are unavailable; no data directory is configured.", "warning");
     return;
   }
-  const listed = await listDreamViewProjects(config.dataDir);
+  const captureProject = await resolveCaptureProject(ctx.cwd, {
+    projectKey: config.projectKey,
+    aliases: config.projectAliases,
+  });
+  const listed = await listDreamViewProjects(config.dataDir, {
+    currentProjectKey: captureProject.projectKey,
+  });
   const refreshMs = Math.max(0, options.dreamViewRefreshMs ?? DEFAULT_DREAM_VIEW_REFRESH_MS);
   await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
     const render = (): void => {

@@ -37,11 +37,11 @@ interface PanelHandle {
   readonly isFinished: boolean;
 }
 
-async function setup() {
+async function setup(extraConfig: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-view-it-"));
   roots.push(root);
   const dataDir = join(root, "data");
-  const { agentDir } = await seedUserConfig(root, { dataDir });
+  const { agentDir } = await seedUserConfig(root, { dataDir, ...extraConfig });
   const fake = createFakePi();
   piDualMemExtension(fake.api, { agentDir, cwd: root });
   const ctx = createFakeContext({ cwd: root, sessionId: "dream-view-session" });
@@ -230,6 +230,31 @@ describe("/dual-mem dream-view", () => {
     expect(panel.isFinished).toBe(true);
     const after = await snapshotData(dataDir);
     expect([...after.entries()]).toEqual([...before.entries()]);
+  });
+
+  it("lists the configured current project first", async () => {
+    const { dataDir, ctx, command } = await setup({ project: { key: projectKey } });
+    await seedDurableTranscript(dataDir);
+    const otherKey = "github.com/org/aaa";
+    await mkdir(join(dataDir, "dream-durable", encodeProjectKey(otherKey)), { recursive: true });
+
+    const running = command.handler("dream-view", ctx as unknown as ExtensionCommandContext);
+    await vi.waitFor(() => expect(ctx.testUi.customComponents.length).toBe(1), { timeout: 5_000 });
+    const panel = ctx.testUi.customComponents[0] as PanelHandle;
+    const list = stripAnsi(panel.render(100).join("\n"));
+    expect(list.indexOf(encodeProjectKey(projectKey))).toBeLessThan(
+      list.indexOf(encodeProjectKey(otherKey)),
+    );
+
+    panel.handleInput("\r");
+    await vi.waitFor(
+      () => expect(stripAnsi(panel.render(100).join("\n"))).toContain(`Project: ${projectKey}`),
+      {
+        timeout: 5_000,
+      },
+    );
+    panel.handleInput("\x1b");
+    await running;
   });
 
   it("opens the panel for empty storage and writes nothing", async () => {

@@ -123,6 +123,19 @@ describe("dream viewer accessors", () => {
     expect(listed.projects[0]?.directory).toBe(join(root, "github.com__org__a"));
   });
 
+  it("puts the current project first then sorts the remaining projects by name", async () => {
+    const dataDir = await tempDir();
+    const root = dreamDurableRoot(dataDir);
+    const a = encodeProjectKey("github.com/org/a");
+    const b = encodeProjectKey("github.com/org/b");
+    const c = encodeProjectKey("github.com/org/c");
+    for (const name of [a, b, c]) await mkdir(join(root, name), { recursive: true });
+
+    const listed = await listDreamViewProjects(dataDir, { currentProjectKey: "github.com/org/c" });
+
+    expect(listed.projects.map((project) => project.name)).toEqual([c, a, b]);
+  });
+
   it("returns an empty project list when no durable storage exists", async () => {
     const dataDir = await tempDir();
     const listed = await listDreamViewProjects(dataDir);

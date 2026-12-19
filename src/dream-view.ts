@@ -18,6 +18,7 @@ import {
   projectStateProgress,
 } from "./dream-state.js";
 import { formatDate } from "./format-date.js";
+import { encodeProjectKey } from "./project-key.js";
 
 const DURABLE_JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
 const CHORD_CONTEXT_MODULE = "@earendil-works/chord/context";
@@ -40,6 +41,12 @@ export interface DreamViewProjectList {
   readonly root: string;
   readonly projects: readonly DreamViewProjectSummary[];
   readonly error?: string;
+}
+
+/** Ordering hint for the dream-view project list. */
+export interface DreamViewProjectListOptions {
+  /** Raw current-project key; its encoded directory is listed first when present. */
+  readonly currentProjectKey?: string;
 }
 
 export interface DreamViewEntry {
@@ -335,7 +342,10 @@ export function dreamDurableRoot(dataDir: string): string {
   return join(dataDir, DREAM_DURABLE_DIR);
 }
 
-export async function listDreamViewProjects(dataDir: string): Promise<DreamViewProjectList> {
+export async function listDreamViewProjects(
+  dataDir: string,
+  options: DreamViewProjectListOptions = {},
+): Promise<DreamViewProjectList> {
   const root = dreamDurableRoot(dataDir);
   const durable = await listDurableProjectEntries(root);
   if (!durable.missing && durable.error !== undefined) {
@@ -359,7 +369,16 @@ export async function listDreamViewProjects(dataDir: string): Promise<DreamViewP
     seen.add(encodedName);
     projects.push({ name: encodedName, directory: join(root, encodedName) });
   }
-  projects.sort((left, right) => left.name.localeCompare(right.name));
+  const currentEncoded =
+    options.currentProjectKey === undefined
+      ? undefined
+      : encodeProjectKey(options.currentProjectKey);
+  projects.sort((left, right) => {
+    const leftCurrent = left.name === currentEncoded;
+    const rightCurrent = right.name === currentEncoded;
+    if (leftCurrent !== rightCurrent) return leftCurrent ? -1 : 1;
+    return left.name.localeCompare(right.name);
+  });
   return { root, projects };
 }
 
