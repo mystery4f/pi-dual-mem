@@ -74,15 +74,10 @@ export interface DreamSessionEndConfig {
   readonly enabled: boolean;
 }
 
-export interface DreamDurableConfig {
-  readonly enabled: boolean;
-}
-
 export interface DreamConfig {
   readonly model: DreamModelConfig | null;
   readonly nightly: DreamNightlyConfig;
   readonly sessionEnd: DreamSessionEndConfig;
-  readonly durable: DreamDurableConfig;
   readonly candidateSummaryWindow: number;
 }
 export interface SemanticProviderConfig {
@@ -540,13 +535,12 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
   const dream = resolveConfigGroup(
     values,
     "dream",
-    ["model", "nightly", "sessionEnd", "durable", "candidateSummaryWindow"],
+    ["model", "nightly", "sessionEnd", "candidateSummaryWindow"],
     warnings,
   );
   const model = resolveDreamModel(dream, warnings);
   let nightly = resolveDreamNightly(dream, warnings);
   let sessionEnd = resolveDreamSessionEnd(dream, warnings);
-  let durable = resolveDreamDurable(dream, warnings);
   const candidateSummaryWindow = resolvePositiveLimit(
     dream.candidateSummaryWindow,
     DEFAULT_CANDIDATE_SUMMARY_WINDOW,
@@ -566,35 +560,8 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
       );
       sessionEnd = { ...sessionEnd, enabled: false };
     }
-    if (durable.enabled) {
-      if (dream.durable !== undefined) {
-        warnings.push(
-          'pi-dual-mem setting "dream.durable" requires a valid "dream.model"; durable dreaming is disabled.',
-        );
-      }
-      durable = { ...durable, enabled: false };
-    }
   }
-  return { model, nightly, sessionEnd, durable, candidateSummaryWindow };
-}
-
-function resolveDreamDurable(
-  dream: Record<string, unknown>,
-  warnings: string[],
-): DreamDurableConfig {
-  const value = dream.durable;
-  if (value === undefined) return { enabled: true };
-  if (
-    !isRecord(value) ||
-    Object.keys(value).some((key) => key !== "enabled") ||
-    (value.enabled !== undefined && typeof value.enabled !== "boolean")
-  ) {
-    warnings.push(
-      `Invalid pi-dual-mem setting "dream.durable": expected an object with optional "enabled" boolean, got ${describe(value)}; durable dreaming is disabled.`,
-    );
-    return { enabled: false };
-  }
-  return { enabled: value.enabled ?? true };
+  return { model, nightly, sessionEnd, candidateSummaryWindow };
 }
 
 function resolveDreamSessionEnd(

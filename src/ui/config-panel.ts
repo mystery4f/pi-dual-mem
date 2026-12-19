@@ -214,13 +214,6 @@ const ROOT_FIELDS: readonly RootField[] = [
   { group: "Dream", path: "dream.sessionEnd.enabled", label: "Session-end dream", kind: "boolean" },
   {
     group: "Dream",
-    path: "dream.durable.enabled",
-    label: "Durable dream runtime",
-    kind: "boolean",
-    fallback: true,
-  },
-  {
-    group: "Dream",
     path: "dream.candidateSummaryWindow",
     label: "Candidate summary window",
     kind: "integer",

@@ -1,7 +1,7 @@
 /**
  * Project-level dream coordination across sessions: one scheduler owner,
  * leader-only state writes, coordinated manual requests, deterministic
- * scheduled domains, lazy writable runtime/provider, and shutdown takeover.
+ * scheduled domains, lazy writable durable runtime, and shutdown takeover.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -16,6 +16,7 @@ import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import { DreamManualRequestStore, DreamProjectStateStore } from "../../src/dream-state.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
+import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -107,7 +108,6 @@ function baseConfig(extra: Record<string, unknown> = {}) {
     },
     dream: {
       model: { provider: "test", id: "dream-1" },
-      durable: { enabled: false },
       sessionEnd: { enabled: false },
     },
     ...extra,
@@ -126,7 +126,6 @@ describe("project dream coordination", () => {
       baseConfig({
         dream: {
           model: { provider: "test", id: "dream-1" },
-          durable: { enabled: false },
           sessionEnd: { enabled: true },
         },
       }),
@@ -140,11 +139,9 @@ describe("project dream coordination", () => {
         ...coordinatorOptions,
         sessionEndDebounceMs: 5,
         sessionEndMinIntervalMs: 0,
-        createDreamProvider: () => ({
-          async complete() {
-            promptsA += 1;
-            return JSON.stringify({ report: "leader scheduled report", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(() => {
+          promptsA += 1;
+          return JSON.stringify({ report: "leader scheduled report", candidates: [] });
         }),
       },
       { sessionId: "session-a" },
@@ -156,11 +153,9 @@ describe("project dream coordination", () => {
         ...coordinatorOptions,
         sessionEndDebounceMs: 5,
         sessionEndMinIntervalMs: 0,
-        createDreamProvider: () => ({
-          async complete() {
-            promptsB += 1;
-            return JSON.stringify({ report: "non-leader should not run", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(() => {
+          promptsB += 1;
+          return JSON.stringify({ report: "non-leader should not run", candidates: [] });
         }),
       },
       { sessionId: "session-b" },
@@ -221,7 +216,6 @@ describe("project dream coordination", () => {
       baseConfig({
         dream: {
           model: { provider: "test", id: "dream-1" },
-          durable: { enabled: true },
           sessionEnd: { enabled: false },
         },
       }),
@@ -241,15 +235,47 @@ describe("project dream coordination", () => {
     let opensA = 0;
     let opensB = 0;
     const openLeaseSessions: Array<string | undefined> = [];
-    const openerFor =
-      (side: "A" | "B"): NonNullable<ExtensionOptions["openDreamRuntime"]> =>
-      async (_input) => {
-        if (side === "A") opensA += 1;
-        else opensB += 1;
+    const openerFor = (side: "A" | "B"): NonNullable<ExtensionOptions["openDreamRuntime"]> => {
+      const open = fakeDreamRuntimeOpener(async (_prompt, signal) => {
+        if (side === "A") {
+          callsA += 1;
+          if (callsA === 1) {
+            markFirstStarted();
+            return await new Promise<string>((resolve, reject) => {
+              const abort = (): void => {
+                const error = new Error("provider aborted");
+                error.name = "AbortError";
+                reject(error);
+              };
+              if (signal?.aborted) {
+                abort();
+                return;
+              }
+              signal?.addEventListener("abort", abort, { once: true });
+              void firstGate.then((value) => {
+                signal?.removeEventListener("abort", abort);
+                resolve(value);
+              });
+            });
+          }
+          return JSON.stringify({ report: "follow-up report", candidates: [] });
+        }
+        callsB += 1;
+        return JSON.stringify({ report: "non-owner report", candidates: [] });
+      });
+      return async (input) => {
+        if (side === "A") {
+          opensA += 1;
+          createdA += 1;
+        } else {
+          opensB += 1;
+          createdB += 1;
+        }
         const lease = await new DreamCoordinatorStore(dataDir).load(PROJECT_KEY);
         openLeaseSessions.push(lease?.sessionId);
-        throw new Error("durable runtime intentionally unavailable");
+        return open(input);
       };
+    };
 
     const sessionA = createSession(
       root,
@@ -257,34 +283,6 @@ describe("project dream coordination", () => {
       {
         ...coordinatorOptions,
         openDreamRuntime: openerFor("A"),
-        createDreamProvider: () => {
-          createdA += 1;
-          return {
-            async complete(_prompt, signal) {
-              callsA += 1;
-              if (callsA === 1) {
-                markFirstStarted();
-                return await new Promise<string>((resolve, reject) => {
-                  const abort = (): void => {
-                    const error = new Error("provider aborted");
-                    error.name = "AbortError";
-                    reject(error);
-                  };
-                  if (signal?.aborted) {
-                    abort();
-                    return;
-                  }
-                  signal?.addEventListener("abort", abort, { once: true });
-                  void firstGate.then((value) => {
-                    signal?.removeEventListener("abort", abort);
-                    resolve(value);
-                  });
-                });
-              }
-              return JSON.stringify({ report: "follow-up report", candidates: [] });
-            },
-          };
-        },
       },
       { sessionId: "session-a" },
     );
@@ -294,15 +292,6 @@ describe("project dream coordination", () => {
       {
         ...coordinatorOptions,
         openDreamRuntime: openerFor("B"),
-        createDreamProvider: () => {
-          createdB += 1;
-          return {
-            async complete() {
-              callsB += 1;
-              return JSON.stringify({ report: "non-owner report", candidates: [] });
-            },
-          };
-        },
       },
       {
         sessionId: "session-b",
@@ -389,7 +378,6 @@ describe("project dream coordination", () => {
       baseConfig({
         dream: {
           model: { provider: "test", id: "dream-1" },
-          durable: { enabled: false },
           sessionEnd: { enabled: true },
         },
       }),
@@ -402,11 +390,9 @@ describe("project dream coordination", () => {
         ...coordinatorOptions,
         sessionEndDebounceMs: 5,
         sessionEndMinIntervalMs: 0,
-        createDreamProvider: () => ({
-          async complete() {
-            prompts += 1;
-            return JSON.stringify({ report: "scheduled domain report", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(() => {
+          prompts += 1;
+          return JSON.stringify({ report: "scheduled domain report", candidates: [] });
         }),
       },
       {
@@ -466,21 +452,19 @@ describe("project dream coordination", () => {
       agentDir,
       {
         ...coordinatorOptions,
-        createDreamProvider: () => ({
-          async complete(_prompt, signal) {
-            promptsA += 1;
-            streamSignal = signal;
-            markStarted();
-            return await new Promise<never>((_resolve, reject) => {
-              const abort = (): void => {
-                const error = new Error("provider aborted");
-                error.name = "AbortError";
-                reject(error);
-              };
-              if (signal?.aborted) abort();
-              else signal?.addEventListener("abort", abort, { once: true });
-            });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async (_prompt, signal) => {
+          promptsA += 1;
+          streamSignal = signal;
+          markStarted();
+          return await new Promise<never>((_resolve, reject) => {
+            const abort = (): void => {
+              const error = new Error("provider aborted");
+              error.name = "AbortError";
+              reject(error);
+            };
+            if (signal?.aborted) abort();
+            else signal?.addEventListener("abort", abort, { once: true });
+          });
         }),
       },
       { sessionId: "session-a" },
@@ -490,11 +474,9 @@ describe("project dream coordination", () => {
       agentDir,
       {
         ...coordinatorOptions,
-        createDreamProvider: () => ({
-          async complete() {
-            promptsB += 1;
-            return JSON.stringify({ report: "takeover report", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(() => {
+          promptsB += 1;
+          return JSON.stringify({ report: "takeover report", candidates: [] });
         }),
       },
       { sessionId: "session-b" },

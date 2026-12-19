@@ -26,6 +26,7 @@ import {
   type ProvisionalCandidateProposal,
   ProvisionalStore,
 } from "../../src/provisional-store.js";
+import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
 const roots: string[] = [];
@@ -139,7 +140,7 @@ describe("dream concurrency", () => {
           return { report: "Candidate.", proposals: [proposal] };
         },
       },
-      provider: { complete: async () => "{}" },
+      checkpointStore: memoryDreamCheckpointStore(),
       modelLabel: "test/test",
       onNotice: () => undefined,
     });
@@ -181,7 +182,7 @@ describe("dream concurrency", () => {
           return { report: "Candidate.", proposals: [proposal] };
         },
       },
-      provider: { complete: async () => "{}" },
+      checkpointStore: memoryDreamCheckpointStore(),
       modelLabel: "test/test",
       onNotice: () => undefined,
     });
@@ -218,7 +219,7 @@ describe("dream concurrency", () => {
           return { report: "Candidate.", proposals: [proposal] };
         },
       },
-      provider: { complete: async () => "{}" },
+      checkpointStore: memoryDreamCheckpointStore(),
       modelLabel: "test/test",
       onNotice: () => undefined,
     });
@@ -256,7 +257,7 @@ describe("dream concurrency", () => {
           return { report: "Candidate.", proposals: [proposal] };
         },
       },
-      provider: { complete: async () => "{}" },
+      checkpointStore: memoryDreamCheckpointStore(),
       modelLabel: "test/test",
       onNotice: () => undefined,
     });

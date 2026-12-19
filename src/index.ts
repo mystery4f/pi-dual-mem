@@ -32,15 +32,7 @@ import { runHeuristicCuration } from "./curate.js";
 import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
-import {
-  createPiDreamProvider,
-  type DreamProgress,
-  type DreamProvider,
-  type DreamRunRuntime,
-  LocalDreamCheckpointStore,
-  LocalDreamExecutor,
-  runDream,
-} from "./dream.js";
+import { type DreamProgress, type DreamRunRuntime, runDream } from "./dream.js";
 import {
   DreamProjectActivityStore,
   type DreamRerunRequest,
@@ -53,12 +45,7 @@ import {
   DreamCoordinator,
   DreamCoordinatorStore,
 } from "./dream-coordinator.js";
-import {
-  createDurableDreamModels,
-  createDurableDreamSeams,
-  type DreamRuntimeSeams,
-  openDurableDreamRuntime,
-} from "./dream-durable.js";
+import { createDurableDreamModels, openDurableDreamRuntime } from "./dream-durable.js";
 import {
   analyzeDreamInputs,
   applyNightlyOutcome,
@@ -123,8 +110,6 @@ export interface ExtensionOptions {
   readonly agentDir?: string;
   /** Project root read for `.pi/pi-dual-mem.json`; defaults to the process cwd. */
   readonly cwd?: string;
-  /** Override the dream model provider factory for tests. */
-  readonly createDreamProvider?: (ctx: ExtensionContext, config: DreamModelConfig) => DreamProvider;
   /** Override the durable dream runtime opener for tests. */
   readonly openDreamRuntime?: typeof openDurableDreamRuntime;
   /** Override the wall clock for nightly scheduler tests. */
@@ -184,7 +169,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const quarantine = new QuarantineStore(config.dataDir);
   const captureStore = new CaptureStore(config.dataDir);
   const provisionalStore = new ProvisionalStore(config.dataDir);
-  const checkpointStore = new LocalDreamCheckpointStore(config.dataDir);
   const coordinatorStore = new DreamCoordinatorStore(config.dataDir);
   const projectStateStore = new DreamProjectStateStore(config.dataDir);
   const manualRequestStore = new DreamManualRequestStore(config.dataDir);
@@ -284,7 +268,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     quarantine.configure(next.dataDir);
     captureStore.configure(next.dataDir);
     provisionalStore.configure(next.dataDir);
-    checkpointStore.configure(next.dataDir);
     nightlyStore.configure(next.dataDir);
     coordinatorStore.configure(next.dataDir);
     projectStateStore.configure(next.dataDir);
@@ -732,61 +715,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     });
     await stateWriteQueue;
   };
-  const createDreamRuntimeSeams = (
-    ctx: ExtensionContext,
-    input: {
-      readonly config: DualMemConfig;
-      readonly projectKey: string;
-      readonly model: DreamModelConfig;
-      readonly provider: DreamProvider;
-      readonly contextWindow?: number;
-    },
-  ): DreamRuntimeSeams | undefined => {
-    if (input.config.dream?.durable.enabled !== true) return undefined;
-    const fallbackExecutor = new LocalDreamExecutor({
-      provider: input.provider,
-      ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
-      descriptionLimit: input.config.descriptionCharLimit,
-      bodyLimit: input.config.entryBodyCharLimit,
-    });
-    return createDurableDreamSeams({
-      open: () =>
-        (options.openDreamRuntime ?? openDurableDreamRuntime)({
-          directory: join(
-            input.config.dataDir,
-            "dream-durable",
-            encodeProjectKey(input.projectKey),
-          ),
-          projectKey: input.projectKey,
-          model: input.model,
-          models: createDurableDreamModels(ctx.modelRegistry),
-          ...(input.contextWindow === undefined ? {} : { contextWindow: input.contextWindow }),
-          descriptionLimit: input.config.descriptionCharLimit,
-          bodyLimit: input.config.entryBodyCharLimit,
-        }),
-      fallbackExecutor,
-      fallbackCheckpointStore: checkpointStore,
-      onFallback: (message) =>
-        ctx.ui.notify(
-          `[pi-dual-mem] Durable dream runtime unavailable (${message}); falling back to the in-process executor.`,
-          "warning",
-        ),
-    });
-  };
-  const closeDreamRuntimeSeams = async (
-    ctx: ExtensionContext,
-    seams: DreamRuntimeSeams | undefined,
-  ): Promise<void> => {
-    if (seams === undefined) return;
-    try {
-      await seams.close();
-    } catch (error) {
-      ctx.ui.notify(
-        `[pi-dual-mem] Durable dream runtime close failed: ${error instanceof Error ? error.message : String(error)}`,
-        "warning",
-      );
-    }
-  };
   const openDreamRuntime = async (
     ctx: ExtensionContext,
     input: {
@@ -803,29 +731,37 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       input.model.provider,
       input.model.id,
     )?.contextWindow;
-    const provider = (options.createDreamProvider ?? createPiDreamProvider)(ctx, input.model);
-    const seams = createDreamRuntimeSeams(ctx, {
-      config: input.config,
-      projectKey: input.projectKey,
-      model: input.model,
-      provider,
-      ...(contextWindow === undefined ? {} : { contextWindow }),
-    });
-    if (seams !== undefined) {
-      return {
-        executor: seams.executor,
-        ...(seams.checkpointStore === undefined ? {} : { checkpointStore: seams.checkpointStore }),
-        ...(seams.progressRecord === undefined ? {} : { progressRecord: seams.progressRecord }),
-        close: () => closeDreamRuntimeSeams(ctx, seams),
-      };
-    }
-    return {
-      executor: new LocalDreamExecutor({
-        provider,
+    let runtime: Awaited<ReturnType<typeof openDurableDreamRuntime>>;
+    try {
+      runtime = await (options.openDreamRuntime ?? openDurableDreamRuntime)({
+        directory: join(input.config.dataDir, "dream-durable", encodeProjectKey(input.projectKey)),
+        projectKey: input.projectKey,
+        model: input.model,
+        models: createDurableDreamModels(ctx.modelRegistry),
         ...(contextWindow === undefined ? {} : { contextWindow }),
         descriptionLimit: input.config.descriptionCharLimit,
         bodyLimit: input.config.entryBodyCharLimit,
-      }),
+      });
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Durable dream runtime unavailable: ${detail}. Install or repair @earendil-works/pi-durable, verify dream.model, and check that the dream data directory is writable. The local dream fallback was removed.`,
+      );
+    }
+    return {
+      executor: runtime.executor,
+      checkpointStore: runtime.checkpointStore,
+      ...(runtime.progressRecord === undefined ? {} : { progressRecord: runtime.progressRecord }),
+      close: async () => {
+        try {
+          await runtime.close();
+        } catch (error) {
+          ctx.ui.notify(
+            `[pi-dual-mem] Durable dream runtime close failed: ${error instanceof Error ? error.message : String(error)}`,
+            "warning",
+          );
+        }
+      },
     };
   };
   const runScheduledDream = async (

@@ -35,16 +35,14 @@ describe("config schema parity", () => {
       );
     }
   });
-  it("defaults durable dreaming on in the schema", () => {
+  it("removes the old durable switch from the schema and keeps defaults", () => {
     const dream = schema.properties.dream as {
       properties: {
-        durable: { properties: { enabled: { default?: unknown } } };
+        durable?: unknown;
         candidateSummaryWindow: { default?: unknown };
       };
     };
-    const durable = dream.properties.durable;
-    expect(durable.properties.enabled.default).toBe(true);
-
+    expect(dream.properties.durable).toBeUndefined();
     const capture = schema.properties.capture as {
       properties: {
         window: { default?: unknown };

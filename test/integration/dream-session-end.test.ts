@@ -14,6 +14,7 @@ import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { ProvisionalStore } from "../../src/provisional-store.js";
 import { seedUserConfig } from "../support/config.js";
+import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -28,15 +29,21 @@ afterEach(async () => {
   roots.length = 0;
 });
 
+type DreamRuntimeStub = () => {
+  complete(prompt: string, signal?: AbortSignal): Promise<string>;
+};
+
 function sessionEndOptions(
   agentDir: string,
   cwd: string,
-  createDreamProvider: ExtensionOptions["createDreamProvider"],
+  createDreamRuntime: DreamRuntimeStub,
 ): ExtensionOptions {
   return {
     agentDir,
     cwd,
-    createDreamProvider,
+    openDreamRuntime: fakeDreamRuntimeOpener((prompt, signal) =>
+      createDreamRuntime().complete(prompt, signal),
+    ),
     sessionEndDebounceMs: 5,
     sessionEndMinIntervalMs: 0,
     now: () => new Date(2026, 11, 17, 12, 0, 0),
@@ -44,7 +51,7 @@ function sessionEndOptions(
 }
 
 async function setup(
-  createDreamProvider: ExtensionOptions["createDreamProvider"],
+  createDreamRuntime: DreamRuntimeStub,
   extraConfig: Record<string, unknown> = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-session-end-int-"));
@@ -55,13 +62,12 @@ async function setup(
     project: { key: PROJECT_KEY },
     dream: {
       model: { provider: "test", id: "dream-1" },
-      durable: { enabled: false },
       sessionEnd: { enabled: true },
     },
     ...extraConfig,
   });
   const fake = createFakePi();
-  piDualMemExtension(fake.api, sessionEndOptions(agentDir, root, createDreamProvider));
+  piDualMemExtension(fake.api, sessionEndOptions(agentDir, root, createDreamRuntime));
   const ctx = createFakeContext({ cwd: root, sessionId: "session-end-session" });
   return { root, dataDir, agentDir, fake, ctx };
 }
@@ -264,7 +270,6 @@ describe("session-end dream integration", () => {
       project: { key: PROJECT_KEY },
       dream: {
         model: { provider: "test", id: "dream-1" },
-        durable: { enabled: false },
         sessionEnd: { enabled: true },
       },
     });

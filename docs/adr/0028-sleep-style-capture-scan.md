@@ -97,15 +97,15 @@ ADR-0026 的手动做梦只读取当前会话最近 5 条用户消息，加上�
 
 ### 项目线程与 checkpoint
 
-- 每个项目维护一份持久 dream 线程 checkpoint（由 `DreamCheckpointStore` 管理，本地实现存于 `<dataDir>/dreams/projects/<encodeProjectKey(projectKey)>/checkpoint.json`）：只保存宿主状态——已扫描/待归档记录 id、轮次计数、最后成功时间等；不保存摘要替代消息。完整历史每轮都从 T0 记录（archive + records）重新构建并完整送入模型。
+- 每个项目维护一份持久 dream 线程 checkpoint（由 `DreamCheckpointStore` 管理，存储在项目 pi-durable 文档中；旧 `<dataDir>/dreams/projects/<encodeProjectKey(projectKey)>/checkpoint.json` 本地路径已不再使用）：只保存宿主状态——已扫描/待归档记录 id、轮次计数、最后成功时间等；不保存摘要替代消息。完整历史每轮都从 T0 记录（archive + records）重新构建并完整送入模型。
 - 不再设置固定字符预算，也不做摘要或裁剪旧轮次；每轮把完整历史一次性送给模型。调用前按目标模型的上下文窗口做保守检查：总输入（含输出预留）超出 `contextWindow` 时 fail closed——不调用模型、不写报告与候选、不消费记录，并通知明确错误（需换更大窗口模型或手动处理）；不得静默摘要、截断或丢弃历史。provider 前缀缓存只是成本/延迟优化，不作为正确性依赖。
 - 写入顺序与幂等：模型输出严格校验通过后，先原子写报告（临时文件 + rename）与暂存候选，再保存 checkpoint（把本批 record id 记入待归档集合），最后把记录移到 `archive/` 并保存最终 checkpoint。恢复时先处理 checkpoint 的待归档集合：能移动的记录补归档后保存 checkpoint；若仍有记录无法移动，保留待归档集合，立即以 `ok: false` 失败退出（不调用模型、不写报告/候选），通知警告并释放锁。若本次只完成补归档且没有新的可扫描活跃记录，则直接成功结束（不调用模型、不写报告），保留 `rounds`。归档完成但最终 checkpoint 保存失败会直接抛错；下次恢复按待归档集合补归档并跳过模型。报告写入失败返回 `ok: false`，不归档、不推进 `rounds`；恢复或最终 checkpoint 保存失败不再静默吞掉。
 
 ### 执行接缝
 
-- `DreamExecutor`：输入 `DreamRunInput`（projectKey/root、完整历史 T0 与本次扫描窗口记录、记忆库/用量/确定性线索、候选摘要、checkpoint 状态、预算约束），返回通过共享严格校验的 `DreamRunResult`（`report` 与 `candidates`）。当前本地实现 `LocalDreamExecutor` 负责拼提示词、调用 `ctx.modelRegistry` 与解析校验；默认 `DurableDreamExecutor`（ADR-0031，初始化失败可回退）接入 pi-durable 的 Harness/Conversation/Task，宿主扫描、消费与候选写入逻辑不变；适配实现放在 `src/dream-durable.ts`（`DurableDreamExecutor` 与 `DurableDreamCheckpointStore` 在未打开 pi-durable 运行时 fail closed，防止另行重写一套）。
-- `DreamCheckpointStore`：提供项目级线程状态的 `load`/`save`；默认由 pi-durable 文档存储适配；显式关闭 `dream.durable` 或初始化失败时使用本地文件实现（ADR-0031）。
-- 不新增公共 `DreamModel` 接口；`DreamProvider.complete(prompt)` 保留在 `LocalDreamExecutor` 内部。T0/T1 文件存储、候选校验与隔离、确认写入、报告生成继续使用普通函数和现有存储，不为假设中的未来运行时做额外抽象。
+- `DreamExecutor`：输入 `DreamRunInput`（projectKey/root、完整历史 T0 与本次扫描窗口记录、记忆库/用量/确定性线索、候选摘要、checkpoint 状态、预算约束），返回通过共享严格校验的 `DreamRunResult`（`report` 与 `candidates`）。`DurableDreamExecutor`（ADR-0031）接入 pi-durable 的 Harness/Conversation/Task 并负责拼提示词、解析与校验；宿主扫描、消费与候选写入逻辑不变。适配实现放在 `src/dream-durable.ts`；pi-durable 是唯一运行时，包缺失或初始化失败时失败关闭并返回可操作错误（ADR-0031）。
+- `DreamCheckpointStore`：提供项目级线程状态的 `load`/`save`；由 pi-durable 文档存储适配（`DurableDreamCheckpointStore`），不再有本地文件实现或回退（ADR-0031）。
+- 不新增公共模型接口；模型调用只发生在 pi-durable 运行时内。T0/T1 文件存储、候选校验与隔离、确认写入、报告生成继续使用普通函数和现有存储，不为假设中的未来运行时做额外抽象。
 ### 候选暂存池（T1）
 
 - 新增项目级持久候选池：

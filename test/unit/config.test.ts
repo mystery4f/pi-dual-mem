@@ -229,7 +229,6 @@ describe("nightly dream config", () => {
       model: null,
       nightly: { enabled: false, at: "03:00" },
       sessionEnd: { enabled: false },
-      durable: { enabled: false },
       candidateSummaryWindow: 120,
     });
   });
@@ -303,47 +302,17 @@ describe("session-end dream config", () => {
   });
 });
 
-describe("durable dream config", () => {
-  it("defaults on and enables only with a dream model", () => {
-    expect(resolveConfig({}).dream?.durable).toEqual({ enabled: false });
-    const enabled = resolveConfig({
-      dream: {
-        model: { provider: "test", id: "dream-1" },
-        durable: { enabled: true },
-      },
-    });
-    expect(enabled.dream?.durable).toEqual({ enabled: true });
-    expect(enabled.warnings).toEqual([]);
-    const defaulted = resolveConfig({ dream: { model: { provider: "test", id: "dream-1" } } });
-    expect(defaulted.dream?.durable).toEqual({ enabled: true });
-    const empty = resolveConfig({
-      dream: {
-        model: { provider: "test", id: "dream-1" },
-        durable: {},
-      },
-    });
-    expect(empty.dream?.durable).toEqual({ enabled: true });
-    const disabled = resolveConfig({
+describe("removed durable dream config", () => {
+  it("ignores the removed dream.durable switch without crashing", () => {
+    const config = resolveConfig({
       dream: {
         model: { provider: "test", id: "dream-1" },
         durable: { enabled: false },
       },
     });
-    expect(disabled.dream?.durable).toEqual({ enabled: false });
-    const withoutModel = resolveConfig({ dream: { durable: { enabled: true } } });
-    expect(withoutModel.dream?.durable).toEqual({ enabled: false });
-    expect(withoutModel.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
-  });
-
-  it("rejects invalid durable shapes and extra keys", () => {
-    const invalid = resolveConfig({
-      dream: {
-        model: { provider: "test", id: "dream-1" },
-        durable: { enabled: true, cacheRetention: "short" },
-      },
-    });
-    expect(invalid.dream?.durable).toEqual({ enabled: false });
-    expect(invalid.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
+    expect(config.dream?.model).toEqual({ provider: "test", id: "dream-1" });
+    expect(config.dream).not.toHaveProperty("durable");
+    expect(config.warnings).toEqual([]);
   });
 });
 describe("debug config", () => {

@@ -1,9 +1,9 @@
 /**
- * Optional @earendil-works/pi-durable backed dream runtime.
+ * @earendil-works/pi-durable backed dream runtime.
  *
- * The package is loaded dynamically so pi-dual-mem keeps working without it:
- * when the package is missing or initialization fails, the host falls back to
- * the in-process LocalDreamExecutor and local checkpoint store with a warning.
+ * The package is loaded dynamically so the plugin can report an actionable
+ * error when it is missing, but there is no in-process fallback: opening the
+ * runtime must succeed or the dream run fails closed.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type {
@@ -44,7 +44,7 @@ function abortError(): Error {
 }
 
 export const DREAM_DURABLE_UNAVAILABLE_MESSAGE =
-  "Durable dream runtime is not open; call openDurableDreamRuntime() or configure dream.durable with @earendil-works/pi-durable installed";
+  "Durable dream runtime is not open; call openDurableDreamRuntime() before running a dream (local fallback was removed)";
 
 export type DurableModuleLoader = (specifier: string) => Promise<unknown>;
 
@@ -104,7 +104,7 @@ async function loadModule<T>(loader: DurableModuleLoader, specifier: string): Pr
     return (await loader(specifier)) as T;
   } catch (error) {
     throw new DurableDreamUnavailableError(
-      `Optional dependency ${specifier} is unavailable: ${errorText(error)}`,
+      `Optional dependency ${specifier} is unavailable: ${errorText(error)}. Install @earendil-works/pi-durable to enable dreaming.`,
     );
   }
 }
@@ -429,7 +429,7 @@ export async function openDurableDreamRuntime(
     await storage?.close(context).catch(() => undefined);
     if (error instanceof DurableDreamUnavailableError) throw error;
     throw new DurableDreamUnavailableError(
-      `pi-durable dream runtime could not be initialized: ${errorText(error)}`,
+      `pi-durable dream runtime could not be initialized: ${errorText(error)}. Check that dream.model is valid and the dream data directory is writable.`,
     );
   }
 }
@@ -476,77 +476,4 @@ export class DurableDreamCheckpointStore implements DreamCheckpointStore {
     }
     await this.runtime.checkpointStore.save(projectKey, checkpoint);
   }
-}
-
-export interface DurableDreamFallbackOptions {
-  readonly open: () => Promise<DurableDreamRuntime>;
-  readonly fallbackExecutor: DreamExecutor;
-  readonly fallbackCheckpointStore: DreamCheckpointStore;
-  readonly onFallback?: (message: string) => void;
-}
-
-export interface DreamRuntimeSeams {
-  readonly executor: DreamExecutor;
-  readonly checkpointStore: DreamCheckpointStore;
-  readonly progressRecord?: DreamProgressRecord;
-  close(): Promise<void>;
-}
-
-/**
- * Open the durable runtime lazily on first use (after runDream acquires its
- * lock), and fall back once to the in-process seams when open fails.
- */
-export function createDurableDreamSeams(options: DurableDreamFallbackOptions): DreamRuntimeSeams {
-  let runtimePromise: Promise<DurableDreamRuntime | undefined> | undefined;
-
-  const getRuntime = (): Promise<DurableDreamRuntime | undefined> => {
-    if (runtimePromise === undefined) {
-      runtimePromise = options.open().catch((error: unknown) => {
-        options.onFallback?.(errorText(error));
-        return undefined;
-      });
-    }
-    return runtimePromise;
-  };
-
-  return {
-    executor: {
-      run: async (
-        input: DreamRunInput,
-        onStage?: (stage: DreamExecutorStage) => void,
-        signal?: AbortSignal,
-      ): Promise<DreamExecutorResult> => {
-        const runtime = await getRuntime();
-        return runtime === undefined
-          ? options.fallbackExecutor.run(input, onStage, signal)
-          : runtime.executor.run(input, onStage, signal);
-      },
-    },
-    progressRecord: {
-      record: async (progress: DreamProgress): Promise<void> => {
-        const runtime = await getRuntime();
-        await runtime?.progressRecord?.record(progress);
-      },
-    },
-    checkpointStore: {
-      load: async (projectKey: string): Promise<DreamCheckpoint> => {
-        const runtime = await getRuntime();
-        return runtime === undefined
-          ? options.fallbackCheckpointStore.load(projectKey)
-          : runtime.checkpointStore.load(projectKey);
-      },
-      save: async (projectKey: string, checkpoint: DreamCheckpoint): Promise<void> => {
-        const runtime = await getRuntime();
-        if (runtime === undefined) {
-          await options.fallbackCheckpointStore.save(projectKey, checkpoint);
-          return;
-        }
-        await runtime.checkpointStore.save(projectKey, checkpoint);
-      },
-    },
-    close: async () => {
-      const runtime = await runtimePromise;
-      if (runtime !== undefined) await runtime.close();
-    },
-  };
 }

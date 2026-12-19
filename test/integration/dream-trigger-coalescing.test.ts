@@ -16,6 +16,7 @@ import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import { DreamManualRequestStore } from "../../src/dream-state.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
+import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -100,7 +101,6 @@ const coordinatorOptions = {
 function dreamConfig(extra: Record<string, unknown> = {}) {
   return {
     model: { provider: "test", id: "dream-1" },
-    durable: { enabled: false },
     ...extra,
   };
 }
@@ -112,18 +112,16 @@ describe("project trigger coalescing", () => {
       dream: dreamConfig({ sessionEnd: { enabled: true } }),
     });
     let prompts = 0;
-    const provider = () => ({
-      async complete() {
-        prompts += 1;
-        return JSON.stringify({ report: "quiet window report", candidates: [] });
-      },
-    });
+    const complete = async () => {
+      prompts += 1;
+      return JSON.stringify({ report: "quiet window report", candidates: [] });
+    };
     const options = {
       ...coordinatorOptions,
       sessionEndDebounceMs: 60,
       sessionEndMinIntervalMs: 0,
       sessionEndPollMs: 10,
-      createDreamProvider: provider,
+      openDreamRuntime: fakeDreamRuntimeOpener(complete),
       now: () => new Date(2026, 11, 17, 12, 0, 0),
     };
     const sessionA = createSession(root, agentDir, options, "quiet-a");
@@ -213,30 +211,28 @@ describe("project trigger coalescing", () => {
       sessionEndPollMs: 5,
       nightlyPollMs: 10,
       now: () => now,
-      createDreamProvider: () => ({
-        async complete(_prompt, signal) {
-          promptsA += 1;
-          if (promptsA === 1) {
-            markFirstStarted();
-            return await new Promise<string>((resolve, reject) => {
-              const abort = (): void => {
-                const error = new Error("provider aborted");
-                error.name = "AbortError";
-                reject(error);
-              };
-              if (signal?.aborted) {
-                abort();
-                return;
-              }
-              signal?.addEventListener("abort", abort, { once: true });
-              void firstGate.then((value) => {
-                signal?.removeEventListener("abort", abort);
-                resolve(value);
-              });
+      openDreamRuntime: fakeDreamRuntimeOpener(async (_prompt, signal) => {
+        promptsA += 1;
+        if (promptsA === 1) {
+          markFirstStarted();
+          return await new Promise<string>((resolve, reject) => {
+            const abort = (): void => {
+              const error = new Error("provider aborted");
+              error.name = "AbortError";
+              reject(error);
+            };
+            if (signal?.aborted) {
+              abort();
+              return;
+            }
+            signal?.addEventListener("abort", abort, { once: true });
+            void firstGate.then((value) => {
+              signal?.removeEventListener("abort", abort);
+              resolve(value);
             });
-          }
-          return JSON.stringify({ report: "coalesced follow-up report", candidates: [] });
-        },
+          });
+        }
+        return JSON.stringify({ report: "coalesced follow-up report", candidates: [] });
       }),
     };
     const sessionA = createSession(root, agentDir, optionsA, "coalesce-a");
@@ -245,11 +241,9 @@ describe("project trigger coalescing", () => {
       agentDir,
       {
         ...optionsA,
-        createDreamProvider: () => ({
-          async complete() {
-            promptsB += 1;
-            return JSON.stringify({ report: "non-leader report", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async () => {
+          promptsB += 1;
+          return JSON.stringify({ report: "non-leader report", candidates: [] });
         }),
       },
       "coalesce-b",
@@ -337,11 +331,9 @@ describe("project trigger coalescing", () => {
       ...coordinatorOptions,
       nightlyPollMs: 10,
       now: () => now,
-      createDreamProvider: () => ({
-        async complete() {
-          promptsA += 1;
-          return JSON.stringify({ report: "single writer report", candidates: [] });
-        },
+      openDreamRuntime: fakeDreamRuntimeOpener(async () => {
+        promptsA += 1;
+        return JSON.stringify({ report: "single writer report", candidates: [] });
       }),
     };
     const sessionA = createSession(root, agentDir, optionsA, "writer-a");
@@ -350,11 +342,9 @@ describe("project trigger coalescing", () => {
       agentDir,
       {
         ...optionsA,
-        createDreamProvider: () => ({
-          async complete() {
-            promptsB += 1;
-            return JSON.stringify({ report: "non-owner report", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async () => {
+          promptsB += 1;
+          return JSON.stringify({ report: "non-owner report", candidates: [] });
         }),
       },
       "writer-b",
@@ -450,11 +440,9 @@ describe("project trigger coalescing", () => {
         ...coordinatorOptions,
         nightlyPollMs: 10,
         now: () => now,
-        createDreamProvider: () => ({
-          async complete(prompt) {
-            prompts.push(prompt);
-            return JSON.stringify({ report: "next nightly report", candidates: [] });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+          prompts.push(prompt);
+          return JSON.stringify({ report: "next nightly report", candidates: [] });
         }),
       },
       "missed-window",

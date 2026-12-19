@@ -4,13 +4,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it } from "vitest";
 import type { CaptureRecord } from "../../src/capture-store.js";
 import {
   buildDreamPrompt,
   computeDeterministicFindings,
-  createPiDreamProvider,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
   validateDreamOutput,
@@ -373,75 +371,5 @@ describe("dream output validation", () => {
       validationOptions,
     );
     expect(result.ok).toBe(false);
-  });
-});
-
-describe("dream model provider", () => {
-  it("passes the configured thinking level as reasoning to streamSimple", async () => {
-    const calls: Array<{ options?: Record<string, unknown> }> = [];
-    const ctx = {
-      modelRegistry: {
-        find: () => ({ provider: "magpie", id: "group/free-mini" }),
-        hasConfiguredAuth: () => true,
-        streamSimple: (_model: unknown, _context: unknown, options: Record<string, unknown>) => {
-          calls.push({ options });
-          return {
-            result: async () => ({ content: [{ type: "text", text: "report" }] }),
-          };
-        },
-      },
-    } as unknown as ExtensionContext;
-    const provider = createPiDreamProvider(ctx, {
-      provider: "magpie",
-      id: "group/free-mini",
-      thinking: "high",
-    });
-    await expect(provider.complete("prompt")).resolves.toBe("report");
-    expect(calls[0]?.options).toMatchObject({ reasoning: "high", cacheRetention: "none" });
-    const defaultProvider = createPiDreamProvider(ctx, {
-      provider: "magpie",
-      id: "group/free-mini",
-    });
-    await defaultProvider.complete("prompt");
-    expect(calls[1]?.options).not.toHaveProperty("reasoning");
-  });
-  it("aborts and rejects when the model stream hangs", async () => {
-    let signal: AbortSignal | undefined;
-    const ctx = {
-      modelRegistry: {
-        find: () => ({ provider: "magpie", id: "group/free-mini" }),
-        hasConfiguredAuth: () => true,
-        streamSimple: (_model: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
-          signal = options.signal;
-          return { result: () => new Promise<never>(() => {}) };
-        },
-      },
-    } as unknown as ExtensionContext;
-    const provider = createPiDreamProvider(ctx, { provider: "magpie", id: "group/free-mini" }, 20);
-    await expect(provider.complete("prompt")).rejects.toThrow("timed out after 20ms");
-    expect(signal?.aborted).toBe(true);
-  });
-  it("aborts the model stream when the caller signal aborts", async () => {
-    let streamSignal: AbortSignal | undefined;
-    const ctx = {
-      modelRegistry: {
-        find: () => ({ provider: "magpie", id: "group/free-mini" }),
-        hasConfiguredAuth: () => true,
-        streamSimple: (_model: unknown, _context: unknown, options: { signal?: AbortSignal }) => {
-          streamSignal = options.signal;
-          return { result: () => new Promise<never>(() => {}) };
-        },
-      },
-    } as unknown as ExtensionContext;
-    const provider = createPiDreamProvider(
-      ctx,
-      { provider: "magpie", id: "group/free-mini" },
-      5_000,
-    );
-    const controller = new AbortController();
-    const pending = provider.complete("prompt", controller.signal);
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(streamSignal?.aborted).toBe(true);
   });
 });

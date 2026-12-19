@@ -364,7 +364,7 @@ Run `git --no-pager status -sb` before editing files.
 
 生命周期：save 通过临时文件+重命名写入 `<id>.json`；已有 id 保留之前的状态和创建时间，同时更新内容；拒绝把 `status: "refused"` 写入活动文件，保留文本和判定供以后的 dream 摘要和冲突检查使用；确认把文件移动到 `archive/`；`listActive()` 忽略损坏文件。候选变更按候选文件串行化，使用 `active/<id>.json.lock`（携带 token、pid 与时间戳；30 秒无更新视为陈旧；调用方最长等待 5 秒）：save、拒绝、归档与 `withPendingCandidate` 确认事务可跨会话安全进行，确认持有锁完成记忆写入与归档，并发确认/拒绝只有一个成功，失败方返回 stale。`runDream` 在开始时快照活跃候选签名，保存阶段跳过已消失的签名，因此扫描或模型等待期间被确认的候选不会被重新创建；保存返回 refused 判定时记 `refused-collision` 且不入队。活动和归档文件没有自动过期；拒绝记录有意留在 `active/` 中作为持久判定，归档文件不会被活动列表加载。
 
-### Dream 运行：`<dataDir>/dreams/` 和项目 checkpoint
+### Dream 运行：`<dataDir>/dreams/` 和 durable checkpoint
 
 `src/dream.ts` 协调手动 `/dual-mem dream-run`。它通过 `acquireDreamLock()` 获取项目租约锁 `<dataDir>/captures/<encoded-key>/dream.lock`；竞争运行会收到 `"Dream is already running for this project."`。锁带唯一 token，并每 30 秒刷新一次 mtime；连续 10 分钟没有刷新的锁视为陈旧，通过原子 rename 移走后重新检查再接管。释放时只删除 token 仍匹配的锁，写入型阶段前也会校验锁仍属于本次运行。
 
@@ -372,12 +372,12 @@ Run `git --no-pager status -sb` before editing files.
 
 - 写 Markdown 报告 `<dataDir>/dreams/<timestamp>.md`，包含宿主生成的摘要/头部、确定性发现、模型报告和候选说明；文件名时间戳是 UTC，`:` 和 `.` 替换为 `-`；
 - 在共享扫描器之后，把接受的候选保存到 `provisional/<encoded-key>/active/`，把不安全的候选保存到 `quarantine/`；
-- 更新 `<dataDir>/dreams/projects/<encoded-key>/checkpoint.json`；
+- 更新 pi-durable 项目 session 文档中的 checkpoint；
 - 把实际消费的扫描记录从 `records/` 移动到 `archive/`，并从 checkpoint 的 `pendingArchive` 中清除成功处理的归档 id。
 
 报告通过临时文件 + 重命名原子写入；如果报告写入失败，运行返回 `ok: false`、发出警告，并在更新 checkpoint 或消费归档之前停止，把 capture 留在活动区供下次尝试。报告是面向用户的历史，不会作为 dream 输入读回。它们会累积且没有自动清理；旧报告可以手动归档或删除，不影响条目或 checkpoint。
 
-Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文件+重命名）：
+Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存在项目 pi-durable session 文档）：
 
 ```json
 {
@@ -391,7 +391,7 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 }
 ```
 
-缺失或无法解析的 checkpoint 会归一化为全新的初始 checkpoint（version 1、rounds 0、空 id 列表），因此损坏是静默的，并会丢失恢复/幂等状态。Checkpoint 文件在 dream 锁下写入；dream 运行活动期间不要删除它们。报告、checkpoint 和锁可以安全查看；删除 checkpoint 会丢失运行历史/幂等元数据，但不丢失记忆条目；删除活动 capture 可能丢失从未扫描过的观察。
+缺失或无法解析的 checkpoint 会归一化为全新的初始 checkpoint（version 1、rounds 0、空 id 列表），因此损坏是静默的，并会丢失恢复/幂等状态。Checkpoint 状态在 dream 锁下写入项目的 pi-durable session 文档；dream 运行活动期间不要删除它。报告、checkpoint 和锁可以安全查看；删除 checkpoint 会丢失运行历史/幂等元数据，但不丢失记忆条目；删除活动 capture 可能丢失从未扫描过的观察。
 
 恢复采用失败关闭式，且与正常扫描分开。扫描活跃记录前，运行会先重试 checkpoint 的 `pendingArchive` id：成功归档的 id 会被清空并保存；只要有 id 无法移动，就保留待归档集合，直接返回 `ok: false`，不调用模型、不写报告并释放锁。恢复期间或最终归档后的 checkpoint 保存错误会向上抛出，不再静默吞掉。补归档完成后如果没有活跃 capture，运行会成功结束且不调用模型、不写报告，`rounds` 保持不变；如果还有新的活跃记录，则继续正常扫描。最终归档后 checkpoint 保存失败时，下次恢复会把已移走的 id 当作已处理并跳过模型。
 
@@ -409,7 +409,7 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存时临时文
 
 ### Durable dream 运行时：`<dataDir>/dream-durable/<encoded-key>/`
 
-当 `dream.model` 有效且 `dream.durable.enabled` 为 true（默认）时，`src/dream-durable.ts` 的 `openDurableDreamRuntime()` 会惰性加载 `@earendil-works/pi-durable`，在该项目目录打开 JSONL 存储，并在 session doc 中维护项目键到单个 conversation 及其 `DreamCheckpoint` 的映射。每次运行都会按当前 `dream.model`（provider/id/thinking）重新配置 conversation，并在提交构建好的提示词前重置对话；支持时使用稳定 session id 和 `cacheRetention: "short"`。当 `dream.durable.enabled` 为 false，或依赖包不可用/初始化失败时，运行使用进程内执行器和本地 checkpoint 存储；初始化失败会显示警告。适配层只替换执行与 checkpoint 持久化；T0/T1 存储、锁、候选校验、报告和人工确认边界保持不变。`/dual-mem dream-view`（`src/dream-view.ts`、`src/ui/dream-view-panel.ts`）以只读方式浏览该目录：列出 `<dataDir>/dream-durable/` 下的项目目录（当前配置的项目优先，其余按名称排序），用 `openNodeJsonlStorage(..., { readOnly: true })` 打开所选项目，展示运行时文档记录的实时 dream 进度（阶段、模型、记录与候选计数、错误、报告路径）、checkpoint 元数据和 conversation 条目（类型、日期和完整文本），从不写入、修复或改动 durable 文件。打开项目期间每约一秒用只读轮询重新读取（`src/ui/dream-view-refresh.ts`；同一时间只跑一次读取，离开详情视图或关闭面板即停止），运行中的 dream 进度和新条目无需重新打开即可出现；面板按内容宽度缓存换行结果（`src/ui/wrapped-lines.ts`）并只渲染可见视口，滚动大转录不会整体重新换行。
+当 `dream.model` 有效时，`src/dream-durable.ts` 的 `openDurableDreamRuntime()` 会惰性加载 `@earendil-works/pi-durable`，在该项目目录打开 JSONL 存储，并在 session doc 中维护项目键到单个 conversation 及其 `DreamCheckpoint` 的映射。pi-durable 是唯一 dream 运行时：`dream.durable.enabled` 与进程内执行器/checkpoint 回退已移除；依赖包缺失或初始化失败时失败关闭，返回可操作的安装/修复错误并说明本地 dream 回退已移除，不调用模型、不写报告/候选、不消费 capture。已有 durable 数据无需迁移保持可读；`dreams/projects/` 下遗留的旧本地 checkpoint 文件保持原样但不再读取。每次运行都会按当前 `dream.model`（provider/id/thinking）重新配置 conversation，并在提交构建好的提示词前重置对话；支持时使用稳定 session id 和 `cacheRetention: "short"`。适配层只替换执行与 checkpoint 持久化；T0/T1 存储、锁、候选校验、报告和人工确认边界保持不变。`/dual-mem dream-view`（`src/dream-view.ts`、`src/ui/dream-view-panel.ts`）以只读方式浏览该目录：列出 `<dataDir>/dream-durable/` 下的项目目录（当前配置的项目优先，其余按名称排序），用 `openNodeJsonlStorage(..., { readOnly: true })` 打开所选项目，展示运行时文档记录的实时 dream 进度（阶段、模型、记录与候选计数、错误、报告路径）、checkpoint 元数据和 conversation 条目（类型、日期和完整文本），从不写入、修复或改动 durable 文件。打开项目期间每约一秒用只读轮询重新读取（`src/ui/dream-view-refresh.ts`；同一时间只跑一次读取，离开详情视图或关闭面板即停止），运行中的 dream 进度和新条目无需重新打开即可出现；面板按内容宽度缓存换行结果（`src/ui/wrapped-lines.ts`）并只渲染可见视口，滚动大转录不会整体重新换行。
 
 ## 所有权和数据流
 
@@ -425,13 +425,12 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► quarantine/<id>.json（不安全提案）
                              ├─► provisional/active/<id>.json（T1 待处理/拒绝）
                              ├─► dreams/<timestamp>.md
-                             ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json（夜间触发状态）
                              ├─► dreams/coordinator/<project>.json（项目 dream 协调者租约）
                              ├─► dreams/state/<project>.json（共享项目 dream 活动/最近状态）
                              ├─► dreams/requests/<project>.json（合并手动 dream 请求）
                              ├─► dreams/session-end/<project>.json（会话结束触发状态）
-                             ├─► dream-durable/<project>/（默认 pi-durable conversation + checkpoint）
+                             ├─► dream-durable/<project>/（pi-durable conversation + checkpoint；唯一 dream 运行时）
                              └─► captures/archive/<id>.json（已消费）
                                       │
 provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
@@ -464,7 +463,7 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 | `provisional/<key>/archive/*.json` | 手动归档/删除 | 候选审计历史丢失；活动候选不受影响 |
 | `provisional/<key>/active/*.json` | 只在想丢弃待处理/拒绝候选时删除 | 待处理候选或持久拒绝判定丢失 |
 | `dreams/*.md` | 归档/删除旧报告 | 报告历史丢失；条目/checkpoint 不受影响 |
-| `dreams/projects/<key>/checkpoint.json` | 运行期间不要删除；手动编辑前备份 | 下次加载从新 checkpoint 开始；丢失轮次和归档重试状态 |
+| `dreams/projects/<key>/checkpoint.json` | 已移除本地回退留下的旧 checkpoint；没有旧版本运行时活动时可安全删除 | 当前运行时把 checkpoint 存在 `dream-durable/<key>/`；删除旧文件只丢失旧本地恢复状态 |
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
 | `dreams/session-end/<key>.json` | 没有会话结束运行时可安全删除；下个会话会重建基线 | 丢失上次活动基线与错误信息；条目/报告不受影响 |
 | `dreams/coordinator/<key>.json` | 仅在无 dream 运行且无协调者会话活动时删除；下一个 leader 会重建 | 租约所有权丢失；仍在运行的会话会以新 token 重建租约并失去写入权 |

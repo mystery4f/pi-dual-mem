@@ -14,6 +14,7 @@ import { CaptureStore } from "../../src/capture-store.js";
 import { DreamProjectStateStore } from "../../src/dream-state.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
+import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -58,7 +59,6 @@ function baseConfig(extra: Record<string, unknown> = {}) {
     domains: { definitions: { git: "Git conventions" }, defaults: ["git"] },
     dream: {
       model: { provider: "test", id: "dream-1" },
-      durable: { enabled: false },
       sessionEnd: { enabled: false },
     },
     ...extra,
@@ -141,22 +141,21 @@ describe("shared project dream state across sessions", () => {
     });
     let promptsA = 0;
     let promptsB = 0;
-    const provider = (counter: () => void) => ({
-      async complete() {
+    const openFor = (counter: () => void) =>
+      fakeDreamRuntimeOpener(async () => {
         counter();
         return gate;
-      },
-    });
+      });
     const sessionA = createSession(
       root,
       agentDir,
-      { ...coordinatorOptions, createDreamProvider: () => provider(() => (promptsA += 1)) },
+      { ...coordinatorOptions, openDreamRuntime: openFor(() => (promptsA += 1)) },
       "session-a",
     );
     const sessionB = createSession(
       root,
       agentDir,
-      { ...coordinatorOptions, createDreamProvider: () => provider(() => (promptsB += 1)) },
+      { ...coordinatorOptions, openDreamRuntime: openFor(() => (promptsB += 1)) },
       "session-b",
     );
     await sessionA.fake.emit(
@@ -351,10 +350,8 @@ describe("shared project dream state across sessions", () => {
         agentDir,
         {
           ...coordinatorOptions,
-          createDreamProvider: () => ({
-            async complete() {
-              throw new Error("provider must not run on lock contention");
-            },
+          openDreamRuntime: fakeDreamRuntimeOpener(async () => {
+            throw new Error("provider must not run on lock contention");
           }),
         },
         "contending-session",

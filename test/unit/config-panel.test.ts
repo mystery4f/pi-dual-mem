@@ -150,7 +150,6 @@ describe("ConfigPanel", () => {
       "Nightly dream",
       "Nightly dream time",
       "Session-end dream",
-      "Durable dream runtime",
       "Candidate summary window",
       "Semantic",
       "Semantic search provider",

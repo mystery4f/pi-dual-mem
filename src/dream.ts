@@ -7,7 +7,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type CaptureRecord, CaptureStore } from "./capture-store.js";
@@ -16,7 +16,6 @@ import {
   DEFAULT_CANDIDATE_SUMMARY_WINDOW,
   DEFAULT_CAPTURE_WINDOW,
   DEFAULT_CURATE_MAX_PENDING,
-  type DreamModelConfig,
   type DualMemConfig,
 } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
@@ -36,7 +35,6 @@ import {
   type PendingWrites,
   readPendingTally,
 } from "./pending.js";
-import { encodeProjectKey } from "./project-key.js";
 import {
   effectiveProvenance,
   type ProvenanceLevel,
@@ -57,12 +55,8 @@ export const DREAM_MAX_CANDIDATES = 10;
 export const DREAM_MAX_REASON_CHARS = 200;
 export const DREAM_MAX_FINDINGS_PER_SECTION = 8;
 export const DREAM_STALE_DAYS = 30;
-export const DREAM_PROVIDER_TIMEOUT_MS = 180_000;
 export const DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS = 8_192;
 const DREAM_STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
-export interface DreamProvider {
-  complete(prompt: string, signal?: AbortSignal): Promise<string>;
-}
 
 export interface DreamEntrySnapshot {
   readonly location: MemoryLocation;
@@ -238,7 +232,6 @@ export interface DreamRunOptions {
   readonly provenance?: ProvenanceStore;
   readonly quarantine?: QuarantineStore;
   readonly usage?: UsageStore;
-  readonly provider?: DreamProvider;
   readonly modelLabel: string;
   readonly previousError?: string;
   readonly extraNotes?: readonly string[];
@@ -992,47 +985,6 @@ export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamChec
   };
 }
 
-export class LocalDreamCheckpointStore implements DreamCheckpointStore {
-  private dataDir: string;
-
-  constructor(dataDir: string) {
-    this.dataDir = dataDir;
-  }
-
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return join(
-      this.dataDir,
-      "dreams",
-      "projects",
-      encodeProjectKey(projectKey),
-      "checkpoint.json",
-    );
-  }
-
-  async load(projectKey: string): Promise<DreamCheckpoint> {
-    try {
-      const parsed: unknown = JSON.parse(await readFile(this.pathFor(projectKey), "utf8"));
-      return normalizeCheckpoint(parsed, projectKey);
-    } catch {
-      return normalizeCheckpoint(undefined, projectKey);
-    }
-  }
-
-  async save(projectKey: string, checkpoint: DreamCheckpoint): Promise<void> {
-    const path = this.pathFor(projectKey);
-    await mkdir(join(this.dataDir, "dreams", "projects", encodeProjectKey(projectKey)), {
-      recursive: true,
-    });
-    const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
-    await writeFile(temp, `${JSON.stringify(checkpoint, null, 2)}\n`, "utf8");
-    await rename(temp, path);
-  }
-}
-
 export type DreamExecutorStage = "provider" | "validation" | "context";
 
 export class DreamExecutorError extends Error {
@@ -1088,47 +1040,6 @@ export function validateDreamResult(
   });
   if (!validated.ok) throw new DreamExecutorError("validation", validated.error);
   return { report: validated.report, proposals: validated.proposals };
-}
-
-export interface LocalDreamExecutorOptions {
-  readonly provider: DreamProvider;
-  readonly contextWindow?: number;
-  readonly descriptionLimit?: number;
-  readonly bodyLimit?: number;
-}
-
-export class LocalDreamExecutor implements DreamExecutor {
-  private readonly options: LocalDreamExecutorOptions;
-
-  constructor(options: LocalDreamExecutorOptions) {
-    this.options = options;
-  }
-
-  async run(
-    input: DreamRunInput,
-    onStage?: (stage: DreamExecutorStage) => void,
-    signal?: AbortSignal,
-  ): Promise<DreamExecutorResult> {
-    const prompt = buildDreamPrompt(input);
-    assertDreamPromptFitsContext(prompt, this.options.contextWindow ?? input.contextWindow);
-    throwIfDreamAborted(signal);
-    let raw: string;
-    onStage?.("provider");
-    try {
-      raw = await this.options.provider.complete(prompt, signal);
-      throwIfDreamAborted(signal);
-    } catch (error) {
-      if (isAbortError(error)) throw error;
-      throw new DreamExecutorError("provider", errorMessage(error));
-    }
-    onStage?.("validation");
-    return validateDreamResult(raw, input, {
-      ...(this.options.descriptionLimit === undefined
-        ? {}
-        : { descriptionLimit: this.options.descriptionLimit }),
-      ...(this.options.bodyLimit === undefined ? {} : { bodyLimit: this.options.bodyLimit }),
-    });
-  }
 }
 
 export async function executeProvisionalCandidate(
@@ -1270,7 +1181,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     pendingShared: pendingTally.shared,
     pendingLocal: pendingTally.local,
   });
-  let checkpointStore = options.checkpointStore ?? new LocalDreamCheckpointStore(config.dataDir);
+  let checkpointStore = options.checkpointStore;
   let sessionId = "unknown-session";
   try {
     sessionId = ctx.sessionManager.getSessionId();
@@ -1308,6 +1219,11 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     if (runtime !== undefined) {
       if (runtime.checkpointStore !== undefined) checkpointStore = runtime.checkpointStore;
       if (runtime.progressRecord !== undefined) progressRecord = runtime.progressRecord;
+    }
+    if (checkpointStore === undefined) {
+      throw new Error(
+        "Dream requires an opened durable runtime or an explicit checkpoint store; the local checkpoint fallback was removed.",
+      );
     }
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
@@ -1404,17 +1320,11 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       captureWindow,
       ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
     };
-    let executor = runtime?.executor ?? options.executor;
+    const executor = runtime?.executor ?? options.executor;
     if (executor === undefined) {
-      if (options.provider === undefined) {
-        throw new Error("dream requires a provider or an opened runtime executor");
-      }
-      executor = new LocalDreamExecutor({
-        provider: options.provider,
-        ...(options.contextWindow === undefined ? {} : { contextWindow: options.contextWindow }),
-        descriptionLimit: config.descriptionCharLimit,
-        bodyLimit: config.entryBodyCharLimit,
-      });
+      throw new Error(
+        "Dream requires an opened durable runtime executor; the in-process local fallback was removed.",
+      );
     }
     throwIfDreamAborted(signal);
     await refreshPendingTally();
@@ -1876,88 +1786,5 @@ function emptyDreamReport(warning: string): DreamRunReport {
     skipped: 0,
     warnings: [warning],
     error: warning,
-  };
-}
-
-export function createPiDreamProvider(
-  ctx: ExtensionContext,
-  modelConfig: DreamModelConfig,
-  timeoutMs: number = DREAM_PROVIDER_TIMEOUT_MS,
-): DreamProvider {
-  return {
-    async complete(prompt: string, signal?: AbortSignal): Promise<string> {
-      throwIfDreamAborted(signal);
-      const registry = ctx.modelRegistry;
-      if (registry === undefined) throw new Error("pi model registry is unavailable");
-      const model = registry.find(modelConfig.provider, modelConfig.id);
-      if (model === undefined) {
-        throw new Error(`configured model ${modelConfig.provider}/${modelConfig.id} was not found`);
-      }
-      if (!registry.hasConfiguredAuth(model)) {
-        throw new Error(
-          `no authentication configured for ${modelConfig.provider}/${modelConfig.id}`,
-        );
-      }
-      const controller = new AbortController();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let onAbort: (() => void) | undefined;
-      const aborted = new Promise<never>((_resolve, reject) => {
-        onAbort = () => {
-          controller.abort();
-          reject(abortError());
-        };
-        signal?.addEventListener("abort", onAbort, { once: true });
-        timer = setTimeout(() => {
-          controller.abort();
-          reject(
-            new Error(
-              `dream model ${modelConfig.provider}/${modelConfig.id} timed out after ${timeoutMs}ms`,
-            ),
-          );
-        }, timeoutMs);
-        if (signal?.aborted) onAbort();
-      });
-      try {
-        const stream = registry.streamSimple(
-          model,
-          {
-            messages: [
-              {
-                role: "user",
-                content: [{ type: "text", text: prompt }],
-                timestamp: Date.now(),
-              },
-            ],
-          },
-          {
-            cacheRetention: "none",
-            signal: controller.signal,
-            ...(modelConfig.thinking === undefined ? {} : { reasoning: modelConfig.thinking }),
-          },
-        );
-        const resultPromise = stream.result();
-        void resultPromise.catch(() => {});
-        const response = await Promise.race([resultPromise, aborted]);
-        if (response.stopReason !== undefined && response.stopReason !== "stop") {
-          throw new Error(
-            "dream model response stopped with " +
-              response.stopReason +
-              (response.errorMessage === undefined ? "" : `: ${response.errorMessage}`),
-          );
-        }
-        const parts: string[] = [];
-        for (const item of response.content) {
-          if (item.type === "text") parts.push(item.text);
-        }
-        const text = parts.join("\n");
-        if (text.trim() === "") throw new Error("dream model returned an empty response");
-        return text;
-      } finally {
-        if (timer !== undefined) clearTimeout(timer);
-        if (signal !== undefined && onAbort !== undefined) {
-          signal.removeEventListener("abort", onAbort);
-        }
-      }
-    },
   };
 }

@@ -4,14 +4,11 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type DreamCheckpoint,
-  type DreamCheckpointStore,
-  type DreamExecutor,
   DreamExecutorError,
   type DreamProgress,
   type DreamRunInput,
 } from "../../src/dream.js";
 import {
-  createDurableDreamSeams,
   DREAM_DURABLE_UNAVAILABLE_MESSAGE,
   DurableDreamCheckpointStore,
   DurableDreamExecutor,
@@ -196,6 +193,7 @@ describe("pi-durable dream adapter", () => {
     }).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(DurableDreamUnavailableError);
     expect((error as Error).message).toContain("Optional dependency @earendil-works/pi-durable");
+    expect((error as Error).message).toContain("Install @earendil-works/pi-durable");
   });
 
   it("runs a durable conversation, persists checkpoints, and keeps sessionId across reopen", async () => {
@@ -305,33 +303,6 @@ describe("pi-durable dream adapter", () => {
     }
   });
 
-  it("falls back to in-process seams once when durable runtime open fails", async () => {
-    const warnings: string[] = [];
-    const fallbackStore: DreamCheckpointStore = {
-      load: async () => checkpoint,
-      save: async () => undefined,
-    };
-    const fallbackExecutor: DreamExecutor = {
-      run: async () => ({ report: "fallback", proposals: [] }),
-    };
-    let opens = 0;
-    const seams = createDurableDreamSeams({
-      open: async () => {
-        opens += 1;
-        throw new DurableDreamUnavailableError("missing durable package");
-      },
-      fallbackExecutor,
-      fallbackCheckpointStore: fallbackStore,
-      onFallback: (message) => warnings.push(message),
-    });
-    expect(await seams.checkpointStore.load("project")).toEqual(checkpoint);
-    const result = await seams.executor.run(input);
-    expect(result.report).toBe("fallback");
-    await seams.checkpointStore.save("project", checkpoint);
-    await seams.close();
-    expect(opens).toBe(1);
-    expect(warnings).toEqual(["missing durable package"]);
-  });
   it("aborts an in-flight durable dream wait when the signal aborts", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => validReply);

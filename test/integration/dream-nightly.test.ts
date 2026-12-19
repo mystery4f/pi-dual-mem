@@ -1,6 +1,6 @@
 /**
  * Nightly dream integration: session_start starts the timer, a due persisted
- * slot runs with the injected provider, and session_shutdown clears the timer.
+ * slot runs with the injected durable runtime, and session_shutdown clears the timer.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { initialNightlyState, NightlyScheduleStore } from "../../src/dream-nightly.js";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
+import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 
 const roots: string[] = [];
@@ -31,7 +32,6 @@ describe("nightly dream integration", () => {
       project: { key: PROJECT_KEY },
       dream: {
         model: { provider: "test", id: "dream-1" },
-        durable: { enabled: false },
         nightly: { enabled: true, at: "03:00" },
       },
     });
@@ -43,15 +43,13 @@ describe("nightly dream integration", () => {
       cwd: root,
       now: () => now,
       nightlyPollMs: 10,
-      createDreamProvider: () => ({
-        async complete(prompt) {
-          prompts += 1;
-          expect(prompt).toContain("project");
-          return JSON.stringify({
-            report: "Nightly report from the test provider.",
-            candidates: [],
-          });
-        },
+      openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+        prompts += 1;
+        expect(prompt).toContain("project");
+        return JSON.stringify({
+          report: "Nightly report from the test provider.",
+          candidates: [],
+        });
       }),
     });
     const ctx = createFakeContext({ cwd: root, sessionId: "nightly-session" });

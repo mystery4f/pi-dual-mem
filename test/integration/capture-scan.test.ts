@@ -11,6 +11,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
+import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
   createFakeContext,
@@ -331,25 +332,23 @@ describe("capture and scan integration", () => {
   it("consumes scanned T0 records, keeps full history in the next prompt and reuses pending candidates", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(
-      { dream: { model: { provider: "test", id: "dream-1" }, durable: { enabled: false } } },
+      { dream: { model: { provider: "test", id: "dream-1" } } },
       {
-        createDreamProvider: () => ({
-          async complete(prompt) {
-            prompts.push(prompt);
-            return JSON.stringify({
-              report: "A repeated pnpm preference should live in global memory.",
-              candidates: [
-                {
-                  action: "upsert",
-                  scope: "global",
-                  category: "convention",
-                  name: "pnpm-preference",
-                  description: "use pnpm for installs",
-                  content: "Use pnpm for package installs in every repository.",
-                },
-              ],
-            });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+          prompts.push(prompt);
+          return JSON.stringify({
+            report: "A repeated pnpm preference should live in global memory.",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "pnpm-preference",
+                description: "use pnpm for installs",
+                content: "Use pnpm for package installs in every repository.",
+              },
+            ],
+          });
         }),
       },
     );
@@ -421,24 +420,22 @@ describe("capture and scan integration", () => {
   });
   it("moves refused candidates into actions and omits provisional pending from capture stats", async () => {
     const { root, fake, ctx } = await setup(
-      { dream: { model: { provider: "test", id: "dream-1" }, durable: { enabled: false } } },
+      { dream: { model: { provider: "test", id: "dream-1" } } },
       {
-        createDreamProvider: () => ({
-          async complete() {
-            return JSON.stringify({
-              report: "One pnpm candidate.",
-              candidates: [
-                {
-                  action: "upsert",
-                  scope: "global",
-                  category: "convention",
-                  name: "pnpm-preference",
-                  description: "use pnpm for installs",
-                  content: "Use pnpm for package installs in every repository.",
-                },
-              ],
-            });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async () => {
+          return JSON.stringify({
+            report: "One pnpm candidate.",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "pnpm-preference",
+                description: "use pnpm for installs",
+                content: "Use pnpm for package installs in every repository.",
+              },
+            ],
+          });
         }),
       },
     );
@@ -467,27 +464,24 @@ describe("capture and scan integration", () => {
         curate: { maxPending: 1 },
         dream: {
           model: { provider: "test", id: "dream-1" },
-          durable: { enabled: false },
         },
       },
       {
-        createDreamProvider: () => ({
-          async complete() {
-            calls += 1;
-            return JSON.stringify({
-              report: `Dream run ${calls}.`,
-              candidates: [
-                {
-                  action: "upsert",
-                  scope: "global",
-                  category: "convention",
-                  name: `candidate-${calls}`,
-                  description: `candidate ${calls}`,
-                  content: `Use candidate ${calls}.`,
-                },
-              ],
-            });
-          },
+        openDreamRuntime: fakeDreamRuntimeOpener(async () => {
+          calls += 1;
+          return JSON.stringify({
+            report: `Dream run ${calls}.`,
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: `candidate-${calls}`,
+                description: `candidate ${calls}`,
+                content: `Use candidate ${calls}.`,
+              },
+            ],
+          });
         }),
       },
     );

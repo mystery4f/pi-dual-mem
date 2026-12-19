@@ -14,6 +14,7 @@ import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
 import { type DreamProgress, runDream } from "../../src/dream.js";
 import { PendingWrites } from "../../src/pending.js";
+import { memoryDreamCheckpointStore, scriptedDreamExecutor } from "../support/dream-runtime.js";
 
 const roots: string[] = [];
 
@@ -77,12 +78,11 @@ describe("dream scan cancellation", () => {
       domainStores,
       captureStore,
       pendingWrites: new PendingWrites(),
-      provider: {
-        async complete() {
-          providerCalls += 1;
-          return "{}";
-        },
-      },
+      executor: scriptedDreamExecutor(() => {
+        providerCalls += 1;
+        return "{}";
+      }),
+      checkpointStore: memoryDreamCheckpointStore(),
       modelLabel: "test/test",
       signal: controller.signal,
       onProgress: (value) => progress.push(value),
@@ -131,11 +131,7 @@ describe("dream scan cancellation", () => {
       domainStores,
       captureStore,
       pendingWrites: new PendingWrites(),
-      provider: {
-        async complete() {
-          throw new Error("provider should not run");
-        },
-      },
+      checkpointStore: memoryDreamCheckpointStore(),
       executor: {
         async run() {
           controller.abort();

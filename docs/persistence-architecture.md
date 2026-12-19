@@ -372,12 +372,12 @@ A run validates the model response before writing anything. On model/validation/
 
 - write a Markdown report `<dataDir>/dreams/<timestamp>.md` with host-generated summary/header, deterministic findings, model report, and candidate notes; the filename timestamp is UTC with `:` and `.` replaced by `-`;
 - save accepted candidates into `provisional/<encoded-key>/active/` and unsafe candidates into `quarantine/` after the shared scanner;
-- update `<dataDir>/dreams/projects/<encoded-key>/checkpoint.json`;
+- update the project checkpoint in the pi-durable session document;
 - move scanned records that were actually consumed from `records/` to `archive/` and clear successfully handled archive ids from the checkpoint's `pendingArchive`.
 
 Report files are written through a temporary file and renamed atomically; if report writing fails the run returns `ok: false`, warns, and stops before checkpoint update or archive consumption, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
 
-Checkpoint format (`DreamCheckpoint`, JSON 2-space, temp+rename on save):
+Checkpoint format (`DreamCheckpoint`, JSON 2-space, stored in the project's pi-durable session document):
 
 ```json
 {
@@ -391,7 +391,7 @@ Checkpoint format (`DreamCheckpoint`, JSON 2-space, temp+rename on save):
 }
 ```
 
-A missing or unparseable checkpoint is normalized to a fresh initial checkpoint (version 1, rounds 0, empty id lists), so corruption is silent and loses recovery/idempotence state. Checkpoint files are written under the dream lock; do not delete them while a dream run is active. Reports, checkpoints, and locks are safe to inspect; deleting a checkpoint loses run history/idempotence metadata but not memory entries, while deleting active captures can lose observations that were never scanned.
+A missing or unparseable checkpoint is normalized to a fresh initial checkpoint (version 1, rounds 0, empty id lists), so corruption is silent and loses recovery/idempotence state. Checkpoint state is written under the dream lock to the project's pi-durable session document; do not delete it while a dream run is active. Reports, checkpoints, and locks are safe to inspect; deleting a checkpoint loses run history/idempotence metadata but not memory entries, while deleting active captures can lose observations that were never scanned.
 
 Recovery is fail-closed and separate from a normal scan. Before scanning active records, a run retries the checkpoint's `pendingArchive` ids: successfully archived ids are cleared and saved; if any id cannot be moved, the pending list is kept, the run returns `ok: false` without calling the model or writing a report, and the lock is released. Checkpoint save errors during recovery or after the final archive propagate instead of being swallowed. When recovery finishes and no active captures remain, the run succeeds without calling the model or writing a report while leaving `rounds` unchanged; if new active records exist, the normal scan continues. If a final checkpoint save fails after archive, the next recovery archives already-moved ids as handled and skips the model.
 Recovery is fail-closed and separate from a normal scan. Before scanning active records, a run retries the checkpoint's `pendingArchive` ids: successfully archived ids are cleared and saved; if any id cannot be moved, the pending list is kept, the run returns `ok: false` without calling the model or writing a report, and the lock is released. Checkpoint save errors during recovery or after the final archive propagate instead of being swallowed. When recovery finishes and no active captures remain, the run succeeds without calling the model or writing a report while leaving `rounds` unchanged; if new active records exist, the normal scan continues. If a final checkpoint save fails after archive, the next recovery archives already-moved ids as handled and skips the model.
@@ -409,7 +409,7 @@ A missing or corrupt file makes the next `session_start` create a fresh schedule
 
 ### Durable dream runtime: `<dataDir>/dream-durable/<encoded-key>/`
 
-When `dream.model` is valid and `dream.durable.enabled` is true (default), `openDurableDreamRuntime()` in `src/dream-durable.ts` lazy-loads `@earendil-works/pi-durable`, opens JSONL storage in the project directory, and keeps a session doc mapping each project key to one conversation plus its `DreamCheckpoint`. Each run reconfigures the conversation for the current `dream.model` (provider/id/thinking) and resets the conversation before submitting the built prompt; the runtime uses a stable session id and `cacheRetention: "short"` when supported. When `dream.durable.enabled` is false, or the package is unavailable or initialization fails, the run uses the in-process executor and local checkpoint store; an init failure warns. The adapter replaces only execution and checkpoint persistence; T0/T1 stores, locks, candidate validation, reports and human confirmation boundaries are unchanged. `/dual-mem dream-view` (`src/dream-view.ts`, `src/ui/dream-view-panel.ts`) browses this directory read-only: it lists project directories under `<dataDir>/dream-durable/` with the configured current project first (when present), then in name order, opens the selected project with `openNodeJsonlStorage(..., { readOnly: true })`, renders live dream progress recorded in the runtime document (stage, model, record and candidate counts, error, report path), checkpoint metadata and conversation entries (kind, date and full text), and never writes, repairs or mutates durable files. While a project is open it re-reads it about once a second with a read-only poll (`src/ui/dream-view-refresh.ts`; one read at a time, stopped when leaving detail view or closing the panel), so a running dream's progress and new entries appear without reopening; the panel caches wrapped lines per content width (`src/ui/wrapped-lines.ts`) and renders only the visible viewport, so scrolling a large transcript does not re-wrap it.
+When `dream.model` is valid, `openDurableDreamRuntime()` in `src/dream-durable.ts` lazy-loads `@earendil-works/pi-durable`, opens JSONL storage in the project directory, and keeps a session doc mapping each project key to one conversation plus its `DreamCheckpoint`. pi-durable is the only dream runtime: `dream.durable.enabled` and the in-process executor/checkpoint fallback were removed; a missing package or initialization failure fails closed with an actionable install/repair error stating the local dream fallback was removed, without calling a model, writing reports/candidates or consuming captures. Existing durable data stays readable without migration; stale local checkpoint files under `dreams/projects/` are untouched and unused. Each run reconfigures the conversation for the current `dream.model` (provider/id/thinking) and resets the conversation before submitting the built prompt; the runtime uses a stable session id and `cacheRetention: "short"` when supported. The adapter replaces only execution and checkpoint persistence; T0/T1 stores, locks, candidate validation, reports and human confirmation boundaries are unchanged. `/dual-mem dream-view` (`src/dream-view.ts`, `src/ui/dream-view-panel.ts`) browses this directory read-only: it lists project directories under `<dataDir>/dream-durable/` with the configured current project first (when present), then in name order, opens the selected project with `openNodeJsonlStorage(..., { readOnly: true })`, renders live dream progress recorded in the runtime document (stage, model, record and candidate counts, error, report path), checkpoint metadata and conversation entries (kind, date and full text), and never writes, repairs or mutates durable files. While a project is open it re-reads it about once a second with a read-only poll (`src/ui/dream-view-refresh.ts`; one read at a time, stopped when leaving detail view or closing the panel), so a running dream's progress and new entries appear without reopening; the panel caches wrapped lines per content width (`src/ui/wrapped-lines.ts`) and renders only the visible viewport, so scrolling a large transcript does not re-wrap it.
 
 ## Ownership and data flow
 
@@ -425,13 +425,12 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► quarantine/<id>.json (unsafe proposals)
                              ├─► provisional/active/<id>.json (T1 pending/refused)
                              ├─► dreams/<timestamp>.md
-                             ├─► dreams/projects/<project>/checkpoint.json
                              ├─► dreams/schedule/<project>.json (nightly trigger state)
                              ├─► dreams/coordinator/<project>.json (project coordinator lease)
                              ├─► dreams/state/<project>.json (shared project dream active/last state)
                              ├─► dreams/requests/<project>.json (coalesced manual dream request)
                              ├─► dreams/session-end/<project>.json (session-end trigger state)
-                             ├─► dream-durable/<project>/ (default pi-durable conversation + checkpoint)
+                             ├─► dream-durable/<project>/ (pi-durable conversation + checkpoint; sole dream runtime)
                              └─► captures/archive/<id>.json (consumed)
                                       │
 provisional candidate + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
@@ -464,7 +463,7 @@ Authority rules:
 | `provisional/<key>/archive/*.json` | Archive/delete manually | Candidate audit history is lost; active candidates unaffected |
 | `provisional/<key>/active/*.json` | Delete only to discard pending/refused candidate | Pending candidate or durable refused verdict is lost |
 | `dreams/*.md` | Archive/delete old reports | Report history lost; entries/checkpoints unaffected |
-| `dreams/projects/<key>/checkpoint.json` | Do not delete during a run; backup before manual edit | Next load starts a fresh checkpoint; loses rounds and archive-retry state |
+| `dreams/projects/<key>/checkpoint.json` | Legacy local checkpoint from the removed fallback; safe to delete when no old-version run is active | Current runtime stores checkpoints under `dream-durable/<key>/`; deleting legacy files loses only old local recovery state |
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
 | `dreams/session-end/<key>.json` | Safe to delete when no session-end run is active; next session recreates the baseline | Loses last activity baseline and error info; entries/reports unaffected |
 | `dreams/coordinator/<key>.json` | Delete only when no dream run or coordinator session is active; the next leader recreates it | Lease ownership is lost; a still-running session can recreate its lease with a new token and lose write authority |

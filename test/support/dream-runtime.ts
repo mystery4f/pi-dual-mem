@@ -1,0 +1,93 @@
+/**
+ * Test seams for the durable-only dream runtime: a scripted executor that
+ * builds and validates prompts like the pi-durable executor, plus in-memory
+ * checkpoint stores and an opener for the extension's openDreamRuntime hook.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import {
+  assertDreamPromptFitsContext,
+  buildDreamPrompt,
+  type DreamCheckpoint,
+  type DreamCheckpointStore,
+  type DreamExecutor,
+  DreamExecutorError,
+  type DreamExecutorResult,
+  type DreamExecutorStage,
+  type DreamRunInput,
+  normalizeCheckpoint,
+  throwIfDreamAborted,
+  validateDreamResult,
+} from "../../src/dream.js";
+import type { DurableDreamRuntime, DurableDreamRuntimeOptions } from "../../src/dream-durable.js";
+
+export type DreamComplete = (prompt: string, signal?: AbortSignal) => Promise<string> | string;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError";
+}
+
+export function scriptedDreamExecutor(complete: DreamComplete): DreamExecutor {
+  return {
+    async run(
+      input: DreamRunInput,
+      onStage?: (stage: DreamExecutorStage) => void,
+      signal?: AbortSignal,
+    ): Promise<DreamExecutorResult> {
+      const prompt = buildDreamPrompt(input);
+      assertDreamPromptFitsContext(prompt, input.contextWindow);
+      throwIfDreamAborted(signal);
+      let raw: string;
+      onStage?.("provider");
+      try {
+        raw = await complete(prompt, signal);
+        throwIfDreamAborted(signal);
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        throw new DreamExecutorError("provider", errorMessage(error));
+      }
+      onStage?.("validation");
+      return validateDreamResult(raw, input);
+    },
+  };
+}
+
+export function memoryDreamCheckpointStore(): DreamCheckpointStore {
+  const checkpoints = new Map<string, DreamCheckpoint>();
+  return {
+    async load(projectKey: string): Promise<DreamCheckpoint> {
+      const stored = checkpoints.get(projectKey);
+      return stored === undefined
+        ? normalizeCheckpoint(undefined, projectKey)
+        : normalizeCheckpoint(structuredClone(stored), projectKey);
+    },
+    async save(projectKey: string, checkpoint: DreamCheckpoint): Promise<void> {
+      checkpoints.set(projectKey, structuredClone(checkpoint));
+    },
+  };
+}
+
+export function fakeDreamRuntimeOpener(
+  complete: DreamComplete,
+  options: {
+    readonly checkpointStore?: DreamCheckpointStore;
+    readonly onOpen?: () => void;
+    readonly onClose?: () => void;
+  } = {},
+): (options: DurableDreamRuntimeOptions) => Promise<DurableDreamRuntime> {
+  const checkpointStore = options.checkpointStore ?? memoryDreamCheckpointStore();
+  return async () => {
+    options.onOpen?.();
+    return {
+      executor: scriptedDreamExecutor(complete),
+      checkpointStore,
+      close: async () => {
+        options.onClose?.();
+      },
+    };
+  };
+}
