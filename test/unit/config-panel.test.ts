@@ -116,7 +116,12 @@ async function flush(): Promise<void> {
 describe("ConfigPanel", () => {
   it("renders every user config field and group with width-safe lines", () => {
     const { panel } = makeHarness({ visibleRows: 80 });
-    const screen = render(panel, 100);
+    const screens: string[] = [];
+    for (let tab = 0; tab < 8; tab += 1) {
+      screens.push(render(panel, 100));
+      panel.handleInput("\t");
+    }
+    const screen = screens.join("\n");
     expect(screen).toContain("Config");
     expect(screen).toContain(CONFIG_PATH);
     for (const label of [
@@ -163,8 +168,10 @@ describe("ConfigPanel", () => {
       expect(screen).toContain(label);
     }
     expect(screen).toContain("on");
-    for (const line of panel.render(100)) {
-      expect(visibleWidth(line)).toBeLessThanOrEqual(100);
+    for (const shot of screens) {
+      for (const line of shot.split("\n")) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(100);
+      }
     }
   });
 
@@ -173,7 +180,7 @@ describe("ConfigPanel", () => {
     let screen = render(panel);
     expect(screen).toContain("[All]");
     expect(screen).toContain("Storage & limits");
-    expect(screen).toContain("Heuristic curation");
+    expect(screen).toContain("Data directory");
 
     panel.handleInput("\t");
     screen = render(panel);
@@ -196,11 +203,49 @@ describe("ConfigPanel", () => {
     panel.handleInput("\t");
     screen = render(panel);
     expect(screen).toContain("[All]");
-    expect(screen).toContain("Heuristic curation");
+    expect(screen).toContain("Data directory");
 
     panel.handleInput("\x1b[Z");
     screen = render(panel);
     expect(screen).toContain("[Write policy]");
+  });
+
+  it("keeps rendered height stable across group tabs and pads shorter tabs", () => {
+    const { panel } = makeHarness();
+    const baseline = panel.render(140).length;
+    expect(baseline).toBe(14);
+    for (let tab = 0; tab < 8; tab += 1) {
+      const lines = panel.render(140);
+      expect(lines.length).toBe(baseline);
+      if (tab === 5) {
+        const body = lines.slice(2, -2);
+        expect(body).toHaveLength(10);
+        const blankRows = body.filter((line) => line.replace(/[│\s]/g, "") === "");
+        expect(blankRows).toHaveLength(7);
+        expect(render(panel)).toContain("Semantic search provider");
+      }
+      panel.handleInput("\t");
+    }
+    expect(render(panel)).toContain("[All]");
+  });
+
+  it("scrolls the All tab within the fixed content height", () => {
+    const { panel } = makeHarness();
+    const baseline = panel.render(140).length;
+    expect(baseline).toBe(14);
+    expect(render(panel)).toContain(CONFIG_PATH);
+    for (let step = 0; step < 31; step += 1) panel.handleInput(DOWN);
+    const after = panel.render(140);
+    expect(after).toHaveLength(baseline);
+    const screen = after.join("\n");
+    expect(screen).not.toContain(CONFIG_PATH);
+    expect(screen).toContain("❯ Legacy project policy");
+    expect(screen).toContain("Write policy");
+    for (let step = 0; step < 31; step += 1) panel.handleInput("\x1b[A");
+    const back = panel.render(140);
+    expect(back).toHaveLength(baseline);
+    expect(back.join("\n")).toContain("❯ Data directory");
+    expect(back.join("\n")).not.toContain("Legacy project policy");
   });
 
   it("toggles a boolean, saves explicitly and reports the close result", async () => {

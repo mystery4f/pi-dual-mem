@@ -473,11 +473,14 @@ export class ConfigPanel implements Component {
     const contentWidth = Math.max(1, safeWidth - 4);
     const page = this.currentPage();
     const layout = this.buildLayout(page);
-    this.ensureVisible(page, layout);
+    const contentHeight = this.contentHeight(page);
+    this.ensureVisible(page, layout, contentHeight);
     const body = layout
-      .slice(page.scroll, page.scroll + this.visibleRows)
+      .slice(page.scroll, page.scroll + contentHeight)
       .map((entry) => truncateToWidth(entry.text, contentWidth, "…", false));
-    if (body.length === 0) body.push("");
+    if (page.kind === "root") {
+      while (body.length < contentHeight) body.push("");
+    } else if (body.length === 0) body.push("");
     const push = (text: string): void => {
       for (const wrapped of wrapTextWithAnsi(text, contentWidth)) {
         lines.push(`${border("│")} ${this.pad(wrapped, contentWidth)} ${border("│")}`);
@@ -1573,16 +1576,25 @@ export class ConfigPanel implements Component {
     }
   }
 
-  private ensureVisible(page: Page, layout: readonly LayoutLine[]): void {
+  private contentHeight(page: Page): number {
+    if (page.kind !== "root") return this.visibleRows;
+    let tallest = 1;
+    for (let tab = 1; tab < ROOT_GROUP_TABS.length; tab += 1) {
+      const layout = this.buildLayout({ kind: "root", tab, cursor: -1, scroll: 0 });
+      tallest = Math.max(tallest, layout.length);
+    }
+    return Math.max(1, Math.min(this.visibleRows, tallest));
+  }
+
+  private ensureVisible(page: Page, layout: readonly LayoutLine[], visibleRows: number): void {
     const selected = layout.findIndex(
       (entry) => entry.row !== undefined && entry.row === page.cursor,
     );
     if (selected >= 0) {
       if (selected < page.scroll) page.scroll = selected;
-      else if (selected >= page.scroll + this.visibleRows)
-        page.scroll = selected - this.visibleRows + 1;
+      else if (selected >= page.scroll + visibleRows) page.scroll = selected - visibleRows + 1;
     }
-    const maxScroll = Math.max(0, layout.length - this.visibleRows);
+    const maxScroll = Math.max(0, layout.length - visibleRows);
     if (page.scroll > maxScroll) page.scroll = maxScroll;
     if (page.scroll < 0) page.scroll = 0;
   }
