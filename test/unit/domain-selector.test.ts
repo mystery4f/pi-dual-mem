@@ -61,6 +61,7 @@ function makeConfig(overrides: Partial<DualMemConfig> = {}): DualMemConfig {
       { name: "config", description: "Configuration conventions", reason: "os windows" },
       { name: "code", description: "Code conventions", reason: "code.domain.ts" },
     ],
+    debug: { enabled: false, path: "/data/debug.log" },
     warnings: [],
     ...overrides,
   };

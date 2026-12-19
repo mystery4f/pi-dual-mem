@@ -346,6 +346,26 @@ describe("durable dream config", () => {
     expect(invalid.warnings.some((warning) => warning.includes("dream.durable"))).toBe(true);
   });
 });
+describe("debug config", () => {
+  it("defaults off with the log file inside the data directory", () => {
+    const config = resolveConfig({ dataDir: "/tmp/data" });
+    expect(config.debug).toEqual({ enabled: false, path: join("/tmp/data", "debug.log") });
+  });
+
+  it("reads enabled and expands ~ in the log path", () => {
+    const config = resolveConfig({ debug: { enabled: true, path: "~/logs/debug.log" } });
+    expect(config.debug.enabled).toBe(true);
+    expect(config.debug.path).toBe(join(homedir(), "logs", "debug.log"));
+  });
+
+  it("warns and falls back when debug.path is not a non-empty string", () => {
+    const config = resolveConfig({ dataDir: "/tmp/data", debug: { path: 42 } });
+    expect(config.debug.enabled).toBe(false);
+    expect(config.debug.path).toBe(join("/tmp/data", "debug.log"));
+    expect(config.warnings.some((warning) => warning.includes('"debug.path"'))).toBe(true);
+  });
+});
+
 describe("loadConfig files", () => {
   let root: string;
   let agentDir: string;
@@ -509,6 +529,14 @@ describe("loadConfig files", () => {
     );
   });
 
+  it("ignores debug in a project config file and warns", async () => {
+    await writeUser({ dataDir: join(root, "data") });
+    await writeProject({ debug: { enabled: true, path: join(root, "debug.log") } });
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.debug.enabled).toBe(false);
+    expect(config.warnings.some((warning) => warning.includes('"debug"'))).toBe(true);
+  });
+
   it("ignores dream.model in a project config file", async () => {
     await writeUser({ dataDir: join(root, "data") });
     await writeProject({ dream: { model: { provider: "p", id: "i" } } });
@@ -541,5 +569,8 @@ describe("defaultUserConfig", () => {
       },
       dream: { candidateSummaryWindow: 120 },
     });
+  });
+  it("defaults debug logging off without spelling out a path", () => {
+    expect(defaultUserConfig("/home/me/.pi/agent", "/home/me").debug).toEqual({ enabled: false });
   });
 });

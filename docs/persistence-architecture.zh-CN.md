@@ -13,6 +13,7 @@
 - 快照和会话域选择以自定义条目的形式存放在 Pi 的会话 JSONL 中，不是 `<dataDir>` 下的文件。
 - ADR-0028 的 capture/dream 管线已在当前源码中实现，在 `<dataDir>` 下增加 `captures/`、`provisional/` 和 `dreams/`。issue #39 最初把这些路径称为“计划中”；这里把它们当作已实现的实时存储来记录。
 - 用户配置备份在用户配置旁边的 `pi-dual-mem.json.bak`；条目文件不做自动备份。
+- 可选的调试轨迹可写到 `<dataDir>/debug.log`（或 `debug.path`）；默认关闭，永不作为记忆来源，可安全删除。
 
 ## 路径与平台布局
 
@@ -38,6 +39,7 @@ Windows 与 POSIX 的差异：
 | 来源 | `<dataDir>/provenance.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
 | 使用计数 | `<dataDir>/usage.json` | JSON v1 | 观察性计数；尽力而为 |
 | 变更日志 | `<dataDir>/changes.jsonl` | JSON Lines | 只追加的写入/撤销日志 |
+| 调试日志 | `<dataDir>/debug.log`（或 `debug.path`） | 只追加的文本行 | 仅用于诊断；默认关闭、尽力而为、永不作为记忆来源 |
 | 隔离区 | `<dataDir>/quarantine/<id>.json` | JSON | 被拒绝的不安全候选；只保存脱敏预览和哈希 |
 | 快照 | Pi 会话 JSONL 自定义条目 `pi-dual-mem:snapshot` | 会话条目中的 JSON | 按分支冻结的注入缓存；从条目派生 |
 | 会话域 | Pi 会话 JSONL 自定义条目 `pi-dual-mem:session-domains` | 会话条目中的 JSON | 按会话覆盖激活的共享域 |
@@ -58,7 +60,7 @@ Windows 与 POSIX 的差异：
 
 用途：插件级设置的唯一文件。它是 JSON（不是 YAML），顶层为标量键和嵌套组，由 `src/config.ts` 中的 `loadConfig()` 通过 `userConfigPath(agentDir)` 读取。
 
-拥有的键遵循 `pi-dual-mem.schema.json`：顶层 `dataDir` 和 `writePolicy`，以及分组对象 `limits`（`index`、`injection`、`entryBody`、`description`）、`project`（`key`、`aliases`）、`domains`（`definitions`、`detectors`、`defaults`、`active`）、`curate`（`heuristics`、`maxPending`）、`capture`（`assistant`、`thinking`、`window`、`toolCalls`）、`dream`（`model`、`nightly`、`sessionEnd`、`durable`、`candidateSummaryWindow`）和 `semantic`（`provider`）。下文用点号路径指代组内字段；旧的顶层上限键（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains`、旧的 `domains` 数组，以及旧的顶层点号键（`curate.*`、`dream.*`、`semantic.provider`）不读取也不兼容。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
+拥有的键遵循 `pi-dual-mem.schema.json`：顶层 `dataDir` 和 `writePolicy`，以及分组对象 `limits`（`index`、`injection`、`entryBody`、`description`）、`project`（`key`、`aliases`）、`domains`（`definitions`、`detectors`、`defaults`、`active`）、`curate`（`heuristics`、`maxPending`）、`capture`（`assistant`、`thinking`、`window`、`toolCalls`）、`dream`（`model`、`nightly`、`sessionEnd`、`durable`、`candidateSummaryWindow`）和 `semantic`（`provider`）以及 `debug`（`enabled`、`path`）。下文用点号路径指代组内字段；旧的顶层上限键（`indexCharLimit`、`injectionCharLimit`、`entryBodyCharLimit`、`descriptionCharLimit`）、`projectKey`、`projectAliases`、`domainDefinitions`、`domainDetectors`、`defaultDomains`、旧的 `domains` 数组，以及旧的顶层点号键（`curate.*`、`dream.*`、`semantic.provider`）不读取也不兼容。Schema 使用 `additionalProperties: false`。非法值会产生警告并回退到默认值，插件仍会加载。文件缺失是正常情况；JSON 损坏会产生警告并按缺失处理。
 
 写入者：`src/config-writer.ts` 中的 `addDomainDefinition()` 和 `fillConfigDefaults()`。`addDomainDefinition()` 由 `/dual-mem domain new` 和 `dual_mem_create_domain` 工具触发，校验新域的名字/说明和现有 `domains.definitions` 形状；`fillConfigDefaults()` 由 `/dual-mem config fill` 触发，补上所有缺失的默认键。两者都读取现有对象，并在文件发生变化时：
 
@@ -105,7 +107,8 @@ Windows 与 POSIX 的差异：
     "durable": { "enabled": true },
     "candidateSummaryWindow": 120
   },
-  "semantic": { "provider": null }
+  "semantic": { "provider": null },
+  "debug": { "enabled": false }
 }
 ```
 
@@ -238,6 +241,18 @@ Run `git --no-pager status -sb` before editing files.
 ```
 
 规则是 `injection-tag`、`role-marker`、`prompt-override`、`secret-private-key`、`secret-assignment` 和 `secret-token`。`preview` 已脱敏并中和，上限约 240 字符；`originalHash` 是原文的 SHA-256；原始文本从不存储。`source: "capture"` 由启发式整理使用（`src/curate.ts`）；`source: "model"` 由 dream 候选处理使用（`src/dream.ts`）。原始 capture 清洗会在写 T0 前拒绝类似注入的用户提示，并且不会创建隔离记录。该目录由 `/dual-mem quarantine list|show|delete` 引用；删除记录不改变条目。
+
+### 调试日志：`<dataDir>/debug.log`
+
+用途：插件活动的可选诊断轨迹，由 `src/debug.ts` 中的统一日志器写入。默认关闭，永远不是记忆来源；条目从不依赖它。路径来自用户配置 `debug.path`（支持 `~` 展开），未设置时默认为 `<dataDir>/debug.log`。
+
+规则：
+- 配置只允许写在用户级。项目配置若试图设置 `debug`（或除 `domains`、`writePolicy` 之外的任何顶层键），会被忽略并给出警告，因此项目文件永远无法打开日志。
+- 每条记录占一行：一个 ISO 时间戳、一个模块前缀（如 `[pi-dual-mem:config]`、`[pi-dual-mem:session]`、`[pi-dual-mem:inject]`、`[pi-dual-mem:capture]`、`[pi-dual-mem:dream]` 或 `[pi-dual-mem:tools]`）、事件名，以及可选的 JSON 快照。
+- 关键节点（`session_start`、`before_agent_start`、`session_compact`、`session_tree`、`agent_settled`、状态构造、工具错误、capture 追加、dream 进度）的快照覆盖配置摘要、激活与已定义域、每个库的条目数和索引用量、快照/注入预算、待处理与 dream 进度、capture 计数以及工具错误。
+- 条目的正文、描述、渲染文本、密钥、token、API key 和认证头永不记录；日志器会脱敏匹配的键并截断过长的字符串和数组。
+- 追加是尽力而为：按需创建父目录，写失败被吞掉，绝不影响钩子、工具或主流程；并发写入在进程内串行化，记录不会被交错或截断。
+- 测试可调用 `debugLogger.flush()` 等待排队写入。任何时候删除 `debug.log` 只丢失轨迹，不影响其他任何东西。
 
 ## 会话级状态（位于 Pi 会话 JSONL 中）
 
@@ -439,6 +454,7 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 | `provenance.json` | 有意识地修复/重置；避免随意删除 | 缺失/损坏会把所有条目标记为 `capture` 并阻止注入（失败关闭） |
 | `usage.json` 或 `/dual-mem status reset` | 删除/重置计数 | 计数从零开始；条目不受影响 |
 | `changes.jsonl` | 归档/删除旧行或整个文件 | `undo`/`log` 历史丢失；条目不变 |
+| `debug.log`（或 `debug.path`） | 任何时候都可删除或清空 | 轨迹历史丢失；条目和其他所有状态不受影响 |
 | `quarantine/*.json` | 用 `/dual-mem quarantine delete <id>` 删除 | 证据记录被移除；条目不受影响 |
 | `captures/<key>/archive/*.json` | 审查后手动归档/删除 | 从未来 dream 上下文中移除历史；活动扫描不受影响 |
 | `captures/<key>/records/*.json` | 只在你确实想丢弃观察时删除 | 被删除的观察永远不会被扫描；活动计数下降 |
@@ -458,6 +474,7 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 - 配置和 schema：`src/config.ts`、`src/config-writer.ts`、`pi-dual-mem.schema.json`。
 - 条目和迁移：`src/entry-file.ts`、`src/entry-store.ts`、`src/entry-move.ts`、`src/domain-store.ts`、`src/domain-stores.ts`、`src/project-key.ts`。
 - 旁路状态：`src/provenance.ts`、`src/usage.ts`、`src/changes.ts`、`src/quarantine.ts`、`src/store.ts`。
+- 调试日志与日志器：`src/debug.ts`，由 `src/index.ts` 接线。
 - 会话状态：`src/snapshot.ts`、`src/session-domains.ts`、`src/pending.ts`、`src/index.ts`。
 - 识别器：`src/domain-detectors.ts`、`src/domain-detector.ts`。
 - Dream/capture 管线：`src/capture-store.ts`、`src/provisional-store.ts`、`src/dream.ts`、`src/dream-durable.ts`、`src/curate.ts`、`src/commands/memory.ts`。

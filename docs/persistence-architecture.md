@@ -12,6 +12,7 @@ Verified against the current source on 2026-12-18. Paths under the data director
 - Snapshots and session domain selections are stored as custom entries inside Pi's session JSONL, not as files under `<dataDir>`.
 - The ADR-0028 capture/dream pipeline is implemented in the current source and adds `captures/`, `provisional/`, and `dreams/` under `<dataDir>`. The original issue #39 text called these paths planned; they are live stores documented here as implemented.
 - User-config backups live next to the user config as `pi-dual-mem.json.bak`; entry files have no automatic backup copies.
+- An opt-in debug trace can be written to `<dataDir>/debug.log` (or `debug.path`); it is off by default, never a memory source, and safe to delete.
 
 ## Paths and platform layout
 
@@ -37,6 +38,7 @@ Windows/POSIX differences:
 | Provenance | `<dataDir>/provenance.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
 | Usage | `<dataDir>/usage.json` | JSON v1 | Observational counters; best effort |
 | Change log | `<dataDir>/changes.jsonl` | JSON Lines | Append-only write/undo journal |
+| Debug log | `<dataDir>/debug.log` (or `debug.path`) | Append-only text lines | Diagnostics only; off by default, best effort, never a memory source |
 | Quarantine | `<dataDir>/quarantine/<id>.json` | JSON | Rejected unsafe candidates; stores only redacted preview and hash |
 | Snapshots | Pi session JSONL custom entry `pi-dual-mem:snapshot` | JSON in session entry | Per-branch frozen injection cache; derived from entries |
 | Session domains | Pi session JSONL custom entry `pi-dual-mem:session-domains` | JSON in session entry | Per-session override of active shared domains |
@@ -57,7 +59,7 @@ At this revision there are no remaining ADR-0028 storage paths that are only pla
 
 Purpose: the only file for plugin-wide settings. It is JSON (not YAML) with top-level scalars and nested groups, read by `loadConfig()` in `src/config.ts` through `userConfigPath(agentDir)`.
 
-Owned keys follow `pi-dual-mem.schema.json`: top-level `dataDir` and `writePolicy`, plus grouped objects `limits` (`index`, `injection`, `entryBody`, `description`), `project` (`key`, `aliases`), `domains` (`definitions`, `detectors`, `defaults`, `active`), `curate` (`heuristics`, `maxPending`), `capture` (`assistant`, `thinking`, `window`, `toolCalls`), `dream` (`model`, `nightly`, `sessionEnd`, `durable`, `candidateSummaryWindow`) and `semantic` (`provider`). Group fields are addressed as dotted paths in prose below; the old top-level limit keys (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, the old `domains` array, and old flat dotted keys (`curate.*`, `dream.*`, `semantic.provider`) are not read or aliased. The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
+Owned keys follow `pi-dual-mem.schema.json`: top-level `dataDir` and `writePolicy`, plus grouped objects `limits` (`index`, `injection`, `entryBody`, `description`), `project` (`key`, `aliases`), `domains` (`definitions`, `detectors`, `defaults`, `active`), `curate` (`heuristics`, `maxPending`), `capture` (`assistant`, `thinking`, `window`, `toolCalls`), `dream` (`model`, `nightly`, `sessionEnd`, `durable`, `candidateSummaryWindow`) and `semantic` (`provider`), and `debug` (`enabled`, `path`). Group fields are addressed as dotted paths in prose below; the old top-level limit keys (`indexCharLimit`, `injectionCharLimit`, `entryBodyCharLimit`, `descriptionCharLimit`), `projectKey`, `projectAliases`, `domainDefinitions`, `domainDetectors`, `defaultDomains`, the old `domains` array, and old flat dotted keys (`curate.*`, `dream.*`, `semantic.provider`) are not read or aliased. The schema has `additionalProperties: false`. Invalid values produce a warning and fall back to defaults; the plugin still loads. A missing file is normal; a broken JSON file produces a warning and is treated as absent.
 
 Writers: `addDomainDefinition()` and `fillConfigDefaults()` in `src/config-writer.ts`. `addDomainDefinition()` is reached from `/dual-mem domain new` and the `dual_mem_create_domain` tool; it validates the new domain name/description and existing `domains.definitions` shape. `fillConfigDefaults()` is reached from `/dual-mem config fill` and adds every missing default key. Both read the existing object and, when the file changes:
 
@@ -104,7 +106,8 @@ Example:
     "durable": { "enabled": true },
     "candidateSummaryWindow": 120
   },
-  "semantic": { "provider": null }
+  "semantic": { "provider": null },
+  "debug": { "enabled": false }
 }
 ```
 
@@ -237,6 +240,18 @@ Purpose: retain evidence about unsafe curated or model-proposed text without per
 ```
 
 Rules are `injection-tag`, `role-marker`, `prompt-override`, `secret-private-key`, `secret-assignment`, and `secret-token`. `preview` is redacted and neutralized, capped at about 240 characters; `originalHash` is SHA-256 of the original text; the raw original is never stored. `source: "capture"` is used by heuristic curation (`src/curate.ts`); `source: "model"` is used by dream candidate processing (`src/dream.ts`). Raw capture sanitization rejects injection-like user prompts before T0 writing and does not create a quarantine record. The directory is referenced by `/dual-mem quarantine list|show|delete`; deleting records does not change entries.
+
+### Debug log: `<dataDir>/debug.log`
+
+Purpose: opt-in diagnostic trace of plugin activity, written by the unified logger in `src/debug.ts`. It is off by default and is never a memory source; entries never depend on it. The path comes from user config `debug.path` (with `~` expansion) and defaults to `<dataDir>/debug.log`.
+
+Rules:
+- Configuration is user-level only. A project config that tries to set `debug` (or any top-level key other than `domains` and `writePolicy`) is ignored with a warning, so a project file can never turn logging on.
+- Each record is one line: an ISO timestamp, a module prefix such as `[pi-dual-mem:config]`, `[pi-dual-mem:session]`, `[pi-dual-mem:inject]`, `[pi-dual-mem:capture]`, `[pi-dual-mem:dream]`, or `[pi-dual-mem:tools]`, the event name, and an optional JSON snapshot.
+- Snapshots on key nodes (`session_start`, `before_agent_start`, `session_compact`, `session_tree`, `agent_settled`, status construction, tool errors, capture appends, dream progress) cover the config summary, active and defined domains, per-library entry counts and index usage, snapshot/injection budget, pending and dream progress, capture counts, and tool errors.
+- Entry bodies, descriptions, rendered text, secrets, tokens, API keys, and auth headers are never logged; the logger redacts matching keys and truncates long strings and arrays.
+- Appends are best effort: the parent directory is created on demand, write failures are swallowed so they never reach hooks, tools, or the main flow, and concurrent writes are serialized in-process so records are never interleaved or truncated.
+- Tests can call `debugLogger.flush()` to await queued writes. Deleting `debug.log` at any time loses nothing but the trace.
 
 ## Session-scoped state (inside Pi session JSONL)
 
@@ -439,6 +454,7 @@ Authority rules:
 | `provenance.json` | Repair/reset deliberately; avoid casual deletion | Missing/damaged file marks everything `capture` and blocks injection (fail closed) |
 | `usage.json` or `/dual-mem status reset` | Delete/reset counters | Counters restart at zero; entries unaffected |
 | `changes.jsonl` | Archive/delete old lines or file | `undo`/`log` history is lost; entries unchanged |
+| `debug.log` (or `debug.path`) | Delete or truncate at any time | Trace history lost; entries and all other state unaffected |
 | `quarantine/*.json` | Delete via `/dual-mem quarantine delete <id>` | Evidence record removed; entries unaffected |
 | `captures/<key>/archive/*.json` | Archive/delete manually after review | Removes history from future dream context; active scan unaffected |
 | `captures/<key>/records/*.json` | Delete only if you intentionally discard observations | Deleted observations can never be scanned; active count drops |
@@ -458,6 +474,7 @@ Authority rules:
 - Config and schema: `src/config.ts`, `src/config-writer.ts`, `pi-dual-mem.schema.json`.
 - Entries and migration: `src/entry-file.ts`, `src/entry-store.ts`, `src/entry-move.ts`, `src/domain-store.ts`, `src/domain-stores.ts`, `src/project-key.ts`.
 - Sidecars: `src/provenance.ts`, `src/usage.ts`, `src/changes.ts`, `src/quarantine.ts`, `src/store.ts`.
+- Debug log and logger: `src/debug.ts`, wired from `src/index.ts`.
 - Session state: `src/snapshot.ts`, `src/session-domains.ts`, `src/pending.ts`, `src/index.ts`.
 - Detectors: `src/domain-detectors.ts`, `src/domain-detector.ts`.
 - Dream/capture pipeline: `src/capture-store.ts`, `src/provisional-store.ts`, `src/dream.ts`, `src/dream-durable.ts`, `src/curate.ts`, `src/commands/memory.ts`.

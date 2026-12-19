@@ -27,6 +27,7 @@ import {
   userConfigPath,
 } from "./config.js";
 import { runHeuristicCuration } from "./curate.js";
+import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import {
@@ -143,6 +144,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         aliases: active.projectAliases,
       });
       const result = await captureStore.append(project, ctx.sessionManager.getSessionId(), input);
+      debugLogger.log("capture", "append", {
+        kind: input.kind,
+        ok: result.ok,
+        ...(result.ok ? {} : { reason: result.reason }),
+      });
       if (
         !result.ok &&
         result.reason !== "empty" &&
@@ -160,6 +166,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       }
     } catch (error) {
       if (captureWarningShown) return;
+      debugLogger.log("capture", "append", { kind: input.kind, ok: false, reason: "exception" });
       captureWarningShown = true;
       ctx.ui.notify(
         `[pi-dual-mem] Capture failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -198,6 +205,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     checkpointStore.configure(next.dataDir);
     nightlyStore.configure(next.dataDir);
     sessionEndStore.configure(next.dataDir);
+    debugLogger.configure({ enabled: next.debug.enabled, path: next.debug.path });
+    debugLogger.log("config", "resolved", configSnapshot(next));
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -224,6 +233,31 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     configCwd = cwd;
     applyConfig(loadConfig({ agentDir, cwd }));
     return config;
+  };
+  const debugLibraries = async (ctx: ExtensionContext) => {
+    const libraries = await domainStores.resolveAll(ctx);
+    const states = await Promise.all(libraries.map((library) => library.store.read()));
+    return libraries.map((library, index) => ({
+      location: library.location,
+      entries: states[index]?.entries.length ?? 0,
+      invalid: states[index]?.invalid.length ?? 0,
+      indexUsage: states[index]?.indexUsage ?? 0,
+    }));
+  };
+  const debugLog = async (
+    module: DebugModule,
+    event: string,
+    ctx: ExtensionContext,
+    extra: Record<string, unknown> = {},
+  ): Promise<void> => {
+    if (!debugLogger.isEnabled()) return;
+    let libraries: unknown;
+    try {
+      libraries = await debugLibraries(ctx);
+    } catch {
+      libraries = undefined;
+    }
+    debugLogger.log(module, event, { config: configSnapshot(ensureConfig()), libraries, ...extra });
   };
 
   const readCaptureStatus = async (ctx: ExtensionContext) => {
@@ -314,6 +348,22 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const showDreamProgress = (ctx: ExtensionContext, progress: DreamProgress): void => {
     if (currentProgress === undefined) progressExpanded = false;
     currentProgress = progress;
+    debugLogger.log("dream", "progress", {
+      outcome: progress.outcome,
+      stage: progress.stage,
+      model: progress.model,
+      project: progress.project,
+      total: progress.total,
+      scanned: progress.scanned,
+      outsideWindow: progress.outsideWindow,
+      unreadable: progress.unreadable,
+      consumed: progress.consumed,
+      remaining: progress.remaining,
+      queued: progress.queued,
+      pending: progress.pending,
+      errorChars: progress.error === undefined ? undefined : progress.error.length,
+      reportPath: progress.reportPath,
+    });
     renderPanel(ctx);
   };
   const clearDreamProgress = (ctx: ExtensionContext): void => {
@@ -323,15 +373,18 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
+    const capture = await readCaptureStatus(ctx).catch(() => undefined);
+    const pending = pendingWrites.list();
     const status = await buildStatus(
       domainStores,
       ctx,
       activeConfig.indexCharLimit,
-      pendingWrites.list(),
-      await readCaptureStatus(ctx).catch(() => undefined),
+      pending,
+      capture,
     );
     currentStatus = status;
     renderPanel(ctx);
+    await debugLog("session", "status", ctx, { pending: pending.length, capture });
   };
   const readDreamFingerprintLibraries = async (ctx: ExtensionContext) => {
     const libraries = await domainStores.resolveAll(ctx);
@@ -671,6 +724,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     nightlyContext = ctx;
     nightlyScheduler.start(ctx);
     await sessionEndScheduler.prepare(ctx).catch(() => undefined);
+    await debugLog("session", "session_start", ctx, {
+      pending: pendingWrites.list().length,
+      capture: await readCaptureStatus(ctx).catch(() => undefined),
+    });
   });
   pi.on("session_shutdown", async () => {
     activeDreamAbort?.abort();
@@ -685,6 +742,14 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     await sessionEndScheduler.prepare(ctx).catch(() => undefined);
     const snapshot = await snapshots.ensure(ctx);
     const sections = memorySections(snapshot);
+    if (debugLogger.isEnabled()) {
+      debugLogger.log("inject", "before_agent_start", {
+        budget: snapshot.budget,
+        snapshot: { globalChars: snapshot.global.length, domainsChars: snapshot.domains.length },
+        sections: Object.keys(sections),
+        pending: pendingWrites.list().length,
+      });
+    }
     event.systemPromptOptions.sections = {
       ...event.systemPromptOptions.sections,
       ...sections,
@@ -745,6 +810,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.on("session_compact", async (_event, ctx) => {
     ensureConfig();
     await snapshots.refresh(ctx);
+    await debugLog("session", "session_compact", ctx, { pending: pendingWrites.list().length });
     await refreshStatus(ctx).catch(() => {});
   });
 
@@ -761,6 +827,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     captureWarningShown = false;
     clearToolStarts();
     sessionEndScheduler.cancel();
+    await debugLog("session", "session_tree", ctx, { pending: pendingWrites.list().length });
     await refreshStatus(ctx).catch(() => {});
   });
 
@@ -803,6 +870,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const toolName = started?.toolName ?? event.toolName;
     if (toolName.startsWith("dual_mem_")) return;
     const active = ensureConfig();
+    if (event.isError === true) {
+      debugLogger.log("tools", "tool_error", {
+        tool: toolName,
+        outcome: "failed",
+        hasPath: started?.path !== undefined,
+      });
+    }
     const switches = active.capture?.toolCalls;
     if (switches?.enabled !== true) return;
     const failed = event.isError === true;
@@ -826,6 +900,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.on("agent_settled", async (_event, ctx) => {
     ensureConfig();
     sessionEndScheduler.noteSettled(ctx);
+    await debugLog("session", "agent_settled", ctx, { pending: pendingWrites.list().length });
   });
 
   const writeOptions = {
@@ -1002,6 +1077,27 @@ interface CaptureCounts {
 interface StatusLines {
   readonly folded: FoldedStatus;
   readonly expanded: ExpandedStatus;
+}
+
+function configSnapshot(config: DualMemConfig): Record<string, unknown> {
+  return {
+    dataDir: config.dataDir,
+    limits: {
+      indexCharLimit: config.indexCharLimit,
+      injectionCharLimit: config.injectionCharLimit,
+      entryBodyCharLimit: config.entryBodyCharLimit,
+      descriptionCharLimit: config.descriptionCharLimit,
+    },
+    writePolicy: config.writePolicy,
+    debug: { enabled: config.debug.enabled, path: config.debug.path },
+    domains: {
+      active: config.activeDomains,
+      defaults: config.defaultDomains,
+      defined: Object.keys(config.domainDefinitions).sort(),
+      detected: config.detectedDomains.map((domain) => domain.name),
+    },
+    warnings: config.warnings.length,
+  };
 }
 
 async function buildStatus(

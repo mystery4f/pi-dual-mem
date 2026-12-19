@@ -59,4 +59,11 @@ describe("config schema parity", () => {
     expect(capture.properties.toolCalls.properties.failures?.default).toBe(false);
     expect(dream.properties.candidateSummaryWindow.default).toBe(120);
   });
+  it("describes debug logging as off by default with an optional path", () => {
+    const debug = schema.properties.debug as {
+      properties: { enabled: { default?: unknown }; path: { type?: string } };
+    };
+    expect(debug.properties.enabled.default).toBe(false);
+    expect(debug.properties.path.type).toBe("string");
+  });
 });

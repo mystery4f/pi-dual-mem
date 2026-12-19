@@ -26,6 +26,7 @@ export const DEFAULT_CAPTURE_TOOL_CALLS_ENABLED = false;
 export const DEFAULT_CAPTURE_TOOL_CALLS_PATHS = false;
 export const DEFAULT_CAPTURE_TOOL_CALLS_FAILURES = false;
 export const DEFAULT_CANDIDATE_SUMMARY_WINDOW = 120;
+export const DEFAULT_DEBUG_ENABLED = false;
 export const DEFAULT_DREAM_NIGHTLY_AT = "03:00";
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
@@ -93,6 +94,13 @@ export interface SemanticConfig {
   readonly provider: SemanticProviderConfig | null;
 }
 
+/** Unified debug logging switches; user-level only. */
+export interface DebugConfig {
+  readonly enabled: boolean;
+  /** Absolute log file path; defaults to `<dataDir>/debug.log`. */
+  readonly path: string;
+}
+
 export interface DomainDefinition {
   readonly name: string;
   readonly description?: string;
@@ -114,6 +122,7 @@ export interface DualMemConfig {
   readonly capture?: CaptureConfig;
   readonly dream?: DreamConfig;
   readonly semantic?: SemanticConfig;
+  readonly debug: DebugConfig;
   readonly dataDir: string;
   readonly writePolicy: WritePolicyConfig;
   readonly projectKey: string | undefined;
@@ -188,6 +197,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const dream = resolveDreamConfig(values, warnings);
   const capture = resolveCaptureConfig(values, warnings);
   const semantic = resolveSemanticConfig(values, warnings);
+  const debug = resolveDebugConfig(values, dataDir, warnings);
   const defaultDomains = resolveDomainList(domains.defaults, "domains.defaults", warnings);
   const activeDomains =
     domains.active === undefined
@@ -206,6 +216,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     capture,
     dream,
     semantic,
+    debug,
     projectAliases,
     domainDefinitions,
     domainDetectors,
@@ -695,6 +706,35 @@ function resolveSemanticConfig(
     },
   };
 }
+
+function resolveDebugConfig(
+  values: Record<string, unknown>,
+  dataDir: string,
+  warnings: string[],
+): DebugConfig {
+  const debug = resolveConfigGroup(values, "debug", ["enabled", "path"], warnings);
+  const enabled = resolveConfigBool(
+    debug,
+    "enabled",
+    "debug.enabled",
+    DEFAULT_DEBUG_ENABLED,
+    warnings,
+  );
+  const path = resolveDebugPath(debug.path, join(dataDir, "debug.log"), warnings);
+  return { enabled, path };
+}
+
+/** `undefined` uses the fallback; any other value must be a non-empty path with `~` expansion. */
+function resolveDebugPath(value: unknown, fallback: string, warnings: string[]): string {
+  if (value === undefined) return fallback;
+  if (typeof value !== "string" || value.trim() === "") {
+    warnings.push(
+      `Invalid pi-dual-mem setting "debug.path": expected a non-empty path, got ${describe(value)}; using ${fallback}.`,
+    );
+    return fallback;
+  }
+  return resolve(expandHome(value.trim()));
+}
 function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConfig {
   const result: Record<MemoryScope, WritePolicy> = {
     global: "auto",
@@ -867,6 +907,7 @@ export function defaultUserConfig(
       candidateSummaryWindow: DEFAULT_CANDIDATE_SUMMARY_WINDOW,
     },
     semantic: { provider: null },
+    debug: { enabled: DEFAULT_DEBUG_ENABLED },
     writePolicy: { global: "auto", domain: "auto" },
     project: { aliases: {} },
   };

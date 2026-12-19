@@ -251,6 +251,23 @@
         }
       }
     },
+    "debug": {
+      "type": "object",
+      "description": "Unified debug logging. User settings only; a project config cannot enable it. Every line starts with a module tag such as [pi-dual-mem:config] or [pi-dual-mem:capture] and never holds memory entry bodies, descriptions, secrets, tokens or auth headers.",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Write structured debug lines to debug.path. Default false; when false no log file is created."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Log file path. \"~\" and \"~/x\" expand to the home directory; when unset defaults to <dataDir>/debug.log."
+        }
+      }
+    },
     "writePolicy": {
       "type": "object",
       "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes. Canonical keys: global and domain; self and project are v1.1 aliases for domain.",
