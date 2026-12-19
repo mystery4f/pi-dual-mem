@@ -18,12 +18,24 @@ import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
+let instances: Array<{
+  fake: ReturnType<typeof createFakePi>;
+  ctx: ReturnType<typeof createFakeContext>;
+}> = [];
 const ESC = String.fromCharCode(27);
 function stripAnsi(text: string): string {
   return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
 }
 
 afterEach(async () => {
+  for (const instance of instances) {
+    await instance.fake.emit(
+      "session_shutdown",
+      { type: "session_shutdown", reason: "quit" },
+      instance.ctx,
+    );
+  }
+  instances = [];
   await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
   roots.length = 0;
 });
@@ -39,6 +51,7 @@ async function setup(
   const fake = createFakePi();
   piDualMemExtension(fake.api, { agentDir, cwd: root, ...extensionOptions });
   const ctx = createFakeContext({ cwd: root, sessionId: "dream-session" });
+  instances.push({ fake, ctx });
   return { root, dataDir, fake, ctx };
 }
 
@@ -220,10 +233,13 @@ describe("manual dream integration", () => {
     const result = await waitForDream(ctx);
     expect(result.type).toBe("warning");
     expect(result.message).toContain("Dream skipped:");
-    expect((await listFiles(dataDir)).some((file) => file.includes("dreams"))).toBe(false);
+    const reports = (await listFiles(join(dataDir, "dreams"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(reports).toEqual([]);
   });
 
-  it("returns immediately and rejects a concurrent run while a dream is running", async () => {
+  it("returns immediately and queues one rerun while a dream is running", async () => {
     let release!: (value: string) => void;
     const pending = new Promise<string>((resolve) => {
       release = resolve;
@@ -239,8 +255,20 @@ describe("manual dream integration", () => {
     expect(started.message).toContain("Dream started");
     const again = await runCommand(fake, ctx, "dream-run");
     expect(again.message).toContain("Dream is already running.");
+    expect(again.message).toContain("Manual rerun request queued.");
     release(JSON.stringify({ report: "done", candidates: [] }));
     const result = await waitForDream(ctx);
+    expect(result.message).toContain("Dream report:");
+    const deadline = Date.now() + 15_000;
+    while (
+      Date.now() < deadline &&
+      ctx.testUi.notifications.filter((item) => item.message.includes("Dream report:")).length < 2
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(
+      ctx.testUi.notifications.filter((item) => item.message.includes("Dream report:")).length,
+    ).toBe(2);
     expect(result.message).toContain("Dream report:");
   });
   it("skips an unsafe upsert candidate before queueing it", async () => {
@@ -607,7 +635,17 @@ describe("manual dream integration", () => {
     }
     expect(notice?.type).toBe("info");
     expect(streamSignal?.aborted).toBe(true);
-    expect((await listFiles(dataDir)).some((file) => file.includes("dreams"))).toBe(false);
+    const dreamFiles = await listFiles(join(dataDir, "dreams"));
+    expect(dreamFiles.some((file) => file.endsWith(".md"))).toBe(false);
+    expect(await listFiles(join(dataDir, "dreams", "coordinator"))).toEqual([]);
+    const stateFiles = await listFiles(join(dataDir, "dreams", "state"));
+    expect(stateFiles).toHaveLength(1);
+    const state = JSON.parse(await readFile(stateFiles[0] ?? "", "utf8")) as {
+      active?: unknown;
+      last?: { outcome?: string };
+    };
+    expect(state.active).toBeUndefined();
+    expect(state.last?.outcome).toBe("interrupted");
   });
   it("stops without writes when the project lock is lost during the model call", async () => {
     const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
@@ -654,7 +692,9 @@ describe("manual dream integration", () => {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
     expect(failed).toContain("Dream lock was lost");
-    expect(await listFiles(join(dataDir, "dreams"))).toEqual([]);
+    const dreamFiles = await listFiles(join(dataDir, "dreams"));
+    expect(dreamFiles.filter((file) => file.endsWith(".md"))).toEqual([]);
+    expect(dreamFiles.some((file) => file.includes(`${join("dreams", "state")}`))).toBe(true);
     expect(await listFiles(join(dataDir, "provisional"))).toEqual([]);
   });
 });

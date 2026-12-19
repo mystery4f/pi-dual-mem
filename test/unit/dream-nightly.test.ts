@@ -332,6 +332,7 @@ describe("NightlyDreamScheduler", () => {
   function createScheduler(options: {
     readonly config: DualMemConfig;
     readonly run: Parameters<typeof makeOptions>[0]["run"];
+    readonly canWriteState?: boolean;
     readonly busy?: boolean;
     readonly analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
   }) {
@@ -346,6 +347,7 @@ describe("NightlyDreamScheduler", () => {
           config: options.config,
           run: options.run,
           busy: options.busy,
+          canWriteState: options.canWriteState,
           analyze: options.analyze,
           now,
         }),
@@ -374,6 +376,7 @@ describe("NightlyDreamScheduler", () => {
       cancelled?: boolean;
     }>;
     busy?: boolean;
+    canWriteState?: boolean;
     analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
     now: Date;
   }) {
@@ -388,6 +391,7 @@ describe("NightlyDreamScheduler", () => {
       isBusy: () => input.busy === true,
       run: input.run,
       now: () => input.now,
+      canWriteState: () => input.canWriteState !== false,
     };
   }
 
@@ -473,5 +477,30 @@ describe("NightlyDreamScheduler", () => {
     const state = await store.load("key");
     expect(state).toMatchObject({ failureCount: 0, nextRunKind: "nightly" });
     expect(state?.lastError).toBeUndefined();
+  });
+  it("does not run or write a due slot without coordinator leadership", async () => {
+    const config = enabledConfig();
+    let runs = 0;
+    const { scheduler, store } = await createScheduler({
+      config,
+      canWriteState: false,
+      run: async () => {
+        runs += 1;
+        return { ok: true };
+      },
+    });
+    await store.save("key", {
+      ...initialNightlyState("key", "03:00", localDate(2, 0)),
+      nextRunAt: localDate(3, 0).toISOString(),
+    });
+    await scheduler.tick();
+    expect(runs).toBe(0);
+    const state = await store.load("key");
+    expect(state).toMatchObject({
+      failureCount: 0,
+      nextRunAt: localDate(3, 0).toISOString(),
+      nextRunKind: "nightly",
+    });
+    expect(state?.lastSuccessAt).toBeUndefined();
   });
 });

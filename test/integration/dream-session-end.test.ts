@@ -312,16 +312,12 @@ describe("session-end dream integration", () => {
     await fakeA.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxA);
     await started;
     await fakeB.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxB);
-    const deadline = Date.now() + 15_000;
-    while (
-      Date.now() < deadline &&
-      !ctxB.testUi.notifications.some((item) => item.message.includes("already running"))
-    ) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(ctxB.testUi.notifications.some((item) => item.message.includes("already running"))).toBe(
-      true,
-    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(
+      ctxB.testUi.notifications.some(
+        (item) => item.message.includes("already running") || item.message.includes("skipped"),
+      ),
+    ).toBe(false);
     expect(promptsA).toBe(1);
     expect(promptsB).toBe(0);
     releaseA();
