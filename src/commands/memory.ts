@@ -19,7 +19,12 @@ import {
   DEFAULT_INDEX_CHAR_LIMIT,
   type DualMemConfig,
 } from "../config.js";
-import { addDomainDefinition, fillConfigDefaults } from "../config-writer.js";
+import {
+  addDomainDefinition,
+  fillConfigDefaults,
+  loadConfigDraft,
+  saveConfigDraft,
+} from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
@@ -53,6 +58,7 @@ import {
   resolveActiveDomains,
 } from "../session-domains.js";
 import type { SnapshotService } from "../snapshot.js";
+import { ConfigPanel, type ConfigPanelResult } from "../ui/config-panel.js";
 import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
 import { DreamViewPanel } from "../ui/dream-view-panel.js";
 import { type DetailRefresher, startDetailRefresher } from "../ui/dream-view-refresh.js";
@@ -195,6 +201,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await createDomain(ctx, options, parts[2] ?? "", parts.slice(3).join(" "));
         return;
       }
+      if (action === "config" && parts.length <= 1) {
+        await openConfigPanel(ctx, options);
+        return;
+      }
       if (action === "config" && parts[1] === "fill" && parts.length === 2) {
         await fillConfigDefaultsCommand(ctx, options);
         return;
@@ -220,7 +230,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config [fill] | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-view",
         "info",
       );
     },
@@ -293,6 +303,76 @@ async function createDomain(
     'Activate it in a project with a "domains" array in that project\'s .pi/pi-dual-mem.json.',
   ].filter((line) => line !== "");
   ctx.ui.notify(lines.join("\n"), "info");
+}
+
+async function openConfigPanel(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  if (options.userConfigPath === undefined) {
+    ctx.ui.notify("No user config file is configured; the panel was not opened.", "error");
+    return;
+  }
+  const configPath = options.userConfigPath;
+  const loaded = await loadConfigDraft(configPath);
+  if (!loaded.ok) {
+    ctx.ui.notify(loaded.message, "error");
+    return;
+  }
+  let result: ConfigPanelResult;
+  try {
+    result = await ctx.ui.custom<ConfigPanelResult>(
+      (tui, theme, keybindings, done) =>
+        new ConfigPanel({
+          theme,
+          keybindings,
+          configPath,
+          document: loaded.value.document,
+          requestRender: () =>
+            (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.(),
+          save: async (document) => {
+            const saved = await saveConfigDraft({ configPath, document });
+            if (saved.ok) {
+              try {
+                options.ensureConfig?.();
+                await options.snapshots.refresh(ctx);
+                await options.onChanged?.(ctx);
+              } catch (error) {
+                ctx.ui.notify(
+                  `Config saved, but live refresh failed: ${error instanceof Error ? error.message : String(error)}`,
+                  "warning",
+                );
+              }
+            }
+            return saved;
+          },
+          done,
+        }),
+    );
+  } catch (error) {
+    ctx.ui.notify(
+      `Could not open the config panel: ${error instanceof Error ? error.message : String(error)}`,
+      "error",
+    );
+    return;
+  }
+  if (result.saved && result.discarded) {
+    ctx.ui.notify(
+      `Config was saved earlier, but later unsaved changes were discarded: ${configPath}`,
+      "info",
+    );
+    return;
+  }
+  if (result.saved) {
+    const lines = [
+      result.changed ? `Saved config: ${configPath}` : `Config already up to date: ${configPath}`,
+    ];
+    if (result.changed && result.backupPath !== undefined)
+      lines.push(`Backup: ${result.backupPath}`);
+    ctx.ui.notify(lines.join("\n"), "info");
+    return;
+  }
+  if (result.discarded) ctx.ui.notify("Config changes discarded.", "info");
 }
 
 async function fillConfigDefaultsCommand(
@@ -985,7 +1065,7 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
     value: "config",
     label: "config",
-    description: "Fill missing default values into the user config: config fill",
+    description: "Open the config panel, or fill missing defaults: config [fill]",
   },
   {
     value: "quarantine",

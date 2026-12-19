@@ -559,6 +559,64 @@ describe("/dual-mem config fill", () => {
   });
 });
 
+describe("/dual-mem config panel", () => {
+  it("opens the editor-slot panel, saves through the draft writer and notifies", async () => {
+    const { root, fake, ctx } = await setup();
+    const configPath = join(root, "agent", "pi-dual-mem.json");
+    const command = fake.commands.get("dual-mem") as {
+      handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
+    };
+    const pending = command.handler("config", ctx as unknown as ExtensionCommandContext);
+    interface PanelLike {
+      render(width: number): string[];
+      handleInput(data: string): void;
+    }
+    let panel: PanelLike | undefined;
+    for (let attempt = 0; attempt < 50 && panel === undefined; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      panel = ctx.testUi.customComponents[0] as PanelLike | undefined;
+    }
+    expect(panel).toBeDefined();
+    if (panel === undefined) return;
+    const screen = (): string => panel?.render(140).join("\n") ?? "";
+    for (let step = 0; step < 60 && !screen().includes("❯ Heuristic curation"); step += 1) {
+      panel.handleInput("\x1b[B");
+    }
+    expect(screen()).toContain("❯ Heuristic curation");
+    panel.handleInput("\r");
+    panel.handleInput("s");
+    let config: Record<string, unknown> | undefined;
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      try {
+        config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
+        const curate = config.curate as { heuristics?: boolean } | undefined;
+        if (curate?.heuristics === false) break;
+      } catch {
+        // The save is still in flight.
+      }
+    }
+    expect((config?.curate as { heuristics?: boolean } | undefined)?.heuristics).toBe(false);
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      if (screen().includes("Saved.") && !screen().includes("(unsaved)")) break;
+    }
+    panel.handleInput(ESC);
+    await pending;
+    expect(
+      ctx.testUi.notifications.some((entry) =>
+        entry.message.includes(`Saved config: ${configPath}`),
+      ),
+    ).toBe(true);
+    expect(
+      ctx.testUi.notifications.some((entry) => entry.message.includes(`Backup: ${configPath}.bak`)),
+    ).toBe(true);
+    expect(JSON.parse(await readFile(`${configPath}.bak`, "utf8"))).toEqual({
+      dataDir: join(root, "data"),
+    });
+  });
+});
+
 describe("/dual-mem audit", () => {
   it("lists suspicious entries without changing any file", async () => {
     const { dataDir, fake, ctx } = await setup();

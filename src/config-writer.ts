@@ -16,6 +16,7 @@ import {
   DOMAIN_NAME_PATTERN,
   defaultUserConfig,
   RESERVED_DOMAIN_NAMES,
+  resolveConfig,
   SCHEMA_URL,
 } from "./config.js";
 import { failure, type MemoryResult } from "./store.js";
@@ -163,6 +164,83 @@ export async function fillConfigDefaults(
   return { ok: true, value: { configPath, addedKeys, backupPath: written.value } };
 }
 
+/** Draft loaded for the interactive config panel; defaults and `$schema` are shown in the editor. */
+export interface ConfigDraft {
+  readonly configPath: string;
+  readonly document: Record<string, unknown>;
+}
+
+export interface SaveConfigDraftInput {
+  readonly configPath: string;
+  readonly document: Record<string, unknown>;
+}
+
+export interface SaveConfigDraftResult {
+  readonly changed: boolean;
+  /** Backup path written before the change, absent when nothing changed or the file did not exist yet. */
+  readonly backupPath?: string;
+}
+
+/**
+ * Load the user config for the config panel: existing keys, unknown keys and
+ * `$schema` stay as they are, while every missing default key is overlaid in
+ * memory so the panel can show and edit the full configuration.
+ */
+export async function loadConfigDraft(configPath: string): Promise<MemoryResult<ConfigDraft>> {
+  const loaded = await loadConfigDocument(configPath);
+  if (!loaded.ok) return loaded;
+  const document = loaded.value.document;
+  const hasSchema = typeof document.$schema === "string";
+  const schema = hasSchema ? (document.$schema as string) : SCHEMA_URL;
+  const next: Record<string, unknown> = { $schema: schema };
+  for (const [key, value] of Object.entries(document)) {
+    if (key !== "$schema") next[key] = value;
+  }
+  addMissingDefaults(next, defaultUserConfig(dirname(configPath)), "", []);
+  return { ok: true, value: { configPath, document: next } };
+}
+
+/**
+ * Validate and save a config panel draft. Any resolver warning refuses the
+ * whole write; a changed file is backed up to `<file>.bak` and replaced
+ * atomically. Existing unknown keys stay in the saved document.
+ */
+export async function saveConfigDraft(
+  input: SaveConfigDraftInput,
+): Promise<MemoryResult<SaveConfigDraftResult>> {
+  const loaded = await loadConfigDocument(input.configPath);
+  if (!loaded.ok) return loaded;
+  const hasSchema = typeof input.document.$schema === "string";
+  const next: Record<string, unknown> = {
+    $schema: hasSchema ? (input.document.$schema as string) : SCHEMA_URL,
+  };
+  for (const [key, value] of Object.entries(input.document)) {
+    if (key !== "$schema") next[key] = value;
+  }
+  const resolved = resolveConfig(next);
+  if (resolved.warnings.length > 0) {
+    return failure(
+      "E_INVALID",
+      `Config validation failed:\n${resolved.warnings.map((warning) => `- ${warning}`).join("\n")}\nNothing was written.`,
+    );
+  }
+  const serialized = `${JSON.stringify(next, null, 2)}\n`;
+  if (loaded.value.raw === serialized) return { ok: true, value: { changed: false } };
+  const written = await writeConfigDocument(
+    input.configPath,
+    loaded.value.raw,
+    next,
+    "The config file was not changed.",
+  );
+  if (!written.ok) return written;
+  return {
+    ok: true,
+    value: {
+      changed: true,
+      ...(written.value === undefined ? {} : { backupPath: written.value }),
+    },
+  };
+}
 function addMissingDefaults(
   target: Record<string, unknown>,
   defaults: Record<string, unknown>,
