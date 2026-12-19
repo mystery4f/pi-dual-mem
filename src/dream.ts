@@ -175,7 +175,13 @@ export interface DreamExecutorResult {
 
 export type DreamProgressStage = "scanning" | "asking-model" | "validating" | "queuing" | "saving";
 
-export type DreamProgressOutcome = "running" | "completed" | "skipped" | "failed";
+export type DreamProgressOutcome =
+  | "running"
+  | "completed"
+  | "skipped"
+  | "failed"
+  | "cancelled"
+  | "interrupted";
 
 export interface DreamProgress {
   readonly outcome: DreamProgressOutcome;
@@ -260,6 +266,7 @@ export interface DreamCandidateOptions {
 export interface DreamRunReport {
   readonly ok: boolean;
   readonly cancelled?: boolean;
+  readonly lockContention?: boolean;
   readonly reportPath?: string;
   readonly queued: number;
   readonly quarantined: number;
@@ -1273,9 +1280,13 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const lock = await captureStore.acquireDreamLock(options.projectKey, sessionId);
   if (!lock.ok) {
     const warning = lock.message;
-    reportProgress({ outcome: "skipped", error: warning });
+    // Lock contention is not a skipped run: another session owns the project
+    // lock, so leave the shared active state untouched for readers to show.
     notify(`[pi-dual-mem] ${warning}`, "info");
-    return emptyDreamReport(warning);
+    return {
+      ...emptyDreamReport(warning),
+      ...(lock.contended === true ? { lockContention: true } : {}),
+    };
   }
   const heldLock = lock;
   const initialActiveSignatures = new Set(

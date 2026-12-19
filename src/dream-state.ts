@@ -7,9 +7,13 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { DreamProgress, DreamProgressStage } from "./dream.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
+
+/** How long an active heartbeat stays fresh when readers judge shared state. */
+export const DREAM_PROJECT_STATE_TTL_MS = 60_000;
 
 export type DreamProjectOutcome = "completed" | "failed" | "cancelled" | "interrupted";
 
@@ -26,6 +30,8 @@ export interface DreamProjectCounts {
   readonly skipped?: number;
   readonly refusedCollision?: number;
   readonly pending?: number;
+  readonly pendingShared?: number;
+  readonly pendingLocal?: number;
 }
 
 export interface DreamProjectActiveState extends DreamProjectCounts {
@@ -64,6 +70,136 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export interface DreamProjectProgressOptions {
+  readonly now?: number | Date;
+  readonly ttlMs?: number;
+}
+
+const DREAM_PROGRESS_STAGES: ReadonlySet<string> = new Set([
+  "scanning",
+  "asking-model",
+  "validating",
+  "queuing",
+  "saving",
+]);
+
+const DREAM_PROGRESS_COUNT_FIELDS = [
+  "total",
+  "scanned",
+  "outsideWindow",
+  "unreadable",
+  "consumed",
+  "remaining",
+  "queued",
+  "duplicates",
+  "quarantined",
+  "skipped",
+  "refusedCollision",
+  "pending",
+  "pendingShared",
+  "pendingLocal",
+] as const;
+
+function stringField(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function progressCountFields(counts: DreamProjectCounts): Record<string, number> {
+  const fields: Record<string, number> = {};
+  for (const field of DREAM_PROGRESS_COUNT_FIELDS) {
+    const value = counts[field];
+    if (typeof value === "number" && Number.isFinite(value)) fields[field] = value;
+  }
+  return fields;
+}
+
+/**
+ * Project shared project state into the progress shape used by widgets and
+ * dream-view. A stale active heartbeat becomes interrupted/unknown rather than
+ * staying running forever.
+ */
+export function projectStateProgress(
+  state: DreamProjectState | undefined,
+  options: DreamProjectProgressOptions = {},
+): DreamProgress | undefined {
+  if (state === undefined) return undefined;
+  const nowMs = options.now instanceof Date ? options.now.getTime() : (options.now ?? Date.now());
+  const ttlMs = options.ttlMs ?? DREAM_PROJECT_STATE_TTL_MS;
+  const active = state.active;
+  if (active !== undefined) {
+    const stage =
+      typeof active.stage === "string" && DREAM_PROGRESS_STAGES.has(active.stage)
+        ? (active.stage as DreamProgressStage)
+        : undefined;
+    const model = stringField(active.model);
+    const project = stringField(active.project) ?? state.projectKey;
+    const error = stringField(active.error);
+    const reportPath = stringField(active.reportPath);
+    const counts = progressCountFields(active);
+    const heartbeat = Date.parse(active.heartbeatAt);
+    const fresh = Number.isFinite(heartbeat) && heartbeat + ttlMs >= nowMs;
+    if (fresh) {
+      return {
+        outcome: "running",
+        ...(stage === undefined ? {} : { stage }),
+        ...(model === undefined ? {} : { model }),
+        project,
+        ...(error === undefined ? {} : { error }),
+        ...(reportPath === undefined ? {} : { reportPath }),
+        ...counts,
+      };
+    }
+    return {
+      outcome: "interrupted",
+      ...(stage === undefined ? {} : { stage }),
+      ...(model === undefined ? {} : { model }),
+      project,
+      error: error ?? "Dream heartbeat expired; the outcome is unknown.",
+      ...(reportPath === undefined ? {} : { reportPath }),
+      ...counts,
+    };
+  }
+  const last = state.last;
+  if (last === undefined) return undefined;
+  const model = stringField(last.model);
+  const project = stringField(last.project) ?? state.projectKey;
+  const error = stringField(last.error);
+  const reportPath = stringField(last.reportPath);
+  return {
+    outcome: last.outcome,
+    ...(model === undefined ? {} : { model }),
+    project,
+    ...(error === undefined ? {} : { error }),
+    ...(reportPath === undefined ? {} : { reportPath }),
+    ...progressCountFields(last),
+  };
+}
+
+function isActiveState(value: unknown): value is DreamProjectActiveState {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.runId === "string" &&
+    typeof value.sessionId === "string" &&
+    typeof value.pid === "number" &&
+    Number.isFinite(value.pid) &&
+    typeof value.hostname === "string" &&
+    typeof value.startedAt === "string" &&
+    typeof value.heartbeatAt === "string"
+  );
+}
+
+function isLastState(value: unknown): value is DreamProjectLastState {
+  if (!isRecord(value)) return false;
+  const outcome = value.outcome;
+  return (
+    (outcome === "completed" ||
+      outcome === "failed" ||
+      outcome === "cancelled" ||
+      outcome === "interrupted") &&
+    typeof value.finishedAt === "string"
+  );
+}
+
 function parseState(raw: string, projectKey: string): DreamProjectState | undefined {
   let parsed: unknown;
   try {
@@ -75,22 +211,8 @@ function parseState(raw: string, projectKey: string): DreamProjectState | undefi
   if (parsed.version !== DREAM_PROJECT_STATE_VERSION || parsed.projectKey !== projectKey) {
     return undefined;
   }
-  const active = isRecord(parsed.active)
-    ? (parsed.active as unknown as DreamProjectActiveState)
-    : undefined;
-  const lastValue = parsed.last;
-  let last: DreamProjectLastState | undefined;
-  if (isRecord(lastValue)) {
-    const outcome = lastValue.outcome;
-    if (
-      outcome === "completed" ||
-      outcome === "failed" ||
-      outcome === "cancelled" ||
-      outcome === "interrupted"
-    ) {
-      last = lastValue as unknown as DreamProjectLastState;
-    }
-  }
+  const active = isActiveState(parsed.active) ? parsed.active : undefined;
+  const last = isLastState(parsed.last) ? parsed.last : undefined;
   return {
     version: DREAM_PROJECT_STATE_VERSION,
     projectKey,
@@ -111,7 +233,11 @@ export class DreamProjectStateStore {
   }
 
   pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "state", `${encodeProjectKey(projectKey)}.json`);
+    return this.pathForEncoded(encodeProjectKey(projectKey));
+  }
+
+  private pathForEncoded(encodedProjectKey: string): string {
+    return join(this.dataDir, "dreams", "state", `${encodedProjectKey}.json`);
   }
 
   async load(projectKey: string): Promise<DreamProjectState | undefined> {
@@ -122,22 +248,47 @@ export class DreamProjectStateStore {
     }
   }
 
-  async updateActive(projectKey: string, active: DreamProjectActiveState): Promise<void> {
+  /** Load state by its encoded file name when the caller only knows the bucket directory. */
+  async loadEncoded(encodedProjectKey: string): Promise<DreamProjectState | undefined> {
+    try {
+      const raw = await readFile(this.pathForEncoded(encodedProjectKey), "utf8");
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return undefined;
+      }
+      if (!isRecord(parsed) || typeof parsed.projectKey !== "string") return undefined;
+      if (encodeProjectKey(parsed.projectKey) !== encodedProjectKey) return undefined;
+      return parseState(raw, parsed.projectKey);
+    } catch {
+      return undefined;
+    }
+  }
+
+  async updateActive(
+    projectKey: string,
+    active: DreamProjectActiveState,
+  ): Promise<DreamProjectState> {
     const current = await this.load(projectKey);
-    await this.save({
+    const state: DreamProjectState = {
       version: DREAM_PROJECT_STATE_VERSION,
       projectKey,
       active,
       ...(current?.last === undefined ? {} : { last: current.last }),
-    });
+    };
+    await this.save(state);
+    return state;
   }
 
-  async finish(projectKey: string, last: DreamProjectLastState): Promise<void> {
-    await this.save({
+  async finish(projectKey: string, last: DreamProjectLastState): Promise<DreamProjectState> {
+    const state: DreamProjectState = {
       version: DREAM_PROJECT_STATE_VERSION,
       projectKey,
       last,
-    });
+    };
+    await this.save(state);
+    return state;
   }
 
   private async save(state: DreamProjectState): Promise<void> {

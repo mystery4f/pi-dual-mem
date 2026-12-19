@@ -117,6 +117,20 @@ describe("DreamProgressWidget", () => {
     expect(failedPlain).toContain("dream failed");
     expect(failedPlain).toContain("provider timed out");
   });
+  it("renders cancelled and interrupted outcomes with warning color", () => {
+    for (const outcome of ["cancelled", "interrupted"] as const) {
+      const plain = stripAnsi(
+        new DreamProgressWidget({
+          outcome,
+          error: "Dream heartbeat expired; the outcome is unknown.",
+        })
+          .render(120)
+          .join("\n"),
+      );
+      expect(plain).toContain(`dream ${outcome}`);
+      expect(plain).toContain("unknown");
+    }
+  });
 
   it("updates in place and stays within every width", () => {
     const widget = new DreamProgressWidget({ outcome: "running", stage: "scanning" });

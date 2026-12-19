@@ -35,6 +35,8 @@ function outcomeColor(outcome: DreamProgressOutcome): string {
     case "completed":
       return GREEN;
     case "skipped":
+    case "cancelled":
+    case "interrupted":
       return AMBER;
     case "failed":
       return RED;

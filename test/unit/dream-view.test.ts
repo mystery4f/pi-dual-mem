@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DreamProjectStateStore } from "../../src/dream-state.js";
 import {
   DREAM_VIEW_PACKAGE_MESSAGE,
   type DreamViewProjectData,
@@ -16,6 +17,7 @@ import {
   listDreamViewProjects,
   loadDreamViewProject,
 } from "../../src/dream-view.js";
+import { encodeProjectKey } from "../../src/project-key.js";
 
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
 const CHORD_MODULE = "@earendil-works/chord/context";
@@ -331,5 +333,105 @@ describe("dream viewer accessors", () => {
     expect(result.message).toContain("corrupt scan");
     expect(result.partial?.conversations).toEqual([{ id: "1", entryCount: 1 }]);
     expect(result.partial?.entries[0]?.kind).toBe("pi.user");
+  });
+  it("lists shared-state-only projects and loads them without a durable package", async () => {
+    const dataDir = await tempDir();
+    const projectKey = "github.com/org/a";
+    const encoded = encodeProjectKey(projectKey);
+    const now = new Date("2026-12-20T00:00:00.000Z");
+    const stateStore = new DreamProjectStateStore(dataDir);
+    await stateStore.updateActive(projectKey, {
+      runId: "run-a",
+      sessionId: "session-a",
+      pid: 1,
+      hostname: "host",
+      startedAt: "2026-12-19T23:59:50.000Z",
+      heartbeatAt: "2026-12-19T23:59:59.000Z",
+      stage: "scanning",
+      pending: 3,
+      pendingShared: 2,
+      pendingLocal: 1,
+    });
+    await mkdir(join(dataDir, "dreams", "state"), { recursive: true });
+    await writeFile(join(dataDir, "dreams", "state", "broken.json"), "{not json", "utf8");
+
+    const listed = await listDreamViewProjects(dataDir);
+    expect(listed.projects).toContainEqual({
+      name: encoded,
+      directory: join(dreamDurableRoot(dataDir), encoded),
+    });
+    expect(listed.projects.some((project) => project.name === "broken")).toBe(false);
+
+    const loader = async () => {
+      throw new Error("durable package unavailable");
+    };
+    const loaded = await loadDreamViewProject(join(dreamDurableRoot(dataDir), encoded), {
+      dataDir,
+      now,
+      loader,
+    });
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.projectKeys).toEqual([projectKey]);
+    expect(loaded.data.progress).toMatchObject({
+      outcome: "running",
+      stage: "scanning",
+      project: projectKey,
+      pending: 3,
+      pendingShared: 2,
+      pendingLocal: 1,
+      updatedAt: "2026-12-19T23:59:59.000Z",
+    });
+  });
+
+  it("falls back to durable runtime progress when shared state is corrupt or missing, then prefers shared state", async () => {
+    const dataDir = await tempDir();
+    const projectKey = "github.com/org/b";
+    const encoded = encodeProjectKey(projectKey);
+    const directory = join(dreamDurableRoot(dataDir), encoded);
+    const stateStore = new DreamProjectStateStore(dataDir);
+    const statePath = stateStore.pathFor(projectKey);
+    await mkdir(join(dataDir, "dreams", "state"), { recursive: true });
+    await writeFile(statePath, "{broken", "utf8");
+    const { loader } = fakeLoader({
+      documents: [runtimeDocument],
+      documentValues: { "doc-1": runtimeValue },
+    });
+
+    const corrupt = await loadDreamViewProject(directory, { dataDir, loader });
+    expect(corrupt.ok).toBe(true);
+    if (corrupt.ok) {
+      expect(corrupt.data.progress).toMatchObject({
+        outcome: "running",
+        queued: 2,
+        pendingShared: 1,
+        pendingLocal: 0,
+      });
+    }
+
+    await rm(statePath, { force: true });
+    const missing = await loadDreamViewProject(directory, { dataDir, loader });
+    expect(missing.ok).toBe(true);
+    if (missing.ok) expect(missing.data.progress?.outcome).toBe("running");
+
+    const now = new Date("2026-12-20T00:00:00.000Z");
+    await stateStore.finish(projectKey, {
+      outcome: "completed",
+      finishedAt: "2026-12-19T23:59:58.000Z",
+      pending: 6,
+      pendingShared: 4,
+      pendingLocal: 2,
+    });
+    const shared = await loadDreamViewProject(directory, { dataDir, now, loader });
+    expect(shared.ok).toBe(true);
+    if (shared.ok) {
+      expect(shared.data.progress).toMatchObject({
+        outcome: "completed",
+        pending: 6,
+        pendingShared: 4,
+        pendingLocal: 2,
+        updatedAt: "2026-12-19T23:59:58.000Z",
+      });
+    }
   });
 });

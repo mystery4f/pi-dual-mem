@@ -65,12 +65,16 @@ import {
   SessionEndDreamStateStore,
 } from "./dream-session-end.js";
 import {
+  DREAM_PROJECT_STATE_TTL_MS,
+  DREAM_PROJECT_STATE_VERSION,
   DreamManualRequestStore,
   type DreamProjectActiveState,
   type DreamProjectCounts,
   type DreamProjectLastState,
   type DreamProjectOutcome,
+  type DreamProjectState,
   DreamProjectStateStore,
+  projectStateProgress,
 } from "./dream-state.js";
 import type { EntryRecord } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
@@ -126,6 +130,8 @@ export interface ExtensionOptions {
   readonly coordinatorTtlMs?: number;
   /** Override the coordinator retry interval for tests. */
   readonly coordinatorRetryMs?: number;
+  /** Override the shared dream-state poll interval for tests. */
+  readonly dreamStatePollMs?: number;
 }
 
 interface DreamLockedResult {
@@ -144,6 +150,7 @@ interface ActiveDreamRun {
   readonly modelLabel?: string;
   readonly domains: readonly string[];
   readonly controller: AbortController;
+  ownsLock: boolean;
   interrupted: boolean;
   finished: boolean;
   latestProgress?: DreamProgress;
@@ -178,6 +185,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let activeDreamRun: ActiveDreamRun | undefined;
   let checkPendingManualRequest: (ctx: ExtensionContext) => Promise<void> = async () => undefined;
   let stateWriteQueue: Promise<void> = Promise.resolve();
+  let sharedStateProjectKey: string | undefined;
+  let sharedStateCacheKey: string | undefined;
+  let sharedStateCache: DreamProjectState | undefined;
+  let sharedStatePollTimer: ReturnType<typeof setInterval> | undefined;
   let captureWarningShown = false;
   // Minimal start state per tool call: never the full argument object, and
   // bounded so a long session cannot grow it without limit.
@@ -260,6 +271,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     nightlyStore.configure(next.dataDir);
     coordinatorStore.configure(next.dataDir);
     projectStateStore.configure(next.dataDir);
+    sharedStateProjectKey = undefined;
+    sharedStateCacheKey = undefined;
+    sharedStateCache = undefined;
     manualRequestStore.configure(next.dataDir);
     sessionEndStore.configure(next.dataDir);
     debugLogger.configure({ enabled: next.debug.enabled, path: next.debug.path });
@@ -377,9 +391,19 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       domainsCompact: "",
     },
   };
+  const sharedProgressForPanel = (): DreamProgress | undefined => {
+    const projectKey = coordinatorProjectKey ?? sharedStateProjectKey;
+    if (projectKey === undefined || sharedStateCacheKey !== projectKey) return undefined;
+    return projectStateProgress(sharedStateCache, {
+      now: options.now?.() ?? new Date(),
+      ttlMs: options.coordinatorTtlMs ?? DREAM_PROJECT_STATE_TTL_MS,
+    });
+  };
+  const panelProgress = (): DreamProgress | undefined =>
+    sharedProgressForPanel() ?? currentProgress;
   const renderPanel = (ctx: ExtensionContext): void => {
     const status = currentStatus ?? fallbackStatus;
-    const progress = currentProgress;
+    const progress = panelProgress();
     ctx.ui.setWidget(
       STATUS_WIDGET_KEY,
       (tui) =>
@@ -430,6 +454,22 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     progressExpanded = false;
     renderPanel(ctx);
   };
+  const selectSharedProject = (projectKey: string): void => {
+    if (sharedStateProjectKey !== projectKey) {
+      sharedStateCacheKey = undefined;
+      sharedStateCache = undefined;
+    }
+    sharedStateProjectKey = projectKey;
+  };
+  const loadSharedDreamState = async (projectKey = sharedStateProjectKey): Promise<void> => {
+    if (projectKey === undefined) return;
+    if (sharedStateProjectKey !== projectKey) selectSharedProject(projectKey);
+    const loaded = await projectStateStore.load(projectKey).catch(() => undefined);
+    if (loaded === undefined) return;
+    sharedStateProjectKey = projectKey;
+    sharedStateCacheKey = projectKey;
+    sharedStateCache = loaded;
+  };
   const reconcilePending = async (
     ctx: ExtensionContext,
   ): Promise<{ ok: boolean; shared: number; local: number }> => {
@@ -442,6 +482,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       const counts = pendingCounts(pendingWrites.list());
       return { ok: false, shared: counts.shared, local: counts.local };
     }
+    selectSharedProject(captureProject.projectKey);
     const ok = await reconcileSharedPending(
       provisionalStore,
       captureProject.projectKey,
@@ -469,6 +510,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
     await reconcilePending(ctx).catch(() => undefined);
+    await loadSharedDreamState();
     const capture = await readCaptureStatus(ctx).catch(() => undefined);
     const pending = pendingWrites.list();
     const counts = pendingCounts(pending);
@@ -487,6 +529,32 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       local: counts.local,
       capture,
     });
+  };
+  const pollSharedDreamState = async (ctx: ExtensionContext): Promise<void> => {
+    const projectKey = coordinatorProjectKey ?? sharedStateProjectKey;
+    if (projectKey === undefined) return;
+    const before = JSON.stringify(sharedProgressForPanel());
+    const loaded = await projectStateStore.load(projectKey).catch(() => undefined);
+    if (loaded !== undefined) {
+      sharedStateProjectKey = projectKey;
+      sharedStateCacheKey = projectKey;
+      sharedStateCache = loaded;
+    }
+    if (JSON.stringify(sharedProgressForPanel()) !== before) renderPanel(ctx);
+  };
+  const stopSharedStatePoll = (): void => {
+    if (sharedStatePollTimer === undefined) return;
+    clearInterval(sharedStatePollTimer);
+    sharedStatePollTimer = undefined;
+  };
+  const startSharedStatePoll = (ctx: ExtensionContext): void => {
+    stopSharedStatePoll();
+    const intervalMs = options.dreamStatePollMs ?? 1_000;
+    if (intervalMs <= 0) return;
+    sharedStatePollTimer = setInterval(() => {
+      void pollSharedDreamState(ctx).catch(() => undefined);
+    }, intervalMs);
+    sharedStatePollTimer.unref?.();
   };
   const readDreamFingerprintLibraries = async (ctx: ExtensionContext) => {
     const libraries = await domainStores.resolveAll(ctx);
@@ -562,12 +630,15 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ? {}
       : { refusedCollision: progress.refusedCollision }),
     ...(progress?.pending === undefined ? {} : { pending: progress.pending }),
+    ...(progress?.pendingShared === undefined ? {} : { pendingShared: progress.pendingShared }),
+    ...(progress?.pendingLocal === undefined ? {} : { pendingLocal: progress.pendingLocal }),
   });
   const enqueueStateWrite = (task: () => Promise<void>): void => {
     stateWriteQueue = stateWriteQueue.then(task, task).catch(() => undefined);
   };
   const enqueueActiveState = (run: ActiveDreamRun, progress: DreamProgress): void => {
     if (
+      !run.ownsLock ||
       progress.outcome !== "running" ||
       run.interrupted ||
       run.finished ||
@@ -590,6 +661,16 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ...projectCountsFromProgress(progress),
       ...(progress.error === undefined ? {} : { error: progress.error }),
       ...(progress.reportPath === undefined ? {} : { reportPath: progress.reportPath }),
+    };
+    const previousLast =
+      sharedStateCacheKey === run.projectKey ? sharedStateCache?.last : undefined;
+    sharedStateProjectKey = run.projectKey;
+    sharedStateCacheKey = run.projectKey;
+    sharedStateCache = {
+      version: DREAM_PROJECT_STATE_VERSION,
+      projectKey: run.projectKey,
+      active,
+      ...(previousLast === undefined ? {} : { last: previousLast }),
     };
     enqueueStateWrite(async () => {
       if (coordinator === undefined || !coordinator.isLeader()) return;
@@ -618,6 +699,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     };
     const owningCoordinator = coordinator;
     if (owningCoordinator === undefined || !owningCoordinator.isLeader()) return;
+    sharedStateProjectKey = run.projectKey;
+    sharedStateCacheKey = run.projectKey;
+    sharedStateCache = {
+      version: DREAM_PROJECT_STATE_VERSION,
+      projectKey: run.projectKey,
+      last,
+    };
     enqueueStateWrite(async () => {
       if (coordinator !== owningCoordinator || !owningCoordinator.isLeader()) return;
       await projectStateStore.finish(run.projectKey, last);
@@ -825,6 +913,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ...(modelLabel === undefined ? {} : { modelLabel }),
       domains,
       controller,
+      ownsLock: false,
       interrupted: false,
       finished: false,
     };
@@ -837,28 +926,45 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     };
     run.latestProgress = initialProgress;
     showDreamProgress(ctx, initialProgress);
-    enqueueActiveState(run, initialProgress);
     const promise = (async (): Promise<DreamLockedResult> => {
       await refreshStatus(ctx).catch(() => undefined);
       let outcome: DreamProjectOutcome = "failed";
       let reportPath: string | undefined;
       let errorMessage: string | undefined;
+      let lockContention = false;
       try {
         const report = await runScheduledDream(ctx, {
           ...input,
           signal: controller.signal,
           onProgress: (progress) => {
             run.latestProgress = progress;
-            if (progress.outcome === "running") enqueueActiveState(run, progress);
+            if (progress.outcome === "running") {
+              run.ownsLock = true;
+              enqueueActiveState(run, progress);
+            }
             showDreamProgress(ctx, progress);
             input.onProgress?.(progress);
           },
         });
-        const overlap =
-          report.ok === false &&
-          report.error !== undefined &&
-          (report.error.includes("already running") ||
-            report.error.includes("Cannot acquire dream lock"));
+        lockContention =
+          report.lockContention === true ||
+          (report.ok === false &&
+            report.error !== undefined &&
+            report.error.includes("already running"));
+        if (lockContention) {
+          const busyProgress: DreamProgress = {
+            ...initialProgress,
+            outcome: "running",
+            error: report.error ?? "Dream is already running in another session.",
+          };
+          run.latestProgress = busyProgress;
+          showDreamProgress(ctx, busyProgress);
+          return {
+            ok: false,
+            overlap: true,
+            ...(report.error === undefined ? {} : { error: report.error }),
+          };
+        }
         reportPath = report.reportPath;
         errorMessage = report.error;
         if (run.interrupted) outcome = "interrupted";
@@ -870,7 +976,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           ...(report.cancelled === true ? { cancelled: true } : {}),
           ...(report.reportPath === undefined ? {} : { reportPath: report.reportPath }),
           ...(report.error === undefined ? {} : { error: report.error }),
-          ...(overlap ? { overlap: true } : {}),
+          ...(lockContention ? { overlap: true } : {}),
         };
       } catch (error) {
         const aborted =
@@ -898,7 +1004,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           error: message,
         };
       } finally {
-        await finishRunState(run, outcome, reportPath, errorMessage).catch(() => undefined);
+        if (!lockContention) {
+          await finishRunState(run, outcome, reportPath, errorMessage).catch(() => undefined);
+        }
         clearDreamProgress(ctx);
         if (activeDreamRun === run) activeDreamRun = undefined;
         dreamRunning = false;
@@ -959,7 +1067,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (started.started) {
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
       void started.promise.then((result) => {
-        if (!result.ok && result.cancelled !== true) {
+        if (!result.ok && result.cancelled !== true && result.overlap !== true) {
           ctx.ui.notify(
             `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
             "warning",
@@ -1077,12 +1185,16 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     domainStores.clear();
     captureWarningShown = false;
     clearToolStarts();
+    sharedStateProjectKey = undefined;
+    sharedStateCacheKey = undefined;
+    sharedStateCache = undefined;
     sessionEndScheduler.stop();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: activeConfig.projectKey,
       aliases: activeConfig.projectAliases,
     }).catch(() => undefined);
     await refreshStatus(ctx).catch(() => {});
+    startSharedStatePoll(ctx);
     const projectKeyForCoordinator = captureProject?.projectKey;
     const activeCoordinator =
       projectKeyForCoordinator === undefined
@@ -1106,6 +1218,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   });
   pi.on("session_shutdown", async () => {
     sessionEndScheduler.stop();
+    stopSharedStatePoll();
     nightlyScheduler.stop();
     nightlyContext = undefined;
     const run = activeDreamRun;
@@ -1446,7 +1559,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       }
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
       void started.promise.then((result) => {
-        if (!result.ok && result.cancelled !== true) {
+        if (!result.ok && result.cancelled !== true && result.overlap !== true) {
           ctx.ui.notify(
             `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
             "warning",
@@ -1455,6 +1568,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       });
     },
     isDreamRunning: () => dreamRunning,
+    now: currentDate,
+    dreamStateTtlMs: options.coordinatorTtlMs ?? DREAM_PROJECT_STATE_TTL_MS,
   });
 }
 

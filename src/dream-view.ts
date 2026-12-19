@@ -1,15 +1,22 @@
 /**
  * Read-only accessors for durable dream transcripts stored by pi-durable.
  *
- * The viewer lists project directories under `<dataDir>/dream-durable/` and
- * opens each project's JSONL store with `readOnly: true`, so a running dream
- * writer is never touched and no files are written, repaired, or mutated.
- *
+ * The viewer lists durable project directories under `<dataDir>/dream-durable/`
+ * plus shared-state-only projects under `<dataDir>/dreams/state/`, and opens each
+ * project's JSONL store with `readOnly: true`, so a running dream writer is never
+ * touched and no files are written, repaired, or mutated. Shared active/last
+ * metadata is projected for every session alongside the durable transcript.
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
+import {
+  DREAM_PROJECT_STATE_TTL_MS,
+  type DreamProjectState,
+  DreamProjectStateStore,
+  projectStateProgress,
+} from "./dream-state.js";
 import { formatDate } from "./format-date.js";
 
 const DURABLE_JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
@@ -18,6 +25,7 @@ const RUNTIME_DOCUMENT_KIND = "pi-dual-mem.dream-runtime";
 const PAGE_LIMIT = 200;
 const DREAM_DURABLE_DIR = "dream-durable";
 
+const DREAM_STATE_DIR = "dreams/state";
 export const DREAM_VIEW_PACKAGE_MESSAGE =
   "Dream view requires the optional @earendil-works/pi-durable package; install it and try /dual-mem dream-view again.";
 
@@ -63,9 +71,9 @@ export interface DreamViewConversationSummary {
 }
 
 /**
- * Runtime dream progress read from the writable runtime document: the same
- * fields the in-session progress widget shows (stage, model, record and
- * candidate counts, error, report path).
+ * Dream progress projected from shared project state or the durable runtime
+ * document: the fields the in-session progress widget shows (stage, model,
+ * record and candidate counts, error, report path).
  */
 export interface DreamViewProgress {
   readonly outcome?: string;
@@ -120,6 +128,11 @@ export interface DreamViewLoadOptions {
    * finishes.
    */
   readonly onPartial?: (data: DreamViewProjectData) => void;
+  /** Data directory containing shared project dream state. */
+  readonly dataDir?: string;
+  /** Clock and heartbeat TTL used when projecting shared state. */
+  readonly now?: number | Date;
+  readonly stateTtlMs?: number;
 }
 
 /** Mutable accumulator so a failed load can still hand back what it read. */
@@ -282,27 +295,71 @@ function numberValue(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function stateToViewProgress(
+  state: DreamProjectState | undefined,
+  options: { now?: number | Date; stateTtlMs?: number },
+): DreamViewProgress | undefined {
+  if (state === undefined) return undefined;
+  const projected = projectStateProgress(state, {
+    ...(options.now === undefined ? {} : { now: options.now }),
+    ttlMs: options.stateTtlMs ?? DREAM_PROJECT_STATE_TTL_MS,
+  });
+  if (projected === undefined) return undefined;
+  const updatedAt = state.active?.heartbeatAt ?? state.last?.finishedAt;
+  return {
+    ...projected,
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+  };
+}
+
+async function listDurableProjectEntries(root: string): Promise<{
+  entries: Dirent[];
+  missing: boolean;
+  error?: unknown;
+}> {
+  try {
+    return { entries: await readdir(root, { withFileTypes: true }), missing: false };
+  } catch (error) {
+    return { entries: [], missing: isMissingDirectory(error), error };
+  }
+}
+
+async function listStateProjectEntries(dataDir: string): Promise<Dirent[]> {
+  try {
+    return await readdir(join(dataDir, DREAM_STATE_DIR), { withFileTypes: true });
+  } catch {
+    return [];
+  }
+}
 export function dreamDurableRoot(dataDir: string): string {
   return join(dataDir, DREAM_DURABLE_DIR);
 }
 
 export async function listDreamViewProjects(dataDir: string): Promise<DreamViewProjectList> {
   const root = dreamDurableRoot(dataDir);
-  let entries: Dirent[];
-  try {
-    entries = await readdir(root, { withFileTypes: true });
-  } catch (error) {
-    if (isMissingDirectory(error)) return { root, projects: [] };
+  const durable = await listDurableProjectEntries(root);
+  if (!durable.missing && durable.error !== undefined) {
     return {
       root,
       projects: [],
-      error: `Could not read durable dream transcripts: ${errorText(error)}`,
+      error: `Could not read durable dream transcripts: ${errorText(durable.error)}`,
     };
   }
-  const projects: DreamViewProjectSummary[] = entries
+  const projects: DreamViewProjectSummary[] = durable.entries
     .filter((entry) => entry.isDirectory())
-    .map((entry) => ({ name: entry.name, directory: join(root, entry.name) }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .map((entry) => ({ name: entry.name, directory: join(root, entry.name) }));
+  const seen = new Set(projects.map((project) => project.name));
+  const stateStore = new DreamProjectStateStore(dataDir);
+  for (const entry of await listStateProjectEntries(dataDir)) {
+    if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
+    const encodedName = entry.name.slice(0, -".json".length);
+    if (seen.has(encodedName)) continue;
+    const state = await stateStore.loadEncoded(encodedName);
+    if (state === undefined) continue;
+    seen.add(encodedName);
+    projects.push({ name: encodedName, directory: join(root, encodedName) });
+  }
+  projects.sort((left, right) => left.name.localeCompare(right.name));
   return { root, projects };
 }
 
@@ -436,12 +493,32 @@ export async function loadDreamViewProject(
   options: DreamViewLoadOptions = {},
 ): Promise<DreamViewProjectLoad> {
   const loader = options.loader ?? defaultLoader;
+  const stateStore =
+    options.dataDir === undefined ? undefined : new DreamProjectStateStore(options.dataDir);
+  const encodedDirectoryName = basename(directory);
+  const sharedState =
+    stateStore === undefined ? undefined : await stateStore.loadEncoded(encodedDirectoryName);
+  const sharedProgress = stateToViewProgress(sharedState, {
+    ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.stateTtlMs === undefined ? {} : { stateTtlMs: options.stateTtlMs }),
+  });
+  const sharedOnlyData = (): DreamViewProjectData => ({
+    name: basename(directory),
+    directory,
+    projectKeys: sharedState === undefined ? [] : [sharedState.projectKey],
+    conversations: [],
+    entries: [],
+    documents: [],
+    checkpoints: [],
+    ...(sharedProgress === undefined ? {} : { progress: sharedProgress }),
+  });
   let jsonl: JsonlModuleLike;
   let chord: ChordContextModuleLike;
   try {
     jsonl = await loadModule<JsonlModuleLike>(loader, DURABLE_JSONL_MODULE);
     chord = await loadModule<ChordContextModuleLike>(loader, CHORD_CONTEXT_MODULE);
   } catch (error) {
+    if (sharedProgress !== undefined) return { ok: true, data: sharedOnlyData() };
     return { ok: false, message: `${DREAM_VIEW_PACKAGE_MESSAGE} (${errorText(error)})` };
   }
   const context = chord.BACKGROUND_CONTEXT;
@@ -449,6 +526,7 @@ export async function loadDreamViewProject(
   try {
     storage = await jsonl.openNodeJsonlStorage(directory, context, { readOnly: true });
   } catch (error) {
+    if (sharedProgress !== undefined) return { ok: true, data: sharedOnlyData() };
     return { ok: false, message: `Could not read durable dream transcript: ${errorText(error)}` };
   }
   const builder: DreamViewDataBuilder = {
@@ -459,7 +537,9 @@ export async function loadDreamViewProject(
     entries: [],
     documents: [],
     checkpoints: [],
+    ...(sharedProgress === undefined ? {} : { progress: sharedProgress }),
   };
+  if (sharedState !== undefined) builder.projectKeys.add(sharedState.projectKey);
   try {
     const conversations = await collectPages((cursor) =>
       storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
@@ -505,7 +585,7 @@ export async function loadDreamViewProject(
       const stored = await storage.document(record.id, "current", context);
       const value = stored?.value;
       const progress = isRecord(value) ? parseProgress(value.progress) : undefined;
-      if (progress !== undefined) builder.progress = progress;
+      if (progress !== undefined && sharedProgress === undefined) builder.progress = progress;
       if (!isRecord(value)) continue;
       if (isRecord(value.projects)) {
         for (const key of Object.keys(value.projects)) builder.projectKeys.add(key);
@@ -519,6 +599,15 @@ export async function loadDreamViewProject(
     }
     return { ok: true, data: toProjectData(builder) };
   } catch (error) {
+    if (
+      sharedProgress !== undefined &&
+      builder.conversations.length === 0 &&
+      builder.entries.length === 0 &&
+      builder.documents.length === 0 &&
+      builder.checkpoints.length === 0
+    ) {
+      return { ok: true, data: toProjectData(builder) };
+    }
     return {
       ok: false,
       message: `Could not read durable dream transcript: ${errorText(error)}`,

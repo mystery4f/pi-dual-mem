@@ -7,7 +7,11 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DreamManualRequestStore, DreamProjectStateStore } from "../../src/dream-state.js";
+import {
+  DreamManualRequestStore,
+  DreamProjectStateStore,
+  projectStateProgress,
+} from "../../src/dream-state.js";
 
 const roots: string[] = [];
 
@@ -74,6 +78,120 @@ describe("dream project state", () => {
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, "not json", "utf8");
     expect(await projectStore.load("project-a")).toBeUndefined();
+  });
+  it("projects fresh active state as running metadata and counts", () => {
+    const progress = projectStateProgress(
+      {
+        version: 1,
+        projectKey: "project-a",
+        active: {
+          runId: "run-1",
+          sessionId: "session-a",
+          pid: 7,
+          hostname: "host",
+          startedAt: "2026-01-02T03:04:05.000Z",
+          heartbeatAt: "2026-01-02T03:04:10.000Z",
+          stage: "asking-model",
+          model: "test/dream-1",
+          project: "project-a",
+          pending: 4,
+          pendingShared: 3,
+          pendingLocal: 1,
+          queued: 2,
+        },
+      },
+      { now: Date.parse("2026-01-02T03:04:20.000Z"), ttlMs: 60_000 },
+    );
+    expect(progress).toEqual({
+      outcome: "running",
+      stage: "asking-model",
+      model: "test/dream-1",
+      project: "project-a",
+      pending: 4,
+      pendingShared: 3,
+      pendingLocal: 1,
+      queued: 2,
+    });
+  });
+
+  it("marks a stale active heartbeat as interrupted/unknown with its last counts", () => {
+    const progress = projectStateProgress(
+      {
+        version: 1,
+        projectKey: "project-a",
+        active: {
+          runId: "run-1",
+          sessionId: "session-a",
+          pid: 7,
+          hostname: "host",
+          startedAt: "2026-01-02T03:04:05.000Z",
+          heartbeatAt: "2026-01-02T03:04:10.000Z",
+          stage: "scanning",
+          model: "test/dream-1",
+          pendingShared: 2,
+          pendingLocal: 1,
+        },
+      },
+      { now: Date.parse("2026-01-02T03:05:11.000Z"), ttlMs: 60_000 },
+    );
+    expect(progress).toMatchObject({
+      outcome: "interrupted",
+      stage: "scanning",
+      model: "test/dream-1",
+      project: "project-a",
+      error: "Dream heartbeat expired; the outcome is unknown.",
+      pendingShared: 2,
+      pendingLocal: 1,
+    });
+  });
+
+  it("projects the last outcome when no active run exists", () => {
+    expect(
+      projectStateProgress({
+        version: 1,
+        projectKey: "project-a",
+        last: {
+          outcome: "failed",
+          finishedAt: "2026-01-02T03:04:07.000Z",
+          project: "project-a",
+          error: "provider down",
+          queued: 1,
+          pending: 2,
+          pendingShared: 1,
+          pendingLocal: 1,
+        },
+      }),
+    ).toEqual({
+      outcome: "failed",
+      project: "project-a",
+      error: "provider down",
+      queued: 1,
+      pending: 2,
+      pendingShared: 1,
+      pendingLocal: 1,
+    });
+  });
+
+  it("drops a malformed active record and falls back to a valid last record", async () => {
+    const { projectStore } = await setup();
+    const path = projectStore.pathFor("project-a");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        projectKey: "project-a",
+        active: { runId: "broken" },
+        last: { outcome: "cancelled", finishedAt: "2026-01-02T03:04:07.000Z" },
+      }),
+      "utf8",
+    );
+    const state = await projectStore.load("project-a");
+    expect(state?.active).toBeUndefined();
+    expect(projectStateProgress(state)).toMatchObject({
+      outcome: "cancelled",
+      project: "project-a",
+    });
   });
 });
 

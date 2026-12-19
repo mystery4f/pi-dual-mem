@@ -468,7 +468,7 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
 | `dreams/session-end/<key>.json` | 没有会话结束运行时可安全删除；下个会话会重建基线 | 丢失上次活动基线与错误信息；条目/报告不受影响 |
 | `dreams/coordinator/<key>.json` | 仅在无 dream 运行且无协调者会话活动时删除；下一个 leader 会重建 | 租约所有权丢失；仍在运行的会话会以新 token 重建租约并失去写入权 |
-| `dreams/state/<key>.json` | dream 空闲时可删除 | 活动运行标记、最近结果与中断记录丢失；条目/报告不受影响 |
+| `dreams/state/<key>.json` | dream 空闲时可删除 | 共享活动/最近进度由所有会话读取、仅协调者写入；心跳过期显示为 interrupted/unknown；删除会丢失运行标记、最近结果与中断记录；条目/报告不受影响 |
 | `dreams/requests/<key>.json` | 无待处理手动请求时可删除 | 合并手动请求及其 domain 快照丢失 |
 | `dream-durable/<key>/` | 没有 durable 运行时可安全删除；下次重建 conversation 与 checkpoint | 丢失持久 conversation 与 durable checkpoint 状态；条目和报告不受影响 |
 | `dreams` 锁 `captures/<key>/dream.lock` | 运行活动期间不要管；mtime 每 30 秒刷新，连续 10 分钟没有刷新才陈旧 | 陈旧接管是原子且带 token 守卫的，但删除活动锁仍可能导致重复 dream 运行 |

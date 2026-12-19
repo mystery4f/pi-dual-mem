@@ -46,7 +46,7 @@ export type DreamLockResult =
       verify(): Promise<boolean>;
       release(): Promise<void>;
     }
-  | { readonly ok: false; readonly message: string };
+  | { readonly ok: false; readonly message: string; readonly contended?: boolean };
 
 function lockTokenFrom(raw: string): string | undefined {
   try {
@@ -680,9 +680,17 @@ export class CaptureStore {
           const reclaimed = await this.reclaimStaleDreamLock(path);
           if (reclaimed) continue;
         }
-        return { ok: false, message: "Dream is already running for this project." };
+        return {
+          ok: false,
+          message: "Dream is already running in another session.",
+          contended: true,
+        };
       }
     }
-    return { ok: false, message: "Dream is already running for this project." };
+    return {
+      ok: false,
+      message: "Dream is already running in another session.",
+      contended: true,
+    };
   }
 }

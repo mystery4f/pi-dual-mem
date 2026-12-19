@@ -22,7 +22,11 @@ import { addDomainDefinition, fillConfigDefaults } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { listDreamViewProjects, loadDreamViewProject } from "../dream-view.js";
+import {
+  type DreamViewProjectData,
+  listDreamViewProjects,
+  loadDreamViewProject,
+} from "../dream-view.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
@@ -79,6 +83,9 @@ export interface MemoryCommandOptions {
   readonly dream?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** True while a dream run is in flight; dream-view uses it for its live label. */
   readonly isDreamRunning?: () => boolean;
+  /** Clock and heartbeat TTL used when projecting shared dream state. */
+  readonly now?: () => Date;
+  readonly dreamStateTtlMs?: number;
   /** How often the open dream-view panel re-reads the selected project (ms). */
   readonly dreamViewRefreshMs?: number;
   /** Optional capture/provisional counters shown by `/dual-mem status`. */
@@ -756,6 +763,28 @@ async function showDreamView(
       (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
     };
     let refresher: DetailRefresher | undefined;
+    const lastUsable = new Map<string, DreamViewProjectData>();
+    const loadProjectData = async (
+      directory: string,
+      onPartial?: (data: DreamViewProjectData) => void,
+    ) => {
+      const result = await loadDreamViewProject(directory, {
+        dataDir: config.dataDir,
+        ...(options.now === undefined ? {} : { now: options.now() }),
+        ...(options.dreamStateTtlMs === undefined ? {} : { stateTtlMs: options.dreamStateTtlMs }),
+        ...(onPartial === undefined ? {} : { onPartial }),
+      });
+      if (result.ok) {
+        lastUsable.set(directory, result.data);
+        return result;
+      }
+      if (result.partial !== undefined) {
+        lastUsable.set(directory, result.partial);
+        return result;
+      }
+      const previous = lastUsable.get(directory);
+      return previous === undefined ? result : { ...result, partial: previous };
+    };
     const panel = new DreamViewPanel({
       theme,
       keybindings,
@@ -763,9 +792,9 @@ async function showDreamView(
       root: listed.root,
       ...(listed.error === undefined ? {} : { error: listed.error }),
       loadProject: (project) =>
-        loadDreamViewProject(project.directory, {
-          onPartial: (data) => panel.updateDetail(project, { ok: true, data }),
-        }),
+        loadProjectData(project.directory, (data) =>
+          panel.updateDetail(project, { ok: true, data }),
+        ),
       requestRender: render,
       done: () => {
         refresher?.stop();
@@ -781,7 +810,7 @@ async function showDreamView(
       load: async () => {
         const project = listed.projects[panel.cursor];
         if (project === undefined) return;
-        panel.updateDetail(project, await loadDreamViewProject(project.directory));
+        panel.updateDetail(project, await loadProjectData(project.directory));
       },
       unref: true,
     });

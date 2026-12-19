@@ -468,7 +468,7 @@ Authority rules:
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
 | `dreams/session-end/<key>.json` | Safe to delete when no session-end run is active; next session recreates the baseline | Loses last activity baseline and error info; entries/reports unaffected |
 | `dreams/coordinator/<key>.json` | Delete only when no dream run or coordinator session is active; the next leader recreates it | Lease ownership is lost; a still-running session can recreate its lease with a new token and lose write authority |
-| `dreams/state/<key>.json` | Delete when no dream is active | Active run marker, last outcome and interrupted record are lost; entries/reports unaffected |
+| `dreams/state/<key>.json` | Delete when no dream is active | Shared active/last progress is read by every session and written only by the coordinator; stale heartbeats show interrupted/unknown; deleting loses the run marker, last outcome and interrupted record; entries/reports unaffected |
 | `dreams/requests/<key>.json` | Delete when no manual request is pending | A coalesced manual request and its domain snapshot are lost |
 | `dream-durable/<key>/` | Safe to delete when no durable run is active; next session rebuilds the conversation and checkpoint | Loses durable conversation and checkpoint state; entries and reports unaffected |
 | `dreams` lock `captures/<key>/dream.lock` | Leave alone while a run is active; mtime refreshes every 30 seconds and it is stale only after 10 minutes without a refresh | Stale takeover is atomic and token-guarded, but deleting an active lock can still allow a duplicate dream run |
