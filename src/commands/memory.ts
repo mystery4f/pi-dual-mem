@@ -32,6 +32,7 @@ import {
   formatPendingSummary,
   PendingWriteStaleError,
   type PendingWrites,
+  pendingCounts,
 } from "../pending.js";
 import {
   effectiveProvenance,
@@ -62,6 +63,8 @@ export interface MemoryCommandOptions {
   readonly quarantine?: QuarantineStore;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
+  /** Pull the authoritative shared pending pool before showing or acting on pending views. */
+  readonly reconcilePending?: (ctx: ExtensionCommandContext) => Promise<void>;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
@@ -382,6 +385,7 @@ async function showStatus(
   options: MemoryCommandOptions,
 ): Promise<void> {
   const config = options.ensureConfig?.();
+  await options.reconcilePending?.(ctx).catch(() => undefined);
   const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
   const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
   const detected = new Map(
@@ -458,7 +462,10 @@ async function showStatus(
         `  capture: active ${stats.active} · outside window ${stats.outsideWindow} · provisional pending ${stats.pending} · refused ${stats.refused}`,
       );
   }
-  lines.push(formatPendingSummary(pendingList));
+  const sessionPendingCounts = pendingCounts(pendingList);
+  lines.push(
+    `session ${formatPendingSummary(pendingList)} · shared ${sessionPendingCounts.shared} · local ${sessionPendingCounts.local}`,
+  );
   lines.push(...formatPendingDetails(pendingList));
   const pendingBacklogWarning = formatPendingBacklogWarning(
     pendingList,
@@ -661,20 +668,32 @@ function isStalePendingResult(details: unknown): boolean {
 
 async function confirmPendingWrite(
   options: MemoryCommandOptions,
+  ctx: ExtensionCommandContext,
   id: string,
 ): Promise<PendingActionResult> {
   if (options.pendingWrites === undefined) {
     return { ok: false, message: "No pending write queue is configured." };
   }
+  const known = options.pendingWrites.list().find((item) => item.id === id);
+  await options.reconcilePending?.(ctx).catch(() => undefined);
   const pending = options.pendingWrites.take(id);
   if (pending === undefined) {
+    if (known !== undefined && known.origin === "shared") {
+      await options.onChanged?.(ctx).catch(() => undefined);
+      return { ok: false, message: new PendingWriteStaleError(id).message };
+    }
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
   try {
     const result = await pending.execute();
     const text = result.content.map((part) => part.text).join("\n");
-    if (result.isError === true && !isStalePendingResult(result.details)) {
+    const stale = result.isError === true && isStalePendingResult(result.details);
+    if (result.isError === true && !stale) {
       options.pendingWrites.add(pending);
+    }
+    if (stale) {
+      await options.reconcilePending?.(ctx).catch(() => undefined);
+      await options.onChanged?.(ctx).catch(() => undefined);
     }
     return { ok: result.isError !== true, message: text };
   } catch (error) {
@@ -688,19 +707,28 @@ async function confirmPendingWrite(
 
 async function rejectPendingWrite(
   options: MemoryCommandOptions,
+  ctx: ExtensionCommandContext,
   id: string,
 ): Promise<PendingActionResult> {
   if (options.pendingWrites === undefined) {
     return { ok: false, message: "No pending write queue is configured." };
   }
+  const known = options.pendingWrites.list().find((item) => item.id === id);
+  await options.reconcilePending?.(ctx).catch(() => undefined);
   const pending = options.pendingWrites.reject(id);
   if (pending === undefined) {
+    if (known !== undefined && known.origin === "shared") {
+      await options.onChanged?.(ctx).catch(() => undefined);
+      return { ok: false, message: new PendingWriteStaleError(id).message };
+    }
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
   try {
     await pending.onReject?.();
   } catch (error) {
     if (error instanceof PendingWriteStaleError) {
+      await options.reconcilePending?.(ctx).catch(() => undefined);
+      await options.onChanged?.(ctx).catch(() => undefined);
       return { ok: false, message: error.message };
     }
     options.pendingWrites.add(pending);
@@ -772,6 +800,7 @@ async function showPendingPanel(
   }
   const currentConfig = options.ensureConfig?.();
   const maxPending = currentConfig?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
+  await options.reconcilePending?.(ctx).catch(() => undefined);
   await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
     const render = (): void => {
       (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
@@ -780,9 +809,10 @@ async function showPendingPanel(
       theme,
       keybindings,
       getItems: () => pendingWrites.list(),
-      confirm: (item) => confirmPendingWrite(options, item.id),
-      reject: (item) => rejectPendingWrite(options, item.id),
+      confirm: (item) => confirmPendingWrite(options, ctx, item.id),
+      reject: (item) => rejectPendingWrite(options, ctx, item.id),
       onChanged: async () => {
+        await options.reconcilePending?.(ctx).catch(() => undefined);
         await options.onChanged?.(ctx).catch(() => {});
         render();
       },

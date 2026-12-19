@@ -95,6 +95,8 @@ const runtimeValue = {
     scanned: 2,
     total: 5,
     pending: 1,
+    pendingShared: 1,
+    pendingLocal: 0,
     queued: 2,
     updatedAt: "2026-12-19T10:31:00.000Z",
     unknownField: "dropped",
@@ -220,6 +222,8 @@ describe("dream viewer accessors", () => {
       scanned: 2,
       total: 5,
       pending: 1,
+      pendingShared: 1,
+      pendingLocal: 0,
       queued: 2,
       updatedAt: "2026-12-19T10:31:00.000Z",
     });

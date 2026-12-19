@@ -34,7 +34,6 @@ import {
   createPiDreamProvider,
   type DreamProgress,
   type DreamProvider,
-  executeProvisionalCandidate,
   LocalDreamCheckpointStore,
   LocalDreamExecutor,
   runDream,
@@ -62,9 +61,11 @@ import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import {
   formatPendingSummary,
   type PendingWrite,
-  PendingWriteStaleError,
   PendingWrites,
+  pendingCounts,
+  reconcileSharedPending,
 } from "./pending.js";
+import { createSharedPendingWrite } from "./pending-reconcile.js";
 import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
@@ -361,6 +362,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       remaining: progress.remaining,
       queued: progress.queued,
       pending: progress.pending,
+      pendingShared: progress.pendingShared,
+      pendingLocal: progress.pendingLocal,
       errorChars: progress.error === undefined ? undefined : progress.error.length,
       reportPath: progress.reportPath,
     });
@@ -371,10 +374,48 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     progressExpanded = false;
     renderPanel(ctx);
   };
+  const reconcilePending = async (
+    ctx: ExtensionContext,
+  ): Promise<{ ok: boolean; shared: number; local: number }> => {
+    const activeConfig = ensureConfig();
+    const captureProject = await resolveCaptureProject(ctx.cwd, {
+      projectKey: activeConfig.projectKey,
+      aliases: activeConfig.projectAliases,
+    }).catch(() => undefined);
+    if (captureProject === undefined) {
+      const counts = pendingCounts(pendingWrites.list());
+      return { ok: false, shared: counts.shared, local: counts.local };
+    }
+    const ok = await reconcileSharedPending(
+      provisionalStore,
+      captureProject.projectKey,
+      pendingWrites,
+      (candidate) =>
+        createSharedPendingWrite(candidate, {
+          ctx,
+          getConfig: ensureConfig,
+          domainStores,
+          changeLog,
+          provenance,
+          usage,
+          onChanged: refreshStatus,
+          provisionalStore,
+        }),
+    ).catch(() => false);
+    const counts = pendingCounts(pendingWrites.list());
+    await debugLog("session", "pending_reconcile", ctx, {
+      ok,
+      shared: counts.shared,
+      local: counts.local,
+    });
+    return { ok, shared: counts.shared, local: counts.local };
+  };
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
+    await reconcilePending(ctx).catch(() => undefined);
     const capture = await readCaptureStatus(ctx).catch(() => undefined);
     const pending = pendingWrites.list();
+    const counts = pendingCounts(pending);
     const status = await buildStatus(
       domainStores,
       ctx,
@@ -384,7 +425,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     );
     currentStatus = status;
     renderPanel(ctx);
-    await debugLog("session", "status", ctx, { pending: pending.length, capture });
+    await debugLog("session", "status", ctx, {
+      pending: counts.total,
+      shared: counts.shared,
+      local: counts.local,
+      capture,
+    });
   };
   const readDreamFingerprintLibraries = async (ctx: ExtensionContext) => {
     const libraries = await domainStores.resolveAll(ctx);
@@ -671,55 +717,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     captureWarningShown = false;
     clearToolStarts();
     sessionEndScheduler.stop();
-    const captureProject = await resolveCaptureProject(ctx.cwd, {
-      projectKey: activeConfig.projectKey,
-      aliases: activeConfig.projectAliases,
-    }).catch(() => undefined);
-    if (captureProject !== undefined) {
-      const persisted = await provisionalStore
-        .listActive(captureProject.projectKey)
-        .catch(() => []);
-      for (const candidate of persisted) {
-        if (candidate.status !== "pending" || pendingWrites.has(candidate.id)) continue;
-        const locationLabel =
-          candidate.scope === "global" ? "global" : (candidate.domain ?? "self");
-        const description =
-          candidate.action === "upsert"
-            ? `dream upsert ${locationLabel} (${candidate.category ?? "other"}): ${candidate.name}`
-            : `dream delete ${locationLabel}: ${candidate.name}`;
-        pendingWrites.add({
-          id: candidate.id,
-          scope: candidate.scope,
-          operation: candidate.action,
-          description,
-          createdAt: candidate.createdAt,
-          source: "dream",
-          ...(candidate.reason !== undefined ? { evidence: candidate.reason } : {}),
-          provenance: "model",
-          proposalOnly: true,
-          execute: () =>
-            executeProvisionalCandidate(
-              candidate.projectKey,
-              candidate.id,
-              {
-                ctx,
-                config: ensureConfig(),
-                domainStores,
-                changeLog,
-                provenance,
-                usage,
-                onChanged: refreshStatus,
-              },
-              provisionalStore,
-            ),
-          onReject: async () => {
-            const refused = await provisionalStore.markRefused(candidate.projectKey, candidate.id);
-            if (refused === undefined) throw new PendingWriteStaleError(candidate.id);
-            await refreshStatus(ctx).catch(() => undefined);
-          },
-        });
-      }
-    }
     await refreshStatus(ctx).catch(() => {});
     nightlyContext = ctx;
     nightlyScheduler.start(ctx);
@@ -953,6 +950,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     snapshots,
     changeLog,
     pendingWrites,
+    reconcilePending: async (ctx) => {
+      await reconcilePending(ctx);
+    },
     onChanged: refreshStatus,
     ensureConfig,
     userConfigPath: userConfigPath(agentDir),
@@ -1131,11 +1131,11 @@ async function buildStatus(
     const domainsLabel = `\x1b[${MUTED_COLOR}mdomains\x1b[0m`;
     const badges = renderDomainBadges(libraries.map((library) => library.location));
     const actions: string[] = [];
-    if (pending.length > 0) {
+    const pendingCountsValue = pendingCounts(pending);
+    if (pendingCountsValue.total > 0) {
       actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pending)}\x1b[0m`);
-      const sharedCount = pending.filter((item) => item.source === "dream").length;
-      actions.push(`\x1b[${MUTED_COLOR}mshared ${sharedCount}\x1b[0m`);
-      actions.push(`\x1b[${MUTED_COLOR}mlocal ${pending.length - sharedCount}\x1b[0m`);
+      actions.push(`\x1b[${MUTED_COLOR}mshared ${pendingCountsValue.shared}\x1b[0m`);
+      actions.push(`\x1b[${MUTED_COLOR}mlocal ${pendingCountsValue.local}\x1b[0m`);
     }
     if (capture !== undefined && capture.refused > 0) {
       actions.push(`\x1b[${MUTED_COLOR}mrefused ${capture.refused}\x1b[0m`);
@@ -1152,7 +1152,9 @@ async function buildStatus(
     const folded: FoldedStatus = {
       usage,
       domains: domainCountStyled,
-      ...(pending.length === 0 ? {} : { pending: stylePending("pending", pending.length) }),
+      ...(pendingCountsValue.total === 0
+        ? {}
+        : { pending: stylePending("pending", pendingCountsValue.total) }),
     };
     return { folded, expanded };
   } catch {

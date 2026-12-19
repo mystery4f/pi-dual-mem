@@ -290,7 +290,7 @@ Run `git --no-pager status -sb` before editing files.
 
 ### 待审队列（内存中）
 
-`src/pending.ts` 中的 `PendingWrites` 是 `writePolicy: "confirm"` 下创建的待确认写入的进程内 Map。工具写入以及被扣留等待确认的启发式/启发式确认写入会获得类似 `pending-1` 的 id；它们不由这个队列持久化，除非其他东西（例如 dream 候选）持久化了对应的临时记录，否则在 reload/重启时丢失。确认会执行存储的回调，并记录来源/变更日志/使用计数副作用；拒绝会调用可选的 reject hook。Dream 候选单独持久化在 `provisional/` 中，并加载到项目的审阅面板；不要混淆两者的生命周期。
+`src/pending.ts` 中的 `PendingWrites` 是 `writePolicy: "confirm"` 下创建的待确认写入的进程内 Map。工具写入以及被扣留等待确认的启发式/启发式确认写入会获得类似 `pending-1` 的 id；它们不由这个队列持久化，除非其他东西（例如 dream 候选）持久化了对应的临时记录，否则在 reload/重启时丢失。确认会执行存储的回调，并记录来源/变更日志/使用计数副作用；拒绝会调用可选的 reject hook。Dream 候选是持久化在 `provisional/` 下的临时记录，也是共享 active 池的唯一事实来源：`src/pending-reconcile.ts` 构造共享待确认句柄，各会话在会话启动、状态刷新、审阅面板打开/确认/拒绝时拉取对账。共享与本地条目按 id 合并后进入面板与状态计数（`shared`/`local`/`refused`）；已被其他会话处理或拒绝的候选会提示 stale 并移除，不会重复应用，读取失败时保留旧共享视图而不清理。确认会执行存储的回调（共享候选委托临时记录操作）并记录来源/变更日志/使用计数副作用；拒绝会标记共享候选为 refused。工具与启发式写入仍为进程内状态，重启后消失；不要混淆两者的生命周期。
 
 ## 域识别器和元数据
 

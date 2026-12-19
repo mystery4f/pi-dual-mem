@@ -564,6 +564,7 @@ export async function runHeuristicCuration(
   const pending = options.pendingWrites.add({
     scope: proposal.scope,
     operation: "upsert",
+    origin: "local",
     description: pendingDescription,
     source: "heuristic",
     evidence: proposal.evidence,

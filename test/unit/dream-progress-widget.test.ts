@@ -24,13 +24,15 @@ describe("DreamProgressWidget", () => {
       scanned: 2,
       outsideWindow: 1,
       pending: 2,
+      pendingShared: 2,
+      pendingLocal: 0,
     });
     const lines = widget.render(120);
     const plain = stripAnsi(lines.join("\n"));
     expect(plain).toContain("dream running");
     expect(plain).toContain("asking model");
     expect(plain).toContain("records 2/5");
-    expect(plain).toContain("pending 2");
+    expect(plain).toContain("pending 2 (shared 2 · local 0)");
     expect(plain).not.toContain("outside 1");
     for (const line of lines) {
       expect(line).not.toContain("\n");

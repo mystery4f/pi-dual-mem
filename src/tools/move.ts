@@ -198,6 +198,7 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
         const pending = options.pendingWrites?.add({
           scope: policyScopeFor(from),
           operation: "move",
+          origin: "local",
           description: `move ${describeLocation(from)}→${describeLocation(to)}: ${firstLine(needle, 80)}`,
           execute: perform,
         });

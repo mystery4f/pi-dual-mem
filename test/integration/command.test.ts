@@ -19,6 +19,7 @@ function stripAnsi(text: string): string {
 
 import { SCHEMA_URL } from "../../src/config.js";
 import piDualMemExtension from "../../src/index.js";
+import { ProvisionalStore } from "../../src/provisional-store.js";
 import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
@@ -680,7 +681,7 @@ describe("/dual-mem pending queue", () => {
     await upsert?.execute("pending-1", params, undefined, undefined, ctx);
     await upsert?.execute("pending-2", params, undefined, undefined, ctx);
     const message = await runCommand(fake, ctx, "status");
-    expect(message).toContain("pending: 2 (unspecified 2)");
+    expect(message).toContain("session pending: 2 (unspecified 2) · shared 0 · local 2");
   });
 });
 
@@ -744,5 +745,85 @@ describe("/dual-mem pending panel", () => {
     const expanded = stripAnsi(component.render(120).join("\n"));
     expect(expanded).toContain("pending: 1");
     expect(expanded).not.toContain("/dual-mem pending");
+  });
+
+  it("reconciles shared candidates and shows stale notices when another session handles them", async () => {
+    const { dataDir, fake, ctx } = await setup({ project: { key: "shared-panel-project" } });
+    const provisionalStore = new ProvisionalStore(dataDir);
+    const first = await provisionalStore.save("shared-panel-project", {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "shared-first",
+      description: "first shared candidate",
+      content: "Use pnpm in this repository.",
+      reason: "test",
+    });
+    const status = await runCommand(fake, ctx, "status");
+    expect(status).toContain("session pending: 1 (dream 1) · shared 1 · local 0");
+    expect(status).toContain("provisional pending 1");
+
+    const start = ctx.testUi.customComponents.length;
+    const running = runCommand(fake, ctx, "pending");
+    await vi.waitFor(() => expect(ctx.testUi.customComponents.length).toBeGreaterThan(start), {
+      timeout: 5_000,
+    });
+    const panel = ctx.testUi.customComponents[start] as {
+      render(width: number): string[];
+      handleInput(data: string): void;
+    };
+    const rendered = panel.render(120).join("\n");
+    expect(rendered).toContain("total 1 · shared 1 · local 0 · dream 1");
+    expect(rendered).toContain("shared");
+    expect(rendered).toContain("proposal-only");
+
+    await provisionalStore.withPendingCandidate("shared-panel-project", first.id, async () => ({
+      value: "confirmed",
+      archive: true,
+    }));
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.render(120).join("\n")).toContain("is stale"), {
+      timeout: 5_000,
+    });
+    const staleView = panel.render(120).join("\n");
+    expect(staleView).toContain("Pending writes (0)");
+    panel.handleInput("\x1b");
+    expect(await running).toContain("No pending writes.");
+    expect(await runCommand(fake, ctx, "status")).toContain(
+      "session pending: 0 · shared 0 · local 0",
+    );
+
+    const second = await provisionalStore.save("shared-panel-project", {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "shared-second",
+      description: "second shared candidate",
+      content: "Run tests before committing.",
+      reason: "test",
+    });
+    expect(await runCommand(fake, ctx, "status")).toContain(
+      "session pending: 1 (dream 1) · shared 1 · local 0",
+    );
+    const start2 = ctx.testUi.customComponents.length;
+    const running2 = runCommand(fake, ctx, "pending");
+    await vi.waitFor(() => expect(ctx.testUi.customComponents.length).toBeGreaterThan(start2), {
+      timeout: 5_000,
+    });
+    const panel2 = ctx.testUi.customComponents[start2] as {
+      render(width: number): string[];
+      handleInput(data: string): void;
+    };
+    await provisionalStore.markRefused("shared-panel-project", second.id);
+    panel2.handleInput("r");
+    await vi.waitFor(() => expect(panel2.render(120).join("\n")).toContain("is stale"), {
+      timeout: 5_000,
+    });
+    expect(panel2.render(120).join("\n")).toContain("Pending writes (0)");
+    panel2.handleInput("\x1b");
+    expect(await running2).toContain("No pending writes.");
+    const finalStatus = await runCommand(fake, ctx, "status");
+    expect(finalStatus).toContain("session pending: 0 · shared 0 · local 0");
+    expect(finalStatus).toContain("provisional pending 0 · refused 1");
   });
 });

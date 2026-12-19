@@ -84,6 +84,8 @@ export interface DreamViewProgress {
   readonly skipped?: number;
   readonly refusedCollision?: number;
   readonly pending?: number;
+  readonly pendingShared?: number;
+  readonly pendingLocal?: number;
   readonly error?: string;
   readonly reportPath?: string;
   readonly updatedAt?: string;
@@ -167,6 +169,8 @@ const PROGRESS_NUMBER_FIELDS = [
   "skipped",
   "refusedCollision",
   "pending",
+  "pendingShared",
+  "pendingLocal",
 ] as const;
 
 /** Parse the runtime document's `progress` record, dropping unknown fields. */

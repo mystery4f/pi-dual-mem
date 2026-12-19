@@ -286,6 +286,8 @@ describe("DreamViewPanel", () => {
         scanned: 2,
         total: 5,
         pending: 1,
+        pendingShared: 1,
+        pendingLocal: 0,
         queued: 2,
         updatedAt: "2026-12-19T10:31:00.000Z",
       },
@@ -300,7 +302,7 @@ describe("DreamViewPanel", () => {
     expect(text).toContain("dream running");
     expect(text).toContain("asking model");
     expect(text).toContain("records 2/5");
-    expect(text).toContain("pending 1");
+    expect(text).toContain("pending 1 (shared 1 · local 0)");
 
     requestRender.mockClear();
     panel.updateDetail(projects[0] as DreamViewProjectSummary, {

@@ -12,7 +12,7 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import { formatPendingBacklogWarning, type PendingWrite } from "../pending.js";
+import { formatPendingBacklogWarning, type PendingWrite, pendingCounts } from "../pending.js";
 
 export interface PendingPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -171,7 +171,12 @@ export class PendingPanel implements Component {
       body.push(this.options.theme.fg("muted", "─".repeat(Math.min(contentWidth, 60))));
       const focused = this.currentItem();
       if (focused !== undefined) {
-        const tags: string[] = [focused.source ?? "unspecified", focused.operation, focused.scope];
+        const tags: string[] = [
+          focused.origin,
+          focused.source ?? "unspecified",
+          focused.operation,
+          focused.scope,
+        ];
         if (focused.provenance !== undefined) tags.push(focused.provenance);
         if (focused.proposalOnly === true) tags.push("proposal-only");
         body.push(this.options.theme.fg("toolTitle", focused.id));
@@ -212,7 +217,8 @@ export class PendingPanel implements Component {
       const key = item.source ?? "unspecified";
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
-    const parts = [`total ${this.itemsState.length}`];
+    const origin = pendingCounts(this.itemsState);
+    const parts = [`total ${origin.total}`, `shared ${origin.shared}`, `local ${origin.local}`];
     for (const key of SOURCE_ORDER) {
       const count = counts.get(key);
       if (count !== undefined) parts.push(`${key} ${count}`);
@@ -234,7 +240,7 @@ export class PendingPanel implements Component {
     const checkbox = this.checked.has(item.id)
       ? this.options.theme.fg("success", "[x]")
       : this.options.theme.fg("muted", "[ ]");
-    const tags: string[] = [];
+    const tags: string[] = [item.origin];
     if (item.source !== undefined) tags.push(item.source);
     if (item.provenance !== undefined) tags.push(item.provenance);
     if (item.proposalOnly === true) tags.push("proposal-only");

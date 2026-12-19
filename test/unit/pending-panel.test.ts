@@ -35,6 +35,7 @@ const keybindings: PendingPanelKeybindings = {
 function makeItem(id: string, overrides: Partial<PendingWrite> = {}): PendingWrite {
   return {
     id,
+    origin: "local",
     scope: "global",
     operation: "upsert",
     description: `upsert global (preference): ${id}`,
@@ -83,13 +84,13 @@ function makePanel(initial: PendingWrite[], overrides: Partial<PendingPanelOptio
 describe("PendingPanel", () => {
   it("renders candidates, details and a count summary within the width", () => {
     const { panel } = makePanel([
-      makeItem("pending-1"),
+      makeItem("pending-1", { origin: "shared" }),
       makeItem("pending-2", { source: "heuristic", provenance: "capture" }),
     ]);
     const lines = panel.render(80);
     const text = lines.join("\n");
     expect(text).toContain("Pending writes (2)");
-    expect(text).toContain("total 2 · heuristic 1 · dream 1");
+    expect(text).toContain("total 2 · shared 1 · local 1 · heuristic 1 · dream 1");
     expect(text).toContain("pending-1");
     expect(text).toContain("dream");
     expect(text).toContain("proposal-only");

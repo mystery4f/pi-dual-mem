@@ -13,6 +13,7 @@ import {
 function pendingInput(overrides: Partial<Parameters<PendingWrites["add"]>[0]> = {}) {
   return {
     scope: "domain" as const,
+    origin: "local" as const,
     operation: "upsert" as const,
     description: "candidate",
     execute: async () => ({ content: [], details: undefined }),

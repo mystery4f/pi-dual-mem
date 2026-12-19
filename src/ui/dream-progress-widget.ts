@@ -81,13 +81,20 @@ function recordParts(progress: DreamProgress, includeZeros: boolean): string[] {
   return parts;
 }
 
+function pendingText(progress: DreamProgress): string {
+  const total = progress.pending ?? 0;
+  if (progress.pendingShared === undefined && progress.pendingLocal === undefined) {
+    return `pending ${total}`;
+  }
+  return `pending ${total} (shared ${progress.pendingShared ?? 0} · local ${progress.pendingLocal ?? 0})`;
+}
 function collapsedCountParts(progress: DreamProgress): string[] {
   const parts: string[] = [];
   if (progress.scanned !== undefined || progress.total !== undefined) {
     parts.push(muted(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`));
   }
   if (progress.pending !== undefined && progress.pending > 0) {
-    parts.push(muted(`pending ${progress.pending}`));
+    parts.push(muted(pendingText(progress)));
   }
   const fields: string[] = [];
   if (progress.queued !== undefined && progress.queued > 0)
@@ -170,7 +177,7 @@ export function formatDreamProgress(
   const records = recordParts(progress, true);
   if (records.length > 0) lines.push(...packParts(records, width));
   if (progress.pending !== undefined) {
-    lines.push(...packParts([muted(`pending ${progress.pending}`)], width));
+    lines.push(...packParts([muted(pendingText(progress))], width));
   }
   const candidates = expandedCandidateParts(progress);
   if (candidates.length > 0) lines.push(...packParts(candidates, width));

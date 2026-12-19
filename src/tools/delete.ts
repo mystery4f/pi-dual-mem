@@ -184,6 +184,7 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         const pending = options.pendingWrites?.add({
           scope: policyScopeFor(location),
           operation: "delete",
+          origin: "local",
           description: `delete from ${describeLocation(location)}: ${firstLine(needle, 80)}`,
           execute: perform,
         });

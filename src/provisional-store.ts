@@ -11,6 +11,10 @@ import { join } from "node:path";
 import { encodeProjectKey } from "./project-key.js";
 
 export type ProvisionalStatus = "pending" | "refused";
+
+export type ActiveReadResult =
+  | { readonly ok: true; readonly candidates: ProvisionalCandidate[] }
+  | { readonly ok: false };
 export type ProvisionalAction = "upsert" | "delete";
 
 export interface ProvisionalCandidate {
@@ -214,19 +218,31 @@ export class ProvisionalStore {
     });
   }
 
-  async listActive(projectKey: string): Promise<ProvisionalCandidate[]> {
+  /**
+   * Read the authoritative active pool. A missing directory is an empty pool;
+   * a read error returns `{ ok: false }` so callers can keep their last view.
+   */
+  async readActive(projectKey: string): Promise<ActiveReadResult> {
     const dir = this.activeDir(projectKey);
-    let names: string[] = [];
+    let names: string[];
     try {
       names = await readdir(dir);
-    } catch {
-      return [];
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, candidates: [] };
+      return { ok: false };
     }
     const candidates: ProvisionalCandidate[] = [];
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
+      let raw: string;
       try {
-        const parsed: unknown = JSON.parse(await readFile(join(dir, name), "utf8"));
+        raw = await readFile(join(dir, name), "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        return { ok: false };
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
         if (isCandidate(parsed)) candidates.push(parsed);
       } catch {
         // Corrupt candidate files are ignored; they stay on disk for manual repair.
@@ -236,7 +252,12 @@ export class ProvisionalStore {
       (left, right) =>
         left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
     );
-    return candidates;
+    return { ok: true, candidates };
+  }
+
+  async listActive(projectKey: string): Promise<ProvisionalCandidate[]> {
+    const result = await this.readActive(projectKey);
+    return result.ok ? result.candidates : [];
   }
 
   async get(projectKey: string, id: string): Promise<ProvisionalCandidate | undefined> {
@@ -338,10 +359,11 @@ export class ProvisionalStore {
   }
 
   async counts(projectKey: string): Promise<{ pending: number; refused: number }> {
-    const active = await this.listActive(projectKey);
+    const result = await this.readActive(projectKey);
+    if (!result.ok) throw new Error(`Provisional candidate pool for ${projectKey} is unreadable.`);
     let pending = 0;
     let refused = 0;
-    for (const candidate of active) {
+    for (const candidate of result.candidates) {
       if (candidate.status === "pending") pending += 1;
       else refused += 1;
     }

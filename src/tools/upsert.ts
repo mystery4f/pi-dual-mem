@@ -229,6 +229,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         const pending = options.pendingWrites?.add({
           scope: policyScopeFor(location),
           operation: "upsert",
+          origin: "local",
           description: `upsert ${params.category}: ${params.name}`,
           execute: () => perform("confirm"),
         });
