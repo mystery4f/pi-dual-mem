@@ -137,6 +137,11 @@ export interface DreamCheckpoint {
   readonly updatedAt: string;
 }
 
+/** Progress recorded by the running dream so another surface can show it. */
+export interface DreamProgressRecord {
+  record(progress: DreamProgress): Promise<void>;
+}
+
 export interface DreamCheckpointStore {
   load(projectKey: string): Promise<DreamCheckpoint>;
   save(projectKey: string, checkpoint: DreamCheckpoint): Promise<void>;
@@ -225,6 +230,8 @@ export interface DreamRunOptions {
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
   readonly onNotice?: (message: string, type: "info" | "warning") => void;
   readonly onProgress?: (progress: DreamProgress) => void;
+  /** Persist progress for a read-only observer (the durable runtime document). */
+  readonly progressRecord?: DreamProgressRecord;
   readonly signal?: AbortSignal;
 }
 
@@ -1192,6 +1199,8 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     ((message: string, type: "info" | "warning") => ctx.ui.notify(message, type));
   let snapshotUnreadable: number | undefined;
   const reportProgress = (progress: DreamProgress): void => {
+    // Recorded for the read-only viewer; never blocks or fails the run.
+    void options.progressRecord?.record(progress).catch(() => undefined);
     options.onProgress?.({
       model: options.modelLabel,
       project: options.projectKey,

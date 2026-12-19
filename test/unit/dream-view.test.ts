@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DREAM_VIEW_PACKAGE_MESSAGE,
+  type DreamViewProjectData,
   dreamDurableRoot,
   listDreamViewProjects,
   loadDreamViewProject,
@@ -87,6 +88,16 @@ const runtimeValue = {
       updatedAt: "2026-12-17T01:00:00.000Z",
     }),
     broken: "{not json",
+  },
+  progress: {
+    outcome: "running",
+    stage: "asking-model",
+    scanned: 2,
+    total: 5,
+    pending: 1,
+    queued: 2,
+    updatedAt: "2026-12-19T10:31:00.000Z",
+    unknownField: "dropped",
   },
 };
 
@@ -203,6 +214,15 @@ describe("dream viewer accessors", () => {
       },
       { projectKey: "broken", error: expect.stringContaining("unreadable checkpoint JSON") },
     ]);
+    expect(result.data.progress).toEqual({
+      outcome: "running",
+      stage: "asking-model",
+      scanned: 2,
+      total: 5,
+      pending: 1,
+      queued: 2,
+      updatedAt: "2026-12-19T10:31:00.000Z",
+    });
   });
 
   it("returns a friendly message when the optional durable package is missing", async () => {
@@ -252,5 +272,60 @@ describe("dream viewer accessors", () => {
       message: "Could not read durable dream transcript: corrupt scan",
     });
     expect(close).toHaveBeenCalledTimes(1);
+  });
+  it("streams partial data as each conversation and the metadata are read", async () => {
+    const directory = await tempDir();
+    const { loader } = fakeLoader({
+      documents: [runtimeDocument],
+      documentValues: { "doc-1": runtimeValue },
+      entries: [
+        { id: 1, conversationId: 1, kind: "pi.user", model: [{ role: "user", content: "a" }] },
+        { id: 2, conversationId: 2, kind: "pi.user", model: [{ role: "user", content: "b" }] },
+      ],
+    });
+    const partials: DreamViewProjectData[] = [];
+    const result = await loadDreamViewProject(directory, {
+      loader,
+      onPartial: (data) => partials.push(data),
+    });
+    expect(result.ok).toBe(true);
+    // One partial after the conversations, one after the runtime document.
+    expect(partials.length).toBe(2);
+    expect(partials[0]?.conversations).toEqual([
+      { id: "1", entryCount: 1 },
+      { id: "2", entryCount: 1 },
+    ]);
+    expect(partials[0]?.documents).toEqual([]);
+    expect(partials[1]?.projectKeys).toEqual(["project"]);
+    expect(partials[1]?.progress?.outcome).toBe("running");
+  });
+
+  it("hands back partial data when the scan fails after reading a conversation", async () => {
+    const loader = async (specifier: string) => {
+      if (specifier === JSONL_MODULE) {
+        return {
+          openNodeJsonlStorage: async () => ({
+            scanConversations: async () => ({ items: [{ id: 1 }, { id: 2 }] }),
+            scanEntries: async (query: unknown) => {
+              if ((query as { conversationId: number }).conversationId === 2) {
+                throw new Error("corrupt scan");
+              }
+              return { items: [{ id: 1, conversationId: 1, kind: "pi.user" }] };
+            },
+            scanDocuments: async () => ({ items: [] }),
+            document: async () => undefined,
+            close: async () => undefined,
+          }),
+        };
+      }
+      if (specifier === CHORD_MODULE) return { BACKGROUND_CONTEXT: { name: "background" } };
+      throw new Error("unexpected module");
+    };
+    const result = await loadDreamViewProject("/tmp/project", { loader });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("corrupt scan");
+    expect(result.partial?.conversations).toEqual([{ id: "1", entryCount: 1 }]);
+    expect(result.partial?.entries[0]?.kind).toBe("pi.user");
   });
 });

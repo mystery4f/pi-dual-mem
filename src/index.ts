@@ -492,6 +492,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         onChanged: refreshStatus,
         onNotice: (message, type) => notices.push({ message, type }),
         ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
+        ...(seams?.progressRecord === undefined ? {} : { progressRecord: seams.progressRecord }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
       });
       return report;
@@ -957,6 +958,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
               onChanged: refreshStatus,
               onNotice: (message, type) => notices.push({ message, type }),
               onProgress: (progress) => showDreamProgress(ctx, progress),
+              ...(seams?.progressRecord === undefined
+                ? {}
+                : { progressRecord: seams.progressRecord }),
               signal: controller.signal,
             });
             await refreshStatus(ctx).catch(() => {});
@@ -984,6 +988,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         }
       })();
     },
+    isDreamRunning: () => dreamRunning,
   });
 }
 

@@ -7,6 +7,7 @@ import {
   type DreamCheckpointStore,
   type DreamExecutor,
   DreamExecutorError,
+  type DreamProgress,
   type DreamRunInput,
 } from "../../src/dream.js";
 import {
@@ -17,6 +18,7 @@ import {
   DurableDreamUnavailableError,
   openDurableDreamRuntime,
 } from "../../src/dream-durable.js";
+import { dreamDurableRoot, loadDreamViewProject } from "../../src/dream-view.js";
 
 const checkpoint: DreamCheckpoint = {
   version: 1,
@@ -237,6 +239,34 @@ describe("pi-durable dream adapter", () => {
     expect(JSON.stringify(fake.calls[0]?.context.messages)).toContain("project");
   });
 
+  it("mirrors dream progress into the runtime document the dream-view panel reads", async () => {
+    const dataDir = await tempDir();
+    const directory = join(dreamDurableRoot(dataDir), "github.com__org__project");
+    const fake = fakeModels(() => validReply);
+    const seen: DreamProgress[] = [];
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      onProgress: (value) => seen.push(value),
+    });
+    try {
+      await runtime.progressRecord?.record({ outcome: "running", stage: "scanning", scanned: 3 });
+    } finally {
+      await runtime.close();
+    }
+    expect(seen).toHaveLength(1);
+    const loaded = await loadDreamViewProject(directory);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.progress).toEqual({
+      outcome: "running",
+      stage: "scanning",
+      scanned: 3,
+      updatedAt: expect.any(String),
+    });
+  });
   it("maps invalid model output to a validation-stage DreamExecutorError", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => "not json");

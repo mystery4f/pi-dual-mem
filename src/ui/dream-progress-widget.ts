@@ -42,7 +42,7 @@ function outcomeColor(outcome: DreamProgressOutcome): string {
       return BLUE;
   }
 }
-const STAGE_LABELS: Record<DreamProgressStage, string> = {
+export const STAGE_LABELS: Record<DreamProgressStage, string> = {
   scanning: "scanning captures",
   "asking-model": "asking model",
   validating: "validating response",

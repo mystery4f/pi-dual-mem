@@ -49,6 +49,7 @@ import {
 import type { SnapshotService } from "../snapshot.js";
 import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
 import { DreamViewPanel } from "../ui/dream-view-panel.js";
+import { type DetailRefresher, startDetailRefresher } from "../ui/dream-view-refresh.js";
 import { type PendingActionResult, PendingPanel } from "../ui/pending-panel.js";
 import { undoLastChange } from "../undo.js";
 import { type UsageStore, usageKey } from "../usage.js";
@@ -73,6 +74,10 @@ export interface MemoryCommandOptions {
   ) => Promise<void> | void;
   /** Run one manual dream cycle; undefined disables the subcommand. */
   readonly dream?: (ctx: ExtensionCommandContext) => Promise<void>;
+  /** True while a dream run is in flight; dream-view uses it for its live label. */
+  readonly isDreamRunning?: () => boolean;
+  /** How often the open dream-view panel re-reads the selected project (ms). */
+  readonly dreamViewRefreshMs?: number;
   /** Optional capture/provisional counters shown by `/dual-mem status`. */
   readonly captureStatus?: (ctx: ExtensionCommandContext) => Promise<
     | {
@@ -84,6 +89,9 @@ export interface MemoryCommandOptions {
     | undefined
   >;
 }
+
+/** Default refresh interval of the open dream-view panel (ms). */
+const DEFAULT_DREAM_VIEW_REFRESH_MS = 1_000;
 
 interface LibraryReport {
   readonly location: MemoryLocation;
@@ -714,20 +722,42 @@ async function showDreamView(
     return;
   }
   const listed = await listDreamViewProjects(config.dataDir);
+  const refreshMs = Math.max(0, options.dreamViewRefreshMs ?? DEFAULT_DREAM_VIEW_REFRESH_MS);
   await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
     const render = (): void => {
       (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
     };
-    return new DreamViewPanel({
+    let refresher: DetailRefresher | undefined;
+    const panel = new DreamViewPanel({
       theme,
       keybindings,
       projects: listed.projects,
       root: listed.root,
       ...(listed.error === undefined ? {} : { error: listed.error }),
-      loadProject: (project) => loadDreamViewProject(project.directory),
+      loadProject: (project) =>
+        loadDreamViewProject(project.directory, {
+          onPartial: (data) => panel.updateDetail(project, { ok: true, data }),
+        }),
       requestRender: render,
-      done: () => done(undefined),
+      done: () => {
+        refresher?.stop();
+        done(undefined);
+      },
+      ...(options.isDreamRunning === undefined ? {} : { isDreamRunning: options.isDreamRunning }),
     });
+    // A read-only poll keeps the open panel live while a dream runs; it stops
+    // with the panel and only runs in detail view.
+    refresher = startDetailRefresher({
+      intervalMs: refreshMs,
+      isActive: () => !panel.isFinished && panel.currentMode === "detail",
+      load: async () => {
+        const project = listed.projects[panel.cursor];
+        if (project === undefined) return;
+        panel.updateDetail(project, await loadDreamViewProject(project.directory));
+      },
+      unref: true,
+    });
+    return panel;
   });
 }
 

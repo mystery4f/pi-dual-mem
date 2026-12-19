@@ -24,6 +24,8 @@ import {
   DreamExecutorError,
   type DreamExecutorResult,
   type DreamExecutorStage,
+  type DreamProgress,
+  type DreamProgressRecord,
   type DreamRunInput,
   normalizeCheckpoint,
   throwIfDreamAborted,
@@ -68,17 +70,25 @@ export interface DurableDreamRuntimeOptions {
   readonly descriptionLimit?: number;
   readonly bodyLimit?: number;
   readonly loader?: DurableModuleLoader;
+  /**
+   * Receives dream progress so it can be recorded in the runtime document:
+   * the read-only dream-view panel reads it without opening the store for write.
+   */
+  readonly onProgress?: (progress: DreamProgress) => void;
 }
 
 export interface DurableDreamRuntime {
   readonly executor: DreamExecutor;
   readonly checkpointStore: DreamCheckpointStore;
+  readonly progressRecord?: DreamProgressRecord;
   close(): Promise<void>;
 }
 
 type DreamRuntimeDoc = {
   projects: Record<string, number>;
   checkpoints: Record<string, string>;
+  /** Last dream progress written by this run, read by the dream-view panel. */
+  progress?: Record<string, string | number>;
 };
 
 function errorText(error: unknown): string {
@@ -235,6 +245,7 @@ export async function openDurableDreamRuntime(
       return {
         projects: { ...(snapshot?.projects ?? {}) },
         checkpoints: { ...(snapshot?.checkpoints ?? {}) },
+        ...(snapshot?.progress === undefined ? {} : { progress: { ...snapshot.progress } }),
       };
     };
 
@@ -372,8 +383,43 @@ export async function openDurableDreamRuntime(
       },
     };
 
+    // Mirror dream progress into the runtime document so /dual-mem dream-view
+    // can show it read-only. Progress is advisory: a write failure is ignored.
+    const recordProgress = async (progress: DreamProgress): Promise<void> => {
+      options.onProgress?.(progress);
+      const fields: Record<string, string | number> = { updatedAt: new Date().toISOString() };
+      for (const [key, value] of Object.entries(progress)) {
+        if (typeof value === "string" || typeof value === "number") fields[key] = value;
+      }
+      try {
+        await harness.commit(async (tx) => {
+          const document = await tx.doc(docToken);
+          document.progress = fields;
+        }, context);
+      } catch {
+        // The dream outcome itself is unaffected; the panel keeps the last value.
+      }
+    };
+    const runWithProgress: DreamExecutor["run"] = async (input, onStage, signal) => {
+      try {
+        await recordProgress({ outcome: "running", stage: "asking-model" });
+        const result = await runExecution(input, onStage, signal);
+        await recordProgress({ outcome: "completed" });
+        return result;
+      } catch (error) {
+        const aborted =
+          signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+        await recordProgress({
+          outcome: aborted ? "skipped" : "failed",
+          ...(error instanceof Error ? { error: error.message } : {}),
+        });
+        throw error;
+      }
+    };
+
     return {
-      executor: { run: runExecution },
+      executor: { run: runWithProgress },
+      progressRecord: { record: recordProgress },
       checkpointStore,
       close: async () => {
         await harness.close(context);
@@ -442,6 +488,7 @@ export interface DurableDreamFallbackOptions {
 export interface DreamRuntimeSeams {
   readonly executor: DreamExecutor;
   readonly checkpointStore: DreamCheckpointStore;
+  readonly progressRecord?: DreamProgressRecord;
   close(): Promise<void>;
 }
 
@@ -473,6 +520,12 @@ export function createDurableDreamSeams(options: DurableDreamFallbackOptions): D
         return runtime === undefined
           ? options.fallbackExecutor.run(input, onStage, signal)
           : runtime.executor.run(input, onStage, signal);
+      },
+    },
+    progressRecord: {
+      record: async (progress: DreamProgress): Promise<void> => {
+        const runtime = await getRuntime();
+        await runtime?.progressRecord?.record(progress);
       },
     },
     checkpointStore: {

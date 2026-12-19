@@ -275,4 +275,50 @@ describe("DreamViewPanel", () => {
       }
     }
   });
+
+  it("shows live dream progress and refreshes detail without leaving the view", async () => {
+    const progressData: DreamViewProjectData = {
+      ...sampleData,
+      progress: {
+        outcome: "running",
+        stage: "asking-model",
+        model: "fake/m",
+        scanned: 2,
+        total: 5,
+        pending: 1,
+        queued: 2,
+        updatedAt: "2026-12-19T10:31:00.000Z",
+      },
+    };
+    const { panel, requestRender } = makePanel({
+      visibleRows: 100,
+      loadProject: async () => ({ ok: true, data: progressData }),
+    });
+    panel.handleInput("\r");
+    await flush();
+    const text = panel.render(80).join("\n");
+    expect(text).toContain("dream running");
+    expect(text).toContain("asking model");
+    expect(text).toContain("records 2/5");
+    expect(text).toContain("pending 1");
+
+    requestRender.mockClear();
+    panel.updateDetail(projects[0] as DreamViewProjectSummary, {
+      ok: false,
+      message: "partial scan failed",
+      partial: { ...progressData, progress: { outcome: "failed", error: "boom" } },
+    });
+    expect(panel.currentMode).toBe("detail");
+    expect(requestRender).toHaveBeenCalled();
+    const refreshed = panel.render(80).join("\n");
+    expect(refreshed).toContain("partial scan failed");
+    expect(refreshed).toContain("error boom");
+  });
+
+  it("marks a running dream in the progress header even before progress is recorded", async () => {
+    const { panel } = makePanel({ isDreamRunning: () => true });
+    panel.handleInput("\r");
+    await flush();
+    expect(panel.render(80).join("\n")).toContain("dream running");
+  });
 });

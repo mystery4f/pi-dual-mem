@@ -1,23 +1,23 @@
 /**
  * Read-only TUI panel for durable dream transcripts: pick a project, then
- * scroll its checkpoint metadata and conversation entries (kind, date and
- * full text). Escape closes the panel; no durable files are written.
+ * scroll its checkpoint metadata, live dream progress and conversation
+ * entries (kind, date and full text). Escape closes the panel; no durable
+ * files are written. The host feeds new loads while the panel stays open, so
+ * a running dream becomes visible without closing the overlay.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import {
-  type Component,
-  truncateToWidth,
-  visibleWidth,
-  wrapTextWithAnsi,
-} from "@earendil-works/pi-tui";
+import { type Component, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import type {
+  DreamViewProgress,
   DreamViewProjectData,
   DreamViewProjectLoad,
   DreamViewProjectSummary,
 } from "../dream-view.js";
 import { formatDate } from "../format-date.js";
+import { STAGE_LABELS } from "./dream-progress-widget.js";
+import { createWrappedLinesCache, type WrappedLines, wrapLine } from "./wrapped-lines.js";
 
 export interface DreamViewPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -36,6 +36,8 @@ export interface DreamViewPanelOptions {
   readonly visibleRows?: number;
   /** Maximum project rows shown before the project list scrolls (default 10). */
   readonly projectRows?: number;
+  /** Whether the selected project's dream is still running (drives the live label). */
+  readonly isDreamRunning?: () => boolean;
 }
 
 type ViewMode = "projects" | "detail";
@@ -59,8 +61,9 @@ export class DreamViewPanel implements Component {
   private scrollOffset = 0;
   private detailLoadToken = 0;
   private detailTotalLines = 0;
-  private cachedDetailWidth = 0;
-  private cachedDetailRawLines: string[] = [];
+  private cachedDetailRawLines: readonly string[] | undefined;
+  private cachedDetailData: DreamViewProjectData | undefined;
+  private readonly wrappedCache: WrappedLines = createWrappedLinesCache();
   private readonly visibleRows: number;
   private readonly projectRows: number;
 
@@ -86,7 +89,31 @@ export class DreamViewPanel implements Component {
   }
 
   invalidate(): void {
-    this.cachedDetailWidth = 0;
+    this.cachedDetailData = undefined;
+    this.cachedDetailRawLines = undefined;
+  }
+
+  /**
+   * Apply a newer load of the selected project (from the host's refresh poll or
+   * a streamed partial load) without leaving the detail view or moving the
+   * scroll position beyond the new bounds.
+   */
+  updateDetail(project: DreamViewProjectSummary, load: DreamViewProjectLoad): void {
+    if (this.finished || this.mode !== "detail") return;
+    if (this.detail?.project.directory !== project.directory) return;
+    if (load.ok) {
+      this.detail = { project, status: "ready", data: load.data };
+    } else {
+      this.detail = {
+        project,
+        status: "error",
+        message: load.message,
+        ...(load.partial === undefined ? {} : { data: load.partial }),
+      };
+    }
+    this.cachedDetailData = undefined;
+    this.cachedDetailRawLines = undefined;
+    this.requestRender();
   }
 
   handleInput(data: string): void {
@@ -117,7 +144,7 @@ export class DreamViewPanel implements Component {
     const contentWidth = Math.max(1, safeWidth - 4);
     const body = this.buildBody(contentWidth);
     for (const line of body) {
-      for (const wrapped of this.wrapLine(line, contentWidth)) {
+      for (const wrapped of wrapLine(line, contentWidth)) {
         lines.push(`${border("│")} ${this.pad(wrapped, contentWidth)} ${border("│")}`);
       }
     }
@@ -193,7 +220,7 @@ export class DreamViewPanel implements Component {
     this.detail = { project, status: "loading" };
     this.scrollOffset = 0;
     this.detailTotalLines = 0;
-    this.cachedDetailWidth = 0;
+    this.invalidate();
     const token = ++this.detailLoadToken;
     this.requestRender();
     void this.options
@@ -202,8 +229,13 @@ export class DreamViewPanel implements Component {
         if (this.finished || token !== this.detailLoadToken || this.mode !== "detail") return;
         this.detail = result.ok
           ? { project, status: "ready", data: result.data }
-          : { project, status: "error", message: result.message };
-        this.cachedDetailWidth = 0;
+          : {
+              project,
+              status: "error",
+              message: result.message,
+              ...(result.partial === undefined ? {} : { data: result.partial }),
+            };
+        this.invalidate();
         this.scrollOffset = 0;
         this.requestRender();
       })
@@ -216,7 +248,7 @@ export class DreamViewPanel implements Component {
             error instanceof Error ? error.message : String(error)
           }`,
         };
-        this.cachedDetailWidth = 0;
+        this.invalidate();
         this.scrollOffset = 0;
         this.requestRender();
       });
@@ -227,7 +259,7 @@ export class DreamViewPanel implements Component {
     this.detail = undefined;
     this.detailLoadToken += 1;
     this.detailTotalLines = 0;
-    this.cachedDetailWidth = 0;
+    this.invalidate();
     this.scrollOffset = 0;
     this.requestRender();
   }
@@ -288,22 +320,21 @@ export class DreamViewPanel implements Component {
     if (detail.status === "loading") {
       return [muted("Loading transcript…"), muted("Esc close")];
     }
-    if (detail.status === "error") {
+    const data = detail.data;
+    if (data === undefined) {
       return [
         theme.fg("warning", detail.message ?? "Could not read durable dream transcript."),
         muted("←/b projects · Esc close"),
       ];
     }
-    const data = detail.data;
-    if (data === undefined) return [muted("No transcript data.")];
-    if (this.cachedDetailWidth !== contentWidth) {
-      this.cachedDetailWidth = contentWidth;
+    // Raw lines are rebuilt only when the loaded data changes; wrapping is
+    // cached per content width, so scrolling and keypresses never re-wrap the
+    // whole transcript.
+    if (this.cachedDetailData !== data || this.cachedDetailRawLines === undefined) {
+      this.cachedDetailData = data;
       this.cachedDetailRawLines = this.buildDetailRawLines(data);
     }
-    const wrapped: string[] = [];
-    for (const line of this.cachedDetailRawLines) {
-      wrapped.push(...this.wrapLine(line, contentWidth));
-    }
+    const wrapped = this.wrappedCache.get(this.cachedDetailRawLines, contentWidth);
     const total = wrapped.length;
     this.detailTotalLines = total;
     const maxOffset = Math.max(0, total - this.visibleRows);
@@ -311,6 +342,11 @@ export class DreamViewPanel implements Component {
     const start = Math.min(this.scrollOffset, maxOffset);
     const end = Math.min(total, start + this.visibleRows);
     const body: string[] = [];
+    if (detail.status === "error" && detail.message !== undefined) {
+      body.push(theme.fg("warning", detail.message));
+    }
+    const progressLines = this.progressLines(data);
+    if (progressLines.length > 0) body.push(...progressLines, "");
     if (start > 0) body.push(muted(`… ${start} lines above`));
     for (let index = start; index < end; index += 1) {
       const line = wrapped[index];
@@ -321,6 +357,34 @@ export class DreamViewPanel implements Component {
     const range = total === 0 ? "0-0 of 0" : `${start + 1}-${end} of ${total}`;
     body.push(muted(`Lines ${range} · ↑↓ scroll · PgUp/PgDn page · ←/b projects · Esc close`));
     return body;
+  }
+
+  /** Live dream progress card: stage, model, counts, error and report path. */
+  private progressLines(data: DreamViewProjectData): string[] {
+    const progress = data.progress;
+    const running = this.options.isDreamRunning?.() === true;
+    if (progress === undefined && !running) return [];
+    const theme = this.options.theme;
+    const muted = (text: string): string => theme.fg("muted", text);
+    const lines: string[] = [];
+    const outcome = progress?.outcome ?? (running ? "running" : "idle");
+    const stageLabel =
+      progress?.stage === undefined
+        ? undefined
+        : ((STAGE_LABELS as Readonly<Record<string, string>>)[progress.stage] ?? progress.stage);
+    const header = [`dream ${outcome}`];
+    if (stageLabel !== undefined) header.push(stageLabel);
+    if (running && outcome !== "running") header.push("running");
+    lines.push(theme.fg(outcome === "running" ? "accent" : "toolTitle", header.join(" · ")));
+    const parts = progressParts(progress);
+    if (parts.length > 0) lines.push(muted(parts.join(" · ")));
+    if (progress?.error !== undefined && progress.error !== "") {
+      lines.push(theme.fg("warning", `error ${progress.error}`));
+    }
+    if (progress?.reportPath !== undefined && progress.reportPath !== "") {
+      lines.push(muted(`report ${progress.reportPath}`));
+    }
+    return lines;
   }
 
   private buildDetailRawLines(data: DreamViewProjectData): string[] {
@@ -400,12 +464,31 @@ export class DreamViewPanel implements Component {
     this.options.done();
   }
 
-  private wrapLine(line: string, width: number): string[] {
-    if (line === "") return [""];
-    return wrapTextWithAnsi(line, width).map((part) => truncateToWidth(part, width, "…", false));
-  }
-
   private pad(text: string, width: number): string {
     return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
   }
+}
+
+/** Compact one-line summary of the runtime progress counts. */
+function progressParts(progress: DreamViewProgress | undefined): string[] {
+  if (progress === undefined) return [];
+  const parts: string[] = [];
+  if (progress.model !== undefined && progress.model !== "") parts.push(`model ${progress.model}`);
+  if (progress.scanned !== undefined || progress.total !== undefined) {
+    parts.push(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`);
+  }
+  if (progress.pending !== undefined) parts.push(`pending ${progress.pending}`);
+  const candidates: string[] = [];
+  if (progress.queued !== undefined) candidates.push(`queued ${progress.queued}`);
+  if (progress.duplicates !== undefined) candidates.push(`duplicates ${progress.duplicates}`);
+  if (progress.quarantined !== undefined) candidates.push(`quarantined ${progress.quarantined}`);
+  if (progress.skipped !== undefined) candidates.push(`skipped ${progress.skipped}`);
+  if (progress.refusedCollision !== undefined) {
+    candidates.push(`refusedCollision ${progress.refusedCollision}`);
+  }
+  if (candidates.length > 0) parts.push(`candidates ${candidates.join(" · ")}`);
+  if (progress.updatedAt !== undefined) {
+    parts.push(`updated ${formatDate(progress.updatedAt) ?? progress.updatedAt}`);
+  }
+  return parts;
 }

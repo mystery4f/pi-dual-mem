@@ -62,6 +62,33 @@ export interface DreamViewConversationSummary {
   readonly entryCount: number;
 }
 
+/**
+ * Runtime dream progress read from the writable runtime document: the same
+ * fields the in-session progress widget shows (stage, model, record and
+ * candidate counts, error, report path).
+ */
+export interface DreamViewProgress {
+  readonly outcome?: string;
+  readonly stage?: string;
+  readonly model?: string;
+  readonly project?: string;
+  readonly total?: number;
+  readonly scanned?: number;
+  readonly outsideWindow?: number;
+  readonly unreadable?: number;
+  readonly consumed?: number;
+  readonly remaining?: number;
+  readonly queued?: number;
+  readonly duplicates?: number;
+  readonly quarantined?: number;
+  readonly skipped?: number;
+  readonly refusedCollision?: number;
+  readonly pending?: number;
+  readonly error?: string;
+  readonly reportPath?: string;
+  readonly updatedAt?: string;
+}
+
 export interface DreamViewProjectData {
   readonly name: string;
   readonly directory: string;
@@ -70,14 +97,91 @@ export interface DreamViewProjectData {
   readonly entries: readonly DreamViewEntry[];
   readonly documents: readonly DreamViewDocumentSummary[];
   readonly checkpoints: readonly DreamViewCheckpoint[];
+  /** Live dream progress from the runtime document, when a run recorded one. */
+  readonly progress?: DreamViewProgress;
 }
 
 export type DreamViewProjectLoad =
   | { readonly ok: true; readonly data: DreamViewProjectData }
-  | { readonly ok: false; readonly message: string };
+  | {
+      readonly ok: false;
+      readonly message: string;
+      /** Best-effort data read before the failure, so the panel can show what it has. */
+      readonly partial?: DreamViewProjectData;
+    };
 
 export interface DreamViewLoadOptions {
   readonly loader?: DreamViewModuleLoader;
+  /**
+   * Best-effort incremental data: called after each conversation is read and
+   * after the document metadata, so the panel can render before the full load
+   * finishes.
+   */
+  readonly onPartial?: (data: DreamViewProjectData) => void;
+}
+
+/** Mutable accumulator so a failed load can still hand back what it read. */
+interface DreamViewDataBuilder {
+  readonly name: string;
+  readonly directory: string;
+  readonly projectKeys: Set<string>;
+  readonly conversations: DreamViewConversationSummary[];
+  readonly entries: DreamViewEntry[];
+  readonly documents: DreamViewDocumentSummary[];
+  readonly checkpoints: DreamViewCheckpoint[];
+  progress?: DreamViewProgress;
+}
+
+function toProjectData(builder: DreamViewDataBuilder): DreamViewProjectData {
+  return {
+    name: builder.name,
+    directory: builder.directory,
+    projectKeys: [...builder.projectKeys],
+    conversations: [...builder.conversations],
+    entries: [...builder.entries],
+    documents: [...builder.documents],
+    checkpoints: [...builder.checkpoints],
+    ...(builder.progress === undefined ? {} : { progress: builder.progress }),
+  };
+}
+
+const PROGRESS_TEXT_FIELDS = [
+  "outcome",
+  "stage",
+  "model",
+  "project",
+  "error",
+  "reportPath",
+  "updatedAt",
+] as const;
+const PROGRESS_NUMBER_FIELDS = [
+  "total",
+  "scanned",
+  "outsideWindow",
+  "unreadable",
+  "consumed",
+  "remaining",
+  "queued",
+  "duplicates",
+  "quarantined",
+  "skipped",
+  "refusedCollision",
+  "pending",
+] as const;
+
+/** Parse the runtime document's `progress` record, dropping unknown fields. */
+function parseProgress(raw: unknown): DreamViewProgress | undefined {
+  if (!isRecord(raw)) return undefined;
+  const fields: Record<string, string | number> = {};
+  for (const field of PROGRESS_TEXT_FIELDS) {
+    const value = stringValue(raw[field]);
+    if (value !== undefined) fields[field] = value;
+  }
+  for (const field of PROGRESS_NUMBER_FIELDS) {
+    const value = numberValue(raw[field]);
+    if (value !== undefined) fields[field] = value;
+  }
+  return Object.keys(fields).length === 0 ? undefined : (fields as DreamViewProgress);
 }
 
 interface RawPage<T> {
@@ -343,12 +447,19 @@ export async function loadDreamViewProject(
   } catch (error) {
     return { ok: false, message: `Could not read durable dream transcript: ${errorText(error)}` };
   }
+  const builder: DreamViewDataBuilder = {
+    name: basename(directory),
+    directory,
+    projectKeys: new Set<string>(),
+    conversations: [],
+    entries: [],
+    documents: [],
+    checkpoints: [],
+  };
   try {
     const conversations = await collectPages((cursor) =>
       storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
     );
-    const conversationSummaries: DreamViewConversationSummary[] = [];
-    const entries: DreamViewEntry[] = [];
     for (const conversation of conversations) {
       const id = numberValue(conversation.id);
       if (id === undefined) continue;
@@ -360,12 +471,12 @@ export async function loadDreamViewProject(
           context,
         ),
       );
-      conversationSummaries.push({ id: String(id), entryCount: rawEntries.length });
+      builder.conversations.push({ id: String(id), entryCount: rawEntries.length });
       for (const rawEntry of rawEntries) {
         try {
-          entries.push(toDreamViewEntry(rawEntry));
+          builder.entries.push(toDreamViewEntry(rawEntry));
         } catch (error) {
-          entries.push({
+          builder.entries.push({
             id: rawEntry.id === undefined ? "?" : String(rawEntry.id),
             kind: typeof rawEntry.kind === "string" ? rawEntry.kind : "unknown",
             text: `Unreadable entry: ${errorText(error)}`,
@@ -373,6 +484,7 @@ export async function loadDreamViewProject(
         }
       }
     }
+    options.onPartial?.(toProjectData(builder));
     const documentRecords = await collectPages((cursor) =>
       storage.scanDocuments(
         { scope: { kind: "session" }, at: "current" },
@@ -381,40 +493,40 @@ export async function loadDreamViewProject(
         context,
       ),
     );
-    const documents: DreamViewDocumentSummary[] = [];
-    const checkpoints: DreamViewCheckpoint[] = [];
-    const projectKeys = new Set<string>();
     for (const record of documentRecords) {
       const id = record.id === undefined ? "?" : String(record.id);
       const kind = typeof record.kind === "string" ? record.kind : "unknown";
-      documents.push({ id, kind });
+      builder.documents.push({ id, kind });
       if (kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
       const stored = await storage.document(record.id, "current", context);
       const value = stored?.value;
+      const progress = isRecord(value) ? parseProgress(value.progress) : undefined;
+      if (progress !== undefined) builder.progress = progress;
       if (!isRecord(value)) continue;
       if (isRecord(value.projects)) {
-        for (const key of Object.keys(value.projects)) projectKeys.add(key);
+        for (const key of Object.keys(value.projects)) builder.projectKeys.add(key);
       }
       if (isRecord(value.checkpoints)) {
         for (const [key, raw] of Object.entries(value.checkpoints)) {
-          checkpoints.push(parseCheckpoint(key, raw));
+          builder.checkpoints.push(parseCheckpoint(key, raw));
         }
       }
+      options.onPartial?.(toProjectData(builder));
     }
-    return {
-      ok: true,
-      data: {
-        name: basename(directory),
-        directory,
-        projectKeys: [...projectKeys],
-        conversations: conversationSummaries,
-        entries,
-        documents,
-        checkpoints,
-      },
-    };
+    return { ok: true, data: toProjectData(builder) };
   } catch (error) {
-    return { ok: false, message: `Could not read durable dream transcript: ${errorText(error)}` };
+    return {
+      ok: false,
+      message: `Could not read durable dream transcript: ${errorText(error)}`,
+      // Hand back what was read only when it holds something to show.
+      ...(builder.conversations.length === 0 &&
+      builder.entries.length === 0 &&
+      builder.documents.length === 0 &&
+      builder.checkpoints.length === 0 &&
+      builder.progress === undefined
+        ? {}
+        : { partial: toProjectData(builder) }),
+    };
   } finally {
     await storage.close(context).catch(() => undefined);
   }
