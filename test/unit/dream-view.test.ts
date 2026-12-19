@@ -1,0 +1,256 @@
+/**
+ * Unit tests for the read-only durable dream transcript accessors: project
+ * discovery, read-only JSONL opening, entry text/timestamps, runtime checkpoint
+ * parsing and friendly failure messages.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  DREAM_VIEW_PACKAGE_MESSAGE,
+  dreamDurableRoot,
+  listDreamViewProjects,
+  loadDreamViewProject,
+} from "../../src/dream-view.js";
+
+const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
+const CHORD_MODULE = "@earendil-works/chord/context";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
+
+async function tempDir(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-view-"));
+  roots.push(root);
+  return root;
+}
+
+interface FakeStorageOptions {
+  readonly failOpen?: Error;
+  readonly entries?: readonly Record<string, unknown>[];
+  readonly documents?: readonly Record<string, unknown>[];
+  readonly documentValues?: Readonly<Record<string, unknown>>;
+}
+
+function fakeLoader(options: FakeStorageOptions = {}) {
+  const open = vi.fn(async (_directory: string, _context: unknown, _openOptions?: unknown) => {
+    if (options.failOpen !== undefined) throw options.failOpen;
+    return {
+      scanConversations: async () => ({ items: [{ id: 1 }, { id: 2 }] }),
+      scanEntries: async (query: unknown) => {
+        const conversationId = (query as { conversationId: number }).conversationId;
+        return {
+          items: (options.entries ?? []).filter((entry) => entry.conversationId === conversationId),
+        };
+      },
+      scanDocuments: async () => ({ items: options.documents ?? [] }),
+      document: async (id: unknown) => {
+        const value = options.documentValues?.[String(id)];
+        return value === undefined ? undefined : { value };
+      },
+      close: vi.fn(async () => undefined),
+    };
+  });
+  const loader = vi.fn(async (specifier: string) => {
+    if (specifier === JSONL_MODULE) {
+      return { openNodeJsonlStorage: open };
+    }
+    if (specifier === CHORD_MODULE) {
+      return { BACKGROUND_CONTEXT: { name: "background" } };
+    }
+    throw new Error(`unexpected module ${specifier}`);
+  });
+  return { loader, open };
+}
+
+const runtimeDocument = {
+  id: "doc-1",
+  kind: "pi-dual-mem.dream-runtime",
+};
+
+const runtimeValue = {
+  projects: { project: 1 },
+  checkpoints: {
+    project: JSON.stringify({
+      version: 1,
+      projectKey: "project",
+      rounds: 2,
+      lastSuccessAt: "2026-12-17T00:00:00.000Z",
+      lastScannedIds: ["a", "b"],
+      pendingArchive: [1],
+      updatedAt: "2026-12-17T01:00:00.000Z",
+    }),
+    broken: "{not json",
+  },
+};
+
+describe("dream viewer accessors", () => {
+  it("lists project directories under dream-durable sorted by name and ignores files", async () => {
+    const dataDir = await tempDir();
+    const root = dreamDurableRoot(dataDir);
+    await mkdir(join(root, "github.com__org__b"), { recursive: true });
+    await mkdir(join(root, "github.com__org__a"), { recursive: true });
+    await writeFile(join(root, "loose.txt"), "not a project", "utf8");
+
+    const listed = await listDreamViewProjects(dataDir);
+    expect(listed.root).toBe(root);
+    expect(listed.error).toBeUndefined();
+    expect(listed.projects.map((project) => project.name)).toEqual([
+      "github.com__org__a",
+      "github.com__org__b",
+    ]);
+    expect(listed.projects[0]?.directory).toBe(join(root, "github.com__org__a"));
+  });
+
+  it("returns an empty project list when no durable storage exists", async () => {
+    const dataDir = await tempDir();
+    const listed = await listDreamViewProjects(dataDir);
+    expect(listed.projects).toEqual([]);
+    expect(listed.error).toBeUndefined();
+  });
+
+  it("reports an unreadable durable root with a friendly error", async () => {
+    const dataDir = await tempDir();
+    await writeFile(dreamDurableRoot(dataDir), "file where directory expected", "utf8");
+    const listed = await listDreamViewProjects(dataDir);
+    expect(listed.projects).toEqual([]);
+    expect(listed.error).toContain("Could not read durable dream transcripts");
+  });
+
+  it("opens the JSONL store read-only and renders entries, metadata and checkpoints", async () => {
+    const directory = await tempDir();
+    const timestamp = Date.UTC(2026, 11, 19, 10, 30, 0);
+    const { loader, open } = fakeLoader({
+      documents: [runtimeDocument, { id: "doc-2", kind: "other" }],
+      documentValues: { "doc-1": runtimeValue },
+      entries: [
+        {
+          id: 1,
+          conversationId: 1,
+          kind: "pi.user",
+          model: [{ role: "user", content: "Summarize my memory", timestamp }],
+        },
+        {
+          id: 2,
+          conversationId: 1,
+          kind: "pi.assistant",
+          model: [
+            {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "weigh the evidence" },
+                { type: "text", text: "Final answer" },
+              ],
+              timestamp: timestamp + 1000,
+            },
+          ],
+        },
+        {
+          id: 3,
+          conversationId: 2,
+          kind: "pi.reset",
+          head: 42,
+        },
+        {
+          id: 4,
+          conversationId: 2,
+          kind: "pi.note",
+          data: { timestamp: timestamp + 2000, reason: "compaction" },
+        },
+      ],
+    });
+
+    const result = await loadDreamViewProject(directory, { loader });
+    expect(open).toHaveBeenCalledWith(directory, { name: "background" }, { readOnly: true });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.name).toBe(directory.replace(/^.*[\\/]/, ""));
+    expect(result.data.directory).toBe(directory);
+    expect(result.data.projectKeys).toEqual(["project"]);
+    expect(result.data.conversations).toEqual([
+      { id: "1", entryCount: 2 },
+      { id: "2", entryCount: 2 },
+    ]);
+    expect(result.data.documents).toEqual([
+      { id: "doc-1", kind: "pi-dual-mem.dream-runtime" },
+      { id: "doc-2", kind: "other" },
+    ]);
+    expect(result.data.entries[0]).toMatchObject({
+      id: "1",
+      kind: "pi.user",
+      date: "2026-12-19 10:30",
+      text: "Summarize my memory",
+    });
+    expect(result.data.entries[1]?.text).toContain("[thinking]\nweigh the evidence");
+    expect(result.data.entries[1]?.text).toContain("Final answer");
+    expect(result.data.entries[2]?.text).toContain("Conversation reset (head #42)");
+    expect(result.data.entries[3]?.text).toContain("Data:");
+    expect(result.data.entries[3]?.date).toBe("2026-12-19 10:30");
+    expect(result.data.checkpoints).toEqual([
+      {
+        projectKey: "project",
+        rounds: 2,
+        lastSuccessAt: "2026-12-17T00:00:00.000Z",
+        lastScanned: 2,
+        pendingArchive: 1,
+        updatedAt: "2026-12-17T01:00:00.000Z",
+      },
+      { projectKey: "broken", error: expect.stringContaining("unreadable checkpoint JSON") },
+    ]);
+  });
+
+  it("returns a friendly message when the optional durable package is missing", async () => {
+    const loader = async () => {
+      throw Object.assign(new Error("Cannot find package '@earendil-works/pi-durable'"), {
+        code: "ERR_MODULE_NOT_FOUND",
+      });
+    };
+    const result = await loadDreamViewProject("/tmp/project", { loader });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain(DREAM_VIEW_PACKAGE_MESSAGE);
+    expect(result.message).toContain("@earendil-works/pi-durable");
+  });
+
+  it("reports storage open failures without throwing", async () => {
+    const { loader } = fakeLoader({ failOpen: new Error("permission denied") });
+    const result = await loadDreamViewProject("/tmp/project", { loader });
+    expect(result).toEqual({
+      ok: false,
+      message: "Could not read durable dream transcript: permission denied",
+    });
+  });
+
+  it("reports scan failures and still closes the storage", async () => {
+    const close = vi.fn(async () => undefined);
+    const loader = async (specifier: string) => {
+      if (specifier === JSONL_MODULE) {
+        return {
+          openNodeJsonlStorage: async () => ({
+            scanConversations: async () => {
+              throw new Error("corrupt scan");
+            },
+            scanEntries: async () => ({ items: [] }),
+            scanDocuments: async () => ({ items: [] }),
+            document: async () => undefined,
+            close,
+          }),
+        };
+      }
+      if (specifier === CHORD_MODULE) return { BACKGROUND_CONTEXT: { name: "background" } };
+      throw new Error("unexpected module");
+    };
+    const result = await loadDreamViewProject("/tmp/project", { loader });
+    expect(result).toEqual({
+      ok: false,
+      message: "Could not read durable dream transcript: corrupt scan",
+    });
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+});

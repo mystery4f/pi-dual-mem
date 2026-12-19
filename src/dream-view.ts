@@ -1,0 +1,421 @@
+/**
+ * Read-only accessors for durable dream transcripts stored by pi-durable.
+ *
+ * The viewer lists project directories under `<dataDir>/dream-durable/` and
+ * opens each project's JSONL store with `readOnly: true`, so a running dream
+ * writer is never touched and no files are written, repaired, or mutated.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import type { Dirent } from "node:fs";
+import { readdir } from "node:fs/promises";
+import { basename, join } from "node:path";
+import { formatDate } from "./format-date.js";
+
+const DURABLE_JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
+const CHORD_CONTEXT_MODULE = "@earendil-works/chord/context";
+const RUNTIME_DOCUMENT_KIND = "pi-dual-mem.dream-runtime";
+const PAGE_LIMIT = 200;
+const DREAM_DURABLE_DIR = "dream-durable";
+
+export const DREAM_VIEW_PACKAGE_MESSAGE =
+  "Dream view requires the optional @earendil-works/pi-durable package; install it and try /dual-mem dream-view again.";
+
+export type DreamViewModuleLoader = (specifier: string) => Promise<unknown>;
+
+export interface DreamViewProjectSummary {
+  readonly name: string;
+  readonly directory: string;
+}
+
+export interface DreamViewProjectList {
+  readonly root: string;
+  readonly projects: readonly DreamViewProjectSummary[];
+  readonly error?: string;
+}
+
+export interface DreamViewEntry {
+  readonly id: string;
+  readonly kind: string;
+  readonly date?: string;
+  readonly timestamp?: number;
+  readonly text: string;
+}
+
+export interface DreamViewCheckpoint {
+  readonly projectKey: string;
+  readonly rounds?: number;
+  readonly lastSuccessAt?: string;
+  readonly lastScanned?: number;
+  readonly pendingArchive?: number;
+  readonly updatedAt?: string;
+  readonly error?: string;
+}
+
+export interface DreamViewDocumentSummary {
+  readonly id: string;
+  readonly kind: string;
+}
+
+export interface DreamViewConversationSummary {
+  readonly id: string;
+  readonly entryCount: number;
+}
+
+export interface DreamViewProjectData {
+  readonly name: string;
+  readonly directory: string;
+  readonly projectKeys: readonly string[];
+  readonly conversations: readonly DreamViewConversationSummary[];
+  readonly entries: readonly DreamViewEntry[];
+  readonly documents: readonly DreamViewDocumentSummary[];
+  readonly checkpoints: readonly DreamViewCheckpoint[];
+}
+
+export type DreamViewProjectLoad =
+  | { readonly ok: true; readonly data: DreamViewProjectData }
+  | { readonly ok: false; readonly message: string };
+
+export interface DreamViewLoadOptions {
+  readonly loader?: DreamViewModuleLoader;
+}
+
+interface RawPage<T> {
+  readonly items?: readonly T[];
+  readonly next?: unknown;
+}
+
+interface RawConversationRecord {
+  readonly id?: unknown;
+}
+
+interface RawMessage {
+  readonly role?: unknown;
+  readonly content?: unknown;
+  readonly timestamp?: unknown;
+}
+
+interface RawEntryRecord {
+  readonly id?: unknown;
+  readonly conversationId?: unknown;
+  readonly kind?: unknown;
+  readonly model?: unknown;
+  readonly data?: unknown;
+  readonly head?: unknown;
+}
+
+interface RawDocumentRecord {
+  readonly id?: unknown;
+  readonly kind?: unknown;
+}
+
+interface RawStoredDocument {
+  readonly value?: unknown;
+}
+
+interface DreamViewStorage {
+  scanConversations(
+    query: unknown,
+    limit: number,
+    cursor: unknown,
+    context: unknown,
+  ): Promise<RawPage<RawConversationRecord>>;
+  scanEntries(
+    query: unknown,
+    limit: number,
+    cursor: unknown,
+    context: unknown,
+  ): Promise<RawPage<RawEntryRecord>>;
+  scanDocuments(
+    query: unknown,
+    limit: number,
+    cursor: unknown,
+    context: unknown,
+  ): Promise<RawPage<RawDocumentRecord>>;
+  document(id: unknown, at: unknown, context: unknown): Promise<RawStoredDocument | undefined>;
+  close(context: unknown): Promise<void>;
+}
+
+interface JsonlModuleLike {
+  openNodeJsonlStorage(
+    directory: string,
+    context: unknown,
+    options?: { readonly readOnly?: boolean },
+  ): Promise<DreamViewStorage>;
+}
+
+interface ChordContextModuleLike {
+  readonly BACKGROUND_CONTEXT: unknown;
+}
+
+function defaultLoader(specifier: string): Promise<unknown> {
+  return import(specifier);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isMissingDirectory(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT"
+  );
+}
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function numberValue(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+export function dreamDurableRoot(dataDir: string): string {
+  return join(dataDir, DREAM_DURABLE_DIR);
+}
+
+export async function listDreamViewProjects(dataDir: string): Promise<DreamViewProjectList> {
+  const root = dreamDurableRoot(dataDir);
+  let entries: Dirent[];
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    if (isMissingDirectory(error)) return { root, projects: [] };
+    return {
+      root,
+      projects: [],
+      error: `Could not read durable dream transcripts: ${errorText(error)}`,
+    };
+  }
+  const projects: DreamViewProjectSummary[] = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => ({ name: entry.name, directory: join(root, entry.name) }))
+    .sort((left, right) => left.name.localeCompare(right.name));
+  return { root, projects };
+}
+
+async function loadModule<T>(loader: DreamViewModuleLoader, specifier: string): Promise<T> {
+  return (await loader(specifier)) as T;
+}
+
+async function collectPages<T>(scan: (cursor: unknown) => Promise<RawPage<T>>): Promise<T[]> {
+  const items: T[] = [];
+  let cursor: unknown;
+  for (let page = 0; page < 1000; page += 1) {
+    const result = await scan(cursor);
+    if (Array.isArray(result.items)) items.push(...result.items);
+    if (result.next === undefined) return items;
+    cursor = result.next;
+  }
+  return items;
+}
+
+function messageText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) {
+    if (content === undefined || content === null) return "";
+    try {
+      return JSON.stringify(content, null, 2);
+    } catch {
+      return String(content);
+    }
+  }
+  const parts: string[] = [];
+  for (const part of content) {
+    if (!isRecord(part)) continue;
+    if (part.type === "text" && typeof part.text === "string") {
+      parts.push(part.text);
+    } else if (part.type === "thinking" && typeof part.thinking === "string") {
+      parts.push(`[thinking]\n${part.thinking}`);
+    } else if (part.type === "image") {
+      parts.push("[image]");
+    } else {
+      try {
+        parts.push(JSON.stringify(part, null, 2));
+      } catch {
+        parts.push(String(part));
+      }
+    }
+  }
+  return parts.join("\n\n");
+}
+
+function extractEntryText(entry: RawEntryRecord): string {
+  const chunks: string[] = [];
+  const messages = Array.isArray(entry.model)
+    ? ((entry.model as readonly unknown[]).filter(isRecord) as readonly RawMessage[])
+    : [];
+  for (const message of messages) {
+    const body = messageText(message.content);
+    if (body.trim() === "") continue;
+    const role = typeof message.role === "string" ? message.role : "message";
+    if (messages.length === 1) chunks.push(body);
+    else chunks.push(`[${role}]\n${body}`);
+  }
+  if (entry.data !== undefined) {
+    try {
+      chunks.push(`Data:\n${JSON.stringify(entry.data, null, 2)}`);
+    } catch {
+      chunks.push(`Data:\n${String(entry.data)}`);
+    }
+  }
+  if (chunks.length > 0) return chunks.join("\n\n");
+  if (entry.head !== undefined) return `Conversation reset (head #${String(entry.head)})`;
+  return "(no text)";
+}
+
+function entryTimestamp(entry: RawEntryRecord): number | undefined {
+  if (Array.isArray(entry.model)) {
+    for (const message of entry.model) {
+      if (!isRecord(message)) continue;
+      const timestamp = numberValue(message.timestamp);
+      if (timestamp !== undefined) return timestamp;
+    }
+  }
+  if (isRecord(entry.data)) {
+    const dataTimestamp = numberValue(entry.data.timestamp);
+    if (dataTimestamp !== undefined) return dataTimestamp;
+  }
+  return undefined;
+}
+
+function toDreamViewEntry(entry: RawEntryRecord): DreamViewEntry {
+  const id = entry.id === undefined ? "?" : String(entry.id);
+  const kind = typeof entry.kind === "string" ? entry.kind : "unknown";
+  const timestamp = entryTimestamp(entry);
+  const date = timestamp === undefined ? undefined : formatDate(new Date(timestamp).toISOString());
+  return {
+    id,
+    kind,
+    ...(date === undefined ? {} : { date }),
+    ...(timestamp === undefined ? {} : { timestamp }),
+    text: extractEntryText(entry),
+  };
+}
+
+function parseCheckpoint(projectKey: string, raw: unknown): DreamViewCheckpoint {
+  if (typeof raw !== "string") {
+    return { projectKey, error: "unreadable checkpoint value" };
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!isRecord(parsed)) return { projectKey, error: "unreadable checkpoint JSON" };
+    const lastScannedIds = Array.isArray(parsed.lastScannedIds) ? parsed.lastScannedIds : undefined;
+    const pendingArchive = Array.isArray(parsed.pendingArchive) ? parsed.pendingArchive : undefined;
+    return {
+      projectKey,
+      ...(numberValue(parsed.rounds) === undefined ? {} : { rounds: numberValue(parsed.rounds) }),
+      ...(stringValue(parsed.lastSuccessAt) === undefined
+        ? {}
+        : { lastSuccessAt: stringValue(parsed.lastSuccessAt) }),
+      ...(lastScannedIds === undefined ? {} : { lastScanned: lastScannedIds.length }),
+      ...(pendingArchive === undefined ? {} : { pendingArchive: pendingArchive.length }),
+      ...(stringValue(parsed.updatedAt) === undefined
+        ? {}
+        : { updatedAt: stringValue(parsed.updatedAt) }),
+    };
+  } catch (error) {
+    return { projectKey, error: `unreadable checkpoint JSON (${errorText(error)})` };
+  }
+}
+
+export async function loadDreamViewProject(
+  directory: string,
+  options: DreamViewLoadOptions = {},
+): Promise<DreamViewProjectLoad> {
+  const loader = options.loader ?? defaultLoader;
+  let jsonl: JsonlModuleLike;
+  let chord: ChordContextModuleLike;
+  try {
+    jsonl = await loadModule<JsonlModuleLike>(loader, DURABLE_JSONL_MODULE);
+    chord = await loadModule<ChordContextModuleLike>(loader, CHORD_CONTEXT_MODULE);
+  } catch (error) {
+    return { ok: false, message: `${DREAM_VIEW_PACKAGE_MESSAGE} (${errorText(error)})` };
+  }
+  const context = chord.BACKGROUND_CONTEXT;
+  let storage: DreamViewStorage;
+  try {
+    storage = await jsonl.openNodeJsonlStorage(directory, context, { readOnly: true });
+  } catch (error) {
+    return { ok: false, message: `Could not read durable dream transcript: ${errorText(error)}` };
+  }
+  try {
+    const conversations = await collectPages((cursor) =>
+      storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
+    );
+    const conversationSummaries: DreamViewConversationSummary[] = [];
+    const entries: DreamViewEntry[] = [];
+    for (const conversation of conversations) {
+      const id = numberValue(conversation.id);
+      if (id === undefined) continue;
+      const rawEntries = await collectPages((cursor) =>
+        storage.scanEntries(
+          { conversationId: id, order: "ascending" },
+          PAGE_LIMIT,
+          cursor,
+          context,
+        ),
+      );
+      conversationSummaries.push({ id: String(id), entryCount: rawEntries.length });
+      for (const rawEntry of rawEntries) {
+        try {
+          entries.push(toDreamViewEntry(rawEntry));
+        } catch (error) {
+          entries.push({
+            id: rawEntry.id === undefined ? "?" : String(rawEntry.id),
+            kind: typeof rawEntry.kind === "string" ? rawEntry.kind : "unknown",
+            text: `Unreadable entry: ${errorText(error)}`,
+          });
+        }
+      }
+    }
+    const documentRecords = await collectPages((cursor) =>
+      storage.scanDocuments(
+        { scope: { kind: "session" }, at: "current" },
+        PAGE_LIMIT,
+        cursor,
+        context,
+      ),
+    );
+    const documents: DreamViewDocumentSummary[] = [];
+    const checkpoints: DreamViewCheckpoint[] = [];
+    const projectKeys = new Set<string>();
+    for (const record of documentRecords) {
+      const id = record.id === undefined ? "?" : String(record.id);
+      const kind = typeof record.kind === "string" ? record.kind : "unknown";
+      documents.push({ id, kind });
+      if (kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
+      const stored = await storage.document(record.id, "current", context);
+      const value = stored?.value;
+      if (!isRecord(value)) continue;
+      if (isRecord(value.projects)) {
+        for (const key of Object.keys(value.projects)) projectKeys.add(key);
+      }
+      if (isRecord(value.checkpoints)) {
+        for (const [key, raw] of Object.entries(value.checkpoints)) {
+          checkpoints.push(parseCheckpoint(key, raw));
+        }
+      }
+    }
+    return {
+      ok: true,
+      data: {
+        name: basename(directory),
+        directory,
+        projectKeys: [...projectKeys],
+        conversations: conversationSummaries,
+        entries,
+        documents,
+        checkpoints,
+      },
+    };
+  } catch (error) {
+    return { ok: false, message: `Could not read durable dream transcript: ${errorText(error)}` };
+  } finally {
+    await storage.close(context).catch(() => undefined);
+  }
+}

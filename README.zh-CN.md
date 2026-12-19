@@ -55,7 +55,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 
 ## 命令与工具
 
-扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`pending`、`domain new`、`config fill`、`dream-run`、`quarantine` 和 `refresh`。
+扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`pending`、`domain new`、`config fill`、`dream-run`、`dream-view`、`quarantine` 和 `refresh`。
 
 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
 

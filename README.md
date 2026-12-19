@@ -50,7 +50,7 @@ Requirements: Node.js `>=22.19.0` and the Pi versions declared in `peerDependenc
 
 ## Commands and tools
 
-The extension registers the `dual_mem_*` tools (`dual_mem_upsert`, `dual_mem_read`, `dual_mem_list_memories`, `dual_mem_move`, `dual_mem_delete`, `dual_mem_create_domain`, and `dual_mem_list_domains`) and the `/dual-mem` command. Common subcommands include `status`, `show`, `audit`, `log`, `undo`, `domains`, `pending`, `domain new`, `config fill`, `dream-run`, `quarantine`, and `refresh`.
+The extension registers the `dual_mem_*` tools (`dual_mem_upsert`, `dual_mem_read`, `dual_mem_list_memories`, `dual_mem_move`, `dual_mem_delete`, `dual_mem_create_domain`, and `dual_mem_list_domains`) and the `/dual-mem` command. Common subcommands include `status`, `show`, `audit`, `log`, `undo`, `domains`, `pending`, `domain new`, `config fill`, `dream-run`, `dream-view`, `quarantine`, and `refresh`.
 
 See [`docs/tools-v1.md`](docs/tools-v1.md) for the tool contract and [`docs/persistence-architecture.md`](docs/persistence-architecture.md) for the exact files each command and tool touches.
 

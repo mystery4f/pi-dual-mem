@@ -252,6 +252,7 @@ describe("/dual-mem argument completion", () => {
         "undo",
         "pending",
         "dream-run",
+        "dream-view",
         "config",
       ]),
     );

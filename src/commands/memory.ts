@@ -22,6 +22,7 @@ import { addDomainDefinition, fillConfigDefaults } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import { listDreamViewProjects, loadDreamViewProject } from "../dream-view.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
@@ -47,6 +48,7 @@ import {
 } from "../session-domains.js";
 import type { SnapshotService } from "../snapshot.js";
 import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
+import { DreamViewPanel } from "../ui/dream-view-panel.js";
 import { type PendingActionResult, PendingPanel } from "../ui/pending-panel.js";
 import { undoLastChange } from "../undo.js";
 import { type UsageStore, usageKey } from "../usage.js";
@@ -190,12 +192,16 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await options.dream(ctx);
         return;
       }
+      if (action === "dream-view" && parts.length <= 1) {
+        await showDreamView(ctx, options);
+        return;
+      }
       if (action === "quarantine") {
         await handleQuarantine(ctx, options, parts.slice(1));
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-view",
         "info",
       );
     },
@@ -698,6 +704,33 @@ async function rejectPendingWrite(
   return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
 }
 
+async function showDreamView(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  const config = options.ensureConfig?.();
+  if (config === undefined) {
+    ctx.ui.notify("Dream transcripts are unavailable; no data directory is configured.", "warning");
+    return;
+  }
+  const listed = await listDreamViewProjects(config.dataDir);
+  await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
+    const render = (): void => {
+      (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
+    };
+    return new DreamViewPanel({
+      theme,
+      keybindings,
+      projects: listed.projects,
+      root: listed.root,
+      ...(listed.error === undefined ? {} : { error: listed.error }),
+      loadProject: (project) => loadDreamViewProject(project.directory),
+      requestRender: render,
+      done: () => done(undefined),
+    });
+  });
+}
+
 async function showPendingPanel(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
@@ -842,6 +875,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "dream-run",
     label: "dream-run",
     description: "Run one manual dream cycle: report and pending candidates",
+  },
+  {
+    value: "dream-view",
+    label: "dream-view",
+    description: "Browse durable dream transcripts read-only",
   },
   {
     value: "domain",
