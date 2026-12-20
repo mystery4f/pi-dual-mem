@@ -55,9 +55,11 @@ pi install git:github.com/mystery4f/pi-dual-mem
 
 ## 命令与工具
 
-扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`pending`、`domain new`、`config-fill`、`dream-run`、`dream-view`、`quarantine` 和 `refresh`。`/dual-mem pending` 打开纵向卡片复核工作台（ReviewItem v2）：每个事务 bundle 一张卡片，旧单条待确认写入渲染为单操作卡片；首屏显示领域、目标库、动作、diff、证据与风险，可展开查看完整详情，确认/拒绝始终以整个 bundle 为单位，支持可选拒绝原因码与说明、stale/invalid/quarantine/conflict/rollback 状态徽章、实时刷新、60/80/120 列宽度降级、pi 主题语义色与文字+颜色双编码，以及键盘/鼠标滚动。
+扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`pending`、`domain new`、`config-fill`、`dream-run`、`dream-retry`、`dream-view`、`quarantine` 和 `refresh`。`/dual-mem pending` 打开纵向卡片复核工作台（ReviewItem v2）：每个事务 bundle 一张卡片，旧单条待确认写入渲染为单操作卡片；首屏显示领域、目标库、动作、diff、证据与风险，可展开查看完整详情，确认/拒绝始终以整个 bundle 为单位，支持可选拒绝原因码与说明、stale/invalid/quarantine/conflict/rollback 状态徽章、实时刷新、60/80/120 列宽度降级、pi 主题语义色与文字+颜色双编码，以及键盘/鼠标滚动。
 
 dream 运行使用内部 `dream_*` 工具扩展：只读调查工具（`dream_list_domains`、`dream_project_context`、`dream_search_memories`、`dream_read_memory`、`dream_search_captures`、`dream_read_capture`、`dream_list_candidates`、`dream_find_duplicates`、`dream_memory_stats`、`dream_search_docs`、`dream_read_doc`）以及只写待确认提案的工具（`dream_propose_upsert`、`dream_propose_delete`、`dream_propose_move`、`dream_propose_create_domain`、`dream_propose_update_domain`、`dream_validate_proposal`、`dream_finish_dream`）。相关操作合并为一个事务 bundle；`dream_finish_dream` 记录报告并且只写入待确认 bundle，用户确认始终是唯一的应用路径。
+
+durable dream 运行时会对模型调用（provider）阶段失败自动重试，总共最多 3 次尝试，中间退避 1 秒和 3 秒且可被取消；每次重试前会重置会话和本次 dream 工具状态，只有最终失败才写失败日志、报告和失败进度。验证错误、上下文窗口错误、取消、锁和所有权错误不重试。`/dual-mem dream-retry` 复用 `/dual-mem dream-run` 的排队和协调器路径，仅当当前项目 journal 最近一次运行结果为失败时启动并传入上次错误，否则提示改用 `/dual-mem dream-run`。
 
 `dual_mem_*` 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；`dream_*` 工具以及每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
 
