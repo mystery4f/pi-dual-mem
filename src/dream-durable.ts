@@ -32,6 +32,7 @@ import {
   throwIfDreamAborted,
   validateDreamResult,
 } from "./dream.js";
+import type { createDreamToolExtension, DreamToolState } from "./dream-tools.js";
 
 const DURABLE_MODULE = "@earendil-works/pi-durable";
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
@@ -54,6 +55,9 @@ type JsonlModule = typeof import("@earendil-works/pi-durable/storage/jsonl/node"
 type ChordContextModule = typeof import("@earendil-works/chord/context");
 type DurableModels = NonNullable<HarnessOptions["models"]>;
 
+/** How many model/tool rounds one durable dream run may take before the tool loop is cut off. */
+export const DREAM_MAX_TOOL_TURNS = 16;
+
 export class DurableDreamUnavailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -71,6 +75,13 @@ export interface DurableDreamRuntimeOptions {
   readonly descriptionLimit?: number;
   readonly bodyLimit?: number;
   readonly loader?: DurableModuleLoader;
+  /** Installs the read-only dream tools and their per-run state; omitted, the dream runs prompt-only. */
+  readonly dreamTools?: {
+    readonly state: DreamToolState;
+    readonly createExtension: typeof createDreamToolExtension;
+  };
+  /** Model/tool rounds one run may take; defaults to DREAM_MAX_TOOL_TURNS. */
+  readonly maxToolTurns?: number;
   /**
    * Receives dream progress so it can be recorded in the runtime document:
    * the read-only dream-view panel reads it without opening the store for write.
@@ -213,6 +224,12 @@ export async function openDurableDreamRuntime(
   const jsonl = await loadModule<JsonlModule>(loader, JSONL_MODULE);
   const chord = await loadModule<ChordContextModule>(loader, CHORD_CONTEXT_MODULE);
   const context = chord.BACKGROUND_CONTEXT;
+  const dreamRegistry = durable.createRegistry();
+  const dreamTools =
+    options.dreamTools === undefined
+      ? undefined
+      : options.dreamTools.createExtension(options.dreamTools.state);
+  if (dreamTools !== undefined) dreamRegistry.install(dreamTools.extension);
   let storage: Awaited<ReturnType<JsonlModule["openNodeJsonlStorage"]>> | undefined;
   try {
     storage = await jsonl.openNodeJsonlStorage(options.directory, context);
@@ -220,7 +237,7 @@ export async function openDurableDreamRuntime(
       storage,
       {
         models: options.models,
-        registry: durable.createRegistry(),
+        registry: dreamRegistry,
         settings: {
           stream: {
             cacheRetention: options.cacheRetention ?? "short",
@@ -263,12 +280,12 @@ export async function openDurableDreamRuntime(
     const agentConfig: AgentChange = {
       model: { provider: options.model.provider, modelId: options.model.id },
       thinkingLevel: options.model.thinking ?? "off",
-      extensions: [],
-      tools: [],
-      modelTools: [],
+      extensions: dreamTools === undefined ? [] : [dreamTools.extension],
+      tools: dreamTools === undefined ? [] : [...dreamTools.tools],
+      modelTools: dreamTools === undefined ? [] : [...dreamTools.tools],
       instructions: null,
       compaction: { enabled: false },
-      maxTurns: 1,
+      maxTurns: dreamTools === undefined ? 1 : (options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS),
     };
 
     const prepareConversation = async (): Promise<Conversation> => {
@@ -314,6 +331,7 @@ export async function openDurableDreamRuntime(
       }
       const prompt = buildDreamPrompt(input);
       assertDreamPromptFitsContext(prompt, options.contextWindow ?? input.contextWindow);
+      if (options.dreamTools !== undefined) options.dreamTools.state.current = input;
       let raw: string;
       onStage?.("provider");
       const waitForAnswer = async (conversation: Conversation) => {

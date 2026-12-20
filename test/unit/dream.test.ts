@@ -247,6 +247,57 @@ describe("dream prompt", () => {
     );
   });
 
+  it("renders every defined shared domain with description, state and budget", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        activeDomains: ["pi-plugin"],
+        domainCatalog: [
+          {
+            name: "pi-plugin",
+            description: "pi extension work",
+            active: true,
+            default: false,
+            builtIn: false,
+            detected: true,
+            detectedReason: "cwd contains pi extension",
+            entries: 4,
+            indexUsage: 400,
+            indexLimit: 12_000,
+          },
+          {
+            name: "java",
+            description: "JVM conventions",
+            active: false,
+            default: true,
+            builtIn: true,
+            entries: 0,
+            indexUsage: 0,
+            indexLimit: 12_000,
+            error: "unreadable index",
+          },
+        ],
+      }),
+    );
+    expect(prompt).toContain("## Defined shared domains (all definitions, active and inactive)");
+    expect(prompt).toContain(
+      "- pi-plugin [active, detected: cwd contains pi extension] entries=4, index=400/12000 — pi extension work",
+    );
+    expect(prompt).toContain(
+      "- java [inactive, default, built-in] entries=0, index=0/12000 — JVM conventions (unreadable: unreadable index)",
+    );
+    expect(prompt).toContain(
+      "shared domains are subject-area libraries shared across repositories",
+    );
+    expect(prompt).toContain(
+      "Defined shared domains that are inactive in this project are listed for awareness only",
+    );
+    expect(prompt).toContain("dream_list_domains, dream_project_context, dream_search_memories");
+  });
+
+  it("says so when no shared domain is defined", () => {
+    expect(buildDreamPrompt(promptInput())).toContain("(none; no shared domains are defined)");
+  });
+
   it("caps deterministic findings per section and summarizes omitted counts", () => {
     const many = Array.from({ length: 9 }, (_, index) => `item-${index}`);
     const prompt = buildDreamPrompt(

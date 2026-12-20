@@ -17,6 +17,7 @@ import {
   DurableDreamUnavailableError,
   openDurableDreamRuntime,
 } from "../../src/dream-durable.js";
+import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
 import { dreamDurableRoot, loadDreamViewProject } from "../../src/dream-view.js";
 
 const checkpoint: DreamCheckpoint = {
@@ -554,6 +555,107 @@ describe("pi-durable dream adapter", () => {
       expect(await reopened.checkpointStore.load("project")).toEqual(checkpoint);
     } finally {
       await reopened.close();
+    }
+  });
+
+  it("offers the read-only dream tools and runs a tool round before the final answer", async () => {
+    const directory = await tempDir();
+    const calls: Array<{ context: { messages?: Array<{ role: string; content: unknown }> } }> = [];
+    const seenPrompts: string[] = [];
+    const toolReplies = ['{"report":"final","candidates":[]}'];
+    const base = fakeModels(() => validReply);
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        calls.push({ context });
+        const step = calls.length - 1;
+        if (step === 0) {
+          seenPrompts.push(JSON.stringify(context.messages));
+          const message = {
+            role: "assistant",
+            content: [
+              {
+                type: "toolCall",
+                id: "call-1",
+                name: "dream_project_context",
+                arguments: {},
+              },
+            ],
+            api: "openai-completions",
+            provider: requested.provider,
+            model: requested.id,
+            usage: {
+              input: 1,
+              output: 1,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 2,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: "toolUse",
+            timestamp: Date.now(),
+          };
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: "start", partial: message };
+              yield { type: "done", reason: "toolUse", message };
+            },
+            async result() {
+              return message;
+            },
+          };
+        }
+        const reply = toolReplies[Math.min(step - 1, toolReplies.length - 1)] ?? validReply;
+        const message = {
+          role: "assistant",
+          content: [{ type: "text", text: reply }],
+          api: "openai-completions",
+          provider: requested.provider,
+          model: requested.id,
+          usage: {
+            input: 1,
+            output: 1,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 2,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: Date.now(),
+        };
+        return {
+          async *[Symbol.asyncIterator]() {
+            yield { type: "start", partial: message };
+            yield { type: "done", reason: "stop", message };
+          },
+          async result() {
+            return message;
+          },
+        };
+      },
+    };
+    const toolState: DreamToolState = {};
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: { state: toolState, createExtension: createDreamToolExtension },
+    });
+    try {
+      const result = await runtime.executor.run(input);
+      expect(result.report).toBe("final");
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      const toolResult = (calls[1]?.context.messages ?? []).find(
+        (message) => message.role === "toolResult",
+      );
+      expect(JSON.stringify(toolResult)).toContain("projectKey: project");
+      expect(seenPrompts[0]).toContain("dream_project_context");
+    } finally {
+      await runtime.close();
     }
   });
 });

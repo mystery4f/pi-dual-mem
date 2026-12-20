@@ -74,6 +74,7 @@ import {
   DreamProjectStateStore,
   projectStateProgress,
 } from "./dream-state.js";
+import { createDreamToolExtension, type DreamToolState } from "./dream-tools.js";
 import type { EntryRecord } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
@@ -727,6 +728,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       throw new Error("Dream coordinator lease was lost; another session owns this project.");
     }
     await coordinator.assertLeadership();
+    const dreamToolState: DreamToolState = {};
     const contextWindow = ctx.modelRegistry?.find?.(
       input.model.provider,
       input.model.id,
@@ -741,6 +743,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         ...(contextWindow === undefined ? {} : { contextWindow }),
         descriptionLimit: input.config.descriptionCharLimit,
         bodyLimit: input.config.entryBodyCharLimit,
+        dreamTools: { state: dreamToolState, createExtension: createDreamToolExtension },
       });
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
