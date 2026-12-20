@@ -5,8 +5,12 @@ import type { Context } from "@earendil-works/chord/context";
 import type { CommitOptions, Tx } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  buildDreamPrompt,
+  DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+  DREAM_HANDOFF_MAX_CHARS,
   type DreamCheckpoint,
   DreamExecutorError,
+  type DreamJournalEntry,
   type DreamProgress,
   type DreamRunInput,
 } from "../../src/dream.js";
@@ -14,6 +18,7 @@ import {
   DREAM_DURABLE_UNAVAILABLE_MESSAGE,
   DurableDreamCheckpointStore,
   DurableDreamExecutor,
+  DurableDreamJournalStore,
   DurableDreamUnavailableError,
   openDurableDreamRuntime,
 } from "../../src/dream-durable.js";
@@ -128,6 +133,80 @@ function expectStrictlyIncreasingSequences(sequences: Map<string, number[]>): vo
     }
   }
 }
+
+interface StoredEntry {
+  readonly kind?: string;
+  readonly model?: readonly { readonly role?: string; readonly content?: unknown }[];
+}
+
+async function readJsonlEntries(directory: string): Promise<StoredEntry[]> {
+  const entries: StoredEntry[] = [];
+  const files = (await readdir(directory)).filter((name) => name.endsWith(".jsonl")).sort();
+  for (const file of files) {
+    const lines = (await readFile(join(directory, file), "utf8"))
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    for (const line of lines) {
+      const record = JSON.parse(line) as {
+        type?: string;
+        writes?: Array<{ type?: string; value?: StoredEntry }>;
+      };
+      if (record.type !== "commit" || !Array.isArray(record.writes)) continue;
+      for (const write of record.writes) {
+        if (write.type === "entry" && write.value !== undefined) entries.push(write.value);
+      }
+    }
+  }
+  return entries;
+}
+
+async function readUsageModels(directory: string): Promise<Record<string, unknown> | undefined> {
+  let models: Record<string, unknown> | undefined;
+  const files = (await readdir(directory)).filter((name) => name.endsWith(".jsonl")).sort();
+  for (const file of files) {
+    const lines = (await readFile(join(directory, file), "utf8"))
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    for (const line of lines) {
+      const record = JSON.parse(line) as {
+        payload?: { content?: { value?: { models?: Record<string, unknown> } } };
+      };
+      const value = record.payload?.content?.value;
+      if (value?.models !== undefined) models = value.models;
+    }
+  }
+  return models;
+}
+
+const sampleJournal: DreamJournalEntry = {
+  version: 1,
+  projectKey: "project",
+  updatedAt: "2026-12-20T01:00:00.000Z",
+  lastRun: {
+    at: "2026-12-20T01:00:00.000Z",
+    outcome: "failed",
+    model: "fake/m",
+    rounds: 2,
+    scanned: 3,
+    outsideWindow: 1,
+    queued: 1,
+    duplicates: 0,
+    refusedCollision: 0,
+    quarantined: 0,
+    skipped: 0,
+    pending: 2,
+    pendingShared: 1,
+    pendingLocal: 1,
+    error: "previous failure detail",
+  },
+  lastSuccess: {
+    at: "2026-12-19T00:00:00.000Z",
+    rounds: 2,
+    reportExcerpt: "previous report excerpt",
+    scanned: 4,
+    queued: 2,
+  },
+};
 
 interface FakeCall {
   readonly model: { provider: string; id: string };
@@ -645,17 +724,259 @@ describe("pi-durable dream adapter", () => {
       models: models as never,
       dreamTools: { state: toolState, createExtension: createDreamToolExtension },
     });
+    await runtime.journalStore.save("project", sampleJournal);
     try {
       const result = await runtime.executor.run(input);
       expect(result.report).toBe("final");
       expect(calls.length).toBeGreaterThanOrEqual(2);
+      const firstMessages = calls[0]?.context.messages ?? [];
+      expect(firstMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+      expect(String(firstMessages[1]?.content)).toContain("Dream journal handoff");
       const toolResult = (calls[1]?.context.messages ?? []).find(
         (message) => message.role === "toolResult",
       );
       expect(JSON.stringify(toolResult)).toContain("projectKey: project");
       expect(seenPrompts[0]).toContain("dream_project_context");
+      expect(seenPrompts[0]).toContain("Dream journal handoff");
     } finally {
       await runtime.close();
     }
+  });
+
+  it("fails closed for a journal store without an open runtime", async () => {
+    const store = new DurableDreamJournalStore();
+    await expect(store.load("project")).rejects.toThrow(DREAM_DURABLE_UNAVAILABLE_MESSAGE);
+    await expect(store.save("project", sampleJournal)).rejects.toThrow(
+      DREAM_DURABLE_UNAVAILABLE_MESSAGE,
+    );
+  });
+
+  it("resets with a bounded journal handoff before the new prompt and keeps transcript entries", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      await runtime.journalStore.save("project", sampleJournal);
+      expect(await runtime.journalStore.load("project")).toEqual(sampleJournal);
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+      expect(await runtime.journalStore.load("project")).toEqual(sampleJournal);
+    } finally {
+      await runtime.close();
+    }
+    expect(fake.calls).toHaveLength(2);
+    for (const call of fake.calls) {
+      const messages = call.context.messages ?? [];
+      expect(messages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+      const handoff = messages[1]?.content;
+      expect(typeof handoff).toBe("string");
+      if (typeof handoff !== "string") continue;
+      expect(handoff.length).toBeLessThanOrEqual(DREAM_HANDOFF_MAX_CHARS);
+      expect(handoff).toContain("historical reference only");
+      expect(handoff).toContain("current <memory-data>");
+      expect(handoff).toContain("authoritative");
+      expect(handoff).toContain("outcome=failed");
+      expect(handoff).toContain("previous failure detail");
+      expect(handoff).toContain("previous report excerpt");
+      expect(handoff).toContain("Checkpoint: rounds=2");
+      expect(handoff).toContain("lastScanned=1");
+      expect(handoff).not.toContain("Provisional candidates");
+      expect(handoff).not.toContain("Memory libraries");
+      const prompt = messages[2]?.content;
+      expect(typeof prompt).toBe("string");
+      if (typeof prompt === "string") {
+        expect(prompt).toContain("<memory-data>");
+        expect(prompt).toContain("project");
+        expect(prompt).not.toBe(handoff);
+      }
+    }
+    expect(fake.calls[0]?.options.sessionId).toBeTruthy();
+    expect(fake.calls[1]?.options.sessionId).toBe(fake.calls[0]?.options.sessionId);
+    const entries = await readJsonlEntries(directory);
+    const resetEntries = entries.filter((entry) => entry.kind === "pi.reset");
+    expect(resetEntries.length).toBeGreaterThanOrEqual(2);
+    for (const entry of resetEntries) {
+      const content = entry.model?.[0]?.content;
+      expect(typeof content).toBe("string");
+      if (typeof content === "string") expect(content).toContain("Dream journal handoff");
+    }
+    expect(entries.some((entry) => entry.kind === "pi.assistant")).toBe(true);
+    expect(entries.some((entry) => entry.kind === "pi.compaction")).toBe(false);
+  });
+
+  it("falls back to reset(undefined) without a journal", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      expect(await runtime.journalStore.load("project")).toBeUndefined();
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+      expect(await runtime.journalStore.load("project")).toBeUndefined();
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await runtime.close();
+    }
+    expect(fake.calls).toHaveLength(2);
+    for (const call of fake.calls) {
+      const roles = call.context.messages?.map((message) => message.role) ?? [];
+      expect(roles.filter((role) => role === "user")).toHaveLength(1);
+      expect(JSON.stringify(call.context.messages)).not.toContain("Dream journal handoff");
+    }
+    const resetEntries = (await readJsonlEntries(directory)).filter(
+      (entry) => entry.kind === "pi.reset",
+    );
+    expect(resetEntries).toHaveLength(1);
+    expect(resetEntries[0]?.model).toBeUndefined();
+  });
+
+  it("trims or omits the handoff for a small context window while prompt alone still errors", async () => {
+    const promptLength = buildDreamPrompt(input).length;
+    const omittedDir = await tempDir();
+    const omittedFake = fakeModels(() => validReply);
+    const omittedRuntime = await openDurableDreamRuntime({
+      directory: omittedDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: omittedFake.models as never,
+      contextWindow: promptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+    });
+    try {
+      await omittedRuntime.journalStore.save("project", sampleJournal);
+      expect((await omittedRuntime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await omittedRuntime.close();
+    }
+    expect(omittedFake.calls).toHaveLength(1);
+    const omittedMessages = omittedFake.calls[0]?.context.messages ?? [];
+    expect(omittedMessages.filter((message) => message.role === "user")).toHaveLength(1);
+    expect(JSON.stringify(omittedMessages)).not.toContain("Dream journal handoff");
+
+    const trimmedDir = await tempDir();
+    const trimmedFake = fakeModels(() => validReply);
+    const trimmedRuntime = await openDurableDreamRuntime({
+      directory: trimmedDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: trimmedFake.models as never,
+      contextWindow: promptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS + 400,
+    });
+    try {
+      await trimmedRuntime.journalStore.save("project", sampleJournal);
+      expect((await trimmedRuntime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await trimmedRuntime.close();
+    }
+    expect(trimmedFake.calls).toHaveLength(1);
+    const trimmedMessages = trimmedFake.calls[0]?.context.messages ?? [];
+    expect(trimmedMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    const trimmedHandoff = trimmedMessages[1]?.content;
+    expect(typeof trimmedHandoff).toBe("string");
+    if (typeof trimmedHandoff === "string") {
+      expect(trimmedHandoff.length).toBeLessThanOrEqual(400);
+      expect(trimmedHandoff).toContain("Last run:");
+    }
+
+    const tightDir = await tempDir();
+    const tightFake = fakeModels(() => validReply);
+    const tightRuntime = await openDurableDreamRuntime({
+      directory: tightDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: tightFake.models as never,
+      contextWindow: promptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS - 1,
+    });
+    try {
+      await tightRuntime.journalStore.save("project", sampleJournal);
+      const error = await tightRuntime.executor.run(input).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(DreamExecutorError);
+      expect((error as DreamExecutorError).stage).toBe("context");
+      expect(tightFake.calls).toHaveLength(0);
+    } finally {
+      await tightRuntime.close();
+    }
+  });
+
+  it("reopen with model switch preserves sessionId, applies handoff and accumulates usage per model", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const openOptions = {
+      directory,
+      projectKey: "project",
+      models: fake.models as never,
+    };
+    const first = await openDurableDreamRuntime({
+      ...openOptions,
+      model: { provider: "fake", id: "m" },
+    });
+    try {
+      expect((await first.executor.run(input)).report).toBe("hi");
+      await first.journalStore.save("project", {
+        ...sampleJournal,
+        lastRun: {
+          at: "2026-12-20T02:00:00.000Z",
+          outcome: "completed",
+          model: "fake/m",
+          rounds: 3,
+          scanned: 5,
+          queued: 1,
+        },
+        lastSuccess: {
+          at: "2026-12-20T02:00:00.000Z",
+          rounds: 3,
+          reportExcerpt: "reopened excerpt",
+          scanned: 5,
+          queued: 1,
+        },
+      });
+    } finally {
+      await first.close();
+    }
+    const second = await openDurableDreamRuntime({
+      ...openOptions,
+      model: { provider: "fake", id: "m2", thinking: "high" },
+    });
+    try {
+      expect((await second.executor.run(input)).report).toBe("hi");
+    } finally {
+      await second.close();
+    }
+    expect(fake.calls).toHaveLength(2);
+    expect(fake.calls[0]?.context.messages?.map((message) => message.role)).toEqual(["user"]);
+    const secondMessages = fake.calls[1]?.context.messages ?? [];
+    expect(secondMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    const handoff = secondMessages[1]?.content;
+    expect(typeof handoff).toBe("string");
+    if (typeof handoff === "string") {
+      expect(handoff).toContain("reopened excerpt");
+      expect(handoff).toContain("outcome=completed");
+    }
+    expect(fake.calls[0]?.model.id).toBe("m");
+    expect(fake.calls[1]?.model.id).toBe("m2");
+    expect(fake.calls[1]?.options.reasoning).toBe("high");
+    expect(fake.calls[0]?.options.sessionId).toBeTruthy();
+    expect(fake.calls[1]?.options.sessionId).toBe(fake.calls[0]?.options.sessionId);
+    const usage = await readUsageModels(directory);
+    expect(usage).toBeDefined();
+    if (usage === undefined) return;
+    expect(usage).toHaveProperty("fake/m");
+    expect(usage).toHaveProperty("fake/m2");
+    expect((usage["fake/m"] as { input?: number }).input).toBeGreaterThan(0);
+    expect((usage["fake/m2"] as { input?: number }).input).toBeGreaterThan(0);
+    const entries = await readJsonlEntries(directory);
+    const resets = entries.filter((entry) => entry.kind === "pi.reset");
+    expect(resets).toHaveLength(1);
+    expect(JSON.stringify(resets[0]?.model)).toContain("reopened excerpt");
+    expect(entries.some((entry) => entry.kind === "pi.compaction")).toBe(false);
+    expect(entries.some((entry) => entry.kind === "pi.assistant")).toBe(true);
   });
 });

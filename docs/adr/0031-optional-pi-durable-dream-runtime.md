@@ -1,6 +1,6 @@
 # ADR-0031 — pi-durable 作为唯一做梦运行时
 
-状态：已实现（issue #44，2026-12-18）；2026-12-20 更新为仅保留 pi-durable 且失败关闭（issue #59）
+状态：已实现（issue #44，2026-12-18）；2026-12-20 更新为仅保留 pi-durable 且失败关闭（issue #59）；2026-12-20 补充每轮 reset 带 journal handoff（issue #65，见 ADR-0039）
 
 ## 背景
 
@@ -12,7 +12,7 @@ issue #44 引入 `@earendil-works/pi-durable` 适配层作为默认路径，同�
 
 - `@earendil-works/pi-durable` 是唯一的 dream 运行时：`/dual-mem dream-run`、夜间触发和会话结束触发在 `dream.model` 有效时都通过它执行；不再有 `dream.durable.enabled` 开关、`LocalDreamExecutor`、`createPiDreamProvider`、本地 checkpoint 存储或进程内回退。旧配置里的 `dream.durable` 键被忽略且不会导致崩溃。
 - `openDurableDreamRuntime()` 动态加载 `@earendil-works/pi-durable` 及其 JSONL 存储和 `@earendil-works/chord/context`；该包位于 `dependencies`，仍惰性加载。包缺失或运行时无法打开时失败关闭，返回可操作错误（指出安装/修复 `@earendil-works/pi-durable`，并说明本地 dream 回退已移除），不调用模型、不写报告或候选、不消费 capture。
-- 每个项目对应一个持久 conversation；映射与 checkpoint 保存在 `<dataDir>/dream-durable/<encoded-project-key>/` 的 JSONL session doc 中，已有数据保持可读且无需迁移。每次运行先按当前 `dream.model`（provider/id/thinking）重新配置 conversation 并 reset 对话，再提交构建好的 prompt；provider 支持时使用稳定的 `sessionId` 与 `cacheRetention: "short"`，减少重复前缀成本。
+- 每个项目对应一个持久 conversation；映射与 checkpoint 保存在 `<dataDir>/dream-durable/<encoded-project-key>/` 的 JSONL session doc 中，已有数据保持可读且无需迁移。每次运行先按当前 `dream.model`（provider/id/thinking）重新配置 conversation，并按 ADR-0039 的确定性有界 journal handoff reset 对话，再提交构建好的 prompt；provider 支持时使用稳定的 `sessionId` 与 `cacheRetention: "short"`，减少重复前缀成本。
 - `DurableDreamExecutor` / `DurableDreamCheckpointStore` 复用共享的提示词构建、上下文窗口检查、输出校验与 checkpoint 归一化；未打开运行时调用会 fail closed 并给出明确错误。
 - 待处理/隔离/去重、候选校验、dream 锁与协调、恢复、进度与只读 transcript 查看、人工确认边界和报告格式保持不变；durable 适配层只替换执行与 checkpoint 持久化。旧本地路径遗留在 `<dataDir>/dreams/projects/` 下的文件保持原样但不再读取。
 

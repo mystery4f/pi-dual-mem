@@ -18,6 +18,7 @@ import type {
 import type { DreamModelConfig } from "./config.js";
 import {
   assertDreamPromptFitsContext,
+  buildDreamHandoff,
   buildDreamPrompt,
   type DreamCheckpoint,
   type DreamCheckpointStore,
@@ -25,10 +26,14 @@ import {
   DreamExecutorError,
   type DreamExecutorResult,
   type DreamExecutorStage,
+  type DreamJournalEntry,
+  type DreamJournalStore,
   type DreamProgress,
   type DreamProgressRecord,
   type DreamRunInput,
+  dreamHandoffBudget,
   normalizeCheckpoint,
+  normalizeDreamJournal,
   throwIfDreamAborted,
   validateDreamResult,
 } from "./dream.js";
@@ -92,6 +97,7 @@ export interface DurableDreamRuntimeOptions {
 export interface DurableDreamRuntime {
   readonly executor: DreamExecutor;
   readonly checkpointStore: DreamCheckpointStore;
+  readonly journalStore: DreamJournalStore;
   readonly progressRecord?: DreamProgressRecord;
   close(): Promise<void>;
 }
@@ -99,6 +105,7 @@ export interface DurableDreamRuntime {
 type DreamRuntimeDoc = {
   projects: Record<string, number>;
   checkpoints: Record<string, string>;
+  journal?: Record<string, string>;
   /** Last dream progress written by this run, read by the dream-view panel. */
   progress?: Record<string, string | number>;
 };
@@ -264,7 +271,7 @@ export async function openDurableDreamRuntime(
       kind: "pi-dual-mem.dream-runtime",
       version: 1,
       scope: "session",
-      initial: () => ({ projects: {}, checkpoints: {} }),
+      initial: () => ({ projects: {}, checkpoints: {}, journal: {} }),
       checkpointWhen: () => false,
     });
 
@@ -273,6 +280,7 @@ export async function openDurableDreamRuntime(
       return {
         projects: { ...(snapshot?.projects ?? {}) },
         checkpoints: { ...(snapshot?.checkpoints ?? {}) },
+        ...(snapshot?.journal === undefined ? {} : { journal: { ...snapshot.journal } }),
         ...(snapshot?.progress === undefined ? {} : { progress: { ...snapshot.progress } }),
       };
     };
@@ -288,7 +296,7 @@ export async function openDurableDreamRuntime(
       maxTurns: dreamTools === undefined ? 1 : (options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS),
     };
 
-    const prepareConversation = async (): Promise<Conversation> => {
+    const prepareConversation = async (handoff: string | undefined): Promise<Conversation> => {
       const document = await readDoc();
       const existingId = document.projects[options.projectKey];
       let conversation: Conversation | undefined;
@@ -308,11 +316,18 @@ export async function openDurableDreamRuntime(
           const current = await tx.doc(docToken);
           current.projects[options.projectKey] = Number(conversationId);
         });
+        if (handoff !== undefined) {
+          await conversation.configure(agentConfig, context);
+          await conversation.reset(handoff, context);
+          await conversation.waitForIdle(context);
+        }
         return conversation;
       }
-      await conversation.waitForIdle(context);
+      // On reopen, pi-durable resume() can replay an unfinished run from before a crash.
+      // Abort first so the stale run is cancelled and the conversation goes idle before reset.
+      await conversation.abort(context);
       await conversation.configure(agentConfig, context);
-      await conversation.reset(undefined, context);
+      await conversation.reset(handoff, context);
       await conversation.waitForIdle(context);
       return conversation;
     };
@@ -330,7 +345,13 @@ export async function openDurableDreamRuntime(
         );
       }
       const prompt = buildDreamPrompt(input);
-      assertDreamPromptFitsContext(prompt, options.contextWindow ?? input.contextWindow);
+      const contextWindow = options.contextWindow ?? input.contextWindow;
+      assertDreamPromptFitsContext(prompt, contextWindow);
+      const journal = await journalStore.load(options.projectKey).catch(() => undefined);
+      const handoff = buildDreamHandoff(journal, {
+        checkpoint: input.checkpoint,
+        maxChars: dreamHandoffBudget(prompt.length, contextWindow),
+      });
       if (options.dreamTools !== undefined) options.dreamTools.state.current = input;
       let raw: string;
       onStage?.("provider");
@@ -362,7 +383,7 @@ export async function openDurableDreamRuntime(
         }
       };
       try {
-        const conversation = await prepareConversation();
+        const conversation = await prepareConversation(handoff);
         throwIfDreamAborted(signal);
         const settled = await waitForAnswer(conversation);
         throwIfDreamAborted(signal);
@@ -412,6 +433,28 @@ export async function openDurableDreamRuntime(
       },
     };
 
+    const journalStore: DreamJournalStore = {
+      load: async (projectKey: string): Promise<DreamJournalEntry | undefined> => {
+        const document = await readDoc();
+        const raw = document.journal?.[projectKey];
+        if (raw === undefined) return undefined;
+        try {
+          return normalizeDreamJournal(JSON.parse(raw), projectKey);
+        } catch {
+          return undefined;
+        }
+      },
+      save: async (projectKey: string, journal: DreamJournalEntry): Promise<void> => {
+        await enqueueCommit(async (tx) => {
+          const document = await tx.doc(docToken);
+          document.journal = {
+            ...(document.journal ?? {}),
+            [projectKey]: JSON.stringify(journal),
+          };
+        });
+      },
+    };
+
     // Mirror dream progress into the runtime document so /dual-mem dream-view
     // can show it read-only. Progress is advisory: a write failure is ignored.
     const recordProgress = async (progress: DreamProgress): Promise<void> => {
@@ -450,6 +493,7 @@ export async function openDurableDreamRuntime(
       executor: { run: runWithProgress },
       progressRecord: { record: recordProgress },
       checkpointStore,
+      journalStore,
       close: async () => {
         await commitTail;
         await harness.close(context);
@@ -505,5 +549,28 @@ export class DurableDreamCheckpointStore implements DreamCheckpointStore {
       throw new Error(DREAM_DURABLE_UNAVAILABLE_MESSAGE);
     }
     await this.runtime.checkpointStore.save(projectKey, checkpoint);
+  }
+}
+
+/** pi-durable document backed journal store; fails closed without a runtime. */
+export class DurableDreamJournalStore implements DreamJournalStore {
+  readonly runtime?: DurableDreamRuntime;
+
+  constructor(runtime?: DurableDreamRuntime) {
+    this.runtime = runtime;
+  }
+
+  async load(projectKey: string): Promise<DreamJournalEntry | undefined> {
+    if (this.runtime === undefined) {
+      throw new Error(DREAM_DURABLE_UNAVAILABLE_MESSAGE);
+    }
+    return this.runtime.journalStore.load(projectKey);
+  }
+
+  async save(projectKey: string, journal: DreamJournalEntry): Promise<void> {
+    if (this.runtime === undefined) {
+      throw new Error(DREAM_DURABLE_UNAVAILABLE_MESSAGE);
+    }
+    await this.runtime.journalStore.save(projectKey, journal);
   }
 }

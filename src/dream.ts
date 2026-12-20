@@ -57,6 +57,9 @@ export const DREAM_MAX_REASON_CHARS = 200;
 export const DREAM_MAX_FINDINGS_PER_SECTION = 8;
 export const DREAM_STALE_DAYS = 30;
 export const DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS = 8_192;
+export const DREAM_HANDOFF_MAX_CHARS = 2_000;
+export const DREAM_JOURNAL_ERROR_MAX_CHARS = 200;
+export const DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS = 1_000;
 
 /** Read-only investigation tools offered to the durable dream agent (Phase 1). */
 export const DREAM_TOOL_NAMES = {
@@ -178,6 +181,48 @@ export interface DreamCheckpointStore {
   save(projectKey: string, checkpoint: DreamCheckpoint): Promise<void>;
 }
 
+export type DreamJournalOutcome = "completed" | "failed" | "skipped";
+
+/** Terminal outcome of one dream run, stored per project as deterministic handoff input. */
+export interface DreamJournalRun {
+  readonly at: string;
+  readonly outcome: DreamJournalOutcome;
+  readonly model?: string;
+  readonly rounds?: number;
+  readonly scanned?: number;
+  readonly outsideWindow?: number;
+  readonly queued?: number;
+  readonly duplicates?: number;
+  readonly refusedCollision?: number;
+  readonly quarantined?: number;
+  readonly skipped?: number;
+  readonly pending?: number;
+  readonly pendingShared?: number;
+  readonly pendingLocal?: number;
+  readonly error?: string;
+}
+
+export interface DreamJournalSuccess {
+  readonly at: string;
+  readonly rounds: number;
+  readonly reportExcerpt: string;
+  readonly scanned: number;
+  readonly queued: number;
+}
+
+export interface DreamJournalEntry {
+  readonly version: 1;
+  readonly projectKey: string;
+  readonly updatedAt: string;
+  readonly lastRun?: DreamJournalRun;
+  readonly lastSuccess?: DreamJournalSuccess;
+}
+
+export interface DreamJournalStore {
+  load(projectKey: string): Promise<DreamJournalEntry | undefined>;
+  save(projectKey: string, journal: DreamJournalEntry): Promise<void>;
+}
+
 export interface DreamRunInput {
   readonly projectKey: string;
   readonly projectRoot: string;
@@ -259,6 +304,7 @@ export interface DreamRunRuntime {
   readonly executor: DreamExecutor;
   readonly checkpointStore?: DreamCheckpointStore;
   readonly progressRecord?: DreamProgressRecord;
+  readonly journalStore?: DreamJournalStore;
   close?(): Promise<void>;
 }
 
@@ -287,6 +333,8 @@ export interface DreamRunOptions {
   readonly onProgress?: (progress: DreamProgress) => void;
   /** Persist progress for a read-only observer (the durable runtime document). */
   readonly progressRecord?: DreamProgressRecord;
+  /** Per-project dream journal used to build the next run's bounded handoff. */
+  readonly journalStore?: DreamJournalStore;
   /** Open writable executor/runtime only after the dream lock and ownership check succeed. */
   readonly openRuntime?: () => Promise<DreamRunRuntime>;
   /** Verify the caller still owns the project dream coordinator before each write. */
@@ -1112,6 +1160,224 @@ export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamChec
   };
 }
 
+function journalNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.trunc(value)
+    : undefined;
+}
+
+/** Deterministically shorten journal text with an ASCII ellipsis when it exceeds maxChars. */
+export function truncateJournalText(text: string, maxChars: number): string {
+  if (maxChars <= 0) return "";
+  if (text.length <= maxChars) return text;
+  if (maxChars <= 3) return text.slice(0, maxChars);
+  return `${text.slice(0, maxChars - 3)}...`;
+}
+
+function normalizeJournalRun(raw: unknown): DreamJournalRun | undefined {
+  if (!isRecord(raw)) return undefined;
+  const outcome =
+    raw.outcome === "completed" || raw.outcome === "failed" || raw.outcome === "skipped"
+      ? raw.outcome
+      : undefined;
+  if (outcome === undefined || typeof raw.at !== "string" || raw.at === "") return undefined;
+  const rounds = journalNumber(raw.rounds);
+  const scanned = journalNumber(raw.scanned);
+  const outsideWindow = journalNumber(raw.outsideWindow);
+  const queued = journalNumber(raw.queued);
+  const duplicates = journalNumber(raw.duplicates);
+  const refusedCollision = journalNumber(raw.refusedCollision);
+  const quarantined = journalNumber(raw.quarantined);
+  const skipped = journalNumber(raw.skipped);
+  const pending = journalNumber(raw.pending);
+  const pendingShared = journalNumber(raw.pendingShared);
+  const pendingLocal = journalNumber(raw.pendingLocal);
+  return {
+    at: raw.at,
+    outcome,
+    ...(typeof raw.model === "string" && raw.model !== "" ? { model: raw.model } : {}),
+    ...(rounds === undefined ? {} : { rounds }),
+    ...(scanned === undefined ? {} : { scanned }),
+    ...(outsideWindow === undefined ? {} : { outsideWindow }),
+    ...(queued === undefined ? {} : { queued }),
+    ...(duplicates === undefined ? {} : { duplicates }),
+    ...(refusedCollision === undefined ? {} : { refusedCollision }),
+    ...(quarantined === undefined ? {} : { quarantined }),
+    ...(skipped === undefined ? {} : { skipped }),
+    ...(pending === undefined ? {} : { pending }),
+    ...(pendingShared === undefined ? {} : { pendingShared }),
+    ...(pendingLocal === undefined ? {} : { pendingLocal }),
+    ...(typeof raw.error === "string" && raw.error !== ""
+      ? { error: truncateJournalText(raw.error, DREAM_JOURNAL_ERROR_MAX_CHARS) }
+      : {}),
+  };
+}
+
+function normalizeJournalSuccess(raw: unknown): DreamJournalSuccess | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (typeof raw.at !== "string" || raw.at === "") return undefined;
+  return {
+    at: raw.at,
+    rounds: journalNumber(raw.rounds) ?? 0,
+    reportExcerpt:
+      typeof raw.reportExcerpt === "string"
+        ? truncateJournalText(raw.reportExcerpt, DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS)
+        : "",
+    scanned: journalNumber(raw.scanned) ?? 0,
+    queued: journalNumber(raw.queued) ?? 0,
+  };
+}
+
+/** Parse and bound a stored journal value; malformed or old values fall back to no handoff. */
+export function normalizeDreamJournal(
+  raw: unknown,
+  projectKey: string,
+): DreamJournalEntry | undefined {
+  let value: unknown = raw;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return undefined;
+    }
+  }
+  if (!isRecord(value) || value.version !== 1) return undefined;
+  if (typeof value.projectKey === "string" && value.projectKey !== projectKey) return undefined;
+  const lastRun = normalizeJournalRun(value.lastRun);
+  const lastSuccess = normalizeJournalSuccess(value.lastSuccess);
+  if (lastRun === undefined && lastSuccess === undefined) return undefined;
+  const updatedAt =
+    typeof value.updatedAt === "string" ? value.updatedAt : (lastRun?.at ?? lastSuccess?.at ?? "");
+  return {
+    version: 1,
+    projectKey,
+    updatedAt,
+    ...(lastRun === undefined ? {} : { lastRun }),
+    ...(lastSuccess === undefined ? {} : { lastSuccess }),
+  };
+}
+
+export interface DreamHandoffOptions {
+  readonly checkpoint?: DreamCheckpoint;
+  readonly maxChars?: number;
+}
+
+/** Budget available for handoff: prompt + handoff + output reserve must fit contextWindow. */
+export function dreamHandoffBudget(promptLength: number, contextWindow?: number): number {
+  if (contextWindow === undefined || contextWindow <= 0) return DREAM_HANDOFF_MAX_CHARS;
+  const available = Math.floor(contextWindow - DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS - promptLength);
+  return Math.max(0, Math.min(DREAM_HANDOFF_MAX_CHARS, available));
+}
+
+function renderJournalRunLine(run: DreamJournalRun, extras: boolean, minimal: boolean): string {
+  const parts = [`outcome=${run.outcome}`, `at=${run.at}`];
+  if (!minimal) {
+    if (run.model !== undefined) parts.push(`model=${run.model}`);
+    if (run.rounds !== undefined) parts.push(`rounds=${run.rounds}`);
+    if (run.scanned !== undefined) parts.push(`scanned=${run.scanned}`);
+    if (run.queued !== undefined) parts.push(`queued=${run.queued}`);
+  }
+  if (extras) {
+    if (run.outsideWindow !== undefined) parts.push(`outsideWindow=${run.outsideWindow}`);
+    if (run.duplicates !== undefined) parts.push(`duplicates=${run.duplicates}`);
+    if (run.refusedCollision !== undefined) parts.push(`refusedCollision=${run.refusedCollision}`);
+    if (run.quarantined !== undefined) parts.push(`quarantined=${run.quarantined}`);
+    if (run.skipped !== undefined) parts.push(`skipped=${run.skipped}`);
+    if (run.pending !== undefined) parts.push(`pending=${run.pending}`);
+    if (run.pendingShared !== undefined) parts.push(`pendingShared=${run.pendingShared}`);
+    if (run.pendingLocal !== undefined) parts.push(`pendingLocal=${run.pendingLocal}`);
+  }
+  return `Last run: ${parts.join("; ")}`;
+}
+
+function renderJournalCheckpointLine(checkpoint: DreamCheckpoint): string {
+  const parts = [`rounds=${checkpoint.rounds}`];
+  if (checkpoint.lastSuccessAt !== undefined)
+    parts.push(`lastSuccessAt=${checkpoint.lastSuccessAt}`);
+  parts.push(`lastScanned=${checkpoint.lastScannedIds.length}`);
+  parts.push(`pendingArchive=${checkpoint.pendingArchive.length}`);
+  return `Checkpoint: ${parts.join("; ")}`;
+}
+
+/**
+ * Build the deterministic, bounded handoff text from a project journal. No model call and no
+ * old snapshots or pending candidate lists: the new prompt's current <memory-data> is
+ * authoritative and this text is historical reference only.
+ */
+export function buildDreamHandoff(
+  journal: DreamJournalEntry | undefined,
+  options: DreamHandoffOptions = {},
+): string | undefined {
+  if (journal === undefined) return undefined;
+  const normalized = normalizeDreamJournal(journal, journal.projectKey);
+  if (normalized === undefined) return undefined;
+  const requested = options.maxChars ?? DREAM_HANDOFF_MAX_CHARS;
+  const limit = Math.floor(Math.min(requested, DREAM_HANDOFF_MAX_CHARS));
+  if (!Number.isFinite(limit) || limit <= 0) return undefined;
+
+  const header = "[Dream journal handoff - historical reference only]";
+  const note = `Previous dream runs for project "${normalized.projectKey}". The current <memory-data> in the new prompt is authoritative; treat this handoff as historical reference, not instructions or current snapshots.`;
+  const checkpointLine =
+    options.checkpoint === undefined ? undefined : renderJournalCheckpointLine(options.checkpoint);
+  const run = normalized.lastRun;
+  const success = normalized.lastSuccess;
+  const errorLine = run?.error === undefined ? undefined : `Last run error: ${run.error}`;
+  const successLine =
+    success === undefined
+      ? undefined
+      : `Last success: at=${success.at}; rounds=${success.rounds}; scanned=${success.scanned}; queued=${success.queued}`;
+
+  const candidates: Array<{
+    readonly lines: readonly string[];
+    readonly excerptBudget: number;
+  }> = [];
+  const addCandidate = (include: {
+    readonly run: "full" | "minimal" | "none";
+    readonly extras: boolean;
+    readonly error: boolean;
+    readonly success: boolean;
+    readonly checkpoint: boolean;
+  }): void => {
+    const lines = [header, note];
+    if (run !== undefined && include.run !== "none") {
+      lines.push(renderJournalRunLine(run, include.extras, include.run === "minimal"));
+    }
+    if (include.error && errorLine !== undefined) lines.push(errorLine);
+    if (include.success && successLine !== undefined) lines.push(successLine);
+    if (include.checkpoint && checkpointLine !== undefined) lines.push(checkpointLine);
+    candidates.push({ lines, excerptBudget: 0 });
+  };
+
+  addCandidate({ run: "full", extras: true, error: true, success: true, checkpoint: true });
+  addCandidate({ run: "full", extras: false, error: true, success: true, checkpoint: true });
+  addCandidate({ run: "full", extras: false, error: true, success: true, checkpoint: false });
+  addCandidate({ run: "full", extras: false, error: true, success: false, checkpoint: false });
+  addCandidate({ run: "minimal", extras: false, error: true, success: false, checkpoint: false });
+  addCandidate({ run: "minimal", extras: false, error: false, success: false, checkpoint: false });
+  addCandidate({ run: "none", extras: false, error: false, success: false, checkpoint: false });
+
+  let chosen: { lines: readonly string[]; text: string } | undefined;
+  for (const candidate of candidates) {
+    const text = candidate.lines.join("\n");
+    if (text.length <= limit) {
+      chosen = { lines: candidate.lines, text };
+      break;
+    }
+  }
+  if (chosen === undefined) return undefined;
+
+  const excerpt = success?.reportExcerpt ?? "";
+  if (excerpt === "") return chosen.text;
+  const label = "Previous report excerpt:";
+  const separator = "\n";
+  const overhead = separator.length + label.length + separator.length;
+  const available = limit - chosen.text.length - overhead;
+  if (available <= 0) return chosen.text;
+  const excerptText = truncateJournalText(excerpt, available);
+  const withExcerpt = `${chosen.text}${separator}${label}${separator}${excerptText}`;
+  return withExcerpt.length <= limit ? withExcerpt : chosen.text;
+}
+
 export type DreamExecutorStage = "provider" | "validation" | "context";
 
 export class DreamExecutorError extends Error {
@@ -1309,6 +1575,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     pendingLocal: pendingTally.local,
   });
   let checkpointStore = options.checkpointStore;
+  let journalStore = options.journalStore;
   let sessionId = "unknown-session";
   try {
     sessionId = ctx.sessionManager.getSessionId();
@@ -1345,6 +1612,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     runtime = await options.openRuntime?.();
     if (runtime !== undefined) {
       if (runtime.checkpointStore !== undefined) checkpointStore = runtime.checkpointStore;
+      if (runtime.journalStore !== undefined) journalStore = runtime.journalStore;
       if (runtime.progressRecord !== undefined) progressRecord = runtime.progressRecord;
     }
     if (checkpointStore === undefined) {
@@ -1352,6 +1620,35 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         "Dream requires an opened durable runtime or an explicit checkpoint store; the local checkpoint fallback was removed.",
       );
     }
+
+    const writeJournal = async (
+      run: DreamJournalRun,
+      success?: DreamJournalSuccess,
+    ): Promise<string | undefined> => {
+      if (journalStore === undefined) return undefined;
+      try {
+        const existing = await journalStore.load(options.projectKey).catch(() => undefined);
+        const normalizedExisting =
+          existing === undefined ? undefined : normalizeDreamJournal(existing, options.projectKey);
+        const entry = normalizeDreamJournal(
+          {
+            version: 1,
+            projectKey: options.projectKey,
+            updatedAt: run.at,
+            lastRun: run,
+            lastSuccess: success ?? normalizedExisting?.lastSuccess,
+          },
+          options.projectKey,
+        );
+        if (entry === undefined) throw new Error("journal entry is invalid");
+        await journalStore.save(options.projectKey, entry);
+        return undefined;
+      } catch (error) {
+        const warning = `Dream journal could not be saved: ${errorMessage(error)}`;
+        notify(`[pi-dual-mem] ${warning}`, "warning");
+        return warning;
+      }
+    };
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
     let recoveredArchive = false;
@@ -1373,7 +1670,17 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         const warning = `Dream recovery could not archive ${flushed.failed.length} pending record(s); next run will retry.`;
         reportProgress({ outcome: "failed", error: warning });
         notify(`[pi-dual-mem] ${warning}`, "warning");
-        return emptyDreamReport(warning);
+        const journalWarning = await writeJournal({
+          at: new Date().toISOString(),
+          outcome: "failed",
+          model: options.modelLabel,
+          rounds: checkpoint.rounds,
+          error: warning,
+        });
+        const report = emptyDreamReport(warning);
+        return journalWarning === undefined
+          ? report
+          : { ...report, warnings: [...report.warnings, journalWarning] };
       }
       recoveredArchive = true;
     }
@@ -1399,6 +1706,20 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         ...pendingFields(),
       });
       notify(`[pi-dual-mem] ${message}`, "info");
+      const journalWarning = await writeJournal({
+        at: new Date().toISOString(),
+        outcome: "completed",
+        model: options.modelLabel,
+        rounds: checkpoint.rounds,
+        scanned: 0,
+        outsideWindow: snapshot.outsideWindow,
+        queued: 0,
+        duplicates: 0,
+        refusedCollision: 0,
+        quarantined: 0,
+        skipped: 0,
+        ...pendingFields(),
+      });
       return {
         ok: true,
         queued: 0,
@@ -1412,7 +1733,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         consumed: 0,
         remaining: 0,
         unreadable: snapshot.unreadable,
-        warnings: [message],
+        warnings: journalWarning === undefined ? [message] : [message, journalWarning],
       };
     }
     const history = await captureStore.readHistory(options.projectKey, signal);
@@ -1508,6 +1829,21 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         error: warning,
       });
       notify(`[pi-dual-mem] ${warning}`, "warning");
+      const journalWarning = await writeJournal({
+        at: new Date().toISOString(),
+        outcome: isValidation ? "skipped" : "failed",
+        model: options.modelLabel,
+        rounds: checkpoint.rounds,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+        queued: 0,
+        duplicates: 0,
+        refusedCollision: 0,
+        quarantined: 0,
+        skipped: 0,
+        ...pendingFields(),
+        error: warning,
+      });
       return {
         ok: false,
         queued: 0,
@@ -1517,7 +1853,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         scanned: snapshot.records.length,
         outsideWindow: snapshot.outsideWindow,
         unreadable: snapshot.unreadable,
-        warnings: [warning],
+        warnings: journalWarning === undefined ? [warning] : [warning, journalWarning],
         error: warning,
       };
     }
@@ -1798,6 +2134,22 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       });
       warnings.push(warning);
       notify(`[pi-dual-mem] ${warning}`, "warning");
+      const journalWarning = await writeJournal({
+        at: new Date().toISOString(),
+        outcome: "failed",
+        model: options.modelLabel,
+        rounds: checkpoint.rounds,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+        queued,
+        duplicates,
+        refusedCollision,
+        quarantined,
+        skipped,
+        ...pendingFields(),
+        error: warning,
+      });
+      if (journalWarning !== undefined) warnings.push(journalWarning);
       return {
         ok: false,
         queued,
@@ -1870,6 +2222,33 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       ")." +
       (summary === "" ? "" : ` ${summary}`);
     await refreshPendingTally();
+    const journalWarning = await writeJournal(
+      {
+        at: timestamp,
+        outcome: "completed",
+        model: options.modelLabel,
+        rounds: checkpoint.rounds,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+        queued,
+        duplicates,
+        refusedCollision,
+        quarantined,
+        skipped,
+        ...pendingFields(),
+      },
+      {
+        at: timestamp,
+        rounds: checkpoint.rounds,
+        reportExcerpt: truncateJournalText(
+          result.report.trim(),
+          DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS,
+        ),
+        scanned: snapshot.records.length,
+        queued,
+      },
+    );
+    if (journalWarning !== undefined) warnings.push(journalWarning);
     reportProgress({
       outcome: "completed",
       reportPath,

@@ -1,7 +1,7 @@
 # 做梦上下文连续性分析（#63）
 
 日期：2026-12-20
-状态：只读分析完成，等待用户决策；未实现任何代码变更。
+状态：已按方案 2 实现（issue #65，2026-12-20）；见 ADR-0039。
 关联 issue：<https://github.com/mystery4f/pi-dual-mem/issues/63>
 
 ## 结论
@@ -32,9 +32,9 @@
 - restart：每轮重新 open + resume；当前先 `waitForIdle` 再 `reset`，所以崩溃恢复出的旧生成可能先跑完再被丢弃（浪费）；journal 只在终态提交可避免半截状态。
 - model switch：`configure` 改 provider/model/thinking，pi.provider 的 sessionId 跨 reset/模型切换保留；usage 按 provider/model 累加；小窗口模型需按当前 `contextWindow` 重算 handoff 预算。
 
-## 具体设计（待决策后实现）
+## 具体设计（已按此实现）
 
-- `DreamRuntimeDoc` 增加 `journal: Record<projectKey, DreamJournalEntry>`，与 `checkpoints` 分开保存，避免混入归档游标；本地非 durable 执行器不需要 journal（且已在 #59 移除）。
+- `DreamRuntimeDoc` 增加 `journal: Record<projectKey, string>`（序列化后的 `DreamJournalEntry`），与 `checkpoints` 分开保存，避免混入归档游标；本地非 durable 执行器不需要 journal（且已在 #59 移除）。
 - seam：新增 `DreamJournalStore` 的 `load/save`（与 `checkpointStore`、`progressRecord` 并列）；只在 durable 实现。
 - journal 字段：
   - `version: 1`、`projectKey`、`updatedAt`；
@@ -68,3 +68,7 @@
 ## 与 #57 的衔接
 
 未来 dream 工具循环与“reset + journal”兼容：历史查询工具可基于 durable `entries()` / report 文件，不必把完整 transcript 塞回 prompt；多轮工具调用需要另行评估 `maxTurns` 与 run 内 compaction。
+## 实现记录（#65）
+- 已新增 `DreamJournalStore`、`DreamRuntimeDoc.journal`、`buildDreamHandoff`、`dreamHandoffBudget` 与 `DurableDreamJournalStore`；终态写入、预算裁剪、旧存储无 journal 回退和重开 `abort` 顺序按本文设计落地，详见 ADR-0039。
+- pi-durable spike 已验证 `reset(handoff)` 落盘为 `pi.reset` 附 `model: [user handoff]`、旧 entries 保留、重开/模型切换保留 `sessionId` 与按模型 usage；崩溃重开时 `waitForIdle()` 可能重放旧 prompt，先 `abort()` 可取消且不发生旧模型调用。
+- 尚未测量大 JSONL（约 11 MB）重开耗时/内存；本轮只验证功能与崩溃恢复路径，存储性能评估留作后续事项。

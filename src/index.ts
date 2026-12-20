@@ -757,6 +757,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     return {
       executor: runtime.executor,
       checkpointStore: runtime.checkpointStore,
+      journalStore: runtime.journalStore,
       ...(runtime.progressRecord === undefined ? {} : { progressRecord: runtime.progressRecord }),
       close: async () => {
         try {

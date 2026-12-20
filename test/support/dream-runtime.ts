@@ -14,8 +14,11 @@ import {
   DreamExecutorError,
   type DreamExecutorResult,
   type DreamExecutorStage,
+  type DreamJournalEntry,
+  type DreamJournalStore,
   type DreamRunInput,
   normalizeCheckpoint,
+  normalizeDreamJournal,
   throwIfDreamAborted,
   validateDreamResult,
 } from "../../src/dream.js";
@@ -71,20 +74,38 @@ export function memoryDreamCheckpointStore(): DreamCheckpointStore {
   };
 }
 
+export function memoryDreamJournalStore(): DreamJournalStore {
+  const journals = new Map<string, DreamJournalEntry>();
+  return {
+    async load(projectKey: string): Promise<DreamJournalEntry | undefined> {
+      const stored = journals.get(projectKey);
+      return stored === undefined
+        ? undefined
+        : normalizeDreamJournal(structuredClone(stored), projectKey);
+    },
+    async save(projectKey: string, journal: DreamJournalEntry): Promise<void> {
+      journals.set(projectKey, structuredClone(journal));
+    },
+  };
+}
+
 export function fakeDreamRuntimeOpener(
   complete: DreamComplete,
   options: {
     readonly checkpointStore?: DreamCheckpointStore;
+    readonly journalStore?: DreamJournalStore;
     readonly onOpen?: () => void;
     readonly onClose?: () => void;
   } = {},
 ): (options: DurableDreamRuntimeOptions) => Promise<DurableDreamRuntime> {
   const checkpointStore = options.checkpointStore ?? memoryDreamCheckpointStore();
+  const journalStore = options.journalStore ?? memoryDreamJournalStore();
   return async () => {
     options.onOpen?.();
     return {
       executor: scriptedDreamExecutor(complete),
       checkpointStore,
+      journalStore,
       close: async () => {
         options.onClose?.();
       },
