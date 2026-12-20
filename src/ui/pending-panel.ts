@@ -91,6 +91,8 @@ export interface PendingPanelOptions {
   readonly visibleRows?: number;
   readonly detailRows?: number;
   readonly maxPending?: number;
+  /** Include applied/rejected/refused history rows (default false; the panel shows pending work only). */
+  readonly includeHistory?: boolean;
   readonly limits?: PendingPanelLimits;
   readonly rejectReasonFlow?: boolean;
   /** Terminal height source; shrinks the list/detail body window to fit. */
@@ -1126,12 +1128,24 @@ export class PendingPanel implements Component {
         ...(bundleById.get(item.id) === undefined ? {} : { entry: bundleById.get(item.id) }),
         ...(legacyById.get(item.id) === undefined ? {} : { legacy: legacyById.get(item.id) }),
       };
-      cards.push(sanitizeCard(this.cardFromReview(source)));
+      const card = sanitizeCard(this.cardFromReview(source));
+      if (
+        this.options.includeHistory !== true &&
+        (card.state === "applied" || card.state === "rejected" || card.state === "refused")
+      )
+        continue;
+      cards.push(card);
       seen.add(item.id);
     }
     for (const entry of this.bundlesState) {
       if (seen.has(entry.id)) continue;
-      cards.push(sanitizeCard(this.cardFromBundleEntry(entry)));
+      const card = sanitizeCard(this.cardFromBundleEntry(entry));
+      if (
+        this.options.includeHistory !== true &&
+        (card.state === "applied" || card.state === "rejected" || card.state === "refused")
+      )
+        continue;
+      cards.push(card);
     }
     for (const item of this.itemsState) {
       if (seen.has(item.id)) continue;

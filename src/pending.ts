@@ -122,8 +122,8 @@ export class PendingWrites {
 }
 
 /** One status line: total pending count and a per-source breakdown. */
-export function formatPendingSummary(pending: readonly PendingWrite[]): string {
-  if (pending.length === 0) return "pending: 0";
+export function formatPendingSummary(pending: readonly PendingWrite[], extra = 0): string {
+  if (pending.length === 0 && extra === 0) return "pending: 0";
   const counts = new Map<string, number>();
   for (const item of pending) {
     const key = item.source ?? "unspecified";
@@ -134,7 +134,8 @@ export function formatPendingSummary(pending: readonly PendingWrite[]): string {
     const count = counts.get(key);
     if (count !== undefined) parts.push(`${key} ${count}`);
   }
-  return `pending: ${pending.length} (${parts.join(", ")})`;
+  if (extra > 0) parts.push(`review ${extra}`);
+  return `pending: ${pending.length + extra} (${parts.join(", ")})`;
 }
 
 export interface PendingCounts {

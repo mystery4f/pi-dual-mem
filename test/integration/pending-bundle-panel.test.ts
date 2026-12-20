@@ -180,8 +180,8 @@ describe("pending review bundle panel", () => {
     await vi.waitFor(() => expect(panel.resultMessage).toContain(`Rejected bundle ${id}`), {
       timeout: 5_000,
     });
-    expect(panel.render(140).join("\n")).toContain(`[rejected]`);
-    expect(panel.isFinished).toBe(false);
+    expect(panel.render(140).join("\n")).toContain("No pending writes.");
+    expect(panel.isFinished).toBe(true);
     panel.handleInput("\x1b");
     await running;
     expect(await listEntryFiles(env.dataDir)).toEqual([]);
@@ -458,7 +458,7 @@ describe("pending review bundle panel", () => {
       () => expect(first.panel.resultMessage).toContain("Rejected review item canonical-reject"),
       { timeout: 5_000 },
     );
-    expect(first.panel.isFinished).toBe(false);
+    expect(first.panel.isFinished).toBe(true);
     first.panel.handleInput("\x1b");
     await first.running;
     expect((await store.get(PROJECT_KEY, "canonical-reject"))?.decision).toMatchObject({
@@ -470,17 +470,7 @@ describe("pending review bundle panel", () => {
 
     const second = await openPending(env);
     const historyView = second.panel.render(120).join("\n");
-    expect(historyView).toContain("[rejected]");
-    second.panel.handleInput("\r");
-    let expanded = second.panel.render(120).join("\n");
-    for (let attempt = 0; attempt < 4 && !expanded.includes("decision:"); attempt += 1) {
-      second.panel.handleInput("\x1b[6~");
-      expanded = second.panel.render(120).join("\n");
-    }
-    expect(expanded).toContain("Decision");
-    expect(expanded).toContain("rejected");
-    expect(expanded).toContain("duplicate");
-    expect(expanded).toContain("already covered");
+    expect(historyView).toContain("No pending writes.");
     second.panel.handleInput("q");
     await second.running;
   });
@@ -558,7 +548,7 @@ describe("pending review bundle panel", () => {
       () => expect(panel.resultMessage).toContain(`Rejected pending write ${candidate.id}`),
       { timeout: 5_000 },
     );
-    expect(panel.isFinished).toBe(false);
+    expect(panel.isFinished).toBe(true);
     panel.handleInput("\x1b");
     await running;
     expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
@@ -600,7 +590,7 @@ describe("pending review bundle panel", () => {
       () => expect(panel.resultMessage).toContain(`Rejected review item ${candidate.id}`),
       { timeout: 5_000 },
     );
-    expect(panel.isFinished).toBe(false);
+    expect(panel.isFinished).toBe(true);
     panel.handleInput("\x1b");
     await running;
     expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");

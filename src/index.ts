@@ -100,6 +100,7 @@ import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
 import { buildRecall, RECALL_CUSTOM_TYPE, RECALL_QUERY_MAX_CHARS } from "./recall.js";
+import { readRecallPending } from "./recall-pending.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
@@ -561,12 +562,14 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const capture = await readCaptureStatus(ctx).catch(() => undefined);
     const pending = pendingWrites.list();
     const counts = pendingCounts(pending);
+    const pendingExtra = await countPendingReviewExtras(ctx, activeConfig, pending).catch(() => 0);
     const status = await buildStatus(
       domainStores,
       ctx,
       activeConfig.indexCharLimit,
       pending,
       capture,
+      pendingExtra,
     );
     currentStatus = status;
     renderPanel(ctx);
@@ -1969,12 +1972,28 @@ function configSnapshot(config: DualMemConfig): Record<string, unknown> {
   };
 }
 
+async function countPendingReviewExtras(
+  ctx: ExtensionContext,
+  config: DualMemConfig,
+  pending: readonly PendingWrite[],
+): Promise<number> {
+  const project = await resolveCaptureProject(ctx.cwd, {
+    projectKey: config.projectKey,
+    aliases: config.projectAliases,
+  });
+  if (project === undefined) return 0;
+  const known = new Set(pending.map((item) => item.id));
+  const listing = await readRecallPending(config, project.projectKey);
+  return listing.proposals.filter((proposal) => !known.has(proposal.id)).length;
+}
+
 async function buildStatus(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   indexLimit: number,
   pending: readonly PendingWrite[] = [],
   capture?: CaptureCounts,
+  pendingExtra = 0,
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -2001,8 +2020,9 @@ async function buildStatus(
     const badges = renderDomainBadges(libraries.map((library) => library.location));
     const actions: string[] = [];
     const pendingCountsValue = pendingCounts(pending);
-    if (pendingCountsValue.total > 0) {
-      actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pending)}\x1b[0m`);
+    const pendingTotal = pendingCountsValue.total + pendingExtra;
+    if (pendingTotal > 0) {
+      actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pending, pendingExtra)}\x1b[0m`);
       actions.push(`\x1b[${MUTED_COLOR}mshared ${pendingCountsValue.shared}\x1b[0m`);
       actions.push(`\x1b[${MUTED_COLOR}mlocal ${pendingCountsValue.local}\x1b[0m`);
     }
@@ -2021,9 +2041,7 @@ async function buildStatus(
     const folded: FoldedStatus = {
       usage,
       domains: domainCountStyled,
-      ...(pendingCountsValue.total === 0
-        ? {}
-        : { pending: stylePending("pending", pendingCountsValue.total) }),
+      ...(pendingTotal === 0 ? {} : { pending: stylePending("pending", pendingTotal) }),
     };
     return { folded, expanded };
   } catch {

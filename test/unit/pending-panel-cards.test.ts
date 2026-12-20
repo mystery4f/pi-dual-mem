@@ -136,6 +136,7 @@ function makePanel(options: Partial<PendingPanelOptions> = {}): {
   const panel = new PendingPanel({
     theme: makeTheme(colors, bolded),
     keybindings,
+    includeHistory: true,
     getItems: () => [],
     getBundles: () => [],
     confirm: vi.fn(async () => ({ ok: true, message: "confirmed" })),

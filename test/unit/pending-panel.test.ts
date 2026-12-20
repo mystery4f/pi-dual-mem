@@ -76,6 +76,7 @@ function makePanel(initial: PendingWrite[], overrides: Partial<PendingPanelOptio
   const panel = new PendingPanel({
     theme: fakeTheme,
     keybindings,
+    includeHistory: true,
     getItems: () => items,
     confirm,
     reject,
@@ -286,6 +287,7 @@ function makeBundlePanel(
   const panel = new PendingPanel({
     theme: fakeTheme,
     keybindings,
+    includeHistory: true,
     getItems: () => [],
     getBundles: () => entries,
     confirm: vi.fn(async () => ({ ok: true, message: "" })),
