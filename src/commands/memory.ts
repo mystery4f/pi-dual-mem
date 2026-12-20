@@ -49,6 +49,7 @@ import {
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
+import { formatMemorySearchReport, searchMemories } from "../memory-search.js";
 import {
   formatPendingBacklogWarning,
   formatPendingDetails,
@@ -164,7 +165,8 @@ interface LibraryReport {
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
   pi.registerCommand("dual-mem", {
-    description: "Show domain memory status, entries, refresh, log, undo, or review pending writes",
+    description:
+      "Show domain memory status, search entries, refresh, log, undo, or review pending writes",
     getArgumentCompletions: (prefix: string): AutocompleteItem[] | null => {
       const parts = prefix.split(/\s+/);
       const trailing = /\s$/.test(prefix);
@@ -185,6 +187,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       const action = parts[0] ?? "status";
       if (action === "doctor" && parts.length <= 1) {
         await runDoctorCommand(ctx, options);
+        return;
+      }
+      if (action === "search") {
+        await runSearchCommand(ctx, options, parts.slice(1));
         return;
       }
       options.ensureConfig?.();
@@ -275,7 +281,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -488,6 +494,41 @@ async function runDoctorCommand(
   });
   const level = report.counts.fail > 0 ? "error" : report.counts.warn > 0 ? "warning" : "info";
   ctx.ui.notify(formatDoctorReport(report), level);
+}
+
+/** Read-only search over global, active shared domains and this project's self domain. */
+async function runSearchCommand(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  queryParts: readonly string[],
+): Promise<void> {
+  const query = queryParts.join(" ").trim();
+  if (query === "") {
+    ctx.ui.notify("Usage: /dual-mem search <query...>", "info");
+    return;
+  }
+  const config = options.loadDoctorConfig?.(ctx.cwd);
+  if (config === undefined) {
+    ctx.ui.notify("Search is unavailable; no data directory is configured.", "warning");
+    return;
+  }
+  const resolved = await resolveCaptureProject(ctx.cwd, {
+    projectKey: config.projectKey,
+    aliases: config.projectAliases,
+  }).catch(() => undefined);
+  const projectKey = resolved?.projectKey;
+  if (projectKey === undefined) {
+    ctx.ui.notify("Search is unavailable; could not resolve the project key.", "warning");
+    return;
+  }
+  const sessionDomains = readSessionDomains(
+    ctx.sessionManager.getBranch(),
+    ctx.sessionManager.getSessionId(),
+  );
+  const activeDomains = resolveActiveDomains(config, sessionDomains);
+  const result = await searchMemories({ config, projectKey, activeDomains, query });
+  const level = result.errors.length === 0 ? "info" : "error";
+  ctx.ui.notify(formatMemorySearchReport(result), level);
 }
 
 /** Read-only audit: list entries that look like docs, like history, or like duplicates. */
@@ -1470,6 +1511,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "doctor",
     label: "doctor",
     description: "Read-only health check: OK/WARN/FAIL findings with next steps",
+  },
+  {
+    value: "search",
+    label: "search",
+    description: "Read-only search of global, active shared and self entries",
   },
   { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
   { value: "log", label: "log", description: "Recent change-log records" },

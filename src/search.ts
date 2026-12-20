@@ -1,7 +1,6 @@
 /**
- * Shared search helpers: substring matching for entry lookup tools and query
- * tokenization for `dual_mem_list_memories`.
- *
+ * Shared lexical search: query tokenization, field preparation, IDF ranking
+ * and bounded snippets for memory listing and `/dual-mem search`.
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { EntryRecord } from "./entry-file.js";
@@ -121,4 +120,99 @@ export function searchTerms(query: string): string[] {
   if (unique.length > 0) return unique;
   const fallback = lower.trim();
   return fallback === "" ? [] : [fallback];
+}
+
+/** Entry fields searched by the shared lexical ranking (lowercased). */
+export const SEARCH_MATCH_FIELDS = ["name", "description", "body"] as const;
+export type SearchMatchField = (typeof SEARCH_MATCH_FIELDS)[number];
+export type SearchFields = Readonly<Record<SearchMatchField, string>>;
+
+/** Field weights: a name match outweighs a description match, then the body. */
+export const SEARCH_FIELD_WEIGHTS: Readonly<Record<SearchMatchField, number>> = {
+  name: 3,
+  description: 2,
+  body: 1,
+};
+
+export interface SearchMatch {
+  readonly fields: SearchMatchField[];
+  readonly snippet?: string;
+  readonly score: number;
+}
+
+/** Lowercase the three searchable fields of one entry. */
+export function prepareSearchFields(name: string, description: string, body: string): SearchFields {
+  return {
+    name: name.toLowerCase(),
+    description: description.toLowerCase(),
+    body: body.toLowerCase(),
+  };
+}
+
+/** Inverse document frequency for each term across one library. */
+export function buildSearchIdf(
+  items: readonly { readonly fields: SearchFields }[],
+  terms: readonly string[],
+): Map<string, number> {
+  const idf = new Map<string, number>();
+  const total = items.length;
+  for (const term of terms) {
+    let df = 0;
+    for (const item of items) {
+      if (SEARCH_MATCH_FIELDS.some((field) => item.fields[field].includes(term))) df += 1;
+    }
+    idf.set(term, Math.log(1 + total / Math.max(1, df)));
+  }
+  return idf;
+}
+
+/** Score one prepared entry against the query terms and build its body snippet. */
+export function matchSearchFields(
+  fields: SearchFields,
+  body: string,
+  terms: readonly string[],
+  idf: ReadonlyMap<string, number>,
+): SearchMatch | undefined {
+  if (terms.length === 0) return { fields: [], score: 0 };
+  const matchedFields: SearchMatchField[] = [];
+  let score = 0;
+  for (const field of SEARCH_MATCH_FIELDS) {
+    let matched = false;
+    for (const term of terms) {
+      if (fields[field].includes(term)) {
+        matched = true;
+        score += SEARCH_FIELD_WEIGHTS[field] * (idf.get(term) ?? 0);
+      }
+    }
+    if (matched) matchedFields.push(field);
+  }
+  if (matchedFields.length === 0) return undefined;
+  const snippet = matchedFields.includes("body") ? makeSnippet(body, terms) : undefined;
+  return {
+    fields: matchedFields,
+    ...(snippet === undefined ? {} : { snippet }),
+    score,
+  };
+}
+
+/** Bounded excerpt around the earliest matching term in the body (max 120 chars). */
+export function makeSnippet(body: string, terms: readonly string[]): string | undefined {
+  const lower = body.toLowerCase();
+  let first = -1;
+  let matchedLength = 0;
+  for (const term of terms) {
+    const index = lower.indexOf(term);
+    if (index === -1) continue;
+    if (first === -1 || index < first) {
+      first = index;
+      matchedLength = term.length;
+    }
+  }
+  if (first === -1) return undefined;
+  const start = Math.max(0, first - 40);
+  const end = Math.min(body.length, first + matchedLength + 60);
+  let snippet = body.slice(start, end).replace(/\s+/g, " ").trim();
+  if (start > 0) snippet = `…${snippet}`;
+  if (end < body.length) snippet = `${snippet}…`;
+  return snippet.length > 120 ? `${snippet.slice(0, 119)}…` : snippet;
 }

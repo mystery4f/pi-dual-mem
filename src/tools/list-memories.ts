@@ -29,7 +29,14 @@ import {
   type ProvenanceStore,
   provenanceLabel,
 } from "../provenance.js";
-import { searchTerms } from "../search.js";
+import {
+  buildSearchIdf,
+  matchSearchFields,
+  prepareSearchFields,
+  type SearchFields,
+  type SearchMatchField,
+  searchTerms,
+} from "../search.js";
 import {
   cosineSimilarity,
   createCommandSemanticProvider,
@@ -43,15 +50,9 @@ import type { UsageTracker } from "../usage.js";
 
 const DEFAULT_LIST_LIMIT = 50;
 const SORTS = ["default", "relevance", "created", "updated", "name"] as const;
-const MATCH_FIELDS = ["name", "description", "body"] as const;
-const FIELD_WEIGHTS: Readonly<Record<(typeof MATCH_FIELDS)[number], number>> = {
-  name: 3,
-  description: 2,
-  body: 1,
-};
 
 export type MemoryListSort = (typeof SORTS)[number];
-export type ListedMemoryMatchField = (typeof MATCH_FIELDS)[number];
+export type ListedMemoryMatchField = SearchMatchField;
 
 export interface ListedMemoryMatch {
   readonly fields: ListedMemoryMatchField[];
@@ -75,7 +76,7 @@ export interface ListedMemory {
 interface PreparedEntry {
   readonly entry: EntryRecord & { file: string };
   readonly description: string;
-  readonly fields: Readonly<Record<ListedMemoryMatchField, string>>;
+  readonly fields: SearchFields;
   readonly order: number;
   readonly provenance?: ProvenanceLevel;
 }
@@ -332,11 +333,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             prepared.push({
               entry: withFile,
               description,
-              fields: {
-                name: entry.name.toLowerCase(),
-                description: description.toLowerCase(),
-                body: entry.body.toLowerCase(),
-              },
+              fields: prepareSearchFields(entry.name, description, entry.body),
               order,
               ...(provenanceLevel === undefined ? {} : { provenance: provenanceLevel }),
             });
@@ -592,16 +589,7 @@ function buildIdf(
   prepared: readonly PreparedEntry[],
   terms: readonly string[],
 ): Map<string, number> {
-  const idf = new Map<string, number>();
-  const total = prepared.length;
-  for (const term of terms) {
-    let df = 0;
-    for (const item of prepared) {
-      if (MATCH_FIELDS.some((field) => item.fields[field].includes(term))) df += 1;
-    }
-    idf.set(term, Math.log(1 + total / Math.max(1, df)));
-  }
-  return idf;
+  return buildSearchIdf(prepared, terms);
 }
 
 function matchQuery(
@@ -609,47 +597,16 @@ function matchQuery(
   terms: readonly string[],
   idf: ReadonlyMap<string, number>,
 ): { fields: ListedMemoryMatchField[]; match: ListedMemoryMatch; score: number } | undefined {
-  if (terms.length === 0) return { fields: [], match: { fields: [] }, score: 0 };
-  const fields: ListedMemoryMatchField[] = [];
-  let score = 0;
-  for (const field of MATCH_FIELDS) {
-    let matched = false;
-    for (const term of terms) {
-      if (item.fields[field].includes(term)) {
-        matched = true;
-        score += FIELD_WEIGHTS[field] * (idf.get(term) ?? 0);
-      }
-    }
-    if (matched) fields.push(field);
-  }
-  if (fields.length === 0) return undefined;
-  const snippet = fields.includes("body") ? makeSnippet(item.entry.body, terms) : undefined;
+  const result = matchSearchFields(item.fields, item.entry.body, terms, idf);
+  if (result === undefined) return undefined;
   return {
-    fields,
-    match: { fields, ...(snippet === undefined ? {} : { snippet }) },
-    score,
+    fields: result.fields,
+    match: {
+      fields: result.fields,
+      ...(result.snippet === undefined ? {} : { snippet: result.snippet }),
+    },
+    score: result.score,
   };
-}
-
-function makeSnippet(body: string, terms: readonly string[]): string | undefined {
-  const lower = body.toLowerCase();
-  let first = -1;
-  let matchedLength = 0;
-  for (const term of terms) {
-    const index = lower.indexOf(term);
-    if (index === -1) continue;
-    if (first === -1 || index < first) {
-      first = index;
-      matchedLength = term.length;
-    }
-  }
-  if (first === -1) return undefined;
-  const start = Math.max(0, first - 40);
-  const end = Math.min(body.length, first + matchedLength + 60);
-  let snippet = body.slice(start, end).replace(/\s+/g, " ").trim();
-  if (start > 0) snippet = `…${snippet}`;
-  if (end < body.length) snippet = `${snippet}…`;
-  return snippet.length > 120 ? `${snippet.slice(0, 119)}…` : snippet;
 }
 
 function sortMatched<

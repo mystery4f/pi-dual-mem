@@ -466,6 +466,8 @@ Authority rules:
 
 `/dual-mem doctor` inspects configuration/schema/model warnings, entry libraries (without resolving or migrating domain layouts), provenance/usage/quarantine sidecars, the change log, pending reviews/provisional candidates/journals/bundles, dream coordinator/schedule/project state and durable checkpoints, and capture readability/backlog. It scans review, provisional, quarantine and usage files directly rather than calling read APIs that migrate or repair, never writes any file or usage counter, never calls a model/provider, adds no config keys, and returns bounded findings (`OK`/`WARN`/`FAIL` with path and next-step command) so output cannot dump whole files or entries.
 
+`/dual-mem search <query...>` reuses the shared lexical search helpers in `src/search.ts` (identical tokenization, field weights, IDF ranking and bounded snippet as `dual_mem_list_memories`) over the global library, the session's active shared domains and the current project's self domain. It loads config through the read-only doctor path (no config save, no domain-layout migration, no lock files), reads entry directories directly so missing libraries are never created, prints at most five ranked hits with matched fields and a bounded snippet, writes no usage or debug logs, calls no model or semantic provider, and fails closed with an actionable error when the data directory is missing or unreadable. Its result limit is fixed rather than configurable in v3.
+
 ## Safe cleanup summary
 
 | Path | Safe manual action | Effect |
