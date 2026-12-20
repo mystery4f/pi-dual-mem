@@ -54,8 +54,10 @@ async function snapshotData(dataDir: string): Promise<Map<string, string>> {
     if (entries === null) return;
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) files.set(path, (await readFile(path)).toString("base64"));
+      if (entry.isDirectory()) {
+        files.set(`${path}/`, "dir");
+        await walk(path);
+      } else if (entry.isFile()) files.set(path, (await readFile(path)).toString("base64"));
     }
   };
   await walk(dataDir);
@@ -109,5 +111,16 @@ describe("/dual-mem doctor", () => {
 
     expect(notification.message).toContain("next: /dual-mem config-fill");
     expect(await snapshotData(dataDir)).toEqual(before);
+  });
+
+  it("stays read-only when debug logging is enabled", async () => {
+    const { root, dataDir, fake, ctx } = await setup({ debug: { enabled: true } });
+    const before = await snapshotData(root);
+
+    const notification = await runDoctorCommand(fake, ctx);
+
+    expect(notification.message).toContain("0 WARN, 0 FAIL");
+    expect(await snapshotData(root)).toEqual(before);
+    expect(await readdir(dataDir).catch(() => null)).toBeNull();
   });
 });

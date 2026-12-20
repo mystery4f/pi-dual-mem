@@ -4,20 +4,21 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BundleStore } from "../../src/bundle-store.js";
 import { CaptureStore } from "../../src/capture-store.js";
 import { ChangeLog } from "../../src/changes.js";
-import { resolveConfig } from "../../src/config.js";
+import { loadConfig, resolveConfig } from "../../src/config.js";
 import { formatDoctorReport, runDoctor } from "../../src/doctor.js";
 import { DreamCoordinatorStore } from "../../src/dream-coordinator.js";
 import { NightlyScheduleStore } from "../../src/dream-nightly.js";
 import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import { DreamManualRequestStore, DreamProjectStateStore } from "../../src/dream-state.js";
 import { PendingWrites } from "../../src/pending.js";
+import { encodeProjectKey } from "../../src/project-key.js";
 import { ProvenanceStore } from "../../src/provenance.js";
 import { ProvisionalStore } from "../../src/provisional-store.js";
 import { QuarantineStore } from "../../src/quarantine.js";
@@ -72,8 +73,10 @@ async function snapshotData(dataDir: string): Promise<Map<string, string>> {
     if (entries === null) return;
     for (const entry of entries) {
       const path = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) files.set(path, (await readFile(path)).toString("base64"));
+      if (entry.isDirectory()) {
+        files.set(`${path}/`, "dir");
+        await walk(path);
+      } else if (entry.isFile()) files.set(path, (await readFile(path)).toString("base64"));
     }
   };
   await walk(dataDir);
@@ -183,5 +186,133 @@ describe("runDoctor", () => {
     const entries = report.findings.filter((finding) => finding.check === "entries");
     expect(entries.length).toBeLessThanOrEqual(4);
     expect(report.findings.length).toBeLessThanOrEqual(41);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports unreadable user and project config files instead of OK",
+    async () => {
+      const base = await setup();
+      const agentDir = join(base.root, "config-agent");
+      const userConfigPath = join(agentDir, "pi-dual-mem.json");
+      await mkdir(userConfigPath, { recursive: true });
+      const userLoaded = loadConfig({ agentDir });
+      const userReport = await runDoctor({
+        ...base.options,
+        config: { ...base.options.config, warnings: userLoaded.warnings },
+        userConfigPath,
+        projectConfigPath: undefined,
+      });
+      const userConfig = userReport.findings.find((finding) => finding.check === "config");
+      expect(userConfig?.status).toBe("WARN");
+      expect(userConfig?.path).toBe(userConfigPath);
+
+      const projectRoot = join(base.root, "config-project");
+      const projectConfigPath = join(projectRoot, ".pi", "pi-dual-mem.json");
+      await mkdir(projectConfigPath, { recursive: true });
+      const projectLoaded = loadConfig({ agentDir, cwd: projectRoot });
+      const projectReport = await runDoctor({
+        ...base.options,
+        config: { ...base.options.config, warnings: projectLoaded.warnings },
+        userConfigPath: join(agentDir, "missing.json"),
+        projectConfigPath,
+      });
+      const projectConfig = projectReport.findings.find((finding) => finding.check === "config");
+      expect(projectConfig?.status).toBe("WARN");
+      expect(projectConfig?.path).toBe(projectConfigPath);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports an unreadable durable checkpoint directory",
+    async () => {
+      const { dataDir, options, projectKey } = await setup();
+      const dir = join(dataDir, "dream-durable", encodeProjectKey(projectKey));
+      await mkdir(dir, { recursive: true });
+      await chmod(dir, 0o000);
+      try {
+        const report = await runDoctor(options);
+        const checkpoint = report.findings.find((finding) => finding.check === "checkpoint");
+        expect(checkpoint?.status).toBe("WARN");
+        expect(checkpoint?.path).toBe(dir);
+      } finally {
+        await chmod(dir, 0o755);
+      }
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "reports unreadable capture record and archive directories",
+    async () => {
+      const { options, projectKey } = await setup();
+      const recordsDir = options.captureStore.recordsDir(projectKey);
+      const archiveDir = options.captureStore.archiveDir(projectKey);
+      await mkdir(recordsDir, { recursive: true });
+      await mkdir(archiveDir, { recursive: true });
+      await chmod(recordsDir, 0o000);
+      await chmod(archiveDir, 0o000);
+      try {
+        const report = await runDoctor(options);
+        const capture = report.findings.filter((finding) => finding.check === "capture");
+        expect(capture.length).toBeGreaterThanOrEqual(2);
+        expect(capture.every((finding) => finding.status === "WARN")).toBe(true);
+        expect(capture.some((finding) => finding.path === recordsDir)).toBe(true);
+        expect(capture.some((finding) => finding.path === archiveDir)).toBe(true);
+      } finally {
+        await chmod(recordsDir, 0o755);
+        await chmod(archiveDir, 0o755);
+      }
+    },
+  );
+
+  it("redacts secrets from config warnings and stored errors", async () => {
+    const { root, dataDir, options, projectKey } = await setup();
+    const secret = "sk-1234567890abcdefghijklmnop";
+    const bearer = "abcdefghijklmnopqrstuvwx";
+    const projectRoot = join(root, "secret-project");
+    const projectConfigPath = join(projectRoot, ".pi", "pi-dual-mem.json");
+    await write(projectConfigPath, JSON.stringify({ domains: `api_key=${secret}` }));
+    const agentDir = join(root, "secret-agent");
+    await mkdir(agentDir, { recursive: true });
+    const loaded = loadConfig({ agentDir, cwd: projectRoot });
+    const statePath = options.projectStateStore.pathFor(projectKey);
+    await write(
+      statePath,
+      JSON.stringify({
+        version: 1,
+        projectKey,
+        last: {
+          outcome: "failed",
+          finishedAt: new Date().toISOString(),
+          error: `api_key=${secret} Bearer ${bearer}`,
+        },
+      }),
+    );
+    const report = await runDoctor({
+      ...options,
+      config: { ...options.config, dataDir, warnings: loaded.warnings },
+      userConfigPath: undefined,
+      projectConfigPath,
+    });
+    const text = formatDoctorReport(report);
+    expect(text).not.toContain(secret);
+    expect(text).not.toContain(bearer);
+    expect(text).toContain("[REDACTED]");
+    expect(report.findings.some((finding) => finding.message.includes("[REDACTED]"))).toBe(true);
+  });
+
+  it("flags schema-corrupt dream state and legacy memory layout", async () => {
+    const { dataDir, options, projectKey } = await setup();
+    await write(
+      options.projectStateStore.pathFor(projectKey),
+      JSON.stringify({ version: 2, projectKey }),
+    );
+    const encoded = encodeProjectKey(projectKey);
+    await mkdir(join(dataDir, "projects", encoded), { recursive: true });
+    const report = await runDoctor(options);
+    const dreamState = report.findings.find((finding) => finding.check === "dream-state");
+    expect(dreamState?.status).toBe("WARN");
+    const entries = report.findings.filter((finding) => finding.check === "entries");
+    expect(entries.some((finding) => finding.status === "WARN")).toBe(true);
+    expect(entries.some((finding) => finding.status === "OK")).toBe(false);
   });
 });
