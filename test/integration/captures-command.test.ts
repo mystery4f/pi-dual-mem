@@ -382,6 +382,39 @@ describe("/dual-mem captures", () => {
     expect(await snapshotTree(corrupt.root)).toEqual(corruptBefore);
   });
 
+  it("fails closed on malformed nested records and clear preserves them", async () => {
+    const { root, dataDir, fake } = await setup({ debug: { enabled: true } });
+    const recordsDir = join(dataDir, "captures", "local", "records");
+    await mkdir(recordsDir, { recursive: true });
+    const file = join(recordsDir, "bad-tool.json");
+    const raw = JSON.stringify({
+      v: 1,
+      id: "bad-tool",
+      projectKey: "local",
+      root: "/repo",
+      cwd: "/repo",
+      sessionId: "capture-session",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      kind: "tool",
+      tool: null,
+    });
+    await writeFile(file, raw, "utf8");
+    const before = await snapshotTree(root);
+
+    const viewed = await runCommand(fake, "captures", createFakeContext({ cwd: root }));
+    expect(viewed.type).toBe("error");
+    expect(viewed.message).toContain("Capture record is invalid");
+    expect(viewed.message).toContain("Nothing was changed.");
+    expect(await snapshotTree(root)).toEqual(before);
+
+    const clearedCtx = createFakeContext({ cwd: root, confirmResponses: [true] });
+    const cleared = await runCommand(fake, "captures clear", clearedCtx);
+    expect(cleared.type).toBe("info");
+    expect(cleared.message).toContain("Removed active capture records: 0");
+    expect(cleared.message).toContain("Skipped files: 1");
+    expect(cleared.message).toContain("- records/bad-tool.json: invalid-record");
+    expect(await readFile(file, "utf8")).toBe(raw);
+  });
   it("prints usage for invalid arguments and completes captures subcommands", async () => {
     const { root, dataDir, fake } = await setup();
     await seedCapture(dataDir, "local", captureAt("active-01", 1));

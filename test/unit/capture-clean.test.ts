@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -248,4 +248,203 @@ describe("capture store inspect and clear", () => {
     });
     expect(await readdir(outsideRoot)).toEqual(["escaped.json"]);
   });
+
+  it("rejects malformed nested and optional capture fields without deleting them", async () => {
+    const { store } = await setup();
+    const recordsDir = store.recordsDir("project-key");
+    const archiveDir = store.archiveDir("project-key");
+    const malformed = [
+      ["bad-tool-null", { ...record("bad-tool-null", 1), tool: null }],
+      ["bad-tool-name", { ...record("bad-tool-name", 2), tool: { name: 7, outcome: "ok" } }],
+      [
+        "bad-tool-outcome",
+        { ...record("bad-tool-outcome", 3), tool: { name: "read", outcome: "okay" } },
+      ],
+      [
+        "bad-tool-path",
+        {
+          ...record("bad-tool-path", 4),
+          tool: { name: "read", outcome: "ok", path: null },
+        },
+      ],
+      ["bad-tool-missing", { ...record("bad-tool-missing", 5), tool: undefined }],
+      ["bad-text", { ...record("bad-text", 6), kind: "user", text: 42 }],
+      [
+        "bad-thinking",
+        {
+          ...record("bad-thinking", 7),
+          kind: "assistant",
+          text: undefined,
+          thinking: null,
+        },
+      ],
+      ["bad-root", { ...record("bad-root", 8), root: null }],
+      ["bad-cwd", { ...record("bad-cwd", 9), cwd: 99 }],
+    ] as const;
+
+    const archiveMalformed = await writeRecord(archiveDir, {
+      ...record("bad-archive", 10),
+      tool: { name: "read", outcome: "ok", path: 7 },
+    } as unknown as CaptureRecord);
+    expect(await store.inspect("project-key")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("Capture record is invalid"),
+    });
+    await rm(archiveMalformed);
+
+    for (const [_id, value] of malformed) {
+      const file = await writeRecord(recordsDir, value as unknown as CaptureRecord);
+      expect(await store.inspect("project-key")).toMatchObject({
+        ok: false,
+        message: expect.stringContaining(`Capture record is invalid: ${file}`),
+      });
+      await rm(file);
+    }
+
+    const activeNames: string[] = [];
+    for (const [id, value] of malformed) {
+      await writeRecord(recordsDir, value as unknown as CaptureRecord);
+      activeNames.push(`${id}.json`);
+    }
+    await writeRecord(archiveDir, {
+      ...record("bad-archive", 10),
+      tool: { name: "read", outcome: "ok", path: 7 },
+    } as unknown as CaptureRecord);
+
+    const cleared = await store.clear("project-key", {
+      archive: true,
+      sessionId: "clear-session",
+    });
+    expect(cleared).toMatchObject({ ok: true, removed: [], removedArchive: [] });
+    if (!cleared.ok) return;
+    expect(cleared.skipped).toHaveLength(activeNames.length + 1);
+    expect(cleared.skipped).toEqual(
+      expect.arrayContaining([
+        ...activeNames.map((name) => ({
+          directory: "records",
+          name,
+          reason: "invalid-record",
+        })),
+        { directory: "archive", name: "bad-archive.json", reason: "invalid-record" },
+      ]),
+    );
+    expect((await readdir(recordsDir)).sort()).toEqual(activeNames.sort());
+    expect(await readdir(archiveDir)).toEqual(["bad-archive.json"]);
+  });
+
+  it("fails closed for symlinked captures, records and archive directories", async () => {
+    const capturesCase = await setup();
+    const capturesOutside = await mkdtemp(join(tmpdir(), "pi-dual-mem-capture-outside-"));
+    roots.push(capturesOutside);
+    await writeRecord(join(capturesOutside, "project-key", "records"), record("escaped", 1));
+    await symlink(capturesOutside, join(capturesCase.dataDir, "captures"), "dir");
+    expect(await capturesCase.store.inspect("project-key")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("captures root is a symbolic link"),
+    });
+    expect(
+      await capturesCase.store.clear("project-key", { sessionId: "clear-session" }),
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("symbolic link"),
+    });
+    expect(await readdir(join(capturesOutside, "project-key", "records"))).toEqual([
+      "escaped.json",
+    ]);
+
+    const recordsCase = await setup();
+    const recordsOutside = await mkdtemp(join(tmpdir(), "pi-dual-mem-capture-outside-"));
+    roots.push(recordsOutside);
+    await writeRecord(recordsOutside, record("escaped-records", 1));
+    await mkdir(recordsCase.store.dirFor("project-key"), { recursive: true });
+    await symlink(recordsOutside, recordsCase.store.recordsDir("project-key"), "dir");
+    expect(await recordsCase.store.inspect("project-key")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("records directory is a symbolic link"),
+    });
+    expect(
+      await recordsCase.store.clear("project-key", { sessionId: "clear-session" }),
+    ).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("symbolic link"),
+    });
+    expect(await readdir(recordsOutside)).toEqual(["escaped-records.json"]);
+
+    const archiveCase = await setup();
+    await writeRecord(archiveCase.store.recordsDir("project-key"), record("active", 1));
+    const archiveOutside = await mkdtemp(join(tmpdir(), "pi-dual-mem-capture-outside-"));
+    roots.push(archiveOutside);
+    await writeRecord(archiveOutside, record("archived", 2));
+    await symlink(archiveOutside, archiveCase.store.archiveDir("project-key"), "dir");
+    expect(await archiveCase.store.inspect("project-key")).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("archive directory is a symbolic link"),
+    });
+    expect(
+      await archiveCase.store.clear("project-key", {
+        archive: true,
+        sessionId: "clear-session",
+      }),
+    ).toMatchObject({ ok: false, message: expect.stringContaining("symbolic link") });
+    expect(await readdir(archiveCase.store.recordsDir("project-key"))).toEqual(["active.json"]);
+    expect(await readdir(archiveOutside)).toEqual(["archived.json"]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "fails closed for unreadable capture directories and record files",
+    async () => {
+      const { store } = await setup();
+      const recordsDir = store.recordsDir("project-key");
+      const archiveDir = store.archiveDir("project-key");
+      const activeFile = await writeRecord(recordsDir, record("active", 1));
+      await writeRecord(archiveDir, record("archived", 2));
+
+      await chmod(recordsDir, 0o000);
+      try {
+        expect(await store.inspect("project-key")).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("records directory is unreadable"),
+        });
+        expect(await store.clear("project-key", { sessionId: "clear-session" })).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("readable"),
+        });
+      } finally {
+        await chmod(recordsDir, 0o755);
+      }
+      expect(await readdir(recordsDir)).toEqual(["active.json"]);
+
+      await chmod(activeFile, 0o000);
+      try {
+        expect(await store.inspect("project-key")).toMatchObject({
+          ok: false,
+          message: expect.stringContaining("Capture record is unreadable"),
+        });
+        expect(await store.clear("project-key", { sessionId: "clear-session" })).toMatchObject({
+          ok: true,
+          removed: [],
+          removedArchive: [],
+          skipped: [{ directory: "records", name: "active.json", reason: "unreadable" }],
+        });
+      } finally {
+        await chmod(activeFile, 0o644);
+      }
+      expect(await readdir(recordsDir)).toEqual(["active.json"]);
+
+      await chmod(archiveDir, 0o000);
+      try {
+        expect(await store.inspect("project-key")).toMatchObject({
+          ok: false,
+          message: expect.stringMatching(/unreadable.*archive/),
+        });
+        expect(
+          await store.clear("project-key", { archive: true, sessionId: "clear-session" }),
+        ).toMatchObject({ ok: false, message: expect.stringContaining("readable") });
+      } finally {
+        await chmod(archiveDir, 0o755);
+      }
+      expect(await readdir(recordsDir)).toEqual(["active.json"]);
+      expect(await readdir(archiveDir)).toEqual(["archived.json"]);
+    },
+  );
 });

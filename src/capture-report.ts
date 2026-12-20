@@ -9,8 +9,9 @@ import { redactSecrets } from "./quarantine.js";
 
 const SKIPPED_VIEW_LIMIT = 20;
 
-function cleanText(text: string, limit: number): string {
-  const cleaned = [...text]
+function cleanText(value: unknown, limit: number): string {
+  if (typeof value !== "string") return "";
+  const cleaned = [...value]
     .map((char) => {
       const code = char.charCodeAt(0);
       return code < 32 || code === 127 ? " " : char;
@@ -21,29 +22,33 @@ function cleanText(text: string, limit: number): string {
 }
 
 function summarizeRecord(record: CaptureRecord): string {
-  if (record.kind === "tool" && record.tool !== undefined) {
-    const tool = record.tool;
+  if (record.kind === "tool") {
+    const tool: unknown = record.tool;
+    if (!tool || typeof tool !== "object" || Array.isArray(tool)) {
+      return "tool (malformed)";
+    }
+    const shape = tool as Record<string, unknown>;
     const detail =
-      tool.path !== undefined
-        ? `path ${cleanText(tool.path, 110)}`
-        : tool.error !== undefined
-          ? `error ${cleanText(tool.error, 110)}`
-          : tool.target !== undefined
-            ? `target ${cleanText(tool.target, 110)}`
+      shape.path !== undefined
+        ? `path ${cleanText(shape.path, 110)}`
+        : shape.error !== undefined
+          ? `error ${cleanText(shape.error, 110)}`
+          : shape.target !== undefined
+            ? `target ${cleanText(shape.target, 110)}`
             : undefined;
-    const prefix = `tool ${cleanText(tool.name, 60)} (${tool.outcome})`;
+    const prefix = `tool ${cleanText(shape.name, 60)} (${cleanText(shape.outcome, 20)})`;
     return detail === undefined ? prefix : `${prefix} - ${detail}`;
   }
   if (record.kind === "user") {
-    const text = record.text === undefined ? "" : cleanText(record.text, 140);
+    const text = typeof record.text === "string" ? cleanText(record.text, 140) : "";
     return text === "" ? "user (no text)" : `user - "${text}"`;
   }
   if (record.kind === "assistant") {
     const parts: string[] = [];
-    if (record.text !== undefined && record.text.trim() !== "") {
+    if (typeof record.text === "string" && record.text.trim() !== "") {
       parts.push(`text "${cleanText(record.text, 90)}"`);
     }
-    if (record.thinking !== undefined && record.thinking.trim() !== "") {
+    if (typeof record.thinking === "string" && record.thinking.trim() !== "") {
       parts.push(`thinking "${cleanText(record.thinking, 90)}"`);
     }
     return parts.length === 0 ? "assistant" : `assistant - ${parts.join("; ")}`;
@@ -113,7 +118,9 @@ export function formatCaptureClearReport(
   if (result.skipped.length > 0) {
     lines.push(`Skipped files: ${result.skipped.length}`);
     for (const item of result.skipped.slice(0, SKIPPED_VIEW_LIMIT)) {
-      lines.push(`- ${item.directory}/${cleanText(item.name, 120)}: ${item.reason}`);
+      lines.push(
+        `- ${cleanText(item.directory, 20)}/${cleanText(item.name, 120)}: ${cleanText(item.reason, 40)}`,
+      );
     }
     if (result.skipped.length > SKIPPED_VIEW_LIMIT) {
       lines.push(`- and ${result.skipped.length - SKIPPED_VIEW_LIMIT} more skipped files`);

@@ -342,17 +342,46 @@ function toolResultText(result: unknown): string | undefined {
   return parts.join("\n");
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isCaptureTool(value: unknown): value is CaptureTool {
+  if (!isPlainObject(value)) return false;
+  if (!isNonEmptyString(value.name)) return false;
+  if (value.outcome !== "ok" && value.outcome !== "failed") return false;
+  if (value.path !== undefined && typeof value.path !== "string") return false;
+  if (value.error !== undefined && typeof value.error !== "string") return false;
+  if (value.target !== undefined && typeof value.target !== "string") return false;
+  return true;
+}
+
 function isCaptureRecord(value: unknown): value is CaptureRecord {
-  if (value === null || typeof value !== "object") return false;
-  const shape = value as Record<string, unknown>;
-  return (
-    shape.v === 1 &&
-    typeof shape.id === "string" &&
-    typeof shape.projectKey === "string" &&
-    typeof shape.sessionId === "string" &&
-    typeof shape.createdAt === "string" &&
-    (shape.kind === "user" || shape.kind === "tool" || shape.kind === "assistant")
-  );
+  if (!isPlainObject(value)) return false;
+  if (value.v !== 1) return false;
+  if (
+    !isNonEmptyString(value.id) ||
+    !isNonEmptyString(value.projectKey) ||
+    !isNonEmptyString(value.root) ||
+    !isNonEmptyString(value.cwd) ||
+    !isNonEmptyString(value.sessionId) ||
+    !isNonEmptyString(value.createdAt)
+  ) {
+    return false;
+  }
+  if (value.text !== undefined && typeof value.text !== "string") return false;
+  if (value.thinking !== undefined && typeof value.thinking !== "string") return false;
+  if (value.tool !== undefined && !isCaptureTool(value.tool)) return false;
+  if (value.kind === "user") return typeof value.text === "string";
+  if (value.kind === "tool") return value.tool !== undefined;
+  if (value.kind === "assistant") {
+    return typeof value.text === "string" || typeof value.thinking === "string";
+  }
+  return false;
 }
 
 function compareRecords(left: CaptureRecord, right: CaptureRecord): number {

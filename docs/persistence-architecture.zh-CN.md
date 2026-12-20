@@ -467,6 +467,7 @@ provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + prov
 `/dual-mem doctor` 检查配置/schema/model 警告、条目库（不解析或迁移域布局）、provenance/usage/quarantine 旁车、变更日志、待审复核/暂存候选/事务日志/bundle、dream 协调器/计划/项目状态与持久化检查点，以及 capture 可读性与积压。它直接扫描复核、暂存、隔离与用量文件，不调用会迁移或修复的读取 API，不写任何文件或用量计数，不调用模型/provider，不新增配置键，并输出有界的发现（`OK`/`WARN`/`FAIL`，附路径与下一步命令），不会倾倒整份文件或条目。
 
 `/dual-mem search <查询...>` 复用 `src/search.ts` 的共享词法搜索辅助（分词、字段权重、IDF 排序与有界片段均与 `dual_mem_list_memories` 一致），范围覆盖 global 库、当前会话激活的共享域和当前项目 self 域。它走 doctor 的只读配置加载路径（不保存配置、不迁移域布局、不建锁文件），直接读取条目目录以免创建缺失的库，最多输出 5 条带命中字段与有界片段的排序命中，不写用量或调试日志，不调用模型或语义 provider，数据目录缺失或不可读时 fail closed 返回可操作错误；v3 结果上限固定，不做配置键。
+
 `/dual-mem captures` 通过严格路径检查只读当前项目的 capture 目录，只输出条数、窗口/积压与最近最多 `CAPTURES_VIEW_LIMIT = 20` 条 active 记录的脱敏摘要；启用 debug 也不写文件，配置走 doctor 的只读加载路径，不调用模型/provider，数据缺失、损坏、符号链接或不可读时 fail closed。`/dual-mem captures clear [archive]` 必须交互确认，持有项目 dream 锁，只删除经过验证的 JSON capture 记录（默认 active，显式传入 `archive` 才包含归档）并列出跳过文件与原因；拒绝非交互运行、锁忙或不安全路径，保留其他文件、其他项目与所有记忆库。
 
 ## 安全清理摘要
