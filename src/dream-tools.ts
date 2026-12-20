@@ -32,6 +32,7 @@ import type { DreamProposalService } from "./dream-proposals.js";
 
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
+import type { RejectionFeedback } from "./review-store.js";
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -462,7 +463,7 @@ function listCandidates(input: DreamRunInput, args: Record<string, unknown>) {
   const candidates: readonly ProvisionalCandidate[] = input.candidates ?? input.candidateSummaries;
   const bundles = input.proposalBundles ?? [];
   const rows: string[] = [];
-  if (status === "all" || status === "pending" || status === "refused") {
+  if (status === "all" || status === "pending" || status === "refused" || status === "rejected") {
     for (const candidate of candidates) {
       if (status !== "all" && candidate.status !== status) continue;
       const target =
@@ -476,6 +477,17 @@ function listCandidates(input: DreamRunInput, args: Record<string, unknown>) {
       const signature = bundleSignature(bundle.projectKey, bundle.summary, bundle.operations);
       rows.push(
         `- ${bundle.id} [${bundle.status} bundle] signature=${signature} summary=${JSON.stringify(bundle.summary)} operations=${bundle.operations.length}${bundle.reason === undefined ? "" : ` reason=${JSON.stringify(bundle.reason)}`} updated=${bundle.updatedAt}`,
+      );
+    }
+  }
+  if (status === "all" || status === "rejected" || status === "refused") {
+    for (const rejection of input.recentRejections ?? []) {
+      if (status !== "all" && rejection.outcome !== status) continue;
+      const operations = rejection.operations
+        .map((operation) => `${operation.action} ${operation.domain}:${operation.target}`)
+        .join("; ");
+      rows.push(
+        `- ${rejection.id} [${rejection.outcome === "rejected" ? "rejected by user" : "refused by policy"}] signature=${rejection.signature} action=${rejection.action} target=${rejection.target} domain=${rejection.domain} operations=${JSON.stringify(operations)}${rejection.code === undefined ? "" : ` code=${rejection.code}`}${rejection.note === undefined ? "" : ` note=${JSON.stringify(rejection.note)}`} at=${rejection.at}`,
       );
     }
   }
@@ -1067,25 +1079,47 @@ function findProposalBundleConflict(
   input: DreamRunInput,
   summary: string,
   operations: readonly BundleOperationInput[],
-): { readonly bundle: ProposalBundle; readonly signature: string } | undefined {
+):
+  | {
+      readonly id: string;
+      readonly status: string;
+      readonly signature: string;
+      readonly kind: "bundle" | "rejection";
+    }
+  | undefined {
   const signature = bundleSignature(input.projectKey, summary, operations);
   for (const bundle of input.proposalBundles ?? []) {
     if (bundle.projectKey !== input.projectKey) continue;
     const existing = bundleSignature(bundle.projectKey, bundle.summary, bundle.operations);
-    if (existing === signature) return { bundle, signature };
+    if (existing === signature) {
+      return { id: bundle.id, status: bundle.status, signature, kind: "bundle" };
+    }
+  }
+  for (const rejection of (input.recentRejections ?? []) as readonly RejectionFeedback[]) {
+    if (rejection.signature !== signature) continue;
+    return { id: rejection.id, status: rejection.outcome, signature, kind: "rejection" };
   }
   return undefined;
 }
 
 function proposalBundleConflictReason(conflict: {
-  readonly bundle: ProposalBundle;
+  readonly id: string;
+  readonly status: string;
   readonly signature: string;
+  readonly kind: "bundle" | "rejection";
 }): string {
   const state =
-    conflict.bundle.status === "refused" ? "was previously refused" : "is already pending";
-  return `it matches proposal bundle "${conflict.bundle.id}" which ${state} (signature ${conflict.signature}); do not re-propose a refused bundle. Change the summary, operations, or their content, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
+    conflict.status === "refused"
+      ? conflict.kind === "rejection"
+        ? "was previously refused by policy"
+        : "was previously refused"
+      : conflict.status === "rejected"
+        ? "was previously rejected by the user"
+        : conflict.status === "applied"
+          ? "was already applied"
+          : "is already pending";
+  return `it matches proposal "${conflict.id}" which ${state} (signature ${conflict.signature}); do not re-propose a rejected or refused proposal. Change the summary, operations, or their content, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
 }
-
 function revertStagedGroup(
   run: DreamToolRunState,
   group: StagedProposalGroup,
@@ -1651,7 +1685,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.listCandidates,
-      "List provisional dream candidates (pending or refused), persisted proposal bundles (pending or refused, with summary and signature) and quarantine records to avoid duplicate or previously refused proposals, with status filtering and pagination. Read-only.",
+      "List provisional dream candidates (pending or refused), persisted proposal bundles (pending or refused, with summary and signature), recent sanitized user rejections and policy refusals (rejected/refused with signature, target, code and note), and quarantine records to avoid duplicate or previously rejected/refused proposals, with status filtering and pagination. Read-only.",
       Type.Object({
         status: Type.Optional(Type.String()),
         limit: Type.Optional(Type.Number()),

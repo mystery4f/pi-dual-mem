@@ -423,4 +423,51 @@ describe("dream output validation", () => {
     );
     expect(result.ok).toBe(false);
   });
+
+  it("injects limited sanitized user rejections and policy refusals with anti-repeat guidance", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        recentRejections: [
+          {
+            id: "review-user-1",
+            kind: "single",
+            signature: "sig-user",
+            outcome: "rejected",
+            actor: "user",
+            action: "upsert",
+            target: "global:rule-1",
+            domain: "global",
+            operations: [{ action: "upsert", target: "global:rule-1", domain: "global" }],
+            code: "wrong-scope",
+            note: "must live in self memory",
+            at: "2026-12-17T05:00:00.000Z",
+          },
+          {
+            id: "review-policy-1",
+            kind: "bundle",
+            signature: "sig-policy",
+            outcome: "refused",
+            actor: "policy",
+            action: "delete",
+            target: "self:old-rule",
+            domain: "self",
+            operations: [{ action: "delete", target: "self:old-rule", domain: "self" }],
+            code: "unsafe",
+            at: "2026-12-17T04:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    expect(prompt).toContain("user-rejected means the user declined the proposal");
+    expect(prompt).toContain("policy-refused means validation or safety blocked it");
+    expect(prompt).toContain("## Recent user/policy rejections (do not repeat)");
+    expect(prompt).toContain(
+      '- [user-rejected] signature=sig-user action=upsert target=global:rule-1 domain=global operations="upsert global:global:rule-1" code=wrong-scope note="must live in self memory"',
+    );
+    expect(prompt).toContain(
+      "- [policy-refused] signature=sig-policy action=delete target=self:old-rule domain=self",
+    );
+    expect(prompt).toContain("code=unsafe");
+    expect(prompt).not.toContain("SECRET_REJECTED_BODY");
+  });
 });

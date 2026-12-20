@@ -420,6 +420,63 @@ describe("dream investigation tools", () => {
     expect(textOf(context)).toContain("2 proposal bundle(s)");
   });
 
+  it("lists sanitized recent user rejections and policy refusals in the candidate pool", async () => {
+    const recentRejections = [
+      {
+        id: "review-user-1",
+        kind: "single" as const,
+        signature: "sig-user",
+        outcome: "rejected" as const,
+        actor: "user" as const,
+        action: "upsert",
+        target: "global:rule-1",
+        domain: "global",
+        operations: [{ action: "upsert", target: "global:rule-1", domain: "global" }],
+        code: "duplicate" as const,
+        note: "already covered",
+        at: "2026-12-17T05:00:00.000Z",
+      },
+      {
+        id: "review-policy-1",
+        kind: "bundle" as const,
+        signature: "sig-policy",
+        outcome: "refused" as const,
+        actor: "policy" as const,
+        action: "upsert",
+        target: "global:rule-2",
+        domain: "global",
+        operations: [{ action: "upsert", target: "global:rule-2", domain: "global" }],
+        code: "unsafe" as const,
+        at: "2026-12-17T04:00:00.000Z",
+      },
+    ];
+    const inputValue = input({ recentRejections });
+    const all = await runTool(DREAM_TOOL_NAMES.listCandidates, {}, inputValue);
+    const allText = textOf(all);
+    expect(allText).toContain("review-user-1 [rejected by user]");
+    expect(allText).toContain("signature=sig-user");
+    expect(allText).toContain("code=duplicate");
+    expect(allText).toContain('note="already covered"');
+    expect(allText).toContain("review-policy-1 [refused by policy]");
+    expect(allText).toContain("signature=sig-policy");
+    expect(allText).toContain("code=unsafe");
+
+    const rejectedOnly = await runTool(
+      DREAM_TOOL_NAMES.listCandidates,
+      { status: "rejected" },
+      inputValue,
+    );
+    expect(textOf(rejectedOnly)).toContain("review-user-1");
+    expect(textOf(rejectedOnly)).not.toContain("review-policy-1");
+
+    const refusedOnly = await runTool(
+      DREAM_TOOL_NAMES.listCandidates,
+      { status: "refused" },
+      inputValue,
+    );
+    expect(textOf(refusedOnly)).toContain("review-policy-1");
+    expect(textOf(refusedOnly)).not.toContain("review-user-1");
+  });
   it("finds duplicate clusters and reports library stats", async () => {
     const duplicates = await runTool(
       DREAM_TOOL_NAMES.findDuplicates,

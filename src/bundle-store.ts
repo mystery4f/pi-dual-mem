@@ -61,10 +61,16 @@ type WithoutBaseline<T> = T extends unknown ? Omit<T, "baseline"> : never;
 
 export type BundleOperationInput = WithoutBaseline<BundleOperation>;
 
+export interface BundleEvidence {
+  readonly recordIds?: readonly string[];
+  readonly note?: string;
+}
+
 export interface BundleProposalInput {
   readonly summary: string;
   readonly reason?: string;
   readonly operations: readonly BundleOperationInput[];
+  readonly evidence?: BundleEvidence;
 }
 
 export type BundleStatus = "pending" | "refused";
@@ -79,6 +85,7 @@ export interface ProposalBundle {
   readonly operations: readonly BundleOperation[];
   readonly status: BundleStatus;
   readonly source: BundleSource;
+  readonly evidence?: BundleEvidence;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -302,6 +309,10 @@ export interface BundleActiveListing {
 
 export class BundleStore {
   private dataDir: string;
+
+  dataRoot(): string {
+    return this.dataDir;
+  }
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;

@@ -50,6 +50,7 @@ import {
   ProvisionalStore,
 } from "./provisional-store.js";
 import { type QuarantineRecord, QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
+import { type RejectionFeedback, ReviewMigrationError, ReviewStore } from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import { type UsageEntry, type UsageStore, usageKey } from "./usage.js";
 export const DREAM_MAX_REPORT_CHARS = 8_000;
@@ -173,6 +174,7 @@ export interface DreamPromptInput {
   readonly findings: DreamDeterministicFindings;
   readonly activeDomains?: readonly string[];
   readonly candidateSummaries: readonly ProvisionalCandidate[];
+  readonly recentRejections?: readonly RejectionFeedback[];
   readonly captureWindow?: number;
   readonly domainCatalog?: readonly DreamDomainSnapshot[];
 }
@@ -273,6 +275,8 @@ export interface DreamRunInput {
   readonly candidates?: readonly ProvisionalCandidate[];
   /** Pending and refused proposal bundles already persisted for this project. */
   readonly proposalBundles?: readonly ProposalBundle[];
+  /** Recent sanitized user rejections and policy refusals for this project. */
+  readonly recentRejections?: readonly RejectionFeedback[];
   /** Quarantine records from the data directory, when readable. */
   readonly quarantine?: readonly QuarantineRecord[];
   /** Capture ids still present in the active records directory. */
@@ -548,6 +552,7 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
     "- Every upsert must be grounded in concrete T0 capture evidence and include a concise reason explaining why it is durable and not already covered by repository docs; if nothing qualifies, return candidates: [].",
     "- Only update an existing entry when its durable behavior, rule, or decision changed, not when a doc path, commit, or status changed.",
     "- Candidates already in the provisional pool (pending or refused) are listed below; do not propose the same signature again. Refused candidates are negative examples: do not propose the same or a near-identical update again, especially status or changelog updates.",
+    "- Recent user rejections and policy refusals are listed below as negative examples: user-rejected means the user declined the proposal; policy-refused means validation or safety blocked it. Do not repeat their signatures or near-identical proposals; only adjust when the rejection note names a specific fix.",
     `Active shared domains: ${domains}`,
     `Project: ${input.projectKey} (root: ${input.projectRoot})`,
     `T0 capture summary: total=${input.total}, scanWindow=${input.windowIds.size}, outsideWindow=${input.outsideWindow}.`,
@@ -614,6 +619,17 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
     );
   }
 
+  const rejectionLines: string[] = [];
+  for (const rejection of input.recentRejections ?? []) {
+    const actor = rejection.outcome === "rejected" ? "user-rejected" : "policy-refused";
+    const operations = rejection.operations
+      .map((operation) => `${operation.action} ${operation.domain}:${operation.target}`)
+      .join("; ");
+    rejectionLines.push(
+      `- [${actor}] signature=${rejection.signature} action=${rejection.action} target=${rejection.target} domain=${rejection.domain} operations=${JSON.stringify(operations)}${rejection.code === undefined ? "" : ` code=${rejection.code}`}${rejection.note === undefined ? "" : ` note=${JSON.stringify(rejection.note)}`} at=${rejection.at}`,
+    );
+  }
+
   const domainCatalog = input.domainCatalog ?? [];
   const domainLines: string[] = [];
   for (const domain of domainCatalog) {
@@ -651,6 +667,8 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
     historyLines.join("\n"),
     "## Provisional candidates (persistent pool)",
     candidateLines.length > 0 ? candidateLines.join("\n") : "(none)",
+    "## Recent user/policy rejections (do not repeat)",
+    rejectionLines.length > 0 ? rejectionLines.join("\n") : "(none)",
     "## Memory libraries",
     libraryLines.join("\n"),
     "</memory-data>",
@@ -1794,6 +1812,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     const proposalBundles: readonly ProposalBundle[] = await new BundleStore(config.dataDir)
       .listActive(options.projectKey)
       .catch(() => []);
+    let recentRejections: readonly RejectionFeedback[] = [];
+    try {
+      recentRejections = await new ReviewStore(config.dataDir).recentRejections(options.projectKey);
+    } catch (error) {
+      if (error instanceof ReviewMigrationError) throw error;
+    }
     const windowIds = new Set(snapshot.records.map((record) => record.id));
     const input: DreamRunInput = {
       projectKey: options.projectKey,
@@ -1812,6 +1836,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       domainCatalog,
       candidates,
       proposalBundles,
+      recentRejections,
       ...(quarantineState.ok ? { quarantine: quarantineState.records } : {}),
       activeCaptureIds,
       indexCharLimit: config.indexCharLimit,
@@ -1942,6 +1967,10 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     for (const candidate of activeCandidates) {
       activeBySignature.set(candidateSignature(candidate), candidate);
     }
+    const recentRejectedBySignature = new Map<string, RejectionFeedback>();
+    for (const rejection of recentRejections) {
+      recentRejectedBySignature.set(rejection.signature, rejection);
+    }
     const seenKeys = new Set<string>();
     for (const [index, proposal] of result.proposals.entries()) {
       await assertWritable();
@@ -1965,6 +1994,14 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         continue;
       }
       seenKeys.add(signature);
+      const priorRejection = recentRejectedBySignature.get(signature);
+      if (priorRejection !== undefined) {
+        refusedCollision += 1;
+        notes.push(
+          `${label} ${priorRejection.outcome === "refused" ? "refused-collision" : "rejected-collision"}: ${description} matches ${priorRejection.outcome} ${priorRejection.id}`,
+        );
+        continue;
+      }
       const scanText =
         proposal.action === "upsert"
           ? [proposal.name, proposal.description, proposal.content, proposal.reason ?? ""].join(
