@@ -1,0 +1,305 @@
+/**
+ * Integration between the dream proposal tools and the transactional bundle
+ * backend: staging creates pending bundles only, never direct memory/config writes.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { BundleStore } from "../../src/bundle-store.js";
+import type { BundleTransactionOptions } from "../../src/bundle-transaction.js";
+import { ChangeLog } from "../../src/changes.js";
+import { loadConfig } from "../../src/config.js";
+import { DomainLayout } from "../../src/domain-store.js";
+import { DomainStores } from "../../src/domain-stores.js";
+import { DREAM_PROPOSAL_TOOL_NAMES, type DreamRunInput } from "../../src/dream.js";
+import { createBundleDreamProposalService } from "../../src/dream-proposals.js";
+import {
+  createDreamToolExtension,
+  type DreamToolState,
+  getFinishedDreamResult,
+} from "../../src/dream-tools.js";
+import type { EntryStore } from "../../src/entry-store.js";
+import { seedProjectConfig, seedUserConfig } from "../support/config.js";
+import { createFakeContext } from "../support/fake-pi.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+function runInput(overrides: Partial<DreamRunInput> = {}): DreamRunInput {
+  return {
+    projectKey: "project-a",
+    projectRoot: "/repo",
+    history: [],
+    window: [],
+    windowIds: new Set(),
+    total: 0,
+    outsideWindow: 0,
+    unreadable: 0,
+    libraries: [],
+    findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
+    activeDomains: [],
+    definedDomains: [],
+    candidateSummaries: [],
+    checkpoint: {
+      version: 1,
+      projectKey: "project-a",
+      rounds: 0,
+      lastScannedIds: [],
+      pendingArchive: [],
+      updatedAt: "2026-12-17T00:00:00.000Z",
+    },
+    ...overrides,
+  };
+}
+
+async function setup(
+  extra: { user?: Record<string, unknown>; project?: Record<string, unknown> | null } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-proposals-"));
+  roots.push(root);
+  const projectDir = join(root, "project");
+  await mkdir(projectDir, { recursive: true });
+  const dataDir = join(root, "data");
+  const { agentDir, configPath: userConfigPath } = await seedUserConfig(root, {
+    dataDir,
+    ...(extra.user ?? {}),
+  });
+  let projectConfigPath = join(projectDir, ".pi", "pi-dual-mem.json");
+  if (extra.project !== undefined && extra.project !== null) {
+    projectConfigPath = await seedProjectConfig(projectDir, extra.project);
+  }
+  const config = loadConfig({ agentDir, cwd: projectDir });
+  const layout = new DomainLayout({
+    dataDir: config.dataDir,
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+    keyOptions: {},
+    activeDomains: config.activeDomains,
+    definedDomains: config.domainDefinitions,
+  });
+  const domainStores = new DomainStores({
+    layout,
+    globalEntriesDir: join(config.dataDir, "global", "entries"),
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+  });
+  const bundleStore = new BundleStore(config.dataDir);
+  const changeLog = new ChangeLog(config.dataDir);
+  const options: BundleTransactionOptions = {
+    ctx: createFakeContext({ cwd: projectDir }) as unknown as BundleTransactionOptions["ctx"],
+    projectKey: "project-a",
+    dataDir: config.dataDir,
+    bundleStore,
+    userConfigPath,
+    projectConfigPath,
+    domainStores,
+    changeLog,
+  };
+  const state: DreamToolState = {
+    proposals: createBundleDreamProposalService(options),
+  };
+  const { tools } = createDreamToolExtension(state);
+  const tool = (name: string) => {
+    const found = tools.find((candidate) => candidate.name === name);
+    if (found === undefined) throw new Error(`missing tool ${name}`);
+    return (args: Record<string, unknown>) =>
+      found.execute(args, undefined as never, undefined as never);
+  };
+  const selfResolved = await domainStores.resolve(options.ctx, "self");
+  if (!selfResolved.ok) throw new Error(selfResolved.message);
+  const globalResolved = await domainStores.resolve(options.ctx, "global");
+  if (!globalResolved.ok) throw new Error(globalResolved.message);
+  return {
+    root,
+    projectDir,
+    dataDir,
+    agentDir,
+    userConfigPath,
+    projectConfigPath,
+    bundleStore,
+    options,
+    state,
+    tool,
+    selfStore: selfResolved.value.store as EntryStore,
+    globalStore: globalResolved.value.store as EntryStore,
+  };
+}
+
+function textOf(result: { output?: readonly { type: string; text?: string }[] }): string {
+  return (result.output ?? [])
+    .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
+    .join("\n");
+}
+
+describe("dream proposal tools with bundle backend", () => {
+  it("stages a new shared domain and its entry as one pending bundle without applying", async () => {
+    const env = await setup();
+    const current = runInput({ activeDomains: [], definedDomains: [] });
+    env.state.current = current;
+    const proposeCreate = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeCreateDomain);
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const validate = env.tool(DREAM_PROPOSAL_TOOL_NAMES.validateProposal);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+
+    const stagedDomain = await proposeCreate({
+      name: "creative-writing",
+      description: "Writing conventions shared across repositories",
+      bundle: "new-domain",
+      summary: "Add creative-writing domain with voice entry",
+    });
+    expect(stagedDomain.isError).toBeUndefined();
+    expect(textOf(stagedDomain)).toContain('in bundle "new-domain"');
+
+    const stagedEntry = await proposeUpsert({
+      scope: "domain",
+      domain: "creative-writing",
+      category: "convention",
+      name: "voice",
+      description: "Use active voice",
+      content: "Prefer active voice in documentation.",
+      reason: "Repeated preference in captures",
+      bundle: "new-domain",
+    });
+    expect(stagedEntry.isError).toBeUndefined();
+    expect(textOf(stagedEntry)).toContain("(2 total)");
+
+    const validated = await validate({ bundle: "new-domain" });
+    expect(validated.isError).toBeUndefined();
+    expect(textOf(validated)).toContain('#1 create_domain "creative-writing"');
+    expect(textOf(validated)).toContain("#2 upsert creative-writing:voice [convention]");
+
+    const finished = await finish({ report: "Add creative-writing domain and voice entry." });
+    expect(finished.isError).toBeUndefined();
+    expect(textOf(finished)).toContain("Pending proposal bundles (1)");
+
+    const configAfter = loadConfig({ agentDir: env.agentDir, cwd: env.projectDir });
+    expect(configAfter.domainDefinitions["creative-writing"]).toBeUndefined();
+    expect(configAfter.activeDomains).not.toContain("creative-writing");
+    const pending = await env.bundleStore.listPending("project-a");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.status).toBe("pending");
+    expect(pending[0]?.source).toBe("dream");
+    expect(pending[0]?.summary).toBe("Add creative-writing domain with voice entry");
+    expect(pending[0]?.operations.map((operation) => operation.action)).toEqual([
+      "create_domain",
+      "upsert",
+    ]);
+    expect(
+      pending[0]?.operations.every((operation) => typeof operation.baseline === "string"),
+    ).toBe(true);
+    expect(getFinishedDreamResult(env.state, current)).toEqual({
+      report: "Add creative-writing domain and voice entry.",
+      proposalBundles: pending,
+    });
+  });
+
+  it("stages move as one delete+upsert bundle and leaves the source entry in place", async () => {
+    const env = await setup();
+    const seeded = await env.selfStore.upsert({
+      name: "pnpm",
+      type: "convention",
+      description: "use pnpm",
+      body: "Always use pnpm for installs.",
+    });
+    expect(seeded.ok).toBe(true);
+    const current = runInput({
+      libraries: [
+        {
+          location: "self",
+          label: "self",
+          indexUsage: 100,
+          indexLimit: 12_000,
+          entries: [
+            {
+              location: "self",
+              label: "self",
+              name: "pnpm",
+              description: "use pnpm",
+              category: "convention",
+              body: "Always use pnpm for installs.",
+              provenance: "manual",
+              injections: 0,
+              reads: 0,
+              lists: 0,
+            },
+          ],
+        },
+      ],
+    });
+    env.state.current = current;
+    const proposeMove = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeMove);
+    const validate = env.tool(DREAM_PROPOSAL_TOOL_NAMES.validateProposal);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+
+    const staged = await proposeMove({
+      fromScope: "domain",
+      name: "pnpm",
+      toScope: "global",
+      reason: "Universal package manager preference",
+    });
+    expect(staged.isError).toBeUndefined();
+    expect(textOf(staged)).toContain("Staged 2 operation(s)");
+
+    const validated = await validate({});
+    expect(validated.isError).toBeUndefined();
+    expect(textOf(validated)).toContain("#1 delete self:pnpm");
+    expect(textOf(validated)).toContain("#2 upsert global:pnpm [convention]");
+
+    const finished = await finish({ report: "Move pnpm convention to global." });
+    expect(finished.isError).toBeUndefined();
+    const pending = await env.bundleStore.listPending("project-a");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.operations).toMatchObject([
+      {
+        action: "delete",
+        scope: "domain",
+        name: "pnpm",
+        baseline: expect.not.stringMatching(/^absent$/),
+      },
+      { action: "upsert", scope: "global", name: "pnpm", baseline: "absent" },
+    ]);
+
+    const selfState = await env.selfStore.read();
+    expect(selfState.entries.map((entry) => entry.name)).toContain("pnpm");
+    const globalState = await env.globalStore.read();
+    expect(globalState.entries).toHaveLength(0);
+  });
+
+  it("refuses an inactive shared domain target and stages nothing", async () => {
+    const env = await setup({
+      user: { domains: { definitions: { java: "JVM conventions" } } },
+      project: { domains: { active: [] } },
+    });
+    const current = runInput({ activeDomains: [], definedDomains: ["java"] });
+    env.state.current = current;
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const validate = env.tool(DREAM_PROPOSAL_TOOL_NAMES.validateProposal);
+
+    const refused = await proposeUpsert({
+      scope: "domain",
+      domain: "java",
+      category: "convention",
+      name: "jvm-version",
+      description: "Use Java 21",
+      content: "Use Java 21 for services.",
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("Proposal refused");
+    expect(textOf(refused)).toContain('Unknown domain "java"');
+    expect(textOf(refused)).toContain("Nothing was");
+
+    const validated = await validate({});
+    expect(validated.isError).toBe(true);
+    expect(textOf(validated)).toContain("No proposals are staged");
+    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+  });
+});

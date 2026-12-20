@@ -5,12 +5,17 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import type { BundleOperation, BundleOperationInput, ProposalBundle } from "./bundle-store.js";
 import type { CaptureRecord } from "./capture-store.js";
 import {
+  DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+  DREAM_MAX_REASON_CHARS,
+  DREAM_MAX_REPORT_CHARS,
+  DREAM_PROPOSAL_TOOL_NAMES,
   DREAM_STALE_DAYS,
   DREAM_TOOL_NAMES,
   type DreamDomainSnapshot,
@@ -18,7 +23,9 @@ import {
   type DreamLibrarySnapshot,
   type DreamRunInput,
 } from "./dream.js";
+import type { DreamProposalService } from "./dream-proposals.js";
 
+import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 
 const DEFAULT_LIMIT = 20;
@@ -32,12 +39,106 @@ const DOC_MAX_FILE_BYTES = 512 * 1024;
 const DEFAULT_DUPLICATE_THRESHOLD = 0.6;
 const MAX_DUPLICATE_CLUSTERS = 20;
 const STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
+/** Cumulative character budget for read-only tool results in one dream run. */
+export const DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS = 32_000;
+export const MIN_DREAM_TOOL_RESULT_BUDGET_CHARS = 2_000;
+export const MAX_DREAM_TOOL_RESULT_BUDGET_CHARS = 64_000;
+
+/**
+ * Estimate a safe cumulative tool-result budget from the model context window.
+ * Prompt size is intentionally counted as characters, matching the conservative
+ * context-window check in dream.ts, so small-window models never overflow.
+ */
+export function computeDreamToolResultBudget(contextWindow?: number, promptChars = 0): number {
+  if (contextWindow === undefined || !Number.isFinite(contextWindow) || contextWindow <= 0) {
+    return DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS;
+  }
+  const availableTokens = contextWindow - promptChars - DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS;
+  if (!Number.isFinite(availableTokens)) return DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS;
+  const availableChars = Math.floor(Math.max(0, availableTokens) * 4);
+  return Math.max(
+    MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
+    Math.min(MAX_DREAM_TOOL_RESULT_BUDGET_CHARS, availableChars),
+  );
+}
+
+interface StagedProposalGroup {
+  readonly key: string;
+  summary: string;
+  reason?: string;
+  readonly operations: BundleOperationInput[];
+}
+
+interface FinishedDreamRun {
+  readonly report: string;
+  readonly bundles: readonly ProposalBundle[];
+}
+
+/** Per-run mutable tool state: staged proposal bundles, result budget and finish result. */
+export interface DreamToolRunState {
+  readonly input: DreamRunInput;
+  readonly groups: Map<string, StagedProposalGroup>;
+  readonly groupOrder: string[];
+  nextGroupNumber: number;
+  remainingChars: number;
+  finished?: FinishedDreamRun;
+}
 
 /** Mutable per-run view the tools read; set before each dream executor run. */
 export interface DreamToolState {
   current?: DreamRunInput;
+  proposals?: DreamProposalService;
+  toolResultBudgetChars?: number;
+  run?: DreamToolRunState;
 }
 
+/** Set the active dream run and reset per-run tool state before the agent starts. */
+export function beginDreamToolRun(
+  state: DreamToolState,
+  input: DreamRunInput,
+  toolResultBudgetChars = DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
+): void {
+  state.current = input;
+  state.toolResultBudgetChars = toolResultBudgetChars;
+  state.run = undefined;
+}
+
+/** Return the finished report/bundles once, when dream_finish_dream succeeded. */
+export function getFinishedDreamResult(
+  state: DreamToolState,
+  input: DreamRunInput,
+): { readonly report: string; readonly proposalBundles: readonly ProposalBundle[] } | undefined {
+  const run = state.run;
+  if (run === undefined || run.input !== input || run.finished === undefined) return undefined;
+  return { report: run.finished.report, proposalBundles: run.finished.bundles };
+}
+
+function ensureRun(state: DreamToolState, input: DreamRunInput): DreamToolRunState {
+  if (state.run !== undefined && state.run.input === input) return state.run;
+  const run: DreamToolRunState = {
+    input,
+    groups: new Map(),
+    groupOrder: [],
+    nextGroupNumber: 1,
+    remainingChars: state.toolResultBudgetChars ?? DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
+  };
+  state.run = run;
+  return run;
+}
+
+function consumeResultBudget(run: DreamToolRunState, text: string): string {
+  if (text.length <= run.remainingChars) {
+    run.remainingChars -= text.length;
+    return text;
+  }
+  const shown = Math.max(0, run.remainingChars);
+  run.remainingChars = 0;
+  const notice = `\n...[truncated: showed ${shown} of ${text.length} characters; tool-result budget exhausted. Stop investigating and call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.]`;
+  if (shown === 0) {
+    return `Dream tool-result budget exhausted before this result could be shown. Stop investigating and call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.`;
+  }
+  return `${text.slice(0, shown)}${notice}`;
+}
 type TextToolResult = ToolExecutionResult & { readonly isError?: boolean };
 
 function textResult(text: string, isError = false): TextToolResult {
@@ -584,6 +685,17 @@ function listDomains(input: DreamRunInput) {
   return textResult(lines.join("\n"));
 }
 
+function formatLastDream(input: DreamRunInput): string {
+  const last = input.lastDream;
+  if (last === undefined) return "none";
+  const parts = [last.outcome];
+  if (last.finishedAt !== undefined) parts.push(`at ${last.finishedAt}`);
+  if (last.model !== undefined) parts.push(`model=${last.model}`);
+  if (last.reportPath !== undefined) parts.push(`report=${last.reportPath}`);
+  if (last.error !== undefined) parts.push(`error=${last.error}`);
+  return parts.join(" · ");
+}
+
 function projectContext(input: DreamRunInput) {
   const limits = domainDefaults(input);
   const lastCapture = input.history.at(-1);
@@ -597,6 +709,7 @@ function projectContext(input: DreamRunInput) {
     `captures: totalRecorded=${input.history.length}, scanWindow=${input.windowIds.size}, outsideWindow=${input.outsideWindow}, active=${input.activeCaptureIds?.size ?? "unknown"}, lastCaptureAt=${lastCapture?.createdAt ?? "(none)"}`,
     `dreamCheckpoint: rounds=${checkpoint.rounds}, lastSuccessAt=${checkpoint.lastSuccessAt ?? "(never)"}, updatedAt=${checkpoint.updatedAt}`,
     `candidatePool: ${input.candidates === undefined ? input.candidateSummaries.length : input.candidates.length} active candidate(s)${input.quarantine === undefined ? "" : `, ${input.quarantine.length} quarantine record(s)`}`,
+    `lastDream: ${formatLastDream(input)}`,
   ];
   return textResult(lines.join("\n"));
 }
@@ -639,7 +752,7 @@ async function collectDocFiles(root: string): Promise<string[]> {
     if (name === "AGENTS.md" || /^README[^/]*\.md$/i.test(name)) {
       const full = join(root, name);
       const info = await stat(full).catch(() => undefined);
-      if (info?.isFile()) files.push(full);
+      if (info?.isFile() && (await insideRoot(root, full)) !== undefined) files.push(full);
     }
   }
   const walk = async (dir: string): Promise<void> => {
@@ -647,11 +760,20 @@ async function collectDocFiles(root: string): Promise<string[]> {
     for (const entry of entries) {
       if (entry.name.startsWith(".")) continue;
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) await walk(full);
-      else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) files.push(full);
+      if (entry.isDirectory()) {
+        const realDir = await insideRoot(root, full);
+        if (realDir !== undefined) await walk(realDir);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+        files.push(full);
+      }
     }
   };
-  await walk(join(root, "docs"));
+  const docsDir = join(root, "docs");
+  const docsInfo = await lstat(docsDir).catch(() => undefined);
+  if (docsInfo !== undefined && !docsInfo.isSymbolicLink() && docsInfo.isDirectory()) {
+    const realDocs = await insideRoot(root, docsDir);
+    if (realDocs !== undefined) await walk(realDocs);
+  }
   return files
     .map((full) => full)
     .sort((left, right) => relative(root, left).localeCompare(relative(root, right)));
@@ -731,6 +853,12 @@ async function readDoc(input: DreamRunInput, args: Record<string, unknown>) {
     typeof args.offset === "number" && Number.isFinite(args.offset)
       ? Math.max(1, Math.floor(args.offset))
       : 1;
+  if (offset > allLines.length) {
+    return textResult(
+      `document: ${actualRel} has ${allLines.length} line(s); offset ${offset} is past the end. Use offset 1-${allLines.length} or omit offset.`,
+      true,
+    );
+  }
   const limit = clampLimit(args.limit, DOC_READ_DEFAULT_LINES, DOC_READ_MAX_LINES);
   const slice = allLines.slice(offset - 1, offset - 1 + limit);
   let text = slice.map((line, index) => `${offset + index}│${line}`).join("\n");
@@ -742,21 +870,44 @@ async function readDoc(input: DreamRunInput, args: Record<string, unknown>) {
   );
 }
 
+function resultText(result: string | ToolExecutionResult): { text: string; isError: boolean } {
+  if (typeof result === "string") return { text: asTextBlock(result), isError: false };
+  const blocks = Array.isArray(result.output) ? result.output : [];
+  const text = blocks
+    .map((block) =>
+      typeof block === "object" && block !== null && block.type === "text"
+        ? String((block as { text?: unknown }).text ?? "")
+        : "",
+    )
+    .join("\n");
+  return { text, isError: (result as TextToolResult).isError === true };
+}
+
 function withInput(
   state: DreamToolState,
   handler: (
     input: DreamRunInput,
     args: Record<string, unknown>,
-  ) => string | ToolExecutionResult | Promise<ToolExecutionResult>,
+    run: DreamToolRunState,
+  ) => string | ToolExecutionResult | Promise<string | ToolExecutionResult>,
+  options: { readonly budgeted?: boolean } = {},
 ): (args: Record<string, unknown>) => Promise<ToolExecutionResult> {
+  const budgeted = options.budgeted !== false;
   return async (args: Record<string, unknown>) => {
     const input = state.current;
     if (input === undefined) {
       return textResult("Dream tools are unavailable outside an active dream run.", true);
     }
+    const run = ensureRun(state, input);
+    if (budgeted && run.remainingChars <= 0) {
+      return textResult(
+        `Dream tool-result budget exhausted. Stop investigating and call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.`,
+      );
+    }
     try {
-      const result = await handler(input, args);
-      return typeof result === "string" ? textResult(asTextBlock(result)) : result;
+      const result = await handler(input, args, run);
+      const { text, isError } = resultText(result);
+      return textResult(budgeted ? consumeResultBudget(run, text) : text, isError);
     } catch (error) {
       return textResult(
         `Dream tool failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -764,6 +915,553 @@ function withInput(
       );
     }
   };
+}
+
+function isErrorBox(value: unknown): value is { error: string } {
+  return typeof value === "object" && value !== null && "error" in value;
+}
+
+function requireTrimmedArg(value: unknown, label: string): string | { error: string } {
+  if (typeof value !== "string" || value.trim() === "") {
+    return { error: `${label} must be a non-empty string.` };
+  }
+  return value.trim();
+}
+
+function requireRawArg(value: unknown, label: string): string | { error: string } {
+  if (typeof value !== "string" || value.trim() === "") {
+    return { error: `${label} must be a non-empty string.` };
+  }
+  return value;
+}
+
+function optionalReasonArg(value: unknown, label: string): string | undefined | { error: string } {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return { error: `${label} reason must be a string when present.` };
+  const reason = value.trim();
+  if (reason === "") return undefined;
+  if (reason.length > DREAM_MAX_REASON_CHARS) {
+    return { error: `${label} reason must be <=${DREAM_MAX_REASON_CHARS} characters.` };
+  }
+  return reason;
+}
+
+function optionalBundleArg(value: unknown): string | undefined | { error: string } {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return { error: "bundle must be a string when present." };
+  const bundle = value.trim();
+  if (bundle === "") return undefined;
+  if (bundle.length > 80 || /[\r\n]/.test(bundle)) {
+    return { error: "bundle must be a single-line name of at most 80 characters." };
+  }
+  return bundle;
+}
+
+function optionalSummaryArg(value: unknown): string | undefined | { error: string } {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") return { error: "summary must be a string when present." };
+  const summary = value.trim();
+  if (summary === "") return { error: "summary must be non-empty when provided." };
+  if (summary.length > 500) return { error: "summary must be <=500 characters." };
+  return summary;
+}
+
+interface EntryScopeArgs {
+  readonly scope: "global" | "domain";
+  readonly domain?: string;
+  readonly location: string;
+}
+
+function readEntryScope(
+  args: Record<string, unknown>,
+  scopeKey: string,
+  domainKey: string,
+): EntryScopeArgs | { error: string } {
+  const rawScope = args[scopeKey];
+  if (rawScope !== "global" && rawScope !== "domain") {
+    return { error: `${scopeKey} must be "global" or "domain".` };
+  }
+  const scope: "global" | "domain" = rawScope;
+  const rawDomain = args[domainKey];
+  if (rawDomain !== undefined && rawDomain !== null && typeof rawDomain !== "string") {
+    return { error: `${domainKey} must be a string when present.` };
+  }
+  const trimmedDomain = typeof rawDomain === "string" ? rawDomain.trim() : "";
+  if (scope === "global" && trimmedDomain !== "") {
+    return { error: `${scopeKey} "global" must not set ${domainKey}.` };
+  }
+  const domain =
+    scope === "domain" && trimmedDomain !== "" && trimmedDomain !== "self"
+      ? trimmedDomain
+      : undefined;
+  return {
+    scope,
+    ...(domain === undefined ? {} : { domain }),
+    location: scope === "global" ? "global" : (domain ?? "self"),
+  };
+}
+
+function describeBundleOperation(operation: BundleOperation, index: number): string {
+  const label = `#${index + 1}`;
+  if (operation.action === "create_domain" || operation.action === "update_domain") {
+    return `${label} ${operation.action} "${operation.name}"`;
+  }
+  const location = operation.scope === "global" ? "global" : (operation.domain ?? "self");
+  if (operation.action === "upsert") {
+    return `${label} upsert ${location}:${operation.name} [${operation.category}]`;
+  }
+  return `${label} delete ${location}:${operation.name}`;
+}
+
+function proposalServiceError(): TextToolResult {
+  return textResult(
+    "Dream proposal tools are unavailable because the proposal backend is not configured for this run.",
+    true,
+  );
+}
+
+async function stageProposal(
+  state: DreamToolState,
+  _input: DreamRunInput,
+  run: DreamToolRunState,
+  args: Record<string, unknown>,
+  operations: readonly BundleOperationInput[],
+  fallbackSummary: string,
+  reason: string | undefined,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const service = state.proposals;
+  if (service === undefined) return proposalServiceError();
+  const bundleArg = optionalBundleArg(args.bundle);
+  if (isErrorBox(bundleArg)) return textResult(bundleArg.error, true);
+  const summaryArg = optionalSummaryArg(args.summary);
+  if (isErrorBox(summaryArg)) return textResult(summaryArg.error, true);
+
+  let key = bundleArg;
+  if (key === undefined) {
+    do {
+      key = `proposal-${run.nextGroupNumber}`;
+      run.nextGroupNumber += 1;
+    } while (run.groups.has(key));
+  }
+  let group = run.groups.get(key);
+  const created = group === undefined;
+  let previousSummary: string | undefined;
+  let previousReason: string | undefined;
+  if (group === undefined) {
+    group = {
+      key,
+      summary: summaryArg ?? fallbackSummary,
+      ...(reason === undefined ? {} : { reason }),
+      operations: [],
+    };
+    run.groups.set(key, group);
+    run.groupOrder.push(key);
+  } else {
+    previousSummary = group.summary;
+    previousReason = group.reason;
+    if (summaryArg !== undefined) group.summary = summaryArg;
+    if (group.reason === undefined && reason !== undefined) group.reason = reason;
+  }
+
+  for (const operation of operations) group.operations.push(operation);
+  const validation = await service.validate({
+    summary: group.summary,
+    ...(group.reason === undefined ? {} : { reason: group.reason }),
+    operations: group.operations,
+  });
+  if (!validation.ok) {
+    if (created) {
+      run.groups.delete(group.key);
+      const index = run.groupOrder.indexOf(group.key);
+      if (index >= 0) run.groupOrder.splice(index, 1);
+    } else {
+      group.operations.splice(group.operations.length - operations.length, operations.length);
+      if (previousSummary !== undefined) group.summary = previousSummary;
+      if (previousReason === undefined) delete group.reason;
+      else group.reason = previousReason;
+    }
+    return textResult(
+      `Proposal refused [${validation.code}] in bundle "${group.key}": ${validation.message}${validation.message.includes("Nothing was") ? "" : " Nothing was staged."}`,
+      true,
+    );
+  }
+  return [
+    `Staged ${operations.length} operation(s) in bundle "${group.key}" (${group.operations.length} total).`,
+    `Summary: ${group.summary}`,
+    `Preflight validation passed. Call ${DREAM_PROPOSAL_TOOL_NAMES.validateProposal} to review or ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} to persist all staged bundles as pending.`,
+  ].join("\n");
+}
+
+async function validateProposal(
+  state: DreamToolState,
+  _input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  const service = state.proposals;
+  if (service === undefined) return proposalServiceError();
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; validation is no longer needed.", true);
+  }
+  if (run.groupOrder.length === 0) {
+    return textResult(
+      `No proposals are staged. Stage one with ${DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert} or another proposal tool, or call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with a report for a report-only dream.`,
+      true,
+    );
+  }
+  const bundleArg = optionalBundleArg(args.bundle);
+  if (isErrorBox(bundleArg)) return textResult(bundleArg.error, true);
+  let keys = [...run.groupOrder];
+  if (bundleArg !== undefined) {
+    if (!run.groups.has(bundleArg)) {
+      return textResult(
+        `No staged bundle named "${bundleArg}". Staged bundles: ${run.groupOrder.join(", ")}.`,
+        true,
+      );
+    }
+    keys = [bundleArg];
+  }
+  const failures: string[] = [];
+  const successes: string[] = [];
+  for (const key of keys) {
+    const group = run.groups.get(key);
+    if (group === undefined) continue;
+    const validation = await service.validate({
+      summary: group.summary,
+      ...(group.reason === undefined ? {} : { reason: group.reason }),
+      operations: group.operations,
+    });
+    if (!validation.ok) {
+      failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
+      continue;
+    }
+    successes.push(
+      `bundle "${key}" (${validation.value.operations.length} operation(s)): ${group.summary}`,
+    );
+    for (const [index, operation] of validation.value.operations.entries()) {
+      successes.push(`  ${describeBundleOperation(operation, index)}`);
+    }
+  }
+  if (failures.length > 0) {
+    return textResult(`Proposal validation failed:\n${failures.join("\n")}`, true);
+  }
+  return textResult(
+    [`Proposal validation passed for ${keys.length} bundle(s):`, ...successes].join("\n"),
+  );
+}
+
+async function finishDream(
+  state: DreamToolState,
+  _input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult(
+      "Dream already finished in this run; the final report and staged bundles were already recorded.",
+      true,
+    );
+  }
+  const service = state.proposals;
+  if (service === undefined) return proposalServiceError();
+  const reportArg = requireRawArg(args.report, "report");
+  if (isErrorBox(reportArg)) return textResult(reportArg.error, true);
+  const report = reportArg.trim();
+  if (report === "") return textResult("report must be non-empty.", true);
+  if (report.length > DREAM_MAX_REPORT_CHARS) {
+    return textResult(`report must be <=${DREAM_MAX_REPORT_CHARS} characters.`, true);
+  }
+  const failures: string[] = [];
+  for (const key of run.groupOrder) {
+    const group = run.groups.get(key);
+    if (group === undefined) continue;
+    const validation = await service.validate({
+      summary: group.summary,
+      ...(group.reason === undefined ? {} : { reason: group.reason }),
+      operations: group.operations,
+    });
+    if (!validation.ok) {
+      failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
+    }
+  }
+  if (failures.length > 0) {
+    return textResult(
+      `Cannot finish dream: proposal validation failed; no new bundles were saved.\n${failures.join("\n")}`,
+      true,
+    );
+  }
+  const bundles: ProposalBundle[] = [];
+  for (const key of [...run.groupOrder]) {
+    const group = run.groups.get(key);
+    if (group === undefined) continue;
+    const saved = await service.create({
+      summary: group.summary,
+      ...(group.reason === undefined ? {} : { reason: group.reason }),
+      operations: group.operations,
+    });
+    if (!saved.ok) {
+      const partial =
+        bundles.length === 0
+          ? ""
+          : ` ${bundles.length} earlier bundle(s) were already saved as pending: ${bundles.map((bundle) => bundle.id).join(", ")}.`;
+      return textResult(
+        `Could not save pending bundle "${key}" [${saved.code}]: ${saved.message}${partial}`,
+        true,
+      );
+    }
+    bundles.push(saved.value);
+  }
+  run.groups.clear();
+  run.groupOrder.splice(0, run.groupOrder.length);
+  run.finished = { report, bundles };
+  const bundleLines =
+    bundles.length === 0
+      ? ["No proposal bundles were staged."]
+      : bundles.map(
+          (bundle) =>
+            `- ${bundle.id}: ${bundle.summary} (${bundle.operations.length} operation(s))`,
+        );
+  return [
+    `Dream finished. Final report recorded (${report.length} characters).`,
+    `Pending proposal bundles (${bundles.length}):`,
+    ...bundleLines,
+    "These bundles stay pending until the user confirms them; nothing was applied.",
+  ].join("\n");
+}
+
+async function proposeUpsert(
+  state: DreamToolState,
+  input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const scope = readEntryScope(args, "scope", "domain");
+  if (isErrorBox(scope)) return textResult(scope.error, true);
+  const category = requireTrimmedArg(args.category, "category");
+  if (isErrorBox(category)) return textResult(category.error, true);
+  if (!isMemoryCategory(category)) {
+    return textResult(
+      `Proposal refused [E_INVALID]: unknown entry category "${category}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
+      true,
+    );
+  }
+  const name = requireTrimmedArg(args.name, "name");
+  if (isErrorBox(name)) return textResult(name.error, true);
+  const description = requireTrimmedArg(args.description, "description");
+  if (isErrorBox(description)) return textResult(description.error, true);
+  const content = requireRawArg(args.content, "content");
+  if (isErrorBox(content)) return textResult(content.error, true);
+  const reason = optionalReasonArg(args.reason, "operation");
+  if (isErrorBox(reason)) return textResult(reason.error, true);
+  const typedCategory = category as MemoryCategory;
+  const operation: BundleOperationInput = {
+    action: "upsert",
+    scope: scope.scope,
+    ...(scope.domain === undefined ? {} : { domain: scope.domain }),
+    category: typedCategory,
+    name,
+    description,
+    content,
+    ...(reason === undefined ? {} : { reason }),
+  };
+  return stageProposal(
+    state,
+    input,
+    run,
+    args,
+    [operation],
+    `Upsert ${scope.location}:${name}`,
+    reason,
+  );
+}
+
+async function proposeDelete(
+  state: DreamToolState,
+  input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const scope = readEntryScope(args, "scope", "domain");
+  if (isErrorBox(scope)) return textResult(scope.error, true);
+  const name = requireTrimmedArg(args.name, "name");
+  if (isErrorBox(name)) return textResult(name.error, true);
+  const reason = optionalReasonArg(args.reason, "operation");
+  if (isErrorBox(reason)) return textResult(reason.error, true);
+  const operation: BundleOperationInput = {
+    action: "delete",
+    scope: scope.scope,
+    ...(scope.domain === undefined ? {} : { domain: scope.domain }),
+    name,
+    ...(reason === undefined ? {} : { reason }),
+  };
+  return stageProposal(
+    state,
+    input,
+    run,
+    args,
+    [operation],
+    `Delete ${scope.location}:${name}`,
+    reason,
+  );
+}
+
+async function proposeMove(
+  state: DreamToolState,
+  input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const fromScope = readEntryScope(args, "fromScope", "fromDomain");
+  if (isErrorBox(fromScope)) return textResult(fromScope.error, true);
+  const toScope = readEntryScope(args, "toScope", "toDomain");
+  if (isErrorBox(toScope)) return textResult(toScope.error, true);
+  const name = requireTrimmedArg(args.name, "name");
+  if (isErrorBox(name)) return textResult(name.error, true);
+  const reason = optionalReasonArg(args.reason, "operation");
+  if (isErrorBox(reason)) return textResult(reason.error, true);
+  const sourceLibrary = input.libraries.find((library) => library.location === fromScope.location);
+  if (sourceLibrary === undefined) {
+    return textResult(
+      `Proposal refused [E_INVALID]: move source location "${fromScope.location}" is not accessible in this round (only active libraries are readable). Check ${DREAM_TOOL_NAMES.listDomains} and ${DREAM_TOOL_NAMES.projectContext}.`,
+      true,
+    );
+  }
+  const source = sourceLibrary.entries.find((entry) => entry.name === name);
+  if (source === undefined) {
+    const available = sourceLibrary.entries.slice(0, 10).map((entry) => entry.name);
+    return textResult(
+      `Proposal refused [E_CONFLICT]: move source entry "${name}" was not found in ${fromScope.location}.${available.length === 0 ? " The library is empty." : ` Existing entries: ${available.join(", ")}${sourceLibrary.entries.length > available.length ? ", ..." : ""}.`}`,
+      true,
+    );
+  }
+  let category: MemoryCategory = source.category;
+  if (args.category !== undefined && args.category !== null) {
+    const parsedCategory = requireTrimmedArg(args.category, "category");
+    if (isErrorBox(parsedCategory)) return textResult(parsedCategory.error, true);
+    if (!isMemoryCategory(parsedCategory)) {
+      return textResult(
+        `Proposal refused [E_INVALID]: unknown entry category "${parsedCategory}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
+        true,
+      );
+    }
+    category = parsedCategory;
+  }
+  let description = source.description;
+  if (args.description !== undefined && args.description !== null) {
+    const parsedDescription = requireTrimmedArg(args.description, "description");
+    if (isErrorBox(parsedDescription)) return textResult(parsedDescription.error, true);
+    description = parsedDescription;
+  }
+  let content = source.body;
+  if (args.content !== undefined && args.content !== null) {
+    const parsedContent = requireRawArg(args.content, "content");
+    if (isErrorBox(parsedContent)) return textResult(parsedContent.error, true);
+    content = parsedContent;
+  }
+  const operations: BundleOperationInput[] = [
+    {
+      action: "delete",
+      scope: fromScope.scope,
+      ...(fromScope.domain === undefined ? {} : { domain: fromScope.domain }),
+      name,
+      ...(reason === undefined ? {} : { reason }),
+    },
+    {
+      action: "upsert",
+      scope: toScope.scope,
+      ...(toScope.domain === undefined ? {} : { domain: toScope.domain }),
+      category,
+      name,
+      description,
+      content,
+      ...(reason === undefined ? {} : { reason }),
+    },
+  ];
+  return stageProposal(
+    state,
+    input,
+    run,
+    args,
+    operations,
+    `Move ${name} from ${fromScope.location} to ${toScope.location}`,
+    reason,
+  );
+}
+
+async function proposeCreateDomain(
+  state: DreamToolState,
+  input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const name = requireTrimmedArg(args.name, "name");
+  if (isErrorBox(name)) return textResult(name.error, true);
+  const description = requireTrimmedArg(args.description, "description");
+  if (isErrorBox(description)) return textResult(description.error, true);
+  const reason = optionalReasonArg(args.reason, "operation");
+  if (isErrorBox(reason)) return textResult(reason.error, true);
+  const operation: BundleOperationInput = {
+    action: "create_domain",
+    name,
+    description,
+    ...(reason === undefined ? {} : { reason }),
+  };
+  return stageProposal(
+    state,
+    input,
+    run,
+    args,
+    [operation],
+    `Create shared domain ${name}`,
+    reason,
+  );
+}
+
+async function proposeUpdateDomain(
+  state: DreamToolState,
+  input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const name = requireTrimmedArg(args.name, "name");
+  if (isErrorBox(name)) return textResult(name.error, true);
+  const description = requireTrimmedArg(args.description, "description");
+  if (isErrorBox(description)) return textResult(description.error, true);
+  const reason = optionalReasonArg(args.reason, "operation");
+  if (isErrorBox(reason)) return textResult(reason.error, true);
+  const operation: BundleOperationInput = {
+    action: "update_domain",
+    name,
+    description,
+    ...(reason === undefined ? {} : { reason }),
+  };
+  return stageProposal(
+    state,
+    input,
+    run,
+    args,
+    [operation],
+    `Update shared domain ${name}`,
+    reason,
+  );
 }
 
 function tool(
@@ -780,7 +1478,7 @@ function tool(
   } as unknown as ToolRegistration;
 }
 
-/** Build the read-only dream tool extension plus its tool registrations. */
+/** Build the dream tool extension (read-only investigation and pending-only proposal tools). */
 export function createDreamToolExtension(state: DreamToolState): {
   extension: Extension;
   tools: ToolRegistration[];
@@ -794,7 +1492,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.projectContext,
-      "Show the current dream project key and root, active domains, configured character limits, capture totals and the last dream checkpoint. Read-only.",
+      "Show the current dream project key and root, active domains, configured character limits, capture totals, the last dream checkpoint and the last finished dream outcome/error. Read-only.",
       Type.Object({}),
       withInput(state, (input) => projectContext(input)),
     ),
@@ -867,7 +1565,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.memoryStats,
-      "Report per-library entry counts, index usage, injection/read/list totals, never-used and stale entries, never-used domain coverage. Read-only.",
+      "Report per-library entry counts, index usage, injection/read/list totals, never-used and stale entries, and domain coverage. Read-only.",
       Type.Object({}),
       withInput(state, (input) => memoryStats(input)),
     ),
@@ -890,6 +1588,103 @@ export function createDreamToolExtension(state: DreamToolState): {
         limit: Type.Optional(Type.Number()),
       }),
       withInput(state, (input, args) => readDoc(input, args)),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,
+      "Stage a pending upsert proposal in a transactional bundle. Only stages a pending candidate and preflight-validates it; never applies memory or config changes. Related operations share the same bundle name and summary.",
+      Type.Object({
+        scope: Type.String(),
+        domain: Type.Optional(Type.String()),
+        category: Type.String(),
+        name: Type.String(),
+        description: Type.String(),
+        content: Type.String(),
+        reason: Type.Optional(Type.String()),
+        bundle: Type.Optional(Type.String()),
+        summary: Type.Optional(Type.String()),
+      }),
+      withInput(state, (input, args, run) => proposeUpsert(state, input, args, run), {
+        budgeted: false,
+      }),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.proposeDelete,
+      "Stage a pending delete proposal in a transactional bundle. Only stages a pending candidate and preflight-validates it; never applies changes. Related operations share the same bundle name.",
+      Type.Object({
+        scope: Type.String(),
+        domain: Type.Optional(Type.String()),
+        name: Type.String(),
+        reason: Type.Optional(Type.String()),
+        bundle: Type.Optional(Type.String()),
+        summary: Type.Optional(Type.String()),
+      }),
+      withInput(state, (input, args, run) => proposeDelete(state, input, args, run), {
+        budgeted: false,
+      }),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.proposeMove,
+      "Stage a move as one pending bundle containing a delete of the source entry plus an upsert at the target location. Fields omitted on the target default to the source entry. Never applies changes.",
+      Type.Object({
+        fromScope: Type.String(),
+        fromDomain: Type.Optional(Type.String()),
+        name: Type.String(),
+        toScope: Type.String(),
+        toDomain: Type.Optional(Type.String()),
+        category: Type.Optional(Type.String()),
+        description: Type.Optional(Type.String()),
+        content: Type.Optional(Type.String()),
+        reason: Type.Optional(Type.String()),
+        bundle: Type.Optional(Type.String()),
+        summary: Type.Optional(Type.String()),
+      }),
+      withInput(state, (input, args, run) => proposeMove(state, input, args, run), {
+        budgeted: false,
+      }),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.proposeCreateDomain,
+      "Stage a pending proposal to create a new shared domain definition and activate it for this project on confirmation. Never applies config changes directly; group entries for the new domain in the same bundle.",
+      Type.Object({
+        name: Type.String(),
+        description: Type.String(),
+        reason: Type.Optional(Type.String()),
+        bundle: Type.Optional(Type.String()),
+        summary: Type.Optional(Type.String()),
+      }),
+      withInput(state, (input, args, run) => proposeCreateDomain(state, input, args, run), {
+        budgeted: false,
+      }),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.proposeUpdateDomain,
+      "Stage a pending proposal to update an existing shared domain description. Never applies config changes directly; user confirmation is the only apply path.",
+      Type.Object({
+        name: Type.String(),
+        description: Type.String(),
+        reason: Type.Optional(Type.String()),
+        bundle: Type.Optional(Type.String()),
+        summary: Type.Optional(Type.String()),
+      }),
+      withInput(state, (input, args, run) => proposeUpdateDomain(state, input, args, run), {
+        budgeted: false,
+      }),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.validateProposal,
+      "Dry-run validate one staged bundle by name, or every staged bundle when bundle is omitted. Reports normalized execution order and actionable refusal errors; writes nothing.",
+      Type.Object({ bundle: Type.Optional(Type.String()) }),
+      withInput(state, (input, args, run) => validateProposal(state, input, args, run), {
+        budgeted: false,
+      }),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+      "Finish the dream run: validate all staged bundles, persist them as pending transactional bundles, record the final report, and return the bundle ids. Nothing is applied until the user confirms.",
+      Type.Object({ report: Type.String() }),
+      withInput(state, (input, args, run) => finishDream(state, input, args, run), {
+        budgeted: false,
+      }),
     ),
   ];
   return {

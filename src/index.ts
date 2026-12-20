@@ -54,6 +54,7 @@ import {
   type NightlyScheduleState,
   NightlyScheduleStore,
 } from "./dream-nightly.js";
+import { createBundleDreamProposalService } from "./dream-proposals.js";
 import {
   computeSessionEndActivityKey,
   DREAM_SESSION_END_DEBOUNCE_MS,
@@ -731,7 +732,19 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       throw new Error("Dream coordinator lease was lost; another session owns this project.");
     }
     await coordinator.assertLeadership();
-    const dreamToolState: DreamToolState = {};
+    const dreamToolState: DreamToolState = {
+      proposals: createBundleDreamProposalService({
+        ctx,
+        projectKey: input.projectKey,
+        dataDir: input.config.dataDir,
+        userConfigPath: userConfigPath(agentDir),
+        domainStores,
+        changeLog,
+        onConfigChanged: async () => {
+          await refreshStatus(ctx).catch(() => undefined);
+        },
+      }),
+    };
     const contextWindow = ctx.modelRegistry?.find?.(
       input.model.provider,
       input.model.id,
@@ -787,6 +800,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const model = input.config.dream?.model ?? null;
     if (model === null) throw new Error("scheduled dream requires dream.model");
     const notices: Array<{ message: string; type: "info" | "warning" }> = [];
+    const lastDreamState =
+      sharedStateCacheKey === input.projectKey && sharedStateCache !== undefined
+        ? sharedStateCache
+        : await projectStateStore.load(input.projectKey).catch(() => undefined);
     try {
       const report = await runDream({
         ctx,
@@ -804,6 +821,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         usage,
         modelLabel: `${model.provider}/${model.id}`,
         ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
+        ...(lastDreamState?.last === undefined ? {} : { lastDream: lastDreamState.last }),
         ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
         onChanged: refreshStatus,
         onNotice: (message, type) => notices.push({ message, type }),

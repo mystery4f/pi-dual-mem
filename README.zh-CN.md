@@ -39,7 +39,7 @@
 - **只注入索引**：进入提示词的只有条目名、描述、分类和使用信息；正文按需读取。
 - **写入安全**：可配置 `writePolicy`（`auto`、`confirm`、`off`）、待确认写入、配置备份、变更日志和撤销。
 - **信任与审计**：来源标签、注入/读取/列表计数，以及被隔离的不安全候选。
-- **可选检索与 dreaming**：通过外部命令实现本地语义检索；手动 dream 周期只提出候选，不直接写入记忆；可选的夜间调度会在会话打开时运行同一周期。
+- **可选检索与 dreaming**：通过外部命令实现本地语义检索；dream 周期由配置模型用只读 `dream_*` 工具调查，并通过 `dream_propose_*`、`dream_validate_proposal`、`dream_finish_dream` 只暂存待确认的提案 bundle，不直接写入记忆或配置；同时兼容旧的严格候选 JSON。可选的夜间调度和会话结束调度会在会话打开时由项目协调者 leader 运行同一周期。
 
 ## 安装
 
@@ -56,6 +56,8 @@ pi install git:github.com/mystery4f/pi-dual-mem
 ## 命令与工具
 
 扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`log`、`undo`、`domains`、`pending`、`domain new`、`config-fill`、`dream-run`、`dream-view`、`quarantine` 和 `refresh`。
+
+dream 运行使用内部 `dream_*` 工具扩展：只读调查工具（`dream_list_domains`、`dream_project_context`、`dream_search_memories`、`dream_read_memory`、`dream_search_captures`、`dream_read_capture`、`dream_list_candidates`、`dream_find_duplicates`、`dream_memory_stats`、`dream_search_docs`、`dream_read_doc`）以及只写待确认提案的工具（`dream_propose_upsert`、`dream_propose_delete`、`dream_propose_move`、`dream_propose_create_domain`、`dream_propose_update_domain`、`dream_validate_proposal`、`dream_finish_dream`）。相关操作合并为一个事务 bundle；`dream_finish_dream` 记录报告并且只写入待确认 bundle，用户确认始终是唯一的应用路径。
 
 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
 

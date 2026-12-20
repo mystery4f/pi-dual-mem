@@ -436,6 +436,29 @@ async function simulateBundle(
   };
 }
 
+/** Normalized operations returned by a dry-run proposal validation. */
+export interface BundleProposalValidation {
+  readonly operations: readonly BundleOperation[];
+}
+
+/** Validate and normalize a pending proposal without writing anything. */
+export async function validateBundleProposal(
+  options: Pick<BundleTransactionOptions, "ctx" | "userConfigPath" | "domainStores">,
+  input: BundleProposalInput,
+): Promise<MemoryResult<BundleProposalValidation>> {
+  const summary = input.summary.trim();
+  if (summary === "") {
+    return failure("E_INVALID", "A proposal bundle needs a non-empty summary.");
+  }
+  if (input.operations.length === 0) {
+    return failure("E_INVALID", "A proposal bundle needs at least one operation.");
+  }
+  const ordered = orderBundleOperations(input.operations);
+  const simulated = await simulateBundle(options, "propose", ordered);
+  if (!simulated.ok) return simulated;
+  return { ok: true, value: { operations: simulated.value.operations } };
+}
+
 /** Create a pending proposal bundle with baseline fingerprints captured now. */
 export async function createBundleProposal(
   options: BundleTransactionOptions,

@@ -4,19 +4,36 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type {
+  BundleOperation,
+  BundleProposalInput,
+  ProposalBundle,
+} from "../../src/bundle-store.js";
 import type { CaptureRecord } from "../../src/capture-store.js";
 import {
+  DREAM_PROPOSAL_TOOL_NAMES,
+  DREAM_PROPOSAL_TOOL_NAMES_LIST,
   DREAM_TOOL_NAMES,
+  DREAM_TOOL_NAMES_LIST,
   type DreamDomainSnapshot,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
   type DreamRunInput,
 } from "../../src/dream.js";
-import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
+import type { DreamProposalService } from "../../src/dream-proposals.js";
+import {
+  computeDreamToolResultBudget,
+  createDreamToolExtension,
+  DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
+  type DreamToolState,
+  getFinishedDreamResult,
+  MAX_DREAM_TOOL_RESULT_BUDGET_CHARS,
+  MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
+} from "../../src/dream-tools.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 
 const entry = (overrides: Partial<DreamEntrySnapshot> = {}): DreamEntrySnapshot => ({
@@ -141,18 +158,68 @@ function input(overrides: Partial<DreamRunInput> = {}): DreamRunInput {
   };
 }
 
+function toolRunner(state: DreamToolState) {
+  const { tools: list } = createDreamToolExtension(state);
+  return async (name: string, args: Record<string, unknown>) => {
+    const tool = list.find((candidateTool) => candidateTool.name === name);
+    if (tool === undefined) throw new Error(`missing tool ${name}`);
+    return tool.execute(args, undefined as never, undefined as never);
+  };
+}
+
 async function runTool(name: string, args: Record<string, unknown>, current?: DreamRunInput) {
   const state: DreamToolState = current === undefined ? {} : { current };
-  const { tools: list } = createDreamToolExtension(state);
-  const tool = list.find((candidateTool) => candidateTool.name === name);
-  if (tool === undefined) throw new Error(`missing tool ${name}`);
-  return tool.execute(args, undefined as never, undefined as never);
+  return toolRunner(state)(name, args);
 }
 
 function textOf(result: { output?: readonly { type: string; text?: string }[] }): string {
   return (result.output ?? [])
     .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
     .join("\n");
+}
+
+function fakeProposalService() {
+  const validated: BundleProposalInput[] = [];
+  const created: BundleProposalInput[] = [];
+  let failWith: { code: "E_CONFLICT"; message: string } | undefined;
+  const normalize = (input: BundleProposalInput): BundleOperation[] =>
+    input.operations.map(
+      (operation) => ({ ...operation, baseline: "test-baseline" }) as BundleOperation,
+    );
+  const service: DreamProposalService = {
+    async validate(input) {
+      validated.push(input);
+      if (failWith !== undefined) return { ok: false, ...failWith };
+      return { ok: true, value: { operations: normalize(input) } };
+    },
+    async create(input) {
+      created.push(input);
+      const bundle: ProposalBundle = {
+        version: 1,
+        id: `bundle-${created.length}`,
+        projectKey: "project-key",
+        summary: input.summary,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        operations: normalize(input),
+        status: "pending",
+        source: "dream",
+        createdAt: "2026-12-17T00:00:00.000Z",
+        updatedAt: "2026-12-17T00:00:00.000Z",
+      };
+      return { ok: true, value: bundle };
+    },
+  };
+  return {
+    service,
+    validated,
+    created,
+    failNext(message: string) {
+      failWith = { code: "E_CONFLICT", message };
+    },
+    clearFailure() {
+      failWith = undefined;
+    },
+  };
 }
 
 describe("dream investigation tools", () => {
@@ -162,19 +229,24 @@ describe("dream investigation tools", () => {
     for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
   });
 
-  it("registers every read-only tool name exactly once", () => {
+  it("registers every dream tool name exactly once including proposal tools", () => {
     const state: DreamToolState = {};
     const { tools: list, extension } = createDreamToolExtension(state);
     expect(extension.name).toBe("pi-dual-mem-dream");
     const names = list.map((tool) => tool.name);
-    expect(names).toEqual(Object.values(DREAM_TOOL_NAMES));
+    expect(names).toEqual([...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]);
+    expect(names).toHaveLength(18);
     expect(new Set(names).size).toBe(names.length);
   });
 
   it("refuses every tool outside an active dream run", async () => {
-    const result = await runTool(DREAM_TOOL_NAMES.listDomains, {});
-    expect(result.isError).toBe(true);
-    expect(textOf(result)).toContain("Dream tools are unavailable outside an active dream run.");
+    for (const name of [...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]) {
+      const result = await runTool(name, {});
+      expect(result.isError, name).toBe(true);
+      expect(textOf(result), name).toContain(
+        "Dream tools are unavailable outside an active dream run.",
+      );
+    }
   });
 
   it("lists defined domains with active state and reports project context", async () => {
@@ -350,5 +422,321 @@ describe("dream investigation tools", () => {
     );
     expect(outside.isError).toBe(true);
     expect(textOf(outside)).toContain("Refused path");
+  });
+  it("reports the last dream outcome in project context and refuses inactive domain reads", async () => {
+    const context = await runTool(
+      DREAM_TOOL_NAMES.projectContext,
+      {},
+      input({
+        lastDream: {
+          outcome: "failed",
+          finishedAt: "2026-12-17T04:00:00.000Z",
+          model: "fake/m",
+          error: "turn_limit",
+        },
+      }),
+    );
+    expect(textOf(context)).toContain(
+      "lastDream: failed · at 2026-12-17T04:00:00.000Z · model=fake/m · error=turn_limit",
+    );
+
+    const search = await runTool(DREAM_TOOL_NAMES.searchMemories, { domain: "java" }, input());
+    expect(search.isError).toBe(true);
+    expect(textOf(search)).toContain('No accessible library for domain "java"');
+
+    const read = await runTool(
+      DREAM_TOOL_NAMES.readMemory,
+      { location: "java", name: "jvm-version" },
+      input(),
+    );
+    expect(read.isError).toBe(true);
+    expect(textOf(read)).toContain('Location "java" is not an accessible library');
+  });
+
+  it("refuses an escaping symlinked docs root and a nested symlink escape", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-outside-"));
+    roots.push(outside);
+    await writeFile(join(outside, "leak.md"), "# Leak\nuniquesymlinktoken\n", "utf8");
+
+    const linkedRoot = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-symlink-root-"));
+    roots.push(linkedRoot);
+    try {
+      await symlink(outside, join(linkedRoot, "docs"), "dir");
+    } catch {
+      return;
+    }
+    const linkedSearch = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { query: "uniquesymlinktoken" },
+      input({ projectRoot: linkedRoot }),
+    );
+    expect(textOf(linkedSearch)).toContain("total=0");
+    expect(textOf(linkedSearch)).not.toContain("uniquesymlinktoken");
+    const linkedRead = await runTool(
+      DREAM_TOOL_NAMES.readDoc,
+      { path: "docs/leak.md" },
+      input({ projectRoot: linkedRoot }),
+    );
+    expect(linkedRead.isError).toBe(true);
+    expect(textOf(linkedRead)).not.toContain("uniquesymlinktoken");
+
+    const nestedRoot = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-symlink-nested-"));
+    roots.push(nestedRoot);
+    await mkdir(join(nestedRoot, "docs"), { recursive: true });
+    try {
+      await symlink(outside, join(nestedRoot, "docs", "linked"), "dir");
+    } catch {
+      return;
+    }
+    const nestedSearch = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { query: "uniquesymlinktoken" },
+      input({ projectRoot: nestedRoot }),
+    );
+    expect(textOf(nestedSearch)).toContain("total=0");
+    const nestedRead = await runTool(
+      DREAM_TOOL_NAMES.readDoc,
+      { path: "docs/linked/leak.md" },
+      input({ projectRoot: nestedRoot }),
+    );
+    expect(nestedRead.isError).toBe(true);
+    expect(textOf(nestedRead)).not.toContain("uniquesymlinktoken");
+  });
+
+  it("refuses a readDoc offset past the end with a clear range error", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-eof-"));
+    roots.push(root);
+    await mkdir(join(root, "docs"), { recursive: true });
+    await writeFile(join(root, "docs", "small.md"), "# Small\nline two\n", "utf8");
+    const past = await runTool(
+      DREAM_TOOL_NAMES.readDoc,
+      { path: "docs/small.md", offset: 99 },
+      input({ projectRoot: root }),
+    );
+    expect(past.isError).toBe(true);
+    expect(textOf(past)).toContain("offset 99 is past the end");
+    expect(textOf(past)).not.toContain("99-98");
+  });
+
+  it("budgets cumulative tool results against the model context", () => {
+    expect(computeDreamToolResultBudget(undefined, 0)).toBe(DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS);
+    expect(computeDreamToolResultBudget(30_000, 10_000)).toBe(47_232);
+    expect(computeDreamToolResultBudget(32_000, 30_000)).toBe(MIN_DREAM_TOOL_RESULT_BUDGET_CHARS);
+    expect(computeDreamToolResultBudget(200_000, 10_000)).toBe(MAX_DREAM_TOOL_RESULT_BUDGET_CHARS);
+  });
+
+  it("truncates a large read result once the per-run budget is spent", async () => {
+    const state: DreamToolState = {
+      current: input(),
+      toolResultBudgetChars: 30,
+    };
+    const run = toolRunner(state);
+    const first = await run(DREAM_TOOL_NAMES.readMemory, {
+      location: "global",
+      name: "pnpm",
+    });
+    expect(first.isError).toBeUndefined();
+    const firstText = textOf(first);
+    expect(firstText).toContain("[truncated: showed 30 of");
+    expect(firstText).toContain("tool-result budget exhausted");
+    expect(firstText).toContain("dream_finish_dream");
+
+    const second = await run(DREAM_TOOL_NAMES.projectContext, {});
+    expect(second.isError).toBeUndefined();
+    expect(textOf(second)).toContain("Dream tool-result budget exhausted");
+  });
+
+  it("stages grouped proposals and finish creates pending bundles only", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    const stagedUpsert = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs.",
+      reason: "captured preference",
+      bundle: "runtime",
+      summary: "Runtime preferences",
+    });
+    expect(stagedUpsert.isError).toBeUndefined();
+    const stagedDelete = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeDelete, {
+      scope: "global",
+      name: "yarn",
+      bundle: "runtime",
+    });
+    expect(stagedDelete.isError).toBeUndefined();
+    expect(textOf(stagedDelete)).toContain("(2 total)");
+    const stagedDomain = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpdateDomain, {
+      name: "pi-plugin",
+      description: "Pi plugin conventions",
+      bundle: "domains",
+      summary: "Clarify pi-plugin scope",
+    });
+    expect(stagedDomain.isError).toBeUndefined();
+
+    const validated = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validated.isError).toBeUndefined();
+    expect(textOf(validated)).toContain('bundle "runtime" (2 operation(s)): Runtime preferences');
+    expect(textOf(validated)).toContain("#1 upsert global:pnpm [convention]");
+    expect(textOf(validated)).toContain("#2 delete global:yarn");
+    expect(textOf(validated)).toContain('bundle "domains" (1 operation(s))');
+    expect(textOf(validated)).toContain('#1 update_domain "pi-plugin"');
+
+    expect(fake.created).toHaveLength(0);
+    const finished = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Final dream report.",
+    });
+    expect(finished.isError).toBeUndefined();
+    expect(textOf(finished)).toContain("Pending proposal bundles (2)");
+    expect(textOf(finished)).toContain("bundle-1");
+    expect(textOf(finished)).toContain("bundle-2");
+    expect(fake.created).toHaveLength(2);
+    expect(fake.created[0]).toMatchObject({
+      summary: "Runtime preferences",
+      reason: "captured preference",
+    });
+    expect(fake.created[0]?.operations).toHaveLength(2);
+    expect(fake.created[1]).toMatchObject({ summary: "Clarify pi-plugin scope" });
+    const finishedResult = getFinishedDreamResult(state, state.current as DreamRunInput);
+    expect(finishedResult?.report).toBe("Final dream report.");
+    expect(finishedResult?.proposalBundles).toHaveLength(2);
+
+    const afterFinish = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeDelete, {
+      scope: "global",
+      name: "pnpm",
+    });
+    expect(afterFinish.isError).toBe(true);
+    expect(textOf(afterFinish)).toContain("already finished");
+  });
+
+  it("stages a move as one delete+upsert bundle and reports source errors", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    const moved = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMove, {
+      fromScope: "domain",
+      fromDomain: "pi-plugin",
+      name: "widget height",
+      toScope: "global",
+      reason: "shared across projects",
+    });
+    expect(moved.isError).toBeUndefined();
+    expect(textOf(moved)).toContain("Staged 2 operation(s)");
+    const last = fake.validated.at(-1);
+    expect(last?.operations).toMatchObject([
+      {
+        action: "delete",
+        scope: "domain",
+        domain: "pi-plugin",
+        name: "widget height",
+        reason: "shared across projects",
+      },
+      {
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "widget height",
+        description: "fixed content height",
+        content: "Keep the panel height stable.",
+        reason: "shared across projects",
+      },
+    ]);
+
+    const missing = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMove, {
+      fromScope: "global",
+      name: "missing",
+      toScope: "domain",
+    });
+    expect(missing.isError).toBe(true);
+    expect(textOf(missing)).toContain('move source entry "missing" was not found');
+    expect(textOf(missing)).toContain("Existing entries: pnpm");
+
+    const inactive = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMove, {
+      fromScope: "domain",
+      fromDomain: "java",
+      name: "x",
+      toScope: "global",
+    });
+    expect(inactive.isError).toBe(true);
+    expect(textOf(inactive)).toContain('move source location "java" is not accessible');
+
+    const badCategory = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "not-a-category",
+      name: "x",
+      description: "x",
+      content: "x",
+    });
+    expect(badCategory.isError).toBe(true);
+    expect(textOf(badCategory)).toContain("unknown entry category");
+  });
+
+  it("rolls back refused staging and refuses finish when validation fails", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    fake.failNext("Simulated conflict.");
+    const refused = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm.",
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("Proposal refused [E_CONFLICT]");
+    expect(textOf(refused)).toContain("Nothing was staged");
+    const validateEmpty = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validateEmpty.isError).toBe(true);
+    expect(textOf(validateEmpty)).toContain("No proposals are staged");
+
+    fake.clearFailure();
+    const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm.",
+    });
+    expect(staged.isError).toBeUndefined();
+
+    fake.failNext("Simulated conflict.");
+    const failedFinish = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Final report.",
+    });
+    expect(failedFinish.isError).toBe(true);
+    expect(textOf(failedFinish)).toContain("Cannot finish dream");
+    expect(textOf(failedFinish)).toContain("Simulated conflict");
+    expect(fake.created).toHaveLength(0);
+
+    fake.clearFailure();
+    const emptyReport = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, { report: "   " });
+    expect(emptyReport.isError).toBe(true);
+    expect(textOf(emptyReport)).toContain("report must be a non-empty string");
+    expect(fake.created).toHaveLength(0);
+
+    const reportOnlyState: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const reportOnly = await toolRunner(reportOnlyState)(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Nothing to propose.",
+    });
+    expect(reportOnly.isError).toBeUndefined();
+    expect(textOf(reportOnly)).toContain("No proposal bundles were staged.");
+    expect(
+      getFinishedDreamResult(reportOnlyState, reportOnlyState.current as DreamRunInput),
+    ).toEqual({ report: "Nothing to propose.", proposalBundles: [] });
   });
 });

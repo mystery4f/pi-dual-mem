@@ -34,7 +34,7 @@ The language column tells you which file is the current source of truth. Chinese
 - **Index-only injection**: only entry names, descriptions, categories, and usage metadata enter the prompt; full bodies are read on demand.
 - **Write safety**: a configurable `writePolicy` (`auto`, `confirm`, or `off`), pending-write review, config backups, change logs, and undo.
 - **Trust and audit state**: provenance labels, injection/read/list counters, and quarantined unsafe proposals.
-- **Optional retrieval and dreaming**: local semantic search through an external provider command, and a manual dream cycle that proposes candidates for review rather than writing memory directly; optional nightly scheduling runs the same cycle in the project coordinator's leader session while a session is open; follower sessions queue one coalesced manual request or wait for the leader.
+- **Optional retrieval and dreaming**: local semantic search through an external provider command, and a dream cycle where the configured model investigates with read-only `dream_*` tools and stages pending-only proposal bundles (`dream_propose_*`, `dream_validate_proposal`, `dream_finish_dream`) without writing memory or config directly; legacy strict candidate JSON remains supported. Optional nightly and session-end scheduling runs the same cycle in the project coordinator's leader session while a session is open; follower sessions queue one coalesced manual request or wait for the leader.
 
 ## Install
 
@@ -51,6 +51,8 @@ Requirements: Node.js `>=22.19.0` and the Pi versions declared in `peerDependenc
 ## Commands and tools
 
 The extension registers the `dual_mem_*` tools (`dual_mem_upsert`, `dual_mem_read`, `dual_mem_list_memories`, `dual_mem_move`, `dual_mem_delete`, `dual_mem_create_domain`, and `dual_mem_list_domains`) and the `/dual-mem` command. Common subcommands include `status`, `show`, `audit`, `log`, `undo`, `domains`, `pending`, `domain new`, `config`, `config-fill`, `dream-run`, `dream-view`, `quarantine`, and `refresh`. `/dual-mem config` opens an interactive editor-slot panel for the global user config (group tabs with All first, Tab to switch groups, draft edits, inline validation, explicit save with a `.bak` backup); `/dual-mem config-fill` remains the non-interactive default filler. `/dual-mem pending` opens the interactive review panel for transactional proposal bundles and singleton pending writes: whole-bundle confirm/reject, expandable operation details, state badges for stale/invalid/quarantine/conflict/rollback outcomes, live refresh while open, and scrolling/mouse support.
+
+Dream runs use an internal `dream_*` tool extension: read-only investigation tools (`dream_list_domains`, `dream_project_context`, `dream_search_memories`, `dream_read_memory`, `dream_search_captures`, `dream_read_capture`, `dream_list_candidates`, `dream_find_duplicates`, `dream_memory_stats`, `dream_search_docs`, `dream_read_doc`) plus pending-only proposal tools (`dream_propose_upsert`, `dream_propose_delete`, `dream_propose_move`, `dream_propose_create_domain`, `dream_propose_update_domain`, `dream_validate_proposal`, `dream_finish_dream`). Related operations form one transactional bundle; `dream_finish_dream` records the report and writes only pending bundles, and user confirmation remains the only apply path.
 
 See [`docs/tools-v1.md`](docs/tools-v1.md) for the tool contract and [`docs/persistence-architecture.md`](docs/persistence-architecture.md) for the exact files each command and tool touches.
 

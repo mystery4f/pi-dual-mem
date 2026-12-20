@@ -38,6 +38,11 @@ import {
   validateDreamResult,
 } from "./dream.js";
 import type { createDreamToolExtension, DreamToolState } from "./dream-tools.js";
+import {
+  beginDreamToolRun,
+  computeDreamToolResultBudget,
+  getFinishedDreamResult,
+} from "./dream-tools.js";
 
 const DURABLE_MODULE = "@earendil-works/pi-durable";
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
@@ -60,8 +65,12 @@ type JsonlModule = typeof import("@earendil-works/pi-durable/storage/jsonl/node"
 type ChordContextModule = typeof import("@earendil-works/chord/context");
 type DurableModels = NonNullable<HarnessOptions["models"]>;
 
-/** How many model/tool rounds one durable dream run may take before the tool loop is cut off. */
-export const DREAM_MAX_TOOL_TURNS = 16;
+/**
+ * How many model/tool rounds one durable dream run may take before the tool
+ * loop is cut off. 32 covers investigation plus proposal staging on capable
+ * models while tool results stay bounded by computeDreamToolResultBudget.
+ */
+export const DREAM_MAX_TOOL_TURNS = 32;
 
 export class DurableDreamUnavailableError extends Error {
   constructor(message: string) {
@@ -352,8 +361,14 @@ export async function openDurableDreamRuntime(
         checkpoint: input.checkpoint,
         maxChars: dreamHandoffBudget(prompt.length, contextWindow),
       });
-      if (options.dreamTools !== undefined) options.dreamTools.state.current = input;
-      let raw: string;
+      if (options.dreamTools !== undefined) {
+        beginDreamToolRun(
+          options.dreamTools.state,
+          input,
+          computeDreamToolResultBudget(contextWindow, prompt.length),
+        );
+      }
+      let raw = "";
       onStage?.("provider");
       const waitForAnswer = async (conversation: Conversation) => {
         throwIfDreamAborted(signal);
@@ -387,22 +402,30 @@ export async function openDurableDreamRuntime(
         throwIfDreamAborted(signal);
         const settled = await waitForAnswer(conversation);
         throwIfDreamAborted(signal);
+        const finished = () =>
+          options.dreamTools === undefined
+            ? undefined
+            : getFinishedDreamResult(options.dreamTools.state, input);
         if (settled.status !== "done") {
-          const detail = settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
-          throw new DreamExecutorError(
-            "provider",
-            `dream model returned no answer: ${settled.reason}${detail}`,
+          if (finished() === undefined) {
+            const detail =
+              settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
+            throw new DreamExecutorError(
+              "provider",
+              `dream model returned no answer: ${settled.reason}${detail}`,
+            );
+          }
+        } else {
+          const page = await conversation.entries(
+            { maxEntryId: settled.answer, order: "descending" },
+            1,
+            undefined,
+            context,
           );
-        }
-        const page = await conversation.entries(
-          { maxEntryId: settled.answer, order: "descending" },
-          1,
-          undefined,
-          context,
-        );
-        raw = answerText(page.items[0]);
-        if (raw === "") {
-          throw new DreamExecutorError("provider", "dream model returned an empty response");
+          raw = answerText(page.items[0]);
+          if (raw === "" && finished() === undefined) {
+            throw new DreamExecutorError("provider", "dream model returned an empty response");
+          }
         }
       } catch (error) {
         if (signal?.aborted) throw abortError();
@@ -412,6 +435,17 @@ export async function openDurableDreamRuntime(
       }
       throwIfDreamAborted(signal);
       onStage?.("validation");
+      const finishedResult =
+        options.dreamTools === undefined
+          ? undefined
+          : getFinishedDreamResult(options.dreamTools.state, input);
+      if (finishedResult !== undefined) {
+        return {
+          report: finishedResult.report,
+          proposals: [],
+          proposalBundles: finishedResult.proposalBundles,
+        };
+      }
       return validateDreamResult(raw, input, {
         ...(options.descriptionLimit === undefined
           ? {}

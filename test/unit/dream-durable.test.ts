@@ -4,10 +4,16 @@ import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { CommitOptions, Tx } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vitest";
+import type {
+  BundleOperation,
+  BundleProposalInput,
+  ProposalBundle,
+} from "../../src/bundle-store.js";
 import {
   buildDreamPrompt,
   DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
   DREAM_HANDOFF_MAX_CHARS,
+  DREAM_PROPOSAL_TOOL_NAMES,
   type DreamCheckpoint,
   DreamExecutorError,
   type DreamJournalEntry,
@@ -16,12 +22,14 @@ import {
 } from "../../src/dream.js";
 import {
   DREAM_DURABLE_UNAVAILABLE_MESSAGE,
+  DREAM_MAX_TOOL_TURNS,
   DurableDreamCheckpointStore,
   DurableDreamExecutor,
   DurableDreamJournalStore,
   DurableDreamUnavailableError,
   openDurableDreamRuntime,
 } from "../../src/dream-durable.js";
+import type { DreamProposalService } from "../../src/dream-proposals.js";
 import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
 import { dreamDurableRoot, loadDreamViewProject } from "../../src/dream-view.js";
 
@@ -309,6 +317,80 @@ function fakeModels(reply: (index: number) => string): {
     },
   };
   return { models: match, calls };
+}
+
+function assistantStream(
+  _requested: { provider: string; id: string },
+  message: {
+    role: "assistant";
+    content: unknown[];
+    stopReason: "stop" | "toolUse";
+    api: string;
+    provider: string;
+    model: string;
+    usage: {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      totalTokens: number;
+      cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+    };
+    timestamp: number;
+  },
+) {
+  return {
+    async *[Symbol.asyncIterator]() {
+      yield { type: "start", partial: message };
+      yield { type: "done", reason: message.stopReason, message };
+    },
+    async result() {
+      return message;
+    },
+  };
+}
+
+function assistantText(requested: { provider: string; id: string }, text: string) {
+  return assistantStream(requested, {
+    role: "assistant",
+    content: [{ type: "text", text }],
+    api: "openai-completions",
+    provider: requested.provider,
+    model: requested.id,
+    usage: {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: Date.now(),
+  });
+}
+
+function assistantToolCall(
+  requested: { provider: string; id: string },
+  call: { id: string; name: string; args: Record<string, unknown> },
+) {
+  return assistantStream(requested, {
+    role: "assistant",
+    content: [{ type: "toolCall", id: call.id, name: call.name, arguments: call.args }],
+    api: "openai-completions",
+    provider: requested.provider,
+    model: requested.id,
+    usage: {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "toolUse",
+    timestamp: Date.now(),
+  });
 }
 
 const validReply = '{"report":"hi","candidates":[]}';
@@ -1101,5 +1183,192 @@ describe("pi-durable dream adapter", () => {
       expect(prompt).not.toContain("total=111");
     }
     expect(order.slice(0, 5)).toEqual(["abort", "configure", "reset", "waitForIdle", "submit"]);
+
+  it("runs multiple tool rounds, stages a proposal and finishes with dream_finish_dream", async () => {
+    expect(DREAM_MAX_TOOL_TURNS).toBeGreaterThanOrEqual(32);
+    const directory = await tempDir();
+    const calls: Array<{ context: { messages?: Array<{ role: string; content: unknown }> } }> = [];
+    const created: BundleProposalInput[] = [];
+    const normalize = (proposal: BundleProposalInput): BundleOperation[] =>
+      proposal.operations.map(
+        (operation) => ({ ...operation, baseline: "test-baseline" }) as BundleOperation,
+      );
+    const service: DreamProposalService = {
+      validate: async (proposal) => ({
+        ok: true,
+        value: { operations: normalize(proposal) },
+      }),
+      create: async (proposal) => {
+        created.push(proposal);
+        const bundle: ProposalBundle = {
+          version: 1,
+          id: "pending-bundle-1",
+          projectKey: "project",
+          summary: proposal.summary,
+          ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+          operations: normalize(proposal),
+          status: "pending",
+          source: "dream",
+          createdAt: "2026-12-17T00:00:00.000Z",
+          updatedAt: "2026-12-17T00:00:00.000Z",
+        };
+        return { ok: true, value: bundle };
+      },
+    };
+    const steps = [
+      { name: "dream_project_context", args: {} },
+      {
+        name: DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,
+        args: {
+          scope: "global",
+          category: "convention",
+          name: "pnpm",
+          description: "use pnpm",
+          content: "Always use pnpm for installs.",
+          reason: "captured preference",
+          bundle: "prefs",
+          summary: "Runtime preferences",
+        },
+      },
+      {
+        name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+        args: { report: "Finished with one pending bundle." },
+      },
+    ];
+    const base = fakeModels(() => validReply);
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        calls.push({ context });
+        const step = calls.length - 1;
+        const next = steps[step];
+        if (next === undefined) return assistantText(requested, "Done.");
+        return assistantToolCall(requested, {
+          id: `call-${step + 1}`,
+          name: next.name,
+          args: next.args,
+        });
+      },
+    };
+    const toolState: DreamToolState = { proposals: service };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: { state: toolState, createExtension: createDreamToolExtension },
+    });
+    try {
+      const result = await runtime.executor.run(input);
+      expect(result.report).toBe("Finished with one pending bundle.");
+      expect(result.proposals).toEqual([]);
+      expect(result.proposalBundles).toHaveLength(1);
+      expect(result.proposalBundles?.[0]?.id).toBe("pending-bundle-1");
+      expect(created).toHaveLength(1);
+      expect(created[0]).toMatchObject({
+        summary: "Runtime preferences",
+        reason: "captured preference",
+        operations: [expect.objectContaining({ action: "upsert", name: "pnpm" })],
+      });
+      expect(calls.length).toBeGreaterThanOrEqual(4);
+      const toolResults = (calls.at(-1)?.context.messages ?? [])
+        .filter((message) => message.role === "toolResult")
+        .map((message) => JSON.stringify(message))
+        .join("\n");
+      expect(toolResults).toContain("Preflight validation passed");
+      expect(toolResults).toContain("Pending proposal bundles (1)");
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("cuts off a tool loop at maxToolTurns with an actionable turn_limit error", async () => {
+    const directory = await tempDir();
+    const calls: Array<{ context: { messages?: Array<{ role: string; content: unknown }> } }> = [];
+    const base = fakeModels(() => validReply);
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        calls.push({ context });
+        return assistantToolCall(requested, {
+          id: `call-${calls.length}`,
+          name: "dream_project_context",
+          args: {},
+        });
+      },
+    };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+      maxToolTurns: 2,
+    });
+    try {
+      let caught: unknown;
+      try {
+        await runtime.executor.run(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(DreamExecutorError);
+      const executorError = caught as DreamExecutorError;
+      expect(executorError.stage).toBe("provider");
+      expect(executorError.message).toContain("dream model returned no answer: turn_limit");
+      expect(executorError.message).toContain("2 turns");
+      expect(calls).toHaveLength(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("passes a tool error result back to the model and accepts the final answer", async () => {
+    const directory = await tempDir();
+    const calls: Array<{ context: { messages?: Array<{ role: string; content: unknown }> } }> = [];
+    const base = fakeModels(() => validReply);
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        calls.push({ context });
+        const step = calls.length - 1;
+        if (step === 0) {
+          return assistantToolCall(requested, {
+            id: "call-error-1",
+            name: "dream_read_memory",
+            args: { location: "global", name: "missing" },
+          });
+        }
+        return assistantText(requested, '{"report":"recovered from tool error","candidates":[]}');
+      },
+    };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+    });
+    try {
+      const result = await runtime.executor.run(input);
+      expect(result.report).toBe("recovered from tool error");
+      expect(calls.length).toBeGreaterThanOrEqual(2);
+      const toolResults = (calls[1]?.context.messages ?? [])
+        .filter((message) => message.role === "toolResult")
+        .map((message) => JSON.stringify(message))
+        .join("\n");
+      expect(toolResults).toContain("not an accessible library");
+    } finally {
+      await runtime.close();
+    }
   });
 });
