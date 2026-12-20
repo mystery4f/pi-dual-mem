@@ -35,6 +35,7 @@ The language column tells you which file is the current source of truth. Chinese
 - **Write safety**: a configurable `writePolicy` (`auto`, `confirm`, or `off`), pending-write review with optional rejection reasons, config backups, change logs, and undo.
 - **Trust and audit state**: provenance labels, injection/read/list counters, and quarantined unsafe proposals.
 - **Optional retrieval and dreaming**: local semantic search through an external provider command, and a dream cycle where the configured model investigates with read-only `dream_*` tools and stages pending-only proposal bundles (`dream_propose_*`, `dream_validate_proposal`, `dream_finish_dream`) without writing memory or config directly; legacy strict candidate JSON remains supported. Optional nightly and session-end scheduling runs the same cycle in the project coordinator's leader session while a session is open; follower sessions queue one coalesced manual request or wait for the leader. Recent user and policy rejections (sanitized metadata only, never rejected full bodies) are injected into dream prompts and `dream_list_candidates` so later proposals avoid repeating them.
+- **Opt-in recall (default off)**: when enabled in user config, each user prompt can append a bounded read-only block of matched confirmed entries and current-project pending proposals; it never writes files, session history or the system prompt.
 
 ## Install
 
