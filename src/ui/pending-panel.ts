@@ -1,7 +1,8 @@
 /**
- * Interactive pending review panel: transactional proposal bundle cards with
- * ordered operations and inline detail, legacy pending writes, whole-bundle
- * confirm/reject, scrolling, mouse handling and live refresh.
+ * Interactive pending review panel: vertical card workbench. Each bundle is one
+ * card and each legacy single item is a one-operation card; whole-bundle
+ * confirm/reject, optional rejection reason picker, expansion, scrolling, mouse
+ * handling, live refresh and width degradation.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -14,10 +15,22 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import type { BundleDeleteOperation, BundleOperation } from "../bundle-store.js";
+import type { BundleOperation } from "../bundle-store.js";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT, DEFAULT_ENTRY_BODY_CHAR_LIMIT } from "../config.js";
 import { formatPendingBacklogWarning, type PendingWrite, pendingCounts } from "../pending.js";
 import type { PendingBundleEntry, PendingBundleState, PendingMeta } from "../pending-bundles.js";
+import {
+  REJECTION_CODES,
+  type RejectionCode,
+  type RejectionInput,
+  type ReviewEvidence,
+  type ReviewItem,
+  type ReviewOperation,
+  reviewItemTitle,
+  reviewOperationDomain,
+  reviewOperationFromBundle,
+  reviewOperationTarget,
+} from "../review-store.js";
 
 export interface PendingPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -40,41 +53,86 @@ export interface PendingPanelOptions {
   readonly keybindings: PendingPanelKeybindings;
   readonly getItems: () => readonly PendingWrite[];
   readonly getBundles?: () => readonly PendingBundleEntry[];
+  /** Canonical ReviewItem v2 cards; when present legacy rows are merged by id. */
+  readonly getReviewItems?: () => readonly ReviewItem[];
   readonly getMeta?: () => PendingMeta | undefined;
   readonly confirm: (item: PendingWrite) => Promise<PendingActionResult>;
-  readonly reject: (item: PendingWrite) => Promise<PendingActionResult> | PendingActionResult;
+  readonly reject: (
+    item: PendingWrite,
+    rejection?: RejectionInput,
+  ) => Promise<PendingActionResult> | PendingActionResult;
   readonly confirmBundle?: (entry: PendingBundleEntry) => Promise<PendingActionResult>;
-  readonly rejectBundle?: (entry: PendingBundleEntry) => Promise<PendingActionResult>;
+  readonly rejectBundle?: (
+    entry: PendingBundleEntry,
+    rejection?: RejectionInput,
+  ) => Promise<PendingActionResult>;
+  readonly confirmReviewItem?: (item: ReviewItem) => Promise<PendingActionResult>;
+  readonly rejectReviewItem?: (
+    item: ReviewItem,
+    rejection?: RejectionInput,
+  ) => Promise<PendingActionResult> | PendingActionResult;
   readonly refresh?: () => Promise<void> | void;
   readonly refreshIntervalMs?: number;
   readonly onChanged?: () => Promise<void> | void;
   readonly requestRender?: () => void;
   readonly done: () => void;
-  /** Maximum candidate rows shown before the window scrolls (default 10). */
+  /** Maximum rows shown before the window scrolls (default 10). */
   readonly visibleRows?: number;
   /** Dream pending backlog warning threshold; omit to hide the warning. */
   readonly maxPending?: number;
   /** Character limits used to label over-limit descriptions and bodies. */
   readonly limits?: PendingPanelLimits;
+  /** Whether r opens the optional rejection reason picker (default true). */
+  readonly rejectReasonFlow?: boolean;
 }
 
-type SelectableRow =
+type CardSource =
   | {
-      readonly kind: "bundle";
-      readonly key: string;
-      readonly bundleId: string;
+      readonly type: "bundle";
       readonly entry: PendingBundleEntry;
+      readonly review?: ReviewItem;
     }
   | {
-      readonly kind: "operation";
-      readonly key: string;
-      readonly bundleId: string;
-      readonly entry: PendingBundleEntry;
-      readonly operationIndex: number;
+      readonly type: "review";
+      readonly item: ReviewItem;
+      readonly entry?: PendingBundleEntry;
+      readonly legacy?: PendingWrite;
     }
-  | { readonly kind: "legacy"; readonly key: string; readonly item: PendingWrite };
+  | { readonly type: "legacy"; readonly item: PendingWrite };
 
-type ToggleKind = "bundle" | "operation" | "legacyMark";
+interface CardOperation {
+  readonly action: string;
+  readonly target: string;
+  readonly domain: string;
+  readonly category?: string;
+  readonly description?: string;
+  readonly content?: string;
+  readonly reason?: string;
+  readonly baseline: string;
+  readonly diffSummary: string;
+  readonly added: number;
+  readonly removed: number;
+}
+
+interface Card {
+  readonly key: string;
+  readonly id: string;
+  readonly kind: "bundle" | "single";
+  readonly source: CardSource;
+  readonly title: string;
+  readonly summary: string;
+  readonly state: PendingBundleState;
+  readonly detail?: string;
+  readonly revision?: string;
+  readonly operations: readonly CardOperation[];
+  readonly domains: readonly string[];
+  readonly reason?: string;
+  readonly evidence?: ReviewEvidence;
+  readonly risks: readonly string[];
+  readonly decision?: ReviewItem["decision"];
+  readonly sourceLabel: string;
+  readonly unreadable: boolean;
+}
 
 interface LayoutLine {
   readonly text: string;
@@ -84,6 +142,8 @@ interface LayoutLine {
   readonly toggleKind?: ToggleKind;
 }
 
+type ToggleKind = "card" | "legacyMark";
+
 interface RenderTarget {
   readonly line: number;
   readonly rowKey?: string;
@@ -92,29 +152,40 @@ interface RenderTarget {
   readonly toggleKind?: ToggleKind;
 }
 
-interface BundleOverride {
+interface CardOverride {
   readonly state: PendingBundleState;
   readonly detail?: string;
   readonly revision?: string;
+}
+
+interface RejectFlow {
+  readonly cardKey: string;
+  readonly step: "code" | "note";
+  readonly code?: RejectionCode;
+  readonly note: string;
 }
 
 const DEFAULT_VISIBLE_ROWS = 10;
 const SOURCE_ORDER = ["heuristic", "model", "dream", "unspecified"] as const;
 const STATE_ORDER: readonly PendingBundleState[] = [
   "pending",
+  "quarantine",
+  "rejected",
   "refused",
+  "applied",
   "stale",
   "invalid",
-  "quarantine",
   "conflict",
   "busy",
   "rolled-back",
   "error",
 ];
 
-function stateColor(state: PendingBundleState): "success" | "muted" | "warning" | "error" {
+function stateColor(
+  state: PendingBundleState,
+): "success" | "muted" | "warning" | "error" | "accent" {
   if (state === "pending") return "success";
-  if (state === "refused") return "muted";
+  if (state === "refused" || state === "rejected" || state === "applied") return "muted";
   if (state === "quarantine") return "warning";
   return "error";
 }
@@ -123,8 +194,8 @@ function oneLine(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, " ").trim();
 }
 
-function entryLocation(operation: {
-  readonly scope: "global" | "domain";
+function locationOf(operation: {
+  readonly scope?: "global" | "domain";
   readonly domain?: string;
 }): string {
   if (operation.scope === "global") return "global";
@@ -133,19 +204,93 @@ function entryLocation(operation: {
 }
 
 function baselineSummary(baseline: string): string {
-  if (baseline === "absent") return "absent";
+  if (baseline === "absent" || baseline === "unknown") return baseline;
   return baseline.length > 12 ? `${baseline.slice(0, 12)}…` : baseline;
+}
+
+function bundleOperationToCard(operation: BundleOperation): CardOperation {
+  const review = reviewOperationFromBundle(operation);
+  const target =
+    operation.action === "create_domain" || operation.action === "update_domain"
+      ? operation.name
+      : `${locationOf(operation)}:${operation.name}`;
+  const description = operation.action === "delete" ? undefined : operation.description;
+  const content = operation.action === "upsert" ? operation.content : undefined;
+  return {
+    action: operation.action,
+    target,
+    domain: reviewOperationDomain(review),
+    ...(operation.action === "upsert" ? { category: operation.category } : {}),
+    ...(description === undefined ? {} : { description }),
+    ...(content === undefined ? {} : { content }),
+    ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+    baseline: operation.baseline,
+    diffSummary: review.diff.summary,
+    added: review.diff.added,
+    removed: review.diff.removed,
+  };
+}
+
+function reviewOperationToCard(operation: ReviewOperation): CardOperation {
+  return {
+    action: operation.action,
+    target: reviewOperationTarget(operation),
+    domain: reviewOperationDomain(operation),
+    ...(operation.category === undefined ? {} : { category: String(operation.category) }),
+    ...(operation.description === undefined ? {} : { description: operation.description }),
+    ...(operation.content === undefined ? {} : { content: operation.content }),
+    ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+    baseline: operation.baseline,
+    diffSummary: operation.diff.summary,
+    added: operation.diff.added,
+    removed: operation.diff.removed,
+  };
+}
+
+function legacyOperation(item: PendingWrite): CardOperation {
+  const action = item.operation === "delete" ? "delete" : "upsert";
+  const domain = item.scope === "global" ? "global" : "self";
+  const target = `${domain}:${item.id}`;
+  return {
+    action,
+    target,
+    domain,
+    description: item.description,
+    baseline: "unknown",
+    diffSummary: item.operation === "delete" ? "delete full entry" : "pending write",
+    added: 0,
+    removed: 0,
+  };
+}
+
+function reviewStatusState(item: ReviewItem): PendingBundleState {
+  if (item.status === "pending") {
+    return item.quarantine !== undefined || item.risks?.includes("quarantine") === true
+      ? "quarantine"
+      : "pending";
+  }
+  if (item.status === "rejected") return "rejected";
+  if (item.status === "refused") return "refused";
+  return "applied";
+}
+
+function domainsOf(operations: readonly CardOperation[]): string[] {
+  const domains = new Set<string>();
+  for (const operation of operations) {
+    if (operation.domain !== "") domains.add(operation.domain);
+  }
+  return [...domains];
 }
 
 export class PendingPanel implements Component {
   capturesViewportInput = true;
   private itemsState: PendingWrite[];
   private bundlesState: PendingBundleEntry[];
+  private reviewItemsState: ReviewItem[];
   private meta: PendingMeta | undefined;
   private readonly checked = new Set<string>();
-  private readonly expandedBundles = new Set<string>();
-  private readonly expandedOps = new Set<string>();
-  private readonly overrides = new Map<string, BundleOverride>();
+  private readonly expandedCards = new Set<string>();
+  private readonly overrides = new Map<string, CardOverride>();
   private cursorKey: string | undefined;
   private scrollStart = 0;
   private centerCursor = false;
@@ -157,14 +302,17 @@ export class PendingPanel implements Component {
   private refreshInFlight = false;
   private refreshError: string | undefined;
   private result: PendingActionResult | undefined;
+  private rejectFlow: RejectFlow | undefined;
   private readonly visibleRows: number;
   private readonly descriptionLimit: number;
   private readonly contentLimit: number;
+  private readonly rejectReasonFlow: boolean;
   private refreshTimer: ReturnType<typeof setInterval> | undefined = undefined;
 
   constructor(private readonly options: PendingPanelOptions) {
     this.itemsState = [...options.getItems()];
     this.bundlesState = [...(options.getBundles?.() ?? [])];
+    this.reviewItemsState = [...(options.getReviewItems?.() ?? [])];
     this.meta = options.getMeta?.();
     this.visibleRows = Math.max(1, Math.floor(options.visibleRows ?? DEFAULT_VISIBLE_ROWS));
     this.descriptionLimit = Math.max(
@@ -175,7 +323,8 @@ export class PendingPanel implements Component {
       1,
       Math.floor(options.limits?.content ?? DEFAULT_ENTRY_BODY_CHAR_LIMIT),
     );
-    this.cursorKey = this.selectableRows()[0]?.key;
+    this.rejectReasonFlow = options.rejectReasonFlow !== false;
+    this.cursorKey = this.cards()[0]?.key;
     const intervalMs = Math.floor(options.refreshIntervalMs ?? 0);
     if (intervalMs > 0 && options.refresh !== undefined) {
       const timer = setInterval(
@@ -197,9 +346,13 @@ export class PendingPanel implements Component {
     return this.bundlesState;
   }
 
+  get reviewItems(): readonly ReviewItem[] {
+    return this.reviewItemsState;
+  }
+
   get cursor(): number {
-    const rows = this.selectableRows();
-    const index = rows.findIndex((row) => row.key === this.cursorKey);
+    const cards = this.cards();
+    const index = cards.findIndex((card) => card.key === this.cursorKey);
     return Math.max(index, 0);
   }
 
@@ -212,7 +365,7 @@ export class PendingPanel implements Component {
   }
 
   selectedIds(): readonly string[] {
-    return this.itemsState.filter((item) => this.checked.has(item.id)).map((item) => item.id);
+    return [...this.checked];
   }
 
   invalidate(): void {}
@@ -241,13 +394,18 @@ export class PendingPanel implements Component {
   }
 
   handleInput(data: string): void {
-    if (this.finished || this.busy) return;
+    if (this.finished) return;
+    if (this.rejectFlow !== undefined) {
+      this.handleRejectFlowInput(data);
+      return;
+    }
+    if (this.busy) return;
     if (this.options.keybindings.matches(data, "tui.select.cancel") || data === "q") {
       this.finish();
       return;
     }
-    const rows = this.selectableRows();
-    if (rows.length === 0) {
+    const cards = this.cards();
+    if (cards.length === 0) {
       if (this.options.keybindings.matches(data, "tui.select.confirm")) this.finish();
       return;
     }
@@ -267,13 +425,51 @@ export class PendingPanel implements Component {
       this.moveCursor(1);
       return;
     }
-    const row = this.currentRow();
-    if (row === undefined) return;
-    if (row.kind === "legacy") {
-      this.handleLegacyInput(data, row.item);
+    const card = this.currentCard();
+    if (card === undefined) return;
+    if (data === " ") {
+      if (card.kind === "bundle") this.toggleExpansion(card.key);
+      else this.toggleMark(card);
       return;
     }
-    this.handleBundleInput(data, row);
+    if (data === "a" && card.kind === "single") {
+      this.toggleAll();
+      return;
+    }
+    if (data === "d") {
+      this.toggleExpansion(card.key);
+      return;
+    }
+    if (
+      this.options.keybindings.matches(data, "tui.select.confirm") ||
+      data === "\r" ||
+      data === "\n"
+    ) {
+      this.toggleExpansion(card.key);
+      return;
+    }
+    if (data === "y" || (data === "c" && card.kind === "bundle")) {
+      void this.runCard(card, "confirm");
+      return;
+    }
+    if (data === "c" && card.kind === "single") {
+      void this.runMarked("confirm");
+      return;
+    }
+    if (data === "x") {
+      if (card.kind === "bundle") void this.runCard(card, "reject");
+      else void this.runMarked("reject");
+      return;
+    }
+    if (data === "r") {
+      const blocked = this.blockedAction(card, "reject");
+      if (blocked !== undefined) {
+        this.result = { ok: false, message: blocked };
+        this.requestRender();
+        return;
+      }
+      this.startRejectFlow(card);
+    }
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -291,8 +487,8 @@ export class PendingPanel implements Component {
     if (target === undefined) return undefined;
     const selectKey = target.rowKey ?? target.ownerKey;
     if (selectKey === undefined) return undefined;
-    const rows = this.selectableRows();
-    if (!rows.some((row) => row.key === selectKey)) return undefined;
+    const cards = this.cards();
+    if (!cards.some((card) => card.key === selectKey)) return undefined;
     this.cursorKey = selectKey;
     this.centerCursor = false;
     this.manualScroll = false;
@@ -307,11 +503,14 @@ export class PendingPanel implements Component {
     const safeWidth = Math.max(20, Math.floor(width));
     const border = (text: string): string => this.options.theme.fg("border", text);
     const muted = (text: string): string => this.options.theme.fg("muted", text);
+    const cards = this.cards();
+    const bundleCount = cards.filter((card) => card.kind === "bundle").length;
+    const singleCount = cards.filter((card) => card.kind === "single").length;
     const titleText =
-      this.bundlesState.length === 0
-        ? `Pending writes (${this.itemsState.length})`
-        : `Pending review (${this.bundlesState.length} ${this.bundlesState.length === 1 ? "bundle" : "bundles"} · ${this.itemsState.length} pending)`;
-    const title = this.options.theme.fg("toolTitle", titleText);
+      bundleCount === 0
+        ? `Pending writes (${singleCount})`
+        : `Pending review (${bundleCount} ${bundleCount === 1 ? "bundle" : "bundles"} · ${singleCount} pending)`;
+    const title = this.options.theme.fg("accent", titleText);
     const titleWidth = Math.max(1, safeWidth - 6);
     const fittedTitle = truncateToWidth(title, titleWidth, "…", false);
     const filler = "─".repeat(Math.max(1, safeWidth - 5 - visibleWidth(fittedTitle)));
@@ -326,8 +525,8 @@ export class PendingPanel implements Component {
       bodyEntries.push(target === undefined ? { text } : { text, target });
     };
 
-    const hasContent = this.bundlesState.length > 0 || this.itemsState.length > 0;
-    if (!hasContent) {
+    const hasContent = cards.length > 0 || this.itemsState.length > 0;
+    if (!hasContent && this.rejectFlow === undefined) {
       push(muted("No pending writes."));
       this.pushMetaLines(push, muted);
       if (this.result !== undefined) {
@@ -340,10 +539,10 @@ export class PendingPanel implements Component {
       }
       push(muted("Esc close"));
     } else {
-      if (this.bundlesState.length > 0) {
-        push(muted(this.bundleSummaryLine()));
+      if (cards.some((card) => card.kind === "bundle")) {
+        push(muted(this.bundleSummaryLine(cards)));
       }
-      if (this.itemsState.length > 0) {
+      if (this.itemsState.length > 0 || cards.some((card) => card.kind === "single")) {
         push(muted(this.legacySummaryLine()));
         const backlogWarning = this.backlogWarning();
         if (backlogWarning !== undefined) {
@@ -351,8 +550,12 @@ export class PendingPanel implements Component {
         }
       }
       this.pushMetaLines(push, muted);
+      if (this.busy) push(this.options.theme.fg("accent", "Working…"));
+      if (this.rejectFlow !== undefined) {
+        this.appendRejectFlow(push, contentWidth);
+      }
 
-      const layout = this.buildLayout(contentWidth);
+      const layout = this.buildLayout(contentWidth, cards);
       const height = this.visibleRows;
       let start = 0;
       let end = 0;
@@ -394,22 +597,13 @@ export class PendingPanel implements Component {
       }
       if (end < layout.length) push(muted(`… ${layout.length - end} below`));
 
-      const selection = this.currentRow();
-      if (selection?.kind === "legacy") {
-        const focused = selection.item;
-        push(muted("─".repeat(Math.min(contentWidth, 60))));
-        const tags: string[] = [
-          focused.origin,
-          focused.source ?? "unspecified",
-          focused.operation,
-          focused.scope,
-        ];
-        if (focused.provenance !== undefined) tags.push(focused.provenance);
-        if (focused.proposalOnly === true) tags.push("proposal-only");
-        push(this.options.theme.fg("toolTitle", focused.id));
-        push(muted(tags.join(" · ")));
-        push(focused.description);
-        push(muted(`Evidence: ${focused.evidence ?? "(none)"}`));
+      const selection = this.currentCard();
+      if (selection?.kind === "bundle") {
+        push(muted("Bundle: ↑↓ move · y confirm · r reject · Enter expand"));
+        push(muted("Space expand bundle · PgUp/PgDn scroll"));
+      } else if (selection?.kind === "single") {
+        push(muted("Single item: ↑↓ move · y confirm · r reject · Enter expand"));
+        push(muted("Marked: space toggle · a toggle all · c confirm · x reject"));
       }
       if (this.result !== undefined) {
         push(
@@ -419,21 +613,7 @@ export class PendingPanel implements Component {
           ),
         );
       }
-      if (selection?.kind === "bundle") {
-        push(muted("Bundle: ↑↓ move · Enter/y confirm · r/x reject"));
-        push(muted("Space expand bundle · PgUp/PgDn scroll"));
-      } else if (selection?.kind === "operation") {
-        push(muted("Operation: ↑↓ move · Enter/Space expand"));
-        push(muted("Whole bundle: y/c confirm · r/x reject"));
-      }
-      if (this.itemsState.length > 0) {
-        push(muted("Cursor: ↑↓ move · Enter/y confirm · r reject"));
-        push(muted("Marked: space toggle · a toggle all · c confirm · x reject"));
-      }
-      if (this.bundlesState.length > 0 && selection?.kind === "legacy") {
-        push(muted("Bundles: Esc close · live refresh active"));
-      }
-      if (this.bundlesState.length > 0 || layout.length > height) {
+      if (cards.length > 0 || layout.length > height) {
         push(muted("PgUp/PgDn scroll · mouse wheel scroll"));
       }
       push(muted("Esc close"));
@@ -454,6 +634,96 @@ export class PendingPanel implements Component {
     return lines;
   }
 
+  private appendRejectFlow(
+    push: (text: string, target?: Omit<RenderTarget, "line">) => void,
+    _width: number,
+  ): void {
+    const flow = this.rejectFlow;
+    if (flow === undefined) return;
+    const accent = (text: string): string => this.options.theme.fg("accent", text);
+    const muted = (text: string): string => this.options.theme.fg("muted", text);
+    if (flow.step === "code") {
+      push(accent("Reject reason (optional) — 1-8 choose, 0/Enter skip, Esc cancel"));
+      for (let index = 0; index < REJECTION_CODES.length; index += 1) {
+        push(muted(`  ${index + 1}. ${REJECTION_CODES[index]}`));
+      }
+      push(muted("  0. skip reason (reject without reason)"));
+      return;
+    }
+    push(
+      accent(
+        `Reject reason: ${flow.code ?? "none"} · type a short note (optional), Enter confirm, Esc skip note`,
+      ),
+    );
+    push(muted(`  note: ${flow.note === "" ? "(none)" : flow.note}`));
+  }
+
+  private handleRejectFlowInput(data: string): void {
+    const flow = this.rejectFlow;
+    if (flow === undefined) return;
+    if (flow.step === "code") {
+      if (data === "\x1b" || this.options.keybindings.matches(data, "tui.select.cancel")) {
+        this.rejectFlow = undefined;
+        this.requestRender();
+        return;
+      }
+      if (data === "0" || data === "s" || data === "\r" || data === "\n" || data === "enter") {
+        this.rejectFlow = undefined;
+        const card = this.cards().find((candidate) => candidate.key === flow.cardKey);
+        if (card !== undefined) void this.runCard(card, "reject");
+        return;
+      }
+      if (/^[1-8]$/.test(data)) {
+        const code = REJECTION_CODES[Number.parseInt(data, 10) - 1];
+        this.rejectFlow = { ...flow, step: "note", ...(code === undefined ? {} : { code }) };
+        this.requestRender();
+      }
+      return;
+    }
+    if (data === "\r" || data === "\n" || data === "enter") {
+      this.submitRejectFlow();
+      return;
+    }
+    if (data === "\x1b" || this.options.keybindings.matches(data, "tui.select.cancel")) {
+      this.submitRejectFlow();
+      return;
+    }
+    if (data === "\x7f" || data === "\b") {
+      this.rejectFlow = { ...flow, note: flow.note.slice(0, -1) };
+      this.requestRender();
+      return;
+    }
+    if (data.length === 1 && data >= " " && data !== "\x7f") {
+      this.rejectFlow = { ...flow, note: (flow.note + data).slice(0, 200) };
+      this.requestRender();
+    }
+  }
+
+  private submitRejectFlow(): void {
+    const flow = this.rejectFlow;
+    if (flow === undefined) return;
+    this.rejectFlow = undefined;
+    const card = this.cards().find((candidate) => candidate.key === flow.cardKey);
+    if (card === undefined) {
+      this.requestRender();
+      return;
+    }
+    const rejection: RejectionInput = {
+      ...(flow.code === undefined ? {} : { code: flow.code }),
+      ...(flow.note.trim() === "" ? {} : { note: flow.note.trim() }),
+    };
+    void this.runCard(card, "reject", rejection);
+  }
+
+  private startRejectFlow(card: Card): void {
+    if (!this.rejectReasonFlow) {
+      void this.runCard(card, "reject");
+      return;
+    }
+    this.rejectFlow = { cardKey: card.key, step: "code", note: "" };
+    this.requestRender();
+  }
+
   private pushMetaLines(
     push: (text: string, target?: Omit<RenderTarget, "line">) => void,
     muted: (text: string) => string,
@@ -468,189 +738,226 @@ export class PendingPanel implements Component {
     }
   }
 
-  private buildLayout(width: number): LayoutLine[] {
+  private buildLayout(width: number, cards: readonly Card[]): LayoutLine[] {
     const lines: LayoutLine[] = [];
-    const muted = (text: string): string => this.options.theme.fg("muted", text);
-    for (const entry of this.bundlesState) {
-      this.appendBundleLines(entry, lines, width);
-    }
-    if (this.bundlesState.length > 0 && this.itemsState.length > 0) {
-      lines.push({ text: muted("─".repeat(Math.min(width, 60))) });
-    }
-    for (const item of this.itemsState) {
-      const key = `legacy:${item.id}`;
-      lines.push({
-        text: this.renderItem(item, key === this.cursorKey, width),
-        rowKey: key,
-        ownerKey: key,
-        toggleKey: `legacy-mark:${item.id}`,
-        toggleKind: "legacyMark",
-      });
-    }
+    for (const card of cards) this.appendCardLines(card, lines, width);
     return lines;
   }
 
-  private appendBundleLines(entry: PendingBundleEntry, lines: LayoutLine[], width: number): void {
+  private appendCardLines(card: Card, lines: LayoutLine[], width: number): void {
     const theme = this.options.theme;
     const muted = (text: string): string => theme.fg("muted", text);
-    const headerKey = `bundle:${entry.id}`;
-    const focused = this.cursorKey === headerKey;
-    const display = this.displayEntry(entry);
-    const bundle = entry.bundle;
+    const display = this.displayCard(card);
+    const focused = this.cursorKey === card.key;
+    const expanded = this.expandedCards.has(card.key);
+    const narrow = width < 76;
+    const wide = width >= 116;
     const cursor = focused ? theme.fg("accent", "❯") : " ";
     const badge = theme.fg(stateColor(display.state), `[${display.state}]`);
-    const id = theme.fg(focused ? "accent" : "toolTitle", entry.id);
-    const summary = bundle?.summary ?? "(unreadable bundle)";
+    const title = theme.fg(focused ? "accent" : "muted", card.title);
+    const id = theme.fg(focused ? "accent" : "muted", card.id);
+    const domainBadges = narrow
+      ? card.domains.length === 0
+        ? ""
+        : ` [${card.domains[0]}]`
+      : card.domains.length === 0
+        ? ""
+        : ` ${card.domains.map((domain) => `[${domain}]`).join(" ")}`;
+    const opBadge = `[${card.operations.length} op${card.operations.length === 1 ? "" : "s"}]`;
+    const riskBadges =
+      display.state === "quarantine"
+        ? " [risk: quarantine]"
+        : display.state === "stale"
+          ? " [risk: stale]"
+          : "";
+    const header = `${cursor} ${badge} ${id} ${title}${domainBadges} ${opBadge}${riskBadges}`;
     lines.push({
-      text: truncateToWidth(`${cursor} ${badge} ${id} ${summary}`, width, "…", false),
-      rowKey: headerKey,
-      ownerKey: headerKey,
-      ...(bundle === undefined
-        ? {}
-        : { toggleKey: `bundle-detail:${entry.id}`, toggleKind: "bundle" as const }),
+      text: truncateToWidth(header, width, "…", false),
+      rowKey: card.key,
+      ownerKey: card.key,
+      toggleKey: `card:${card.key}`,
+      toggleKind: "card",
     });
-    const detail = this.displayDetail(entry);
-    if (detail !== undefined && detail !== "") {
-      this.appendWrapped(
-        lines,
-        "  ",
-        theme.fg(stateColor(display.state), detail),
-        width,
-        headerKey,
-      );
+
+    const summaryParts = [
+      `ops ${card.operations.length}`,
+      `evidence ${card.evidence?.recordIds.length ?? 0}`,
+      `source ${card.sourceLabel}`,
+      card.kind === "bundle" ? "whole-bundle" : "single",
+    ];
+    if (wide && card.revision !== undefined) summaryParts.push(`rev ${card.revision}`);
+    if (!narrow) {
+      lines.push({
+        text: truncateToWidth(`  ${muted(summaryParts.join(" · "))}`, width, "…", false),
+        ownerKey: card.key,
+      });
     }
-    if (bundle === undefined) return;
-    const expanded = this.expandedBundles.has(entry.id);
-    const reason = bundle.reason?.trim() ?? "";
+
+    if (display.detail !== undefined && display.detail !== "") {
+      lines.push({
+        text: truncateToWidth(
+          `  ${theme.fg(stateColor(display.state), display.detail)}`,
+          width,
+          "…",
+          false,
+        ),
+        ownerKey: card.key,
+      });
+    }
+    const reason = card.reason?.trim() ?? "";
     if (reason !== "") {
-      if (expanded) {
-        this.appendWrapped(lines, `  ${muted("reason:")} `, reason, width, headerKey);
-      } else {
-        lines.push({
-          text: truncateToWidth(`  ${muted("reason:")} ${oneLine(reason)}`, width, "…", false),
-          ownerKey: headerKey,
-        });
-      }
+      lines.push({
+        text: truncateToWidth(`  ${muted("reason:")} ${oneLine(reason)}`, width, "…", false),
+        ownerKey: card.key,
+      });
     }
-    if (expanded) {
-      this.appendLabeledDetail(lines, "Full summary", bundle.summary, width, headerKey);
-      const metaText = `created ${bundle.createdAt} · updated ${bundle.updatedAt} · source ${bundle.source}`;
-      this.appendWrapped(lines, "  ", muted(metaText), width, headerKey);
+    const evidenceSummary =
+      card.evidence === undefined
+        ? ""
+        : card.evidence.recordIds.length > 0
+          ? `${card.evidence.recordIds.join(", ")}${card.evidence.note === undefined ? "" : ` · ${card.evidence.note}`}`
+          : (card.evidence.note ?? "");
+    if (evidenceSummary.trim() !== "") {
+      lines.push({
+        text: truncateToWidth(
+          `  ${muted("Evidence:")} ${oneLine(evidenceSummary)}`,
+          width,
+          "…",
+          false,
+        ),
+        ownerKey: card.key,
+      });
     }
-    if (bundle.operations.length === 0) {
+    if (card.risks.length > 0) {
+      lines.push({
+        text: truncateToWidth(`  ${muted("risk:")} ${card.risks.join(", ")}`, width, "…", false),
+        ownerKey: card.key,
+      });
+    }
+
+    for (let index = 0; index < card.operations.length; index += 1) {
+      const operation = card.operations[index];
+      if (operation === undefined) continue;
+      this.appendOperationLines(card, operation, index, lines, width, expanded, narrow);
+    }
+    if (card.operations.length === 0) {
       lines.push({
         text: truncateToWidth(`  ${muted("No operations in this bundle.")}`, width, "…", false),
-        ownerKey: headerKey,
+        ownerKey: card.key,
       });
-      return;
     }
-    for (let index = 0; index < bundle.operations.length; index += 1) {
-      const operation = bundle.operations[index];
-      if (operation === undefined) continue;
-      this.appendOperationLines(entry.id, operation, index, lines, width);
+
+    if (expanded) {
+      this.appendLabeledDetail(lines, "Full summary", card.summary, width, card.key);
+      const metaText = `created ${card.source.type === "review" ? card.source.item.createdAt : card.source.type === "bundle" ? (card.source.entry.bundle?.createdAt ?? "unknown") : card.source.item.createdAt} · source ${card.sourceLabel}${card.decision === undefined ? "" : ` · decision ${card.decision.outcome} by ${card.decision.by}`}`;
+      this.appendWrapped(lines, "  ", muted(metaText), width, card.key);
+      const evidenceText =
+        card.evidence === undefined || card.evidence.recordIds.length === 0
+          ? (card.evidence?.note ?? "(none)")
+          : `${card.evidence.recordIds.join(", ")}${card.evidence.note === undefined ? "" : ` · ${card.evidence.note}`}`;
+      this.appendWrapped(lines, `  ${muted("evidence:")} `, evidenceText, width, card.key);
+      if (card.risks.length > 0) {
+        this.appendWrapped(lines, `  ${muted("risks:")} `, card.risks.join(", "), width, card.key);
+      }
+      if (card.decision !== undefined) {
+        const decisionText = [
+          card.decision.outcome,
+          `by ${card.decision.by}`,
+          ...(card.decision.code === undefined ? [] : [`code ${card.decision.code}`]),
+          ...(card.decision.note === undefined ? [] : [`note ${card.decision.note}`]),
+          `at ${card.decision.at}`,
+        ].join(" · ");
+        this.appendWrapped(lines, `  ${muted("decision:")} `, decisionText, width, card.key);
+      }
     }
+
+    const actionHint =
+      card.kind === "bundle" ? "y confirm bundle · r reject" : "y confirm · r reject";
+    lines.push({
+      text: truncateToWidth(
+        `  ${muted(`[${actionHint}] [Enter ${expanded ? "collapse" : "expand"}]`)}`,
+        width,
+        "…",
+        false,
+      ),
+      ownerKey: card.key,
+    });
   }
 
   private appendOperationLines(
-    bundleId: string,
-    operation: BundleOperation,
+    card: Card,
+    operation: CardOperation,
     index: number,
     lines: LayoutLine[],
     width: number,
+    expanded: boolean,
+    narrow: boolean,
   ): void {
     const theme = this.options.theme;
     const muted = (text: string): string => theme.fg("muted", text);
-    const opKey = `bundle:${bundleId}#${index}`;
-    const expandedKey = `${bundleId}#${index}`;
-    const focused = this.cursorKey === opKey;
-    const expanded = this.expandedOps.has(expandedKey);
-    const cursor = focused ? theme.fg("accent", "❯") : " ";
-    const marker = expanded ? "▾" : "▸";
-    const label = `${index + 1}. ${operation.action} ${this.operationLabel(operation)}`;
+    const actionWord = operation.action;
+    const category = narrow || operation.category === undefined ? "" : ` · ${operation.category}`;
+    const diff = `+${operation.added}/-${operation.removed} lines`;
+    const label = `${index + 1}. ${actionWord} ${operation.target}${category}${narrow ? ` · ${diff}` : ""}`;
     lines.push({
-      text: truncateToWidth(
-        `${cursor} ${marker} ${theme.fg(focused ? "accent" : "toolTitle", label)}`,
-        width,
-        "…",
-        false,
-      ),
-      rowKey: opKey,
-      ownerKey: opKey,
-      toggleKey: `op-detail:${expandedKey}`,
-      toggleKind: "operation",
+      text: truncateToWidth(`  ${theme.fg("accent", label)}`, width, "…", false),
+      ownerKey: card.key,
     });
-    lines.push({
-      text: truncateToWidth(
-        `  ${muted("effect:")} ${this.effectText(operation)}`,
-        width,
-        "…",
-        false,
-      ),
-      ownerKey: opKey,
-    });
-    const description =
-      operation.action === "upsert" ||
-      operation.action === "create_domain" ||
-      operation.action === "update_domain"
-        ? operation.description
-        : undefined;
-    if (description !== undefined) {
-      this.appendLengthLine(lines, "description", description, this.descriptionLimit, width, opKey);
+    if (!narrow) {
+      lines.push({
+        text: truncateToWidth(
+          `    ${muted("diff:")} ${operation.diffSummary} (${diff}) · baseline ${baselineSummary(operation.baseline)}`,
+          width,
+          "…",
+          false,
+        ),
+        ownerKey: card.key,
+      });
     }
-    if (operation.action === "upsert") {
-      this.appendLengthLine(lines, "content", operation.content, this.contentLimit, width, opKey);
+    if (operation.description !== undefined) {
+      const preview = operation.description === "" ? "(none)" : oneLine(operation.description);
+      const status = `${operation.description.length}/${this.descriptionLimit}${operation.description.length > this.descriptionLimit ? " over limit" : ""}`;
+      lines.push({
+        text: truncateToWidth(`    ${muted(`desc (${status}):`)} ${preview}`, width, "…", false),
+        ownerKey: card.key,
+      });
+    }
+    if (operation.content !== undefined) {
+      const preview = operation.content === "" ? "(empty)" : oneLine(operation.content);
+      const status = `${operation.content.length}/${this.contentLimit}${operation.content.length > this.contentLimit ? " over limit" : ""}`;
+      lines.push({
+        text: truncateToWidth(`    ${muted(`content (${status}):`)} ${preview}`, width, "…", false),
+        ownerKey: card.key,
+      });
     }
     const reason = operation.reason?.trim() ?? "";
     if (reason !== "") {
       lines.push({
-        text: truncateToWidth(`  ${muted("reason:")} ${oneLine(reason)}`, width, "…", false),
-        ownerKey: opKey,
+        text: truncateToWidth(`    ${muted("reason:")} ${oneLine(reason)}`, width, "…", false),
+        ownerKey: card.key,
       });
     }
     if (!expanded) return;
-    if (description !== undefined) {
+    if (operation.description !== undefined) {
       this.appendLabeledDetail(
         lines,
-        `Full description (${description.length}/${this.descriptionLimit})`,
-        description === "" ? "(none)" : description,
+        `Full description (${operation.description.length}/${this.descriptionLimit})`,
+        operation.description === "" ? "(none)" : operation.description,
         width,
-        opKey,
+        card.key,
       );
     }
-    if (operation.action === "upsert") {
+    if (operation.content !== undefined) {
       this.appendLabeledDetail(
         lines,
         `Full content (${operation.content.length}/${this.contentLimit})`,
         operation.content === "" ? "(empty)" : operation.content,
         width,
-        opKey,
+        card.key,
       );
     }
-    if (reason !== "") {
-      this.appendLabeledDetail(lines, "Full reason", reason, width, opKey);
-    }
-    this.appendWrapped(lines, `  ${muted("baseline:")} `, operation.baseline, width, opKey);
-  }
-
-  private appendLengthLine(
-    lines: LayoutLine[],
-    label: "description" | "content",
-    value: string,
-    limit: number,
-    width: number,
-    ownerKey: string,
-  ): void {
-    const theme = this.options.theme;
-    const muted = (text: string): string => theme.fg("muted", text);
-    const over = value.length > limit;
-    const status = `${value.length}/${limit}${over ? " over limit" : ""}`;
-    const statusText = over ? theme.fg("warning", status) : status;
-    const preview =
-      value === "" ? (label === "description" ? "(none)" : "(empty)") : oneLine(value);
-    lines.push({
-      text: truncateToWidth(`  ${muted(label)} (${statusText}): ${preview}`, width, "…", false),
-      ownerKey,
-    });
+    if (reason !== "") this.appendLabeledDetail(lines, "Full reason", reason, width, card.key);
+    this.appendWrapped(lines, `    ${muted("baseline:")} `, operation.baseline, width, card.key);
   }
 
   private appendLabeledDetail(
@@ -661,10 +968,15 @@ export class PendingPanel implements Component {
     ownerKey: string,
   ): void {
     lines.push({
-      text: truncateToWidth(`  ${this.options.theme.fg("muted", `${label}:`)}`, width, "…", false),
+      text: truncateToWidth(
+        `    ${this.options.theme.fg("muted", `${label}:`)}`,
+        width,
+        "…",
+        false,
+      ),
       ownerKey,
     });
-    this.appendWrapped(lines, "    ", value, width, ownerKey);
+    this.appendWrapped(lines, "      ", value, width, ownerKey);
   }
 
   private appendWrapped(
@@ -691,58 +1003,23 @@ export class PendingPanel implements Component {
     }
   }
 
-  private operationLabel(operation: BundleOperation): string {
-    switch (operation.action) {
-      case "upsert":
-        return `${entryLocation(operation)}:${operation.name} · ${operation.category}`;
-      case "delete":
-        return this.deleteLabel(operation);
-      case "create_domain":
-      case "update_domain":
-        return operation.name;
-    }
-  }
-
-  private deleteLabel(operation: BundleDeleteOperation): string {
-    return `${entryLocation(operation)}:${operation.name}`;
-  }
-
-  private effectText(operation: BundleOperation): string {
-    const baseline = `baseline ${baselineSummary(operation.baseline)}`;
-    switch (operation.action) {
-      case "upsert":
-        return `${operation.baseline === "absent" ? "creates a new entry" : "replaces the existing entry"} · ${baseline}`;
-      case "delete":
-        return `deletes the existing entry · ${baseline}`;
-      case "create_domain":
-        return `creates a shared domain definition and activates it in this project · ${baseline}`;
-      case "update_domain":
-        return `updates the shared domain definition and activation · ${baseline}`;
-    }
-  }
-
-  private displayEntry(entry: PendingBundleEntry): {
+  private displayCard(card: Card): {
     readonly state: PendingBundleState;
     readonly detail: string | undefined;
   } {
-    const override = this.overrides.get(entry.id);
-    if (override !== undefined) {
-      return { state: override.state, detail: override.detail };
-    }
-    return { state: entry.state, detail: entry.detail };
+    const override = this.overrides.get(card.id);
+    if (override !== undefined) return { state: override.state, detail: override.detail };
+    return { state: card.state, detail: card.detail };
   }
 
-  private displayDetail(entry: PendingBundleEntry): string | undefined {
-    return this.displayEntry(entry).detail;
-  }
-
-  private bundleSummaryLine(): string {
+  private bundleSummaryLine(cards: readonly Card[]): string {
+    const bundleCards = cards.filter((card) => card.kind === "bundle");
     const counts = new Map<PendingBundleState, number>();
-    for (const entry of this.bundlesState) {
-      const state = this.displayEntry(entry).state;
+    for (const card of bundleCards) {
+      const state = this.displayCard(card).state;
       counts.set(state, (counts.get(state) ?? 0) + 1);
     }
-    const parts = [`bundles ${this.bundlesState.length}`, `pending ${counts.get("pending") ?? 0}`];
+    const parts = [`bundles ${bundleCards.length}`, `pending ${counts.get("pending") ?? 0}`];
     for (const state of STATE_ORDER) {
       if (state === "pending") continue;
       const count = counts.get(state);
@@ -787,177 +1064,262 @@ export class PendingPanel implements Component {
     return formatPendingBacklogWarning(this.itemsState, maxPending);
   }
 
-  private renderItem(item: PendingWrite, focused: boolean, width: number): string {
-    const theme = this.options.theme;
-    const cursor = focused ? theme.fg("accent", "❯") : " ";
-    const checkbox = this.checked.has(item.id)
-      ? theme.fg("success", "[x]")
-      : theme.fg("muted", "[ ]");
+  private cards(): Card[] {
+    const cards: Card[] = [];
+    const bundleById = new Map(this.bundlesState.map((entry) => [entry.id, entry]));
+    const legacyById = new Map(this.itemsState.map((item) => [item.id, item]));
+    const seen = new Set<string>();
+    for (const item of this.reviewItemsState) {
+      const entry = bundleById.get(item.id);
+      const legacy = legacyById.get(item.id);
+      const source: CardSource =
+        item.kind === "bundle"
+          ? {
+              type: "review",
+              item,
+              ...(entry === undefined ? {} : { entry }),
+              ...(legacy === undefined ? {} : { legacy }),
+            }
+          : {
+              type: "review",
+              item,
+              ...(entry === undefined ? {} : { entry }),
+              ...(legacy === undefined ? {} : { legacy }),
+            };
+      if (item.status !== "pending" && entry === undefined && legacy === undefined) continue;
+      cards.push(this.cardFromReview(item, source, entry, legacy));
+      seen.add(item.id);
+    }
+    for (const entry of this.bundlesState) {
+      if (seen.has(entry.id)) continue;
+      cards.push(this.cardFromBundleEntry(entry));
+      seen.add(entry.id);
+    }
+    for (const item of this.itemsState) {
+      if (seen.has(item.id)) continue;
+      cards.push(this.cardFromLegacy(item));
+      seen.add(item.id);
+    }
+    return cards;
+  }
+
+  private cardFromBundleEntry(entry: PendingBundleEntry): Card {
+    const bundle = entry.bundle;
+    if (bundle === undefined) {
+      return {
+        key: `bundle:${entry.id}`,
+        id: entry.id,
+        kind: "bundle",
+        source: { type: "bundle", entry },
+        title: "(unreadable bundle)",
+        summary: "(unreadable bundle)",
+        state: entry.state,
+        ...(entry.detail === undefined ? {} : { detail: entry.detail }),
+        ...(entry.revision === undefined ? {} : { revision: entry.revision }),
+        operations: [],
+        domains: [],
+        risks: entry.state === "quarantine" ? ["quarantine"] : [],
+        sourceLabel: "bundle",
+        unreadable: entry.unreadable === true,
+      };
+    }
+    const operations = bundle.operations.map(bundleOperationToCard);
+    return {
+      key: `bundle:${entry.id}`,
+      id: entry.id,
+      kind: "bundle",
+      source: { type: "bundle", entry },
+      title: oneLine(bundle.summary),
+      summary: oneLine(bundle.summary),
+      state: entry.state,
+      ...(entry.detail === undefined ? {} : { detail: entry.detail }),
+      ...(entry.revision === undefined ? {} : { revision: entry.revision }),
+      operations,
+      domains: domainsOf(operations),
+      ...(bundle.reason === undefined ? {} : { reason: bundle.reason }),
+      ...(bundle.evidence === undefined
+        ? {}
+        : {
+            evidence: {
+              recordIds: [...(bundle.evidence.recordIds ?? [])],
+              ...(bundle.evidence.note === undefined ? {} : { note: bundle.evidence.note }),
+            },
+          }),
+      risks:
+        entry.state === "quarantine" ? ["quarantine"] : entry.state === "stale" ? ["stale"] : [],
+      sourceLabel: bundle.source,
+      unreadable: entry.unreadable === true,
+    };
+  }
+
+  private cardFromReview(
+    item: ReviewItem,
+    source: CardSource,
+    entry?: PendingBundleEntry,
+    legacy?: PendingWrite,
+  ): Card {
+    const operations = item.operations.map(reviewOperationToCard);
+    const entryState = entry?.state;
+    const reviewState = reviewStatusState(item);
+    const state =
+      reviewState === "pending" && entryState !== undefined && entryState !== "pending"
+        ? entryState
+        : reviewState;
+    return {
+      key: `${item.kind === "bundle" ? "bundle" : "single"}:${item.id}`,
+      id: item.id,
+      kind: item.kind,
+      source: {
+        ...source,
+        ...(entry === undefined ? {} : { entry }),
+        ...(legacy === undefined ? {} : { legacy }),
+      },
+      title: item.kind === "single" ? reviewItemTitle(item) : oneLine(item.title),
+      summary: oneLine(item.summary),
+      state,
+      ...(entry?.detail === undefined ? {} : { detail: entry.detail }),
+      ...(item.quarantine === undefined ? {} : { detail: item.quarantine }),
+      revision: entry?.revision ?? item.revision,
+      operations,
+      domains: domainsOf(operations),
+      ...(item.reason === undefined ? {} : { reason: item.reason }),
+      ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
+      risks: item.risks ?? (state === "quarantine" ? ["quarantine"] : []),
+      ...(item.decision === undefined ? {} : { decision: item.decision }),
+      sourceLabel: [
+        item.source.kind,
+        ...(item.kind === "single" && item.status === "pending" && item.source.kind === "legacy"
+          ? ["proposal-only"]
+          : []),
+      ].join(" "),
+      unreadable: entry?.unreadable === true,
+    };
+  }
+
+  private cardFromLegacy(item: PendingWrite): Card {
+    const operations = [legacyOperation(item)];
     const tags: string[] = [item.origin];
     if (item.source !== undefined) tags.push(item.source);
     if (item.provenance !== undefined) tags.push(item.provenance);
     if (item.proposalOnly === true) tags.push("proposal-only");
-    const tagText = tags.length === 0 ? "" : ` ${theme.fg("muted", `[${tags.join(" ")}]`)}`;
-    const id = theme.fg(focused ? "accent" : "toolTitle", item.id);
-    const line = `${cursor} ${checkbox} ${id}${tagText} ${item.description}`;
-    return truncateToWidth(line, width, "…", false);
+    return {
+      key: `single:${item.id}`,
+      id: item.id,
+      kind: "single",
+      source: { type: "legacy", item },
+      title: oneLine(item.description),
+      summary: oneLine(item.description),
+      state: "pending",
+      revision: item.createdAt,
+      operations,
+      domains: domainsOf(operations),
+      ...(item.evidence === undefined ? {} : { evidence: { recordIds: [], note: item.evidence } }),
+      risks: [],
+      sourceLabel: tags.join(" "),
+      unreadable: false,
+    };
   }
 
-  private selectableRows(): SelectableRow[] {
-    const rows: SelectableRow[] = [];
-    for (const entry of this.bundlesState) {
-      rows.push({ kind: "bundle", key: `bundle:${entry.id}`, bundleId: entry.id, entry });
-      if (entry.bundle === undefined) continue;
-      for (let index = 0; index < entry.bundle.operations.length; index += 1) {
-        rows.push({
-          kind: "operation",
-          key: `bundle:${entry.id}#${index}`,
-          bundleId: entry.id,
-          entry,
-          operationIndex: index,
-        });
-      }
-    }
-    for (const item of this.itemsState) {
-      rows.push({ kind: "legacy", key: `legacy:${item.id}`, item });
-    }
-    return rows;
+  private currentCard(): Card | undefined {
+    return this.cards().find((card) => card.key === this.cursorKey);
   }
 
-  private currentRow(): SelectableRow | undefined {
-    return this.selectableRows().find((row) => row.key === this.cursorKey);
-  }
-
-  private handleLegacyInput(data: string, item: PendingWrite): void {
-    if (data === " ") {
-      this.toggleLegacy(item);
-      return;
-    }
-    if (data === "a") {
-      this.toggleAll();
-      return;
-    }
-    if (this.options.keybindings.matches(data, "tui.select.confirm") || data === "y") {
-      void this.runItems([item], "confirm");
-      return;
-    }
-    if (data === "r") {
-      void this.runItems([item], "reject");
-      return;
-    }
-    if (data === "c") {
-      void this.runMarked("confirm");
-      return;
-    }
-    if (data === "x") void this.runMarked("reject");
-  }
-
-  private handleBundleInput(
-    data: string,
-    row: Extract<SelectableRow, { kind: "bundle" | "operation" }>,
-  ): void {
-    if (data === " " || data === "d") {
-      if (row.kind === "bundle") {
-        if (row.entry.bundle !== undefined) this.toggleBundleExpansion(row.bundleId);
-      } else {
-        this.toggleOperationExpansion(row.bundleId, row.operationIndex);
-      }
-      return;
-    }
-    if (this.options.keybindings.matches(data, "tui.select.confirm")) {
-      if (row.kind === "bundle") void this.runBundle(row.entry, "confirm");
-      else this.toggleOperationExpansion(row.bundleId, row.operationIndex);
-      return;
-    }
-    if (data === "y" || data === "c") {
-      void this.runBundle(row.entry, "confirm");
-      return;
-    }
-    if (data === "r" || data === "x") void this.runBundle(row.entry, "reject");
-  }
-
-  private toggleBundleExpansion(bundleId: string): void {
-    if (this.expandedBundles.has(bundleId)) this.expandedBundles.delete(bundleId);
-    else this.expandedBundles.add(bundleId);
+  private toggleExpansion(cardKey: string): void {
+    if (this.expandedCards.has(cardKey)) this.expandedCards.delete(cardKey);
+    else this.expandedCards.add(cardKey);
     this.requestRender();
   }
 
-  private toggleOperationExpansion(bundleId: string, operationIndex: number): void {
-    const key = `${bundleId}#${operationIndex}`;
-    if (this.expandedOps.has(key)) this.expandedOps.delete(key);
-    else this.expandedOps.add(key);
-    this.requestRender();
-  }
-
-  private toggleLegacy(item: PendingWrite): void {
-    if (this.checked.has(item.id)) this.checked.delete(item.id);
-    else this.checked.add(item.id);
+  private toggleMark(card: Card): void {
+    if (this.checked.has(card.id)) this.checked.delete(card.id);
+    else this.checked.add(card.id);
     this.requestRender();
   }
 
   private toggleByTarget(kind: ToggleKind | undefined, key: string): void {
-    if (kind === "bundle") {
-      const id = key.startsWith("bundle-detail:") ? key.slice("bundle-detail:".length) : key;
-      if (this.bundlesState.some((entry) => entry.id === id && entry.bundle !== undefined)) {
-        this.toggleBundleExpansion(id);
-      }
-      return;
-    }
-    if (kind === "operation") {
-      const raw = key.startsWith("op-detail:") ? key.slice("op-detail:".length) : key;
-      const separator = raw.lastIndexOf("#");
-      if (separator <= 0) return;
-      const id = raw.slice(0, separator);
-      const index = Number.parseInt(raw.slice(separator + 1), 10);
-      if (Number.isInteger(index)) this.toggleOperationExpansion(id, index);
+    if (kind === "card") {
+      const cardKey = key.startsWith("card:") ? key.slice("card:".length) : key;
+      if (this.cards().some((card) => card.key === cardKey)) this.toggleExpansion(cardKey);
       return;
     }
     if (kind === "legacyMark") {
       const id = key.startsWith("legacy-mark:") ? key.slice("legacy-mark:".length) : key;
-      const item = this.itemsState.find((candidate) => candidate.id === id);
-      if (item !== undefined) this.toggleLegacy(item);
+      const card = this.cards().find((candidate) => candidate.id === id);
+      if (card !== undefined) this.toggleMark(card);
     }
   }
 
   private toggleAll(): void {
-    const allChecked = this.itemsState.every((item) => this.checked.has(item.id));
+    const singles = this.cards().filter((card) => card.kind === "single");
+    const allChecked = singles.every((card) => this.checked.has(card.id));
     if (allChecked) {
-      for (const item of this.itemsState) this.checked.delete(item.id);
+      for (const card of singles) this.checked.delete(card.id);
     } else {
-      for (const item of this.itemsState) this.checked.add(item.id);
+      for (const card of singles) this.checked.add(card.id);
     }
     this.requestRender();
   }
 
   private async runMarked(action: "confirm" | "reject"): Promise<void> {
-    const marked = this.itemsState.filter((item) => this.checked.has(item.id));
-    if (marked.length === 0) {
+    const cards = this.cards().filter(
+      (card) => card.kind === "single" && this.checked.has(card.id),
+    );
+    if (cards.length === 0) {
       this.result = { ok: false, message: "No items marked; press space to mark items first." };
       this.requestRender();
       return;
     }
-    await this.runItems(marked, action);
+    await this.runCards(cards, action);
   }
 
-  private async runItems(
-    items: readonly PendingWrite[],
+  private async runCard(
+    card: Card,
     action: "confirm" | "reject",
+    rejection?: RejectionInput,
   ): Promise<void> {
-    if (this.busy || items.length === 0) return;
-    this.busy = true;
+    await this.runCards([card], action, rejection);
+  }
+
+  private async runCards(
+    cards: readonly Card[],
+    action: "confirm" | "reject",
+    rejection?: RejectionInput,
+  ): Promise<void> {
+    if (this.busy || cards.length === 0) return;
     const results: Array<{ id: string; outcome: PendingActionResult }> = [];
-    for (const item of items) {
+    for (const card of cards) {
+      const blocked = this.blockedAction(card, action);
+      if (blocked !== undefined) {
+        results.push({ id: card.id, outcome: { ok: false, message: blocked } });
+        continue;
+      }
+      this.busy = true;
+      this.requestRender();
       let outcome: PendingActionResult;
       try {
-        outcome =
-          action === "confirm" ? await this.options.confirm(item) : await this.options.reject(item);
+        outcome = await this.executeCard(card, action, rejection);
       } catch (error) {
         outcome = {
           ok: false,
-          message: `Pending write ${item.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+          message:
+            card.kind === "bundle"
+              ? `Proposal bundle ${card.id} failed: ${error instanceof Error ? error.message : String(error)}`
+              : `Pending write ${card.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+          state: "error",
         };
       }
-      results.push({ id: item.id, outcome });
+      if (outcome.ok) {
+        this.overrides.delete(card.id);
+        this.checked.delete(card.id);
+      } else {
+        const state = outcome.state ?? "error";
+        this.overrides.set(card.id, {
+          state,
+          ...(outcome.message === undefined ? {} : { detail: outcome.message }),
+          ...(card.revision === undefined ? {} : { revision: card.revision }),
+        });
+      }
+      results.push({ id: card.id, outcome });
       try {
         await this.options.onChanged?.();
       } catch {
@@ -976,132 +1338,141 @@ export class PendingPanel implements Component {
     }
     this.requestRender();
     const allOk = results.every((entry) => entry.outcome.ok);
-    if (this.selectableRows().length === 0 && allOk) this.finish();
+    if (this.cards().length === 0 && allOk) this.finish();
   }
 
-  private blockedBundleAction(
-    entry: PendingBundleEntry,
+  private async executeCard(
+    card: Card,
     action: "confirm" | "reject",
-    state: PendingBundleState,
-  ): string | undefined {
-    const verb = action === "confirm" ? "confirmed" : "rejected";
-    if (entry.bundle === undefined) {
-      if (entry.unreadable === true) {
-        return `Bundle ${entry.id} is invalid and cannot be ${verb}; repair or remove the active bundle file.`;
+    rejection?: RejectionInput,
+  ): Promise<PendingActionResult> {
+    const source = card.source;
+    if (source.type === "legacy") {
+      return action === "confirm"
+        ? this.options.confirm(source.item)
+        : this.options.reject(source.item, rejection);
+    }
+    if (source.type === "bundle") {
+      const callback =
+        action === "confirm" ? this.options.confirmBundle : this.options.rejectBundle;
+      if (callback === undefined) {
+        return { ok: false, message: "Bundle actions are not configured." };
       }
-      return `Bundle ${entry.id} is invalid and cannot be ${verb}.`;
+      if (action === "confirm") {
+        return (callback as (entry: PendingBundleEntry) => Promise<PendingActionResult>)(
+          source.entry,
+        );
+      }
+      return (
+        callback as (
+          entry: PendingBundleEntry,
+          rejection?: RejectionInput,
+        ) => Promise<PendingActionResult>
+      )(source.entry, rejection);
     }
-    if (state === "invalid" && action === "confirm") {
-      return `Bundle ${entry.id} is invalid and cannot be ${verb}.`;
+    // review item
+    if (source.legacy !== undefined) {
+      return action === "confirm"
+        ? this.options.confirm(source.legacy)
+        : this.options.reject(source.legacy, rejection);
     }
-    if (entry.bundle.status === "refused" || state === "refused") {
-      return `Bundle ${entry.id} was already refused; there is nothing to ${action}.`;
+    if (source.item.kind === "bundle" && source.entry !== undefined) {
+      if (action === "confirm") {
+        const callback = this.options.confirmBundle;
+        if (callback === undefined)
+          return { ok: false, message: "Bundle actions are not configured." };
+        return callback(source.entry);
+      }
+      const callback = this.options.rejectBundle;
+      if (callback === undefined)
+        return { ok: false, message: "Bundle actions are not configured." };
+      return callback(source.entry, rejection);
     }
-    if (state === "quarantine" && action === "confirm") {
-      return `Bundle ${entry.id} is quarantined by the memory safety scan; reject it or review the source before confirming.`;
+    if (action === "confirm") {
+      const callback = this.options.confirmReviewItem;
+      if (callback === undefined)
+        return { ok: false, message: "Review item actions are not configured." };
+      return callback(source.item);
+    }
+    const callback = this.options.rejectReviewItem;
+    if (callback === undefined)
+      return { ok: false, message: "Review item actions are not configured." };
+    return callback(source.item, rejection);
+  }
+
+  private blockedAction(card: Card, action: "confirm" | "reject"): string | undefined {
+    const display = this.displayCard(card);
+    const verb = action === "confirm" ? "confirmed" : "rejected";
+    const label = card.kind === "bundle" ? "Bundle" : "Item";
+    if (card.unreadable) {
+      if (action === "confirm") {
+        return `Bundle ${card.id} is invalid and cannot be ${verb}; repair or remove the active bundle file.`;
+      }
+      return `Bundle ${card.id} is invalid and cannot be ${verb}.`;
+    }
+    if (display.state === "invalid" && (action === "confirm" || card.unreadable)) {
+      return `${label} ${card.id} is invalid and cannot be ${verb}.`;
+    }
+    if (display.state === "refused") {
+      return `${label} ${card.id} was already refused; there is nothing to ${action}.`;
+    }
+    if (display.state === "rejected") {
+      return `${label} ${card.id} was already rejected; there is nothing to ${action}.`;
+    }
+    if (display.state === "applied") {
+      return `${label} ${card.id} was already applied; there is nothing to ${action}.`;
+    }
+    if (display.state === "quarantine" && action === "confirm") {
+      return `Bundle ${card.id} is quarantined by the memory safety scan; reject it or review the source before confirming.`;
     }
     return undefined;
   }
 
-  private async runBundle(entry: PendingBundleEntry, action: "confirm" | "reject"): Promise<void> {
-    if (this.busy) return;
-    const display = this.displayEntry(entry);
-    const blocked = this.blockedBundleAction(entry, action, display.state);
-    if (blocked !== undefined) {
-      this.result = { ok: false, message: blocked };
-      this.requestRender();
-      return;
-    }
-    const callback = action === "confirm" ? this.options.confirmBundle : this.options.rejectBundle;
-    if (callback === undefined) {
-      this.result = { ok: false, message: "Bundle actions are not configured." };
-      this.requestRender();
-      return;
-    }
-    this.busy = true;
-    let outcome: PendingActionResult;
-    try {
-      outcome = await callback(entry);
-    } catch (error) {
-      outcome = {
-        ok: false,
-        message: `Proposal bundle ${entry.id} failed: ${error instanceof Error ? error.message : String(error)}`,
-        state: "error",
-      };
-    }
-    if (outcome.ok) {
-      this.overrides.delete(entry.id);
-    } else {
-      const state = outcome.state ?? "error";
-      this.overrides.set(entry.id, {
-        state,
-        ...(outcome.message === undefined ? {} : { detail: outcome.message }),
-        ...(entry.revision === undefined ? {} : { revision: entry.revision }),
-      });
-    }
-    try {
-      await this.options.onChanged?.();
-    } catch {
-      // A status refresh failure must not hide the bundle action result.
-    }
-    this.syncSources();
-    this.busy = false;
-    this.result = outcome;
-    this.requestRender();
-    if (outcome.ok && this.selectableRows().length === 0) this.finish();
-  }
-
   private syncSources(): void {
-    const oldRows = this.selectableRows();
+    const oldCards = this.cards();
     const oldIndex = Math.max(
       0,
-      oldRows.findIndex((row) => row.key === this.cursorKey),
+      oldCards.findIndex((card) => card.key === this.cursorKey),
     );
     this.itemsState = [...this.options.getItems()];
     this.bundlesState = [...(this.options.getBundles?.() ?? [])];
+    this.reviewItemsState = [...(this.options.getReviewItems?.() ?? [])];
     this.meta = this.options.getMeta?.();
-    const liveLegacy = new Set(this.itemsState.map((item) => item.id));
+    const liveCards = this.cards();
+    const liveIds = new Set(liveCards.map((card) => card.id));
     for (const id of [...this.checked]) {
-      if (!liveLegacy.has(id)) this.checked.delete(id);
+      if (!liveIds.has(id)) this.checked.delete(id);
     }
-    const liveBundles = new Set(
-      this.bundlesState.filter((entry) => entry.bundle !== undefined).map((entry) => entry.id),
-    );
-    for (const id of [...this.expandedBundles]) {
-      if (!liveBundles.has(id)) this.expandedBundles.delete(id);
-    }
-    for (const key of [...this.expandedOps]) {
-      const separator = key.lastIndexOf("#");
-      const id = separator < 0 ? key : key.slice(0, separator);
-      if (!liveBundles.has(id)) this.expandedOps.delete(key);
+    const liveKeys = new Set(liveCards.map((card) => card.key));
+    for (const key of [...this.expandedCards]) {
+      if (!liveKeys.has(key)) this.expandedCards.delete(key);
     }
     for (const [id, override] of [...this.overrides]) {
-      const entry = this.bundlesState.find((candidate) => candidate.id === id);
-      if (entry === undefined || override.revision !== entry.revision) this.overrides.delete(id);
+      const card = liveCards.find((candidate) => candidate.id === id);
+      if (card === undefined || override.revision !== card.revision) this.overrides.delete(id);
     }
-    const newRows = this.selectableRows();
-    if (newRows.length === 0) {
+    if (liveCards.length === 0) {
       this.cursorKey = undefined;
       this.scrollStart = 0;
       this.centerCursor = false;
       this.manualScroll = false;
       return;
     }
-    if (this.cursorKey === undefined || !newRows.some((row) => row.key === this.cursorKey)) {
-      const index = Math.min(oldIndex, newRows.length - 1);
-      this.cursorKey = newRows[index]?.key;
+    if (this.cursorKey === undefined || !liveKeys.has(this.cursorKey)) {
+      const index = Math.min(oldIndex, liveCards.length - 1);
+      this.cursorKey = liveCards[index]?.key;
       this.centerCursor = true;
       this.manualScroll = false;
     }
   }
 
   private moveCursor(delta: number): void {
-    const rows = this.selectableRows();
-    if (rows.length === 0) return;
-    const current = rows.findIndex((row) => row.key === this.cursorKey);
+    const cards = this.cards();
+    if (cards.length === 0) return;
+    const current = cards.findIndex((card) => card.key === this.cursorKey);
     const base = Math.max(current, 0);
-    const next = (base + delta + rows.length) % rows.length;
-    this.cursorKey = rows[next]?.key;
+    const next = (base + delta + cards.length) % cards.length;
+    this.cursorKey = cards[next]?.key;
     this.centerCursor = true;
     this.manualScroll = false;
     this.requestRender();

@@ -12,6 +12,8 @@ import type { MemoryFailure } from "./store.js";
 
 export type PendingBundleState =
   | "pending"
+  | "applied"
+  | "rejected"
   | "refused"
   | "stale"
   | "invalid"
@@ -79,13 +81,15 @@ export function quarantineFindingForBundle(bundle: ProposalBundle): QuarantineFi
 const STATE_RANK: Record<PendingBundleState, number> = {
   pending: 0,
   quarantine: 1,
-  refused: 2,
-  stale: 3,
-  invalid: 4,
-  conflict: 5,
-  busy: 6,
-  "rolled-back": 7,
-  error: 8,
+  rejected: 2,
+  refused: 3,
+  applied: 4,
+  stale: 5,
+  invalid: 6,
+  conflict: 7,
+  busy: 8,
+  "rolled-back": 9,
+  error: 10,
 };
 
 /** Map a bundle transaction failure onto the panel's visible state label. */

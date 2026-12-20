@@ -34,7 +34,8 @@ export async function resolvePendingViaPanel(
     timeout: 5_000,
   });
   const panel = ctx.testUi.customComponents[start] as PendingPanelHandle;
-  panel.handleInput(action === "confirm" ? "\r" : "r");
+  panel.handleInput(action === "confirm" ? "y" : "r");
+  if (action === "reject") panel.handleInput("0");
   await vi.waitFor(() => expect(panel.resultMessage).toBeDefined(), { timeout: 5_000 });
   const ok = panel.isFinished;
   const message = panel.resultMessage ?? "";

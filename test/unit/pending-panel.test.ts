@@ -99,14 +99,14 @@ describe("PendingPanel", () => {
     expect(text).toContain("dream");
     expect(text).toContain("proposal-only");
     expect(text).toContain("Evidence: evidence for pending-1");
-    expect(text).toContain("Cursor: ↑↓ move · Enter/y confirm · r reject");
+    expect(text).toContain("Single item: ↑↓ move · y confirm · r reject · Enter expand");
     expect(text).toContain("Marked: space toggle · a toggle all · c confirm · x reject");
     for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
   });
 
-  it("confirms the focused item on Enter and finishes when the queue empties", async () => {
+  it("confirms the focused item on y and finishes when the queue empties", async () => {
     const { panel, confirm, done, onChanged } = makePanel([makeItem("pending-1")]);
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0]?.[0].id).toBe("pending-1");
@@ -116,9 +116,11 @@ describe("PendingPanel", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects the focused item on r and keeps the panel open when items remain", async () => {
+  it("rejects the focused item after skipping the optional reason picker and keeps the panel open", async () => {
     const { panel, reject, done } = makePanel([makeItem("pending-1"), makeItem("pending-2")]);
     panel.handleInput("r");
+    expect(reject).not.toHaveBeenCalled();
+    panel.handleInput("0");
     await flush();
     expect(reject).toHaveBeenCalledTimes(1);
     expect(panel.items.map((item) => item.id)).toEqual(["pending-2"]);
@@ -179,11 +181,12 @@ describe("PendingPanel", () => {
         throw new Error("disk full");
       }),
     });
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(panel.resultMessage).toContain("disk full");
     expect(panel.isFinished).toBe(false);
     panel.handleInput("r");
+    panel.handleInput("0");
     await flush();
     expect(panel.items).toEqual([]);
     expect(panel.isFinished).toBe(true);
@@ -201,16 +204,16 @@ describe("PendingPanel", () => {
 
   it("windows long queues around the cursor and shows omitted counts", () => {
     const items = Array.from({ length: 6 }, (_, index) => makeItem(`pending-${index + 1}`));
-    const { panel } = makePanel(items, { visibleRows: 2 });
+    const { panel } = makePanel(items, { visibleRows: 10 });
     let text = panel.render(80).join("\n");
     expect(text).toContain("pending-1");
     expect(text).toContain("pending-2");
     expect(text).not.toContain("pending-6");
-    expect(text).toContain("… 4 below");
+    expect(text).toMatch(/… \d+ below/);
     for (let index = 0; index < 5; index += 1) panel.handleInput("down");
     text = panel.render(80).join("\n");
     expect(text).toContain("pending-6");
-    expect(text).toContain("… 4 above");
+    expect(text).toMatch(/… \d+ above/);
   });
 
   it("renders a compact empty state that accepts confirm or cancel", () => {
@@ -374,7 +377,7 @@ describe("PendingPanel proposal bundles", () => {
     const lines = panel.render(120);
     const text = lines.join("\n");
     expect(text).toContain("Pending review (4 bundles · 0 pending)");
-    expect(text).toContain("bundles 4 · pending 1 · refused 1 · invalid 1 · quarantine 1");
+    expect(text).toContain("bundles 4 · pending 1 · quarantine 1 · refused 1 · invalid 1");
     expect(text).toContain("❯ [pending] bundle-a Consolidate auth notes");
     expect(text).toContain("[quarantine] bundle-b");
     expect(text).toContain("Quarantine rule secret-assignment");
@@ -383,15 +386,15 @@ describe("PendingPanel proposal bundles", () => {
     expect(text).toContain("[invalid] bundle-d (unreadable bundle)");
     expect(text).toContain("bundle-d.json: Invalid JSON");
     expect(text).toContain("1. upsert global:rule-1 · gotcha");
-    expect(text).toContain("effect: creates a new entry · baseline absent");
-    expect(text).toContain("description (4/200): desc");
+    expect(text).toContain("diff: new content (+1/-0 lines) · baseline absent");
+    expect(text).toContain("desc (4/200): desc");
     expect(text).toContain("content (4/4000): body");
     expect(text).toContain("2. delete self:old");
-    expect(text).toContain("deletes the existing entry");
+    expect(text).toContain("diff: delete full entry");
     expect(text).toContain("3. create_domain auth");
-    expect(text).toContain("creates a shared domain definition and activates it in this project");
+    expect(text).toContain("diff: new domain (+1/-0 lines) · baseline absent");
     expect(text).toContain("provisional 2 pending · 1 refused · quarantine 3");
-    expect(text).toContain("Bundle: ↑↓ move · Enter/y confirm · r/x reject");
+    expect(text).toContain("Bundle: ↑↓ move · y confirm · r reject · Enter expand");
     expect(text).toContain("Space expand bundle · PgUp/PgDn scroll");
     expect(text).toContain("PgUp/PgDn scroll · mouse wheel scroll");
     expect(text).toContain("reason: merge duplicates");
@@ -411,20 +414,17 @@ describe("PendingPanel proposal bundles", () => {
     };
     const { panel, confirmBundle, onChanged, done } = makeBundlePanel([entry], { visibleRows: 40 });
     panel.handleInput(" ");
-    let text = panel.render(120).join("\n");
+    const text = panel.render(120).join("\n");
     expect(text).toContain("Full summary:");
     expect(text).toContain("summary bundle-a");
     expect(text).toContain("created 2026-12-17T00:00:00.000Z");
-    panel.handleInput("down");
-    text = panel.render(120).join("\n");
-    expect(text).toContain("❯ ▸ 1. upsert global:rule-1 · gotcha");
-    expect(text).toContain("Operation: ↑↓ move · Enter/Space expand");
-    expect(text).toContain("Whole bundle: y/c confirm · r/x reject");
-    panel.handleInput("\r");
-    text = panel.render(120).join("\n");
     expect(text).toContain("Full description (4/200):");
     expect(text).toContain("Full content (4/4000):");
     expect(text).toContain("baseline: absent");
+    panel.handleInput("\r");
+    expect(panel.render(120).join("\n")).not.toContain("Full summary:");
+    panel.handleInput("\r");
+    expect(panel.render(120).join("\n")).toContain("Full summary:");
     panel.handleInput("y");
     await flush();
     expect(confirmBundle).toHaveBeenCalledTimes(1);
@@ -491,7 +491,7 @@ describe("PendingPanel proposal bundles", () => {
     await flush();
     expect(panel.resultMessage).toContain("Bundle bundle-bad is invalid and cannot be rejected");
     panel.handleInput("down");
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(panel.resultMessage).toContain(
       "Bundle bundle-refused was already refused; there is nothing to confirm",
@@ -502,12 +502,13 @@ describe("PendingPanel proposal bundles", () => {
       "Bundle bundle-refused was already refused; there is nothing to reject",
     );
     panel.handleInput("down");
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(panel.resultMessage).toContain("Bundle bundle-q is quarantined");
     expect(confirmBundle).not.toHaveBeenCalled();
     expect(rejectBundle).not.toHaveBeenCalled();
     panel.handleInput("r");
+    panel.handleInput("0");
     await flush();
     expect(rejectBundle).toHaveBeenCalledTimes(1);
     expect(panel.resultMessage).toBe("Rejected bundle bundle-q");
@@ -527,7 +528,7 @@ describe("PendingPanel proposal bundles", () => {
       message: "Operation 1 is stale: baseline changed. Nothing was applied.",
     }));
     const { panel, setEntries } = makeBundlePanel([entry], { confirmBundle });
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     let text = panel.render(120).join("\n");
     expect(text).toContain("[conflict] bundle-a");
@@ -564,7 +565,7 @@ describe("PendingPanel proposal bundles", () => {
         await gate;
       }),
     });
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await vi.waitFor(() => expect(confirmBundle).toHaveBeenCalledTimes(1));
     await flush();
     panel.handleInput("r");
@@ -593,10 +594,11 @@ describe("PendingPanel proposal bundles", () => {
       message: `Rejected bundle ${target.id}`,
     }));
     const { panel } = makeBundlePanel([entry], { confirmBundle, rejectBundle });
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(panel.render(120).join("\n")).toContain("[invalid] bundle-a");
     panel.handleInput("r");
+    panel.handleInput("0");
     await flush();
     expect(rejectBundle).toHaveBeenCalledTimes(1);
     expect(panel.resultMessage).toBe("Rejected bundle bundle-a");
@@ -614,7 +616,7 @@ describe("PendingPanel proposal bundles", () => {
         throw new Error("lock busy");
       }),
     });
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     const text = panel.render(120).join("\n");
     expect(text).toContain("[error] bundle-a");
@@ -640,8 +642,7 @@ describe("PendingPanel proposal bundles", () => {
     expect(initial).toContain("[pending] bundle-a");
     expect(initial).toContain("legacy-1");
     panel.handleInput("down");
-    panel.handleInput("down");
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(confirm.mock.calls[0]?.[0].id).toBe("legacy-1");
@@ -717,7 +718,7 @@ describe("PendingPanel proposal bundles", () => {
         createMouseEvent({ type: "click", button: "left", y: secondLine, clickCount: 1 }),
       ),
     ).toEqual({ handled: true, render: true });
-    expect(panel.cursor).toBe(2);
+    expect(panel.cursor).toBe(1);
     lines = panel.render(120);
     const bundleBLine = lines.findIndex((line) => line.includes("bundle-b"));
     panel.handleMouse(

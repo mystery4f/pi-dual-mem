@@ -747,7 +747,7 @@ describe("/dual-mem pending queue", () => {
 });
 
 describe("/dual-mem pending panel", () => {
-  it("opens the panel, confirms the focused item on Enter and notifies when empty", async () => {
+  it("opens the panel, confirms the focused item on y and notifies when empty", async () => {
     const { fake, ctx } = await setup({ writePolicy: { global: "confirm" } });
     const upsert = fake.tools.get("dual_mem_upsert");
     await upsert?.execute(
@@ -766,7 +766,7 @@ describe("/dual-mem pending panel", () => {
     const rendered = panel.render(100).join("\n");
     expect(rendered).toContain("Pending writes (1)");
     expect(rendered).toContain("pending-1");
-    panel.handleInput("\r");
+    panel.handleInput("y");
     expect(await running).toContain("No pending writes.");
     expect(await runCommand(fake, ctx, "status")).toContain("pending: 0");
   });
@@ -842,7 +842,7 @@ describe("/dual-mem pending panel", () => {
       value: "confirmed",
       archive: true,
     }));
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await vi.waitFor(() => expect(panel.render(120).join("\n")).toContain("is stale"), {
       timeout: 5_000,
     });
@@ -877,6 +877,7 @@ describe("/dual-mem pending panel", () => {
     };
     await provisionalStore.markRefused("shared-panel-project", second.id);
     panel2.handleInput("r");
+    panel2.handleInput("0");
     await vi.waitFor(() => expect(panel2.render(120).join("\n")).toContain("is stale"), {
       timeout: 5_000,
     });

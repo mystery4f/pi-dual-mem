@@ -93,6 +93,7 @@ import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
+import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
@@ -173,6 +174,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const captureStore = new CaptureStore(config.dataDir);
   const provisionalStore = new ProvisionalStore(config.dataDir);
   const bundleStore = new BundleStore(config.dataDir);
+  const reviewStore = new ReviewStore(config.dataDir);
   const coordinatorStore = new DreamCoordinatorStore(config.dataDir);
   const projectStateStore = new DreamProjectStateStore(config.dataDir);
   const manualRequestStore = new DreamManualRequestStore(config.dataDir);
@@ -273,6 +275,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     captureStore.configure(next.dataDir);
     provisionalStore.configure(next.dataDir);
     bundleStore.configure(next.dataDir);
+    reviewStore.configure(next.dataDir);
     nightlyStore.configure(next.dataDir);
     coordinatorStore.configure(next.dataDir);
     projectStateStore.configure(next.dataDir);
@@ -1649,6 +1652,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     changeLog,
     pendingWrites,
     bundleStore,
+    reviewStore,
     provisionalStore,
     reconcilePending: async (ctx) => {
       await reconcilePending(ctx);

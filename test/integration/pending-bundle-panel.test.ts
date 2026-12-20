@@ -144,9 +144,9 @@ describe("pending review bundle panel", () => {
     expect(rendered).toContain("Pending review (1 bundle · 0 pending)");
     expect(rendered).toContain(`[pending] ${id} Add pnpm rule`);
     expect(rendered).toContain("1. upsert global:pnpm-rule · convention");
-    expect(rendered).toContain("creates a new entry · baseline absent");
-    expect(rendered).toContain("Bundle: ↑↓ move · Enter/y confirm · r/x reject");
-    panel.handleInput("\r");
+    expect(rendered).toContain("diff: new content (+1/-0 lines) · baseline absent");
+    expect(rendered).toContain("Bundle: ↑↓ move · y confirm · r reject · Enter expand");
+    panel.handleInput("y");
     await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
     expect(panel.resultMessage).toContain(`Confirmed bundle ${id}`);
     expect(panel.resultMessage).toContain("applied 1 operation(s)");
@@ -172,10 +172,11 @@ describe("pending review bundle panel", () => {
     ]);
     const { panel, running } = await openPending(env);
     panel.handleInput("r");
+    panel.handleInput("0");
     await vi.waitFor(() => expect(panel.resultMessage).toContain(`Rejected bundle ${id}`), {
       timeout: 5_000,
     });
-    expect(panel.render(140).join("\n")).toContain(`[refused] ${id}`);
+    expect(panel.render(140).join("\n")).toContain(`[rejected] ${id}`);
     expect(panel.isFinished).toBe(false);
     panel.handleInput("\x1b");
     await running;
@@ -232,7 +233,7 @@ describe("pending review bundle panel", () => {
     );
     expect(direct?.isError).not.toBe(true);
     const { panel, running } = await openPending(env);
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await vi.waitFor(() => expect(panel.resultMessage).toContain("is stale"), {
       timeout: 5_000,
     });
@@ -257,7 +258,7 @@ describe("pending review bundle panel", () => {
     ]);
     const { panel, running } = await openPending(env);
     expect(panel.render(120).join("\n")).toContain("create_domain bundle-domain");
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
     expect(panel.resultMessage).toContain(`Confirmed bundle ${id}`);
     expect(panel.resultMessage).toContain("config updated");
@@ -326,7 +327,7 @@ describe("pending review bundle panel", () => {
     const rendered = panel.render(140).join("\n");
     expect(rendered).toContain("[invalid] bundle-broken");
     expect(rendered).toContain("bundle-broken.json");
-    panel.handleInput("\r");
+    panel.handleInput("y");
     await flush();
     expect(panel.resultMessage).toContain(
       "Bundle bundle-broken is invalid and cannot be confirmed",
