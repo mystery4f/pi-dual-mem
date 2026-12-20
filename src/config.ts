@@ -819,6 +819,8 @@ export interface LoadConfigInput {
   readonly agentDir?: string;
   /** Project root; without it no project config file is read. */
   readonly cwd?: string;
+  /** Do not create files or directories while loading (used by read-only doctor). */
+  readonly readOnly?: boolean;
 }
 
 /** The user config file path inside a pi agent directory. */
@@ -915,7 +917,7 @@ export function loadConfig(input: LoadConfigInput = {}): DualMemConfig {
   const detected = [
     ...detectBuiltInDomains({ cwd: input.cwd, agentDir: input.agentDir }),
     ...detectConfiguredDomains(config.domainDetectors),
-    ...detectFileDomains(input.agentDir, warnings),
+    ...detectFileDomains(input.agentDir, warnings, { createDirectory: input.readOnly !== true }),
   ];
   const applied = withDetectedDomains(config, detected);
   if (warnings.length === 0) return applied;
@@ -999,7 +1001,11 @@ function readConfigObject(
   let raw: string;
   try {
     raw = readFileSync(filePath, "utf8");
-  } catch {
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    warnings.push(
+      `Could not read ${label} ${filePath} (${error instanceof Error ? error.message : String(error)}); using defaults.`,
+    );
     return {};
   }
   if (raw.trim() === "") return {};

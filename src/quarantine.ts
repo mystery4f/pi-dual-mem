@@ -98,7 +98,12 @@ export function hasSecretLikeString(text: string): boolean {
   );
 }
 
-export function redactSecrets(text: string): string {
+export interface RedactSecretsOptions {
+  /** Redact long high-entropy tokens; disable for filesystem paths where names can collide. */
+  readonly genericTokens?: boolean;
+}
+
+export function redactSecrets(text: string, options: RedactSecretsOptions = {}): string {
   let redacted = text.replace(
     /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/gi,
     "[REDACTED PRIVATE KEY]",
@@ -112,7 +117,9 @@ export function redactSecrets(text: string): string {
   redacted = redacted.replace(/\bgh[pousr]_[A-Za-z0-9]{20,}\b/gi, "[REDACTED]");
   redacted = redacted.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/gi, "[REDACTED]");
   redacted = redacted.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
-  redacted = redacted.replace(/\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/g, "[REDACTED]");
+  if (options.genericTokens !== false) {
+    redacted = redacted.replace(/\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/g, "[REDACTED]");
+  }
   return redacted;
 }
 

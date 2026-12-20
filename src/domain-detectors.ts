@@ -65,10 +65,15 @@ export function detectConfiguredDomains(
 export function detectFileDomains(
   agentDir: string | undefined,
   warnings: string[],
+  options: { readonly createDirectory?: boolean } = {},
 ): DetectedDomain[] {
   if (agentDir === undefined) return [];
   const directory = join(agentDir, "dual-mem", DETECTOR_DIRECTORY);
-  prepareDetectorDirectory(directory, warnings);
+  if (options.createDirectory === false) {
+    if (!existsSync(directory)) return [];
+  } else {
+    prepareDetectorDirectory(directory, warnings);
+  }
   const files = detectorFiles(directory, warnings);
   if (files.length === 0) return [];
 

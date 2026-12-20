@@ -102,7 +102,10 @@ export interface MemoryCommandOptions {
   readonly reconcilePending?: (ctx: ExtensionCommandContext) => Promise<void>;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
+  /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
+  /** Read-only config load for `/dual-mem doctor` (no apply/debug side effects). */
+  readonly loadDoctorConfig?: (cwd: string) => DualMemConfig;
   /** The user config file `/dual-mem domain new` and `/dual-mem config-fill` write to. */
   readonly userConfigPath?: string;
   /** Apply a session-level domain selection and refresh the live layout. */
@@ -178,9 +181,13 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       return null;
     },
     handler: async (args, ctx) => {
-      options.ensureConfig?.();
       const parts = args.trim() === "" ? [] : args.trim().split(/\s+/);
       const action = parts[0] ?? "status";
+      if (action === "doctor" && parts.length <= 1) {
+        await runDoctorCommand(ctx, options);
+        return;
+      }
+      options.ensureConfig?.();
       if (action === "status" && parts.length <= 1) {
         await showStatus(ctx, options);
         return;
@@ -213,14 +220,6 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       if (action === "show" && parts.length <= 2) {
         const target = parts[1] ?? "all";
         await showEntries(ctx, options, target);
-        return;
-      }
-      if (action === "doctor" && parts.length <= 1) {
-        await runDoctorCommand(ctx, options);
-        return;
-      }
-      if (action === "doctor" && parts.length <= 1) {
-        await runDoctorCommand(ctx, options);
         return;
       }
       if (action === "audit" && parts.length <= 1) {
@@ -452,12 +451,16 @@ async function runDoctorCommand(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
 ): Promise<void> {
-  const config = options.ensureConfig?.();
+  const config = options.loadDoctorConfig?.(ctx.cwd);
   if (config === undefined) {
     ctx.ui.notify("Doctor is unavailable; no data directory is configured.", "warning");
     return;
   }
-  const projectKey = await resolveProjectKeyForOptions(ctx, options);
+  const resolved = await resolveCaptureProject(ctx.cwd, {
+    projectKey: config.projectKey,
+    aliases: config.projectAliases,
+  }).catch(() => undefined);
+  const projectKey = resolved?.projectKey;
   if (projectKey === undefined) {
     ctx.ui.notify("Doctor is unavailable; could not resolve the project key.", "warning");
     return;

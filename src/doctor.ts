@@ -12,6 +12,7 @@ import { CAPTURE_MAX_ACTIVE_PER_PROJECT, type CaptureStore } from "./capture-sto
 import type { ChangeLog } from "./changes.js";
 import { isChangeRecord } from "./changes.js";
 import { DEFAULT_CAPTURE_WINDOW, type DualMemConfig } from "./config.js";
+import { displayMemoryPath } from "./display-path.js";
 import { DREAM_COORDINATOR_TTL_MS, type DreamCoordinatorStore } from "./dream-coordinator.js";
 import type { NightlyScheduleStore } from "./dream-nightly.js";
 import type { SessionEndDreamStateStore } from "./dream-session-end.js";
@@ -22,7 +23,7 @@ import type { PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { ProvisionalStore } from "./provisional-store.js";
-import type { QuarantineStore } from "./quarantine.js";
+import { type QuarantineStore, redactSecrets } from "./quarantine.js";
 import { isReviewItem, type ReviewStore } from "./review-store.js";
 import type { UsageStore } from "./usage.js";
 
@@ -106,9 +107,35 @@ function oneLine(text: string, limit = 160): string {
   return flat.length > limit ? `${flat.slice(0, limit - 3)}...` : flat;
 }
 
+function sanitizeMessage(text: string, limit = 500): string {
+  return redactSecrets(oneLine(text, limit));
+}
+
+function sanitizePath(path: string): string {
+  return oneLine(displayMemoryPath(redactSecrets(path, { genericTokens: false })), 400);
+}
+
+async function checkDirReadable(
+  dir: string,
+): Promise<{ ok: true; exists: boolean } | { ok: false; error: string }> {
+  try {
+    await readdir(dir);
+    return { ok: true, exists: true };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, exists: false };
+    return { ok: false, error: errorText(error) };
+  }
+}
+
 async function checkConfig(options: DoctorOptions, add: AddFinding): Promise<void> {
-  const path = options.userConfigPath ?? options.projectConfigPath;
   const warnings = options.config.warnings;
+  const combined = warnings.join("\n");
+  let path = options.userConfigPath ?? options.projectConfigPath;
+  if (options.projectConfigPath !== undefined && combined.includes(options.projectConfigPath)) {
+    path = options.projectConfigPath;
+  } else if (options.userConfigPath !== undefined && combined.includes(options.userConfigPath)) {
+    path = options.userConfigPath;
+  }
   if (warnings.length > 0) {
     const shown = warnings.slice(0, 3).map(oneLine).join(" | ");
     const more = warnings.length > 3 ? ` | ... and ${warnings.length - 3} more` : "";
@@ -170,26 +197,50 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
       failures.push({ label: library.label, message: errorText(error), path: library.dir });
     }
   }
-  if (failures.length === 0) {
+  const legacyPaths: string[] = [];
+  const legacyProjects = join(config.dataDir, "projects", encoded);
+  const legacyProjectsCheck = await checkDirReadable(legacyProjects);
+  if (!legacyProjectsCheck.ok) {
+    failures.push({
+      label: "legacy project layout",
+      message: `cannot read legacy directory: ${legacyProjectsCheck.error}`,
+      path: legacyProjects,
+    });
+  } else if (legacyProjectsCheck.exists) {
+    legacyPaths.push(legacyProjects);
+  }
+  const legacyMemo = join(config.dataDir, "domains", "self", encoded, "MEMORY.md");
+  const legacyMemoRead = await readTextIfExists(legacyMemo);
+  if (legacyMemoRead.exists) legacyPaths.push(legacyMemo);
+  if (failures.length > 0) {
+    for (const failure of failures.slice(0, MAX_PER_CHECK - 1)) {
+      add("entries", "FAIL", `${failure.label}: ${failure.message}`, {
+        path: failure.path,
+        next: "/dual-mem audit",
+      });
+    }
+    if (failures.length > MAX_PER_CHECK - 1) {
+      add(
+        "entries",
+        "FAIL",
+        `${failures.length - (MAX_PER_CHECK - 1)} more librar${failures.length - (MAX_PER_CHECK - 1) === 1 ? "y has" : "ies have"} invalid or unreadable entry files`,
+        { next: "/dual-mem audit" },
+      );
+    }
+  }
+  if (legacyPaths.length > 0) {
+    add(
+      "entries",
+      "WARN",
+      `legacy memory layout present (${legacyPaths.length} path(s)); migration may be pending`,
+      { path: legacyPaths[0], next: "/dual-mem status" },
+    );
+  }
+  if (failures.length === 0 && legacyPaths.length === 0) {
     add(
       "entries",
       "OK",
       `${libraries.length} librar${libraries.length === 1 ? "y" : "ies"} readable (${totalEntries} entr${totalEntries === 1 ? "y" : "ies"})`,
-    );
-    return;
-  }
-  for (const failure of failures.slice(0, MAX_PER_CHECK - 1)) {
-    add("entries", "FAIL", `${failure.label}: ${failure.message}`, {
-      path: failure.path,
-      next: "/dual-mem audit",
-    });
-  }
-  if (failures.length > MAX_PER_CHECK - 1) {
-    add(
-      "entries",
-      "FAIL",
-      `${failures.length - (MAX_PER_CHECK - 1)} more librar${failures.length - (MAX_PER_CHECK - 1) === 1 ? "y has" : "ies have"} invalid or unreadable entry files`,
-      { next: "/dual-mem audit" },
     );
   }
 }
@@ -588,29 +639,25 @@ async function checkDreamState(options: DoctorOptions, add: AddFinding): Promise
     });
     return;
   }
-  let parsed: Record<string, unknown>;
-  try {
-    const value: unknown = JSON.parse(read.text);
-    if (!isRecord(value) || typeof value.projectKey !== "string") throw new Error("bad shape");
-    parsed = value;
-  } catch {
+  const state = await store.load(options.projectKey);
+  if (state === undefined) {
     add("dream-state", "WARN", "dream project state is damaged", {
       path,
       next: "/dual-mem dream-view",
     });
     return;
   }
-  const last = isRecord(parsed.last) ? parsed.last : undefined;
+  const last = state.last;
   if (last?.outcome === "failed") {
-    const detail = typeof last.error === "string" ? `: ${oneLine(last.error)}` : "";
+    const detail = last.error !== undefined ? `: ${oneLine(last.error)}` : "";
     add("dream-state", "WARN", `last dream run failed${detail}`, {
       path,
       next: "/dual-mem dream-retry",
     });
     return;
   }
-  const active = isRecord(parsed.active) ? parsed.active : undefined;
-  if (active !== undefined && typeof active.heartbeatAt === "string") {
+  const active = state.active;
+  if (active !== undefined) {
     const now = (options.now ?? (() => new Date()))().getTime();
     const heartbeat = Date.parse(active.heartbeatAt);
     if (Number.isFinite(heartbeat) && now - heartbeat > DREAM_COORDINATOR_TTL_MS) {
@@ -704,9 +751,19 @@ async function checkDreamSchedule(options: DoctorOptions, add: AddFinding): Prom
 async function checkCheckpoint(options: DoctorOptions, add: AddFinding): Promise<void> {
   const encoded = encodeProjectKey(options.projectKey);
   const directory = join(options.config.dataDir, "dream-durable", encoded);
-  const entries = await readdir(directory).catch(() => undefined);
-  if (entries === undefined) {
-    add("checkpoint", "OK", "no durable dream checkpoint yet", { path: directory });
+  try {
+    await readdir(directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      add("checkpoint", "OK", "no durable dream checkpoint yet", { path: directory });
+      return;
+    }
+    add(
+      "checkpoint",
+      "WARN",
+      `durable dream checkpoint directory is unreadable: ${oneLine(errorText(error))}`,
+      { path: directory, next: "/dual-mem dream-view" },
+    );
     return;
   }
   try {
@@ -766,7 +823,35 @@ async function checkCapture(options: DoctorOptions, add: AddFinding): Promise<vo
   const store = options.captureStore;
   if (store === undefined) return;
   const recordsDir = store.recordsDir(options.projectKey);
+  const archiveDir = store.archiveDir(options.projectKey);
   const window = options.config.capture?.window ?? DEFAULT_CAPTURE_WINDOW;
+  const recordsCheck = await checkDirReadable(recordsDir);
+  const archiveCheck = await checkDirReadable(archiveDir);
+  let hadIssue = false;
+  if (!recordsCheck.ok) {
+    add(
+      "capture",
+      "WARN",
+      `capture records directory is unreadable: ${oneLine(recordsCheck.error)}`,
+      {
+        path: recordsDir,
+        next: "/dual-mem status",
+      },
+    );
+    hadIssue = true;
+  }
+  if (!archiveCheck.ok) {
+    add(
+      "capture",
+      "WARN",
+      `capture archive directory is unreadable: ${oneLine(archiveCheck.error)}`,
+      {
+        path: archiveDir,
+        next: "/dual-mem status",
+      },
+    );
+    hadIssue = true;
+  }
   try {
     const history = await store.readHistory(options.projectKey);
     if (history.unreadable > 0) {
@@ -774,6 +859,7 @@ async function checkCapture(options: DoctorOptions, add: AddFinding): Promise<vo
         path: recordsDir,
         next: "/dual-mem status",
       });
+      hadIssue = true;
     }
   } catch (error) {
     add("capture", "WARN", `cannot read capture records: ${oneLine(errorText(error))}`, {
@@ -782,6 +868,7 @@ async function checkCapture(options: DoctorOptions, add: AddFinding): Promise<vo
     });
     return;
   }
+  if (hadIssue) return;
   try {
     const counts = await store.counts(options.projectKey, window);
     const nearLimit = Math.floor(CAPTURE_MAX_ACTIVE_PER_PROJECT * 0.8);
@@ -836,9 +923,9 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
     findings.push({
       check,
       status,
-      message,
-      ...(extra?.path === undefined ? {} : { path: extra.path }),
-      ...(extra?.next === undefined ? {} : { next: extra.next }),
+      message: sanitizeMessage(message),
+      ...(extra?.path === undefined ? {} : { path: sanitizePath(extra.path) }),
+      ...(extra?.next === undefined ? {} : { next: sanitizeMessage(extra.next) }),
     });
   };
   await checkConfig(options, add);
@@ -882,7 +969,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   let ok = 0;
   let warn = 0;
   let fail = 0;
-  for (const finding of finalFindings) {
+  for (const finding of findings) {
     if (finding.status === "OK") ok += 1;
     else if (finding.status === "WARN") warn += 1;
     else fail += 1;
@@ -895,10 +982,10 @@ export function formatDoctorReport(report: DoctorReport): string {
   const lines: string[] = ["pi-dual-mem doctor (read-only, nothing was changed)", ""];
   for (const finding of report.findings) {
     lines.push(
-      `${finding.status.padEnd(4)} ${finding.check.padEnd(12)} ${oneLine(finding.message, 240)}`,
+      `${finding.status.padEnd(4)} ${finding.check.padEnd(12)} ${sanitizeMessage(finding.message, 240)}`,
     );
-    if (finding.path !== undefined) lines.push(`     path: ${finding.path}`);
-    if (finding.next !== undefined) lines.push(`     next: ${finding.next}`);
+    if (finding.path !== undefined) lines.push(`     path: ${sanitizePath(finding.path)}`);
+    if (finding.next !== undefined) lines.push(`     next: ${sanitizeMessage(finding.next, 400)}`);
   }
   lines.push("");
   lines.push(

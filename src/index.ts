@@ -275,10 +275,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   });
 
   let configSignature = "";
-  const applyConfig = (next: DualMemConfig): void => {
-    config = next;
-    configLoaded = true;
-    configSignature = JSON.stringify(next);
+  const configureStores = (next: DualMemConfig): void => {
     changeLog.configure(next.dataDir);
     usage.configure(next.dataDir);
     provenance.configure(next.dataDir);
@@ -297,8 +294,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     sessionEndStore.configure(next.dataDir);
     activityStore.configure(next.dataDir);
     rerunStore.configure(next.dataDir);
-    debugLogger.configure({ enabled: next.debug.enabled, path: next.debug.path });
-    debugLogger.log("config", "resolved", configSnapshot(next));
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -315,6 +310,14 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       descriptionLimit: next.descriptionCharLimit,
       indexLimit: next.indexCharLimit,
     });
+  };
+  const applyConfig = (next: DualMemConfig): void => {
+    config = next;
+    configLoaded = true;
+    configSignature = JSON.stringify(next);
+    configureStores(next);
+    debugLogger.configure({ enabled: next.debug.enabled, path: next.debug.path });
+    debugLogger.log("config", "resolved", configSnapshot(next));
   };
   const ensureConfig = (): DualMemConfig => {
     const next = loadConfig({ agentDir, cwd: configCwd });
@@ -1791,6 +1794,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     manualRequestStore,
     scheduleStore: nightlyStore,
     sessionEndStore,
+    loadDoctorConfig: (cwd) => {
+      const next = loadConfig({ agentDir, cwd, readOnly: true });
+      configureStores(next);
+      return next;
+    },
     reconcilePending: async (ctx) => {
       await reconcilePending(ctx);
     },
