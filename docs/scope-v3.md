@@ -126,6 +126,7 @@ architecture:
 - 工具卡片首行从 scope 徽标改为「作用域 / 域」徽标：`global`、`domain:self`、`domain:pi-plugin`；其余卡片规则不变（ADR-0008）。
 - `/dual-mem status`：全局库一行；每个激活域一行（路径、条目数、索引用量与百分比）；未知域与坏定义在此点名。
 - `/dual-mem audit`：只读报告，扫激活的库，列出疑似该进文档或该删的条目（正文含 `docs/adr` / `docs/scope` 路径、正文超 2,000 字符、`modified` 超六个月、name 雷同），只打印编号与理由，不删不改。
+- `/dual-mem doctor`：只读健康检查，按 OK / WARN / FAIL 输出有界发现，附受影响路径与下一步命令，覆盖配置/schema/model 警告、条目与旁车完整性、变更日志、待审复核/事务日志/bundle、dream 协调器/计划/检查点、capture 可读性与积压；不修改任何文件、不调用模型/provider、不写用量计数、不新增配置键。
 - `/dual-mem show [global|self|<域名>]`：默认显示全部，按 `## global` → `## domains/shared`（每域 `### <域名>`，空域标 `(empty)`）→ `## domains/self` 分组，整体包在 `<dual-mem-memory dir="~/...">` 里；`## domains/self` 下补一行相对路径 `> domains/self/<键>/entries`，不再重复绝对路径；参数非法时列出已知域。
 - `/dual-mem refresh` 不变。
 - 编辑器上方状态面板（`pi-dual-mem-status`，单一标题边框同时包住 status 与可选的 dream 进度行）默认折叠单行，显示 `mem G <全局百分比> · S <自身域百分比>[ · D <激活域合计百分比>]`，pending 非空时显示 `pending <总数>`，以及 `domains <域数量>`（域数量取自 `domainStores.resolveAll(ctx)` 除 `global` 外的库数，即 1 个 self + 当前会话激活的共享域数，与展开态徽标个数一致）；折叠态过宽时先丢 `domains` 段，仍过宽再用省略号截断。点击 status 内容区或边框展开为多行语义卡片：第 1 行是 `mem G <百分比> · S <百分比>[ · D <百分比>]`，随后是操作片段（`pending: N (...)` 摘要、`shared N`、`local N`、`refused N`，按 ` · ` 换行），最后是域徽标行（`domains  ● self  ● <共享域>`，放不下先缩成 `+k` 再退成 `domains <数量>`）与 capture 统计行（只显示非零的 `capture N active · N outside`，不再显示 provisional pending/refused，refused 移入操作片段）；再点收起；展开状态按 widget key 保存，刷新重建 widget 不丢；所有行保持 ANSI 配色（标签与分隔符灰色、域徽标彩色、展开态用量百分比低于 70% 绿、70–89% 琥珀、90% 及以上红、pending 数字琥珀）；任意宽度每行不越界，最终超宽用省略号截断；footer 状态栏不再写本插件状态；dream 运行期间在同一个带边框的 `pi-dual-mem-status` 面板内显示临时进度行（不再单独注册 `pi-dual-mem-dream-progress`），显示 `dream running/completed/skipped/failed`、当前阶段（scanning captures / asking model / validating response / queuing candidates / saving report）、已扫描/总记录数、pending 数与候选计数，结束时（含失败）清除进度行、保留边框并保留最终通知与报告；激活域合计 = 各域用量之和 ÷ 各域上限之和。
@@ -177,6 +178,7 @@ architecture:
 | 卡片首行显示 `global` / `domain:self` / `domain:<name>`，80/120 列不越界 | `test/integration/render.test.ts` |
 | `/dual-mem status` 列出全局与每个激活域的路径、条目、用量；未知域点名 | `test/integration/command.test.ts` |
 | `/dual-mem audit` 只打印编号与理由，不改任何文件 | `test/integration/command.test.ts` |
+| `/dual-mem doctor` 输出 OK/WARN/FAIL 与路径/下一步，覆盖健康、警告、失败场景，运行前后数据目录完全不变 | `test/unit/doctor.test.ts`、`test/integration/doctor.test.ts` |
 | `dual_mem_create_domain` 写入定义，已存在 / 非法名 / 保留名拒绝且设置不变 | `test/unit/domain-tool.test.ts` |
 | `/dual-mem domain new` 与工具写出同一形状，写前有 `.bak` | `test/integration/command.test.ts` |
 | 项目未写 `domains` 键时用 `defaultDomains`；写了则整份替换 | `test/unit/config.test.ts` |

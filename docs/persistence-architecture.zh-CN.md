@@ -462,6 +462,10 @@ provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + prov
 - Capture/dream 状态是上游草稿材料。确认之前，它永远不会进入 `entries/`、注入、`provenance.json` 或正式记忆工具。
 - 快照和会话域覆盖是派生/会话本地的；它们持久化在 Pi 会话 JSONL 中，而不是 `<dataDir>`。
 
+## Doctor（只读健康检查）
+
+`/dual-mem doctor` 检查配置/schema/model 警告、条目库（不解析或迁移域布局）、provenance/usage/quarantine 旁车、变更日志、待审复核/暂存候选/事务日志/bundle、dream 协调器/计划/项目状态与持久化检查点，以及 capture 可读性与积压。它直接扫描复核、暂存、隔离与用量文件，不调用会迁移或修复的读取 API，不写任何文件或用量计数，不调用模型/provider，不新增配置键，并输出有界的发现（`OK`/`WARN`/`FAIL`，附路径与下一步命令），不会倾倒整份文件或条目。
+
 ## 安全清理摘要
 
 | 路径 | 安全的手动操作 | 影响 |

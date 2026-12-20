@@ -462,6 +462,10 @@ Authority rules:
 - Capture/dream state is upstream draft material. Until confirmation it never enters `entries/`, injection, `provenance.json`, or formal memory tools.
 - Snapshots and session domain overrides are derived/session-local; they are persisted inside Pi's session JSONL rather than `<dataDir>`.
 
+## Doctor (read-only)
+
+`/dual-mem doctor` inspects configuration/schema/model warnings, entry libraries (without resolving or migrating domain layouts), provenance/usage/quarantine sidecars, the change log, pending reviews/provisional candidates/journals/bundles, dream coordinator/schedule/project state and durable checkpoints, and capture readability/backlog. It scans review, provisional, quarantine and usage files directly rather than calling read APIs that migrate or repair, never writes any file or usage counter, never calls a model/provider, adds no config keys, and returns bounded findings (`OK`/`WARN`/`FAIL` with path and next-step command) so output cannot dump whole files or entries.
+
 ## Safe cleanup summary
 
 | Path | Safe manual action | Effect |
