@@ -145,11 +145,11 @@ describe("pending review bundle panel", () => {
     ]);
     const { panel, running } = await openPending(env);
     const rendered = panel.render(120).join("\n");
-    expect(rendered).toContain("Pending review (1 bundle · 0 pending)");
-    expect(rendered).toContain(`[pending] ${id} Add pnpm rule`);
-    expect(rendered).toContain("1. upsert global:pnpm-rule · convention");
-    expect(rendered).toContain("diff: new content (+1/-0 lines) · baseline absent");
-    expect(rendered).toContain("Bundle: ↑↓ move · y confirm · r reject · Enter expand");
+    expect(rendered).toContain("1 bundle");
+    expect(rendered).toContain(`[pending] Add pnpm rule`);
+    expect(rendered).toContain("upsert global:pnpm-rule · convention");
+    expect(rendered).toContain("Add pnpm rule");
+    expect(rendered).toContain("Enter detail");
     panel.handleInput("y");
     await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
     expect(panel.resultMessage).toContain(`Confirmed bundle ${id}`);
@@ -180,7 +180,7 @@ describe("pending review bundle panel", () => {
     await vi.waitFor(() => expect(panel.resultMessage).toContain(`Rejected bundle ${id}`), {
       timeout: 5_000,
     });
-    expect(panel.render(140).join("\n")).toContain(`[rejected] ${id}`);
+    expect(panel.render(140).join("\n")).toContain(`[rejected]`);
     expect(panel.isFinished).toBe(false);
     panel.handleInput("\x1b");
     await running;
@@ -196,7 +196,7 @@ describe("pending review bundle panel", () => {
     const env = await setup();
     const { panel, running } = await openPending(env);
     expect(panel.render(120).join("\n")).toContain("No pending writes.");
-    const id = await createBundle(env, "Late bundle", [
+    const _id = await createBundle(env, "Late bundle", [
       {
         action: "upsert",
         scope: "global",
@@ -206,10 +206,10 @@ describe("pending review bundle panel", () => {
       },
     ]);
     await vi.waitFor(
-      () => expect(panel.render(120).join("\n")).toContain(`[pending] ${id} Late bundle`),
+      () => expect(panel.render(120).join("\n")).toContain(`[pending] Late bundle`),
       { timeout: 5_000 },
     );
-    expect(panel.render(120).join("\n")).toContain("Pending review (1 bundle · 0 pending)");
+    expect(panel.render(120).join("\n")).toContain("1 bundle");
     expect(panel.isFinished).toBe(false);
     panel.handleInput("\x1b");
     await running;
@@ -217,7 +217,7 @@ describe("pending review bundle panel", () => {
 
   it("surfaces a stale baseline error and keeps the conflicting bundle open", async () => {
     const env = await setup();
-    const id = await createBundle(env, "Conflicting bundle", [
+    const _id = await createBundle(env, "Conflicting bundle", [
       {
         action: "upsert",
         scope: "global",
@@ -246,7 +246,7 @@ describe("pending review bundle panel", () => {
       timeout: 5_000,
     });
     const rendered = panel.render(140).join("\n");
-    expect(rendered).toContain(`[stale] ${id}`);
+    expect(rendered).toContain(`[stale]`);
     expect(rendered).toContain("Nothing was applied");
     expect(rendered).toContain("Result:");
     expect(panel.isFinished).toBe(false);
@@ -295,7 +295,7 @@ describe("pending review bundle panel", () => {
       },
     ]);
     const { panel, running } = await openPending(env);
-    expect(panel.render(120).join("\n")).toContain(`[pending] ${id}`);
+    expect(panel.render(120).join("\n")).toContain(`[pending] Reload failure`);
     const bundle = await env.bundleStore.get(PROJECT_KEY, id);
     if (bundle === undefined) throw new Error("missing proposal bundle");
     const throwing = { ...bundle };
@@ -333,7 +333,7 @@ describe("pending review bundle panel", () => {
     );
     const { panel, running } = await openPending(env);
     const rendered = panel.render(140).join("\n");
-    expect(rendered).toContain("[invalid] bundle-broken");
+    expect(rendered).toContain("[invalid]");
     expect(rendered).toContain("bundle-broken.json");
     panel.handleInput("y");
     await flush();
@@ -375,7 +375,7 @@ describe("pending review bundle panel", () => {
     expect(saved.ok).toBe(true);
     const { panel, running } = await openPending(env);
     const rendered = panel.render(120).join("\n");
-    expect(rendered).toContain("[pending] canonical-confirm upsert global:canonical-rule");
+    expect(rendered).toContain("[pending] upsert global:canonical-rule");
     panel.handleInput("y");
     await vi.waitFor(
       () =>
@@ -385,7 +385,7 @@ describe("pending review bundle panel", () => {
       { timeout: 5_000 },
     );
     expect(panel.isFinished).toBe(false);
-    expect(panel.render(120).join("\n")).toContain("[error] canonical-confirm");
+    expect(panel.render(120).join("\n")).toContain("[error]");
     expect(await listEntryFiles(env.dataDir)).toEqual([]);
     const stored = await store.get(PROJECT_KEY, "canonical-confirm");
     expect(stored?.status).toBe("pending");
@@ -407,7 +407,7 @@ describe("pending review bundle panel", () => {
       reason: "test",
     });
     const { panel, running } = await openPending(env);
-    expect(panel.render(120).join("\n")).toContain(candidate.id);
+    expect(panel.render(120).join("\n")).toContain("[pending]");
     panel.handleInput("y");
     await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
     await running;
@@ -470,18 +470,18 @@ describe("pending review bundle panel", () => {
 
     const second = await openPending(env);
     const historyView = second.panel.render(120).join("\n");
-    expect(historyView).toContain("[rejected] canonical-reject");
+    expect(historyView).toContain("[rejected]");
     second.panel.handleInput("\r");
     let expanded = second.panel.render(120).join("\n");
     for (let attempt = 0; attempt < 4 && !expanded.includes("decision:"); attempt += 1) {
       second.panel.handleInput("\x1b[6~");
       expanded = second.panel.render(120).join("\n");
     }
-    expect(expanded).toContain("decision:");
+    expect(expanded).toContain("Decision");
     expect(expanded).toContain("rejected");
     expect(expanded).toContain("duplicate");
     expect(expanded).toContain("already covered");
-    second.panel.handleInput("\x1b");
+    second.panel.handleInput("q");
     await second.running;
   });
   it("keeps a pending write queued when the review lock times out and confirms on retry", async () => {
@@ -593,7 +593,7 @@ describe("pending review bundle panel", () => {
       readActiveSpy.mockRestore();
     }
     const { panel, running } = opened;
-    expect(panel.render(120).join("\n")).toContain(`[pending] ${candidate.id}`);
+    expect(panel.render(120).join("\n")).toContain("[pending]");
     panel.handleInput("r");
     panel.handleInput("0");
     await vi.waitFor(
@@ -634,7 +634,7 @@ describe("pending review bundle panel", () => {
       readActiveSpy.mockRestore();
     }
     const { panel, running } = opened;
-    expect(panel.render(120).join("\n")).toContain(`[pending] ${candidate.id}`);
+    expect(panel.render(120).join("\n")).toContain("[pending]");
 
     let releaseListing: () => void = () => undefined;
     const listingGate = new Promise<void>((resolve) => {

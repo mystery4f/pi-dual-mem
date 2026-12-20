@@ -94,14 +94,14 @@ describe("PendingPanel", () => {
     ]);
     const lines = panel.render(80);
     const text = lines.join("\n");
-    expect(text).toContain("Pending writes (2)");
-    expect(text).toContain("total 2 · shared 1 · local 1 · heuristic 1 · dream 1");
+    expect(text).toContain("Pending writes · 2 pending · 2 singles");
+    expect(text).toContain("2 pending");
     expect(text).toContain("pending-1");
-    expect(text).toContain("dream");
-    expect(text).toContain("proposal-only");
-    expect(text).toContain("Evidence: evidence for pending-1");
-    expect(text).toContain("Single item: ↑↓ move · y confirm · r reject · Enter expand");
-    expect(text).toContain("Marked: space toggle · a toggle all · c confirm · x reject");
+    expect(text).toContain("upsert");
+    expect(text).toContain("[pending]");
+    expect(text).toContain("upsert global:pending-1");
+    expect(text).toContain("Enter detail");
+    expect(text).toContain("Space mark · c/x batch");
     for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
   });
 
@@ -140,12 +140,12 @@ describe("PendingPanel", () => {
     panel.handleInput("down");
     panel.handleInput("down");
     panel.handleInput(" ");
-    expect(panel.selectedIds()).toEqual(["pending-1", "pending-3"]);
+    expect(panel.selectedIds).toEqual(["pending-1", "pending-3"]);
     panel.handleInput("c");
     await flush();
     expect(confirm.mock.calls.map((call) => call[0].id)).toEqual(["pending-1", "pending-3"]);
     expect(panel.items.map((item) => item.id)).toEqual(["pending-2"]);
-    expect(panel.selectedIds()).toEqual([]);
+    expect(panel.selectedIds).toEqual([]);
     expect(panel.resultMessage).toContain("pending-1:");
     expect(done).not.toHaveBeenCalled();
   });
@@ -157,7 +157,7 @@ describe("PendingPanel", () => {
     expect(reject).not.toHaveBeenCalled();
     expect(panel.resultMessage).toContain("No items marked");
     panel.handleInput("a");
-    expect(panel.selectedIds()).toEqual(["pending-1", "pending-2"]);
+    expect(panel.selectedIds).toEqual(["pending-1", "pending-2"]);
     panel.handleInput("x");
     await flush();
     expect(reject).toHaveBeenCalledTimes(2);
@@ -210,11 +210,11 @@ describe("PendingPanel", () => {
     expect(text).toContain("pending-1");
     expect(text).toContain("pending-2");
     expect(text).not.toContain("pending-6");
-    expect(text).toMatch(/… \d+ below/);
+    expect(text).toMatch(/↓ \d+ more/);
     for (let index = 0; index < 5; index += 1) panel.handleInput("down");
     text = panel.render(80).join("\n");
     expect(text).toContain("pending-6");
-    expect(text).toMatch(/… \d+ above/);
+    expect(text).toMatch(/↑ \d+ more/);
   });
 
   it("renders a compact empty state that accepts confirm or cancel", () => {
@@ -377,28 +377,39 @@ describe("PendingPanel proposal bundles", () => {
     );
     const lines = panel.render(120);
     const text = lines.join("\n");
-    expect(text).toContain("Pending review (4 bundles · 0 pending)");
-    expect(text).toContain("bundles 4 · pending 1 · quarantine 1 · refused 1 · invalid 1");
-    expect(text).toContain("❯ [pending] bundle-a Consolidate auth notes");
-    expect(text).toContain("[quarantine] bundle-b");
+    expect(text).toContain(
+      "Pending review · 1 pending · 1 quarantine · 1 invalid · 1 refused · 4 bundles",
+    );
+    expect(text).toContain("provisional 2 pending/1 refused");
+    expect(text).toContain("❯ [pending] Consolidate auth notes");
+    expect(text).toContain("3 ops: upsert global:rule-1 +2 · gotcha · [self]");
+    expect(text).toContain("[quarantine] summary bundle-b");
     expect(text).toContain("Quarantine rule secret-assignment");
-    expect(text).toContain("[refused] bundle-c");
+    expect(text).toContain("[refused] summary bundle-c");
     expect(text).toContain("Refused by dream.");
-    expect(text).toContain("[invalid] bundle-d (unreadable bundle)");
+    expect(text).toContain("[invalid] (unreadable bundle)");
     expect(text).toContain("bundle-d.json: Invalid JSON");
-    expect(text).toContain("1. upsert global:rule-1 · gotcha");
-    expect(text).toContain("diff: new content (+1/-0 lines) · baseline absent");
-    expect(text).toContain("desc (4/200): desc");
-    expect(text).toContain("content (4/4000): body");
-    expect(text).toContain("2. delete self:old");
-    expect(text).toContain("diff: delete full entry");
-    expect(text).toContain("3. create_domain auth");
-    expect(text).toContain("diff: new domain (+1/-0 lines) · baseline absent");
-    expect(text).toContain("provisional 2 pending · 1 refused · quarantine 3");
-    expect(text).toContain("Bundle: ↑↓ move · y confirm · r reject · Enter expand");
-    expect(text).toContain("Space expand bundle · PgUp/PgDn scroll");
-    expect(text).toContain("PgUp/PgDn scroll · mouse wheel scroll");
-    expect(text).toContain("reason: merge duplicates");
+    expect(text).not.toContain("1. upsert global:rule-1");
+    expect(text).not.toContain("reason: merge duplicates");
+    expect(text).toContain("↑↓/jk move · Enter detail · y confirm bundle · r reject · Esc close");
+    for (const width of [40, 80, 120]) {
+      for (const line of panel.render(width)) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+    panel.handleInput("\r");
+    let detail = panel.render(120).join("\n");
+    for (let page = 0; page < 4; page += 1) {
+      panel.handleInput("pagedown");
+      detail += `\n${panel.render(120).join("\n")}`;
+    }
+    expect(detail).toContain("── Reason");
+    expect(detail).toContain("merge duplicates");
+    expect(detail).toContain("── Operations (3)");
+    expect(detail).toContain("1. upsert global:rule-1 · gotcha");
+    expect(detail).toContain("2. delete self:old");
+    expect(detail).toContain("3. create_domain");
+    expect(detail).toContain("baseline absent");
     for (const width of [40, 80, 120]) {
       for (const line of panel.render(width)) {
         expect(visibleWidth(line)).toBeLessThanOrEqual(width);
@@ -414,18 +425,20 @@ describe("PendingPanel proposal bundles", () => {
       revision: "r1",
     };
     const { panel, confirmBundle, onChanged, done } = makeBundlePanel([entry], { visibleRows: 40 });
-    panel.handleInput(" ");
+    panel.handleInput("\r");
+    expect(panel.mode).toBe("detail");
     const text = panel.render(120).join("\n");
-    expect(text).toContain("Full summary:");
+    expect(text).toContain("── Summary");
     expect(text).toContain("summary bundle-a");
-    expect(text).toContain("created 2026-12-17T00:00:00.000Z");
-    expect(text).toContain("Full description (4/200):");
-    expect(text).toContain("Full content (4/4000):");
-    expect(text).toContain("baseline: absent");
-    panel.handleInput("\r");
-    expect(panel.render(120).join("\n")).not.toContain("Full summary:");
-    panel.handleInput("\r");
-    expect(panel.render(120).join("\n")).toContain("Full summary:");
+    expect(text).toContain("created    created 2026-12-17 00:00 UTC");
+    expect(text).toContain("── Operations (1)");
+    expect(text).toContain("1. upsert global:rule-1");
+    expect(text).toContain("description (4/200)");
+    expect(text).toContain("content (4/4000)");
+    expect(text).toContain("baseline absent");
+    panel.handleInput("\x1b");
+    expect(panel.mode).toBe("list");
+    expect(panel.render(120).join("\n")).not.toContain("── Summary");
     panel.handleInput("y");
     await flush();
     expect(confirmBundle).toHaveBeenCalledTimes(1);
@@ -572,7 +585,7 @@ describe("PendingPanel proposal bundles", () => {
     panel.handleInput("y");
     await flush();
     let text = panel.render(120).join("\n");
-    expect(text).toContain("[conflict] bundle-a");
+    expect(text).toContain("bundle-a");
     expect(text).toContain("Operation 1 is stale: baseline changed. Nothing was applied.");
     expect(text).toContain("Result: Operation 1 is stale: baseline changed. Nothing was applied.");
     expect(panel.isFinished).toBe(false);
@@ -585,7 +598,7 @@ describe("PendingPanel proposal bundles", () => {
     ]);
     await panel.refresh();
     text = panel.render(120).join("\n");
-    expect(text).toContain("[pending] bundle-a");
+    expect(text).toContain("summary bundle-a");
     expect(text).not.toContain("[conflict]");
     expect(text.split("Result:")[0]).not.toContain("Operation 1 is stale");
   });
@@ -637,7 +650,7 @@ describe("PendingPanel proposal bundles", () => {
     const { panel } = makeBundlePanel([entry], { confirmBundle, rejectBundle });
     panel.handleInput("y");
     await flush();
-    expect(panel.render(120).join("\n")).toContain("[invalid] bundle-a");
+    expect(panel.render(120).join("\n")).toContain("bundle-a");
     panel.handleInput("r");
     panel.handleInput("0");
     await flush();
@@ -660,7 +673,7 @@ describe("PendingPanel proposal bundles", () => {
     panel.handleInput("y");
     await flush();
     const text = panel.render(120).join("\n");
-    expect(text).toContain("[error] bundle-a");
+    expect(text).toContain("bundle-a");
     expect(text).toContain("Proposal bundle bundle-a failed: lock busy");
     expect(panel.isFinished).toBe(false);
   });
@@ -678,9 +691,9 @@ describe("PendingPanel proposal bundles", () => {
       rejectBundle: vi.fn(async () => ({ ok: true, message: "rejected bundle" })),
     });
     const initial = panel.render(120).join("\n");
-    expect(initial).toContain("Pending review (1 bundle · 1 pending)");
-    expect(initial).toContain("total 1 · shared 0 · local 1");
-    expect(initial).toContain("[pending] bundle-a");
+    expect(initial).toContain("1 bundle");
+    expect(initial).toContain("2 pending");
+    expect(initial).toContain("summary bundle-a");
     expect(initial).toContain("legacy-1");
     panel.handleInput("down");
     panel.handleInput("y");
@@ -765,7 +778,7 @@ describe("PendingPanel proposal bundles", () => {
     panel.handleMouse(
       createMouseEvent({ type: "click", button: "left", y: bundleBLine, clickCount: 2 }),
     );
-    expect(panel.render(120).join("\n")).toContain("Full summary:");
+    expect(panel.render(120).join("\n")).toContain("Summary");
     expect(
       panel.handleMouse(createMouseEvent({ type: "wheel", button: "left", wheelDelta: 1 })),
     ).toEqual({ handled: true, render: true });

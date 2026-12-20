@@ -771,7 +771,7 @@ describe("/dual-mem pending panel", () => {
       handleInput(data: string): void;
     };
     const rendered = panel.render(100).join("\n");
-    expect(rendered).toContain("Pending writes (1)");
+    expect(rendered).toContain("1 pending");
     expect(rendered).toContain("pending-1");
     panel.handleInput("y");
     expect(await running).toContain("No pending writes.");
@@ -841,7 +841,7 @@ describe("/dual-mem pending panel", () => {
       handleInput(data: string): void;
     };
     const rendered = panel.render(120).join("\n");
-    expect(rendered).toContain("total 1 · shared 1 · local 0 · dream 1");
+    expect(rendered).toContain("1 pending");
     expect(rendered).toContain("shared");
     expect(rendered).toContain("proposal-only");
 
@@ -854,7 +854,7 @@ describe("/dual-mem pending panel", () => {
       timeout: 5_000,
     });
     const staleView = panel.render(120).join("\n");
-    expect(staleView).toContain("Pending writes (0)");
+    expect(staleView).toContain("Pending review");
     panel.handleInput("\x1b");
     expect(await running).toContain("No pending writes.");
     expect(await runCommand(fake, ctx, "status")).toContain(
@@ -888,7 +888,7 @@ describe("/dual-mem pending panel", () => {
     await vi.waitFor(() => expect(panel2.render(120).join("\n")).toContain("is stale"), {
       timeout: 5_000,
     });
-    expect(panel2.render(120).join("\n")).toContain("Pending writes (0)");
+    expect(panel2.render(120).join("\n")).toContain("Pending review");
     panel2.handleInput("\x1b");
     expect(await running2).toContain("No pending writes.");
     const finalStatus = await runCommand(fake, ctx, "status");

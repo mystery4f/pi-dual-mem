@@ -1353,6 +1353,11 @@ async function showPendingPanel(
       getBundles: () => bundleEntries,
       getReviewItems: () => reviewEntries,
       getMeta: () => meta,
+      getTerminalRows: () => {
+        const rows = (tui as unknown as { terminal?: { rows?: number } } | undefined)?.terminal
+          ?.rows;
+        return typeof rows === "number" ? rows : undefined;
+      },
       confirm: (item) => confirmPendingWrite(options, ctx, item.id, projectKey),
       reject: (item, rejection) => rejectPendingWrite(options, ctx, item.id, rejection, projectKey),
       confirmReviewItem: async (item) => {
