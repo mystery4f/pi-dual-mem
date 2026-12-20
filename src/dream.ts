@@ -1242,7 +1242,7 @@ export function normalizeDreamJournal(
     }
   }
   if (!isRecord(value) || value.version !== 1) return undefined;
-  if (typeof value.projectKey === "string" && value.projectKey !== projectKey) return undefined;
+  if (value.projectKey !== projectKey) return undefined;
   const lastRun = normalizeJournalRun(value.lastRun);
   const lastSuccess = normalizeJournalSuccess(value.lastSuccess);
   if (lastRun === undefined && lastSuccess === undefined) return undefined;

@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
@@ -312,6 +312,51 @@ function fakeModels(reply: (index: number) => string): {
 }
 
 const validReply = '{"report":"hi","candidates":[]}';
+
+function conversationOrderLoader(log: string[]): (specifier: string) => Promise<unknown> {
+  return async (specifier: string) => {
+    if (specifier === "@earendil-works/pi-durable") {
+      const durable = await import("@earendil-works/pi-durable");
+      return {
+        ...durable,
+        Harness: {
+          open: async (...args: Parameters<typeof durable.Harness.open>) => {
+            const harness = await durable.Harness.open(...args);
+            const originalConversation = harness.conversation.bind(harness);
+            harness.conversation = async (
+              ...conversationArgs: Parameters<typeof harness.conversation>
+            ) => {
+              const conversation = await originalConversation(...conversationArgs);
+              if (conversation === undefined) return undefined;
+              return new Proxy(conversation, {
+                get(target, property) {
+                  const value = Reflect.get(target, property, target);
+                  if (typeof value !== "function") return value;
+                  const name = String(property);
+                  if (["abort", "configure", "reset", "submit", "waitForIdle"].includes(name)) {
+                    return (...callArgs: unknown[]) => {
+                      log.push(name);
+                      return Reflect.apply(value, target, callArgs);
+                    };
+                  }
+                  return value.bind(target);
+                },
+              });
+            };
+            return harness;
+          },
+        },
+      };
+    }
+    if (specifier === "@earendil-works/pi-durable/storage/jsonl/node") {
+      return import("@earendil-works/pi-durable/storage/jsonl/node");
+    }
+    if (specifier === "@earendil-works/chord/context") {
+      return import("@earendil-works/chord/context");
+    }
+    throw new Error(`Unexpected durable module: ${specifier}`);
+  };
+}
 
 describe("pi-durable dream adapter", () => {
   const roots: string[] = [];
@@ -978,5 +1023,83 @@ describe("pi-durable dream adapter", () => {
     expect(JSON.stringify(resets[0]?.model)).toContain("reopened excerpt");
     expect(entries.some((entry) => entry.kind === "pi.compaction")).toBe(false);
     expect(entries.some((entry) => entry.kind === "pi.assistant")).toBe(true);
+  });
+
+  it("aborts an unfinished prior submission on reopen before configure/reset with no stale model call", async () => {
+    const directory = await tempDir();
+    const baseFake = fakeModels(() => validReply);
+    let staleStarted = false;
+    const hangingModels = {
+      ...(baseFake.models as Record<string, unknown>),
+      streamSimple: (
+        _requested: unknown,
+        _context: unknown,
+        options?: { signal?: AbortSignal },
+      ) => {
+        staleStarted = true;
+        return {
+          async *[Symbol.asyncIterator]() {},
+          async result() {
+            return await new Promise<never>((_resolve, reject) => {
+              const fail = () => {
+                const error = new Error("stream aborted");
+                error.name = "AbortError";
+                reject(error);
+              };
+              if (options?.signal?.aborted) fail();
+              else options?.signal?.addEventListener("abort", fail, { once: true });
+            });
+          },
+        };
+      },
+    };
+    const first = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: hangingModels as never,
+    });
+    const controller = new AbortController();
+    const pendingFirst = first.executor
+      .run({ ...input, total: 111 }, undefined, controller.signal)
+      .catch((caught: unknown) => caught);
+    const deadline = Date.now() + 5_000;
+    while (!staleStarted) {
+      if (Date.now() >= deadline) throw new Error("timed out waiting for stale stream");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+
+    const snapshotDirectory = join(await tempDir(), "snapshot");
+    await cp(directory, snapshotDirectory, { recursive: true });
+    const snapshotEntries = await readJsonlEntries(snapshotDirectory);
+    expect(snapshotEntries.some((entry) => entry.kind === "pi.user")).toBe(true);
+    expect(snapshotEntries.some((entry) => entry.kind === "pi.assistant")).toBe(false);
+    expect(JSON.stringify(snapshotEntries)).toContain("total=111");
+    controller.abort();
+    await pendingFirst;
+    await first.close();
+
+    const order: string[] = [];
+    const secondFake = fakeModels(() => validReply);
+    const second = await openDurableDreamRuntime({
+      directory: snapshotDirectory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: secondFake.models as never,
+      loader: conversationOrderLoader(order),
+    });
+    try {
+      expect((await second.executor.run({ ...input, total: 222 })).report).toBe("hi");
+    } finally {
+      await second.close();
+    }
+    expect(secondFake.calls).toHaveLength(1);
+    const prompt = secondFake.calls[0]?.context.messages?.at(-1)?.content;
+    expect(typeof prompt).toBe("string");
+    if (typeof prompt === "string") {
+      expect(prompt).toContain("total=222");
+      expect(prompt).not.toContain("total=111");
+    }
+    expect(order.slice(0, 5)).toEqual(["abort", "configure", "reset", "waitForIdle", "submit"]);
   });
 });

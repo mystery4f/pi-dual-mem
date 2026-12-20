@@ -41,9 +41,9 @@
   - `lastRun { at, outcome: completed|failed|skipped, model?, error<=200, scanned?, outsideWindow?, queued?, duplicates?, refusedCollision?, quarantined?, skipped?, pending?, pendingShared?, pendingLocal? }`；
   - `lastSuccess { at, rounds, reportExcerpt<=1000, scanned, queued }`。
   - 不存 pending 候选列表（当前 prompt 已带 provisional pool，重复会陈旧），不存旧 library/capture 快照，不做额外模型调用。
-- handoff 文本由 `buildDreamHandoff(journal)` 生成：标明是历史参考、当前 `<memory-data>` 为准；包含上轮 outcome/error、lastSuccess rounds/游标/计数、reportExcerpt。硬上限 `DREAM_HANDOFF_MAX_CHARS=2000`；超限先截 excerpt，再丢可选字段；无 journal 时仍 `reset(undefined)`。
+- handoff 文本由 `buildDreamHandoff(journal)` 生成：标明是历史参考、当前 `<memory-data>` 为准；包含上轮 outcome/error、lastSuccess rounds/游标/计数、reportExcerpt。硬上限 `DREAM_HANDOFF_MAX_CHARS=2000`；超限时先用剩余预算截 report excerpt（放不下就省略），主体仍超限再依次丢可选字段（extras → checkpoint → lastSuccess → error → lastRun 最小行 → 省略 lastRun）；无 journal 时仍 `reset(undefined)`。
 - 上下文适配：contextWindow 已知时按 `prompt.length + handoff.length + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS <= contextWindow` 计算预算；不足则缩短或省略 handoff（prompt 单独超窗仍走现有 context 错误）。
-- 更新时机：completed 在排候选/归档/report 写完后 save；failed/skipped 保存 lastRun + lastError 且保留 lastSuccess；cancelled/abort 与崩溃不更新；save 失败只告警，不影响已完成的 dream。
+- 更新时机：completed 在排候选/归档/report 写完后 save；恢复归档后无新 capture 可扫描的 completed 分支只写 lastRun（scanned=0）并保留 lastSuccess；failed/skipped 保存 lastRun + lastError 且保留 lastSuccess；cancelled/abort 与崩溃不更新；save 失败只告警，不影响已完成的 dream。
 - 保持 compaction disabled，不新增自动压缩；保留 raw transcript 审计（dream-view/entries 仍可读旧条目，报告文件仍在 `<dataDir>/dreams/<ts>.md`）。
 
 ## 验收测试

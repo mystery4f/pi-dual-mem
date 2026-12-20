@@ -234,6 +234,25 @@ describe("dream handoff builder", () => {
       normalizeDreamJournal(
         {
           version: 1,
+          lastRun: { at: "2026-12-20T00:00:00.000Z", outcome: "completed" },
+        },
+        PROJECT_KEY,
+      ),
+    ).toBeUndefined();
+    expect(
+      normalizeDreamJournal(
+        {
+          version: 1,
+          projectKey: 7,
+          lastRun: { at: "2026-12-20T00:00:00.000Z", outcome: "completed" },
+        },
+        PROJECT_KEY,
+      ),
+    ).toBeUndefined();
+    expect(
+      normalizeDreamJournal(
+        {
+          version: 1,
           projectKey: PROJECT_KEY,
           updatedAt: "2026-12-20T00:00:00.000Z",
           lastRun: {
@@ -452,5 +471,116 @@ describe("runDream journal updates", () => {
     expect(result.ok).toBe(true);
     expect(await env.journalStore.load(PROJECT_KEY)).toBeUndefined();
     expect((await env.checkpointStore.load(PROJECT_KEY)).rounds).toBe(1);
+  });
+  it("keeps a journal save failure advisory on skipped runs", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const notices: Array<{ message: string; type: string }> = [];
+    const failingJournal = {
+      load: async () => undefined,
+      save: async () => {
+        throw new Error("journal disk full");
+      },
+    };
+    const result = await env.run({
+      journalStore: failingJournal,
+      executor: {
+        async run() {
+          throw new DreamExecutorError("validation", "invalid JSON");
+        },
+      },
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("Dream skipped: invalid JSON");
+    expect(result.warnings.join("\n")).toContain("Dream skipped: invalid JSON");
+    expect(result.warnings.join("\n")).toContain("Dream journal could not be saved");
+    expect(notices).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining("Dream journal could not be saved"),
+        type: "warning",
+      }),
+    );
+  });
+
+  it("leaves the persisted journal byte-identical when a mid-run store operation fails", async () => {
+    const rawJournal = new Map<string, string>([[PROJECT_KEY, JSON.stringify(previousJournal())]]);
+    let saves = 0;
+    const journalStore = {
+      load: async (projectKey: string) => {
+        const raw = rawJournal.get(projectKey);
+        return raw === undefined ? undefined : normalizeDreamJournal(raw, projectKey);
+      },
+      save: async (projectKey: string, entry: DreamJournalEntry) => {
+        saves += 1;
+        rawJournal.set(projectKey, JSON.stringify(entry));
+      },
+    };
+    const before = rawJournal.get(PROJECT_KEY);
+
+    const checkpointEnv = await setup();
+    await addActive(checkpointEnv.captureStore, "rec-1");
+    const failingCheckpoint = {
+      load: (projectKey: string) => checkpointEnv.checkpointStore.load(projectKey),
+      save: async () => {
+        throw new Error("checkpoint disk full");
+      },
+    };
+    await expect(
+      checkpointEnv.run({
+        journalStore,
+        checkpointStore: failingCheckpoint,
+        executor: {
+          async run() {
+            return { report: "done", proposals: [] };
+          },
+        },
+      }),
+    ).rejects.toThrow("checkpoint disk full");
+    expect(rawJournal.get(PROJECT_KEY)).toBe(before);
+    expect(saves).toBe(0);
+
+    const archiveEnv = await setup();
+    await addActive(archiveEnv.captureStore, "rec-1");
+    vi.spyOn(archiveEnv.captureStore, "archive").mockRejectedValue(new Error("archive disk full"));
+    await expect(
+      archiveEnv.run({
+        journalStore,
+        captureStore: archiveEnv.captureStore,
+        executor: {
+          async run() {
+            return { report: "done", proposals: [] };
+          },
+        },
+      }),
+    ).rejects.toThrow("archive disk full");
+    expect(rawJournal.get(PROJECT_KEY)).toBe(before);
+    expect(saves).toBe(0);
+  });
+
+  it("records recovery-only completion without replacing the previous last success", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    await env.checkpointStore.save(
+      PROJECT_KEY,
+      makeCheckpoint({ rounds: 3, pendingArchive: ["rec-1"] }),
+    );
+    await env.journalStore.save(PROJECT_KEY, previousJournal());
+    let modelCalls = 0;
+    const result = await env.run({
+      executor: {
+        async run() {
+          modelCalls += 1;
+          return { report: "unexpected", proposals: [] };
+        },
+      },
+    });
+    expect(modelCalls).toBe(0);
+    expect(result.ok).toBe(true);
+    const journal = await env.journalStore.load(PROJECT_KEY);
+    expect(journal?.lastRun?.outcome).toBe("completed");
+    expect(journal?.lastRun?.rounds).toBe(3);
+    expect(journal?.lastRun?.scanned).toBe(0);
+    expect(journal?.lastSuccess).toEqual(previousJournal().lastSuccess);
   });
 });

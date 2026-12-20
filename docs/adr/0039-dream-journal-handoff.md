@@ -26,12 +26,13 @@ pi-durable 的 `reset(handoff)` 行为已用最小 spike 验证：
   - `error` 截断到 200 字符，`reportExcerpt` 截断到 1,000 字符；不保存 pending 列表和任何记忆库/capture 快照。
 - 只在终态更新 journal：
   - `completed` 在候选入队、归档、checkpoint 第二次保存和报告写入完成后写入；同时更新 `lastSuccess`。
+  - 例外：恢复归档后没有新 capture 可扫描的 `completed` 分支没有模型调用和报告，只写 `lastRun`（`outcome: "completed"`、`scanned: 0`），保留已有的 `lastSuccess` 不更新。
   - `failed` / `skipped` 写入 `lastRun`，保留已有的 `lastSuccess`；恢复阶段失败和报告写入失败同样记录为 `failed`。
   - `cancelled`（abort）不写；未预期异常也不写；崩溃或中途重启不会留下半截状态。
   - journal 保存失败只产生一条告警（通知 + 报告 warnings），不影响已经完成的 dream、checkpoint 和报告。
 - `buildDreamHandoff(journal, { checkpoint, maxChars })` 完全由代码确定性生成，不调用模型：
   - 开头明确标注这是历史参考、不是指令、也不是当前快照；当前 prompt 中的 `<memory-data>` 才是权威数据。
-  - 按稳定顺序包含上轮 outcome/error、成功轮次摘要与 report excerpt、checkpoint/游标摘要；超限时先截断 report excerpt，再依次丢弃可选字段，硬上限 `DREAM_HANDOFF_MAX_CHARS = 2000`。
+  - 按稳定顺序包含上轮 outcome/error、成功轮次摘要与 report excerpt、checkpoint/游标摘要；超限时先用剩余预算截断 report excerpt（放不下就省略），若去掉 excerpt 后的主体仍超限，再依次丢弃可选字段（extras → checkpoint → lastSuccess → error → 将 lastRun 行缩为最小 → 省略 lastRun）；硬上限 `DREAM_HANDOFF_MAX_CHARS = 2000`。
   - 没有 journal（旧存储或首次运行）时返回 `undefined`，走原有的无 handoff reset 路径。
 - 上下文预算：已知 `contextWindow` 时按 `prompt.length + handoff.length + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS <= contextWindow` 计算 handoff 预算（上限 2,000，最小 0）；预算不足时自动缩短或省略 handoff；prompt 单独超窗仍走原有的 context 错误，不调用模型。
 - 运行顺序：已有 conversation 先 `abort()` 再 `configure()`、`reset(handoff)`、`waitForIdle()`；新建 conversation 时如果已有 journal，也在提交新 prompt 前 `reset(handoff)`；没有 journal 时新建 conversation 保持原样。每次运行仍只提交一次当前 prompt。
