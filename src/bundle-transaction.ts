@@ -7,7 +7,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
   type BundleDirectorySnapshot,
@@ -22,10 +22,13 @@ import {
   bundleId,
   domainFingerprint,
   entryFingerprint,
+  isNormalizedAbsolutePath,
+  isSafeBundleId,
+  isSafeSnapshotRelativePath,
   normalizeBundleEntryName,
   type ProposalBundle,
 } from "./bundle-store.js";
-import { type ChangeLog, changeOriginFor } from "./changes.js";
+import { type ChangeLog, changeLogLockPath, changeOriginFor } from "./changes.js";
 import {
   DOMAIN_NAME_PATTERN,
   loadConfig as loadDualMemConfig,
@@ -33,9 +36,10 @@ import {
   RESERVED_DOMAIN_NAMES,
 } from "./config.js";
 import {
-  activateProjectDomain,
-  addDomainDefinition,
-  updateDomainDefinition,
+  activateProjectDomainUnlocked,
+  addDomainDefinitionUnlocked,
+  configLockPath,
+  updateDomainDefinitionUnlocked,
 } from "./config-writer.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
@@ -509,8 +513,31 @@ async function snapshotDirectory(path: string): Promise<BundleDirectorySnapshot>
   }
 }
 
+function assertSafeSnapshot(snapshot: BundleSnapshot): void {
+  if (!isNormalizedAbsolutePath(snapshot.path)) {
+    throw new Error(`Refusing to restore snapshot with unsafe path "${snapshot.path}".`);
+  }
+  if (snapshot.kind !== "dir") return;
+  const base = resolve(snapshot.path);
+  for (const file of snapshot.files) {
+    if (!isSafeSnapshotRelativePath(file.path)) {
+      throw new Error(
+        `Refusing to restore snapshot file "${file.path}" from ${snapshot.path}: path escapes its snapshot directory.`,
+      );
+    }
+    const target = resolve(base, file.path);
+    const relativeTarget = relative(base, target);
+    if (relativeTarget === "" || relativeTarget.startsWith("..") || isAbsolute(relativeTarget)) {
+      throw new Error(
+        `Refusing to restore snapshot file "${file.path}" from ${snapshot.path}: path escapes its snapshot directory.`,
+      );
+    }
+  }
+}
+
 async function restoreSnapshots(snapshots: readonly BundleSnapshot[]): Promise<void> {
   for (const snapshot of snapshots) {
+    assertSafeSnapshot(snapshot);
     if (snapshot.kind === "file") {
       if (snapshot.existed) {
         await mkdir(dirname(snapshot.path), { recursive: true });
@@ -531,43 +558,48 @@ async function restoreSnapshots(snapshots: readonly BundleSnapshot[]): Promise<v
   }
 }
 
-async function withEntryLocks<T>(
-  stores: readonly EntryStore[],
+async function withResourceLocks<T>(
+  lockPaths: readonly string[],
   work: () => Promise<T>,
 ): Promise<T> {
-  const unique = new Map<string, EntryStore>();
-  for (const store of stores) unique.set(store.dir, store);
-  const ordered = [...unique.values()].sort((left, right) => left.dir.localeCompare(right.dir));
+  const ordered = [...new Set(lockPaths.map((path) => resolve(path)))].sort();
   const run = (index: number): Promise<T> => {
-    const store = ordered[index];
-    if (store === undefined) return work();
-    return store.withLibraryLock(() => run(index + 1));
-  };
-  return run(0);
-}
-
-async function withRecoveryLocks<T>(
-  snapshots: readonly BundleSnapshot[],
-  work: () => Promise<T>,
-): Promise<T> {
-  const lockPaths = [
-    ...new Set(
-      snapshots
-        .filter(
-          (snapshot) =>
-            snapshot.kind === "dir" &&
-            basename(snapshot.path) !== "active" &&
-            basename(snapshot.path) !== "archive",
-        )
-        .map((snapshot) => `${snapshot.path}.lock`),
-    ),
-  ].sort();
-  const run = (index: number): Promise<T> => {
-    const lockPath = lockPaths[index];
+    const lockPath = ordered[index];
     if (lockPath === undefined) return work();
     return withLock(lockPath, () => run(index + 1));
   };
   return run(0);
+}
+
+function recoveryLockPaths(snapshots: readonly BundleSnapshot[]): string[] {
+  const lockPaths = new Set<string>();
+  for (const snapshot of snapshots) {
+    if (snapshot.kind === "file") {
+      const base = snapshot.path.endsWith(".bak") ? snapshot.path.slice(0, -4) : snapshot.path;
+      lockPaths.add(`${base}.lock`);
+      continue;
+    }
+    if (basename(snapshot.path) === "active" || basename(snapshot.path) === "archive") continue;
+    lockPaths.add(`${snapshot.path}.lock`);
+  }
+  return [...lockPaths];
+}
+
+function transactionResourceLockPaths(
+  options: BundleTransactionOptions,
+  stores: readonly EntryStore[],
+): string[] {
+  const projectConfigPath = resolve(
+    options.projectConfigPath ?? projectConfigFile(options.ctx.cwd),
+  );
+  const lockPaths = new Set<string>();
+  for (const store of stores) lockPaths.add(`${resolve(store.dir)}.lock`);
+  lockPaths.add(configLockPath(resolve(options.userConfigPath)));
+  lockPaths.add(configLockPath(projectConfigPath));
+  if (options.changeLog !== undefined) {
+    lockPaths.add(changeLogLockPath(options.changeLog.filePath));
+  }
+  return [...lockPaths];
 }
 
 async function recoverUnlocked(
@@ -586,32 +618,54 @@ async function recoverUnlocked(
         `Transaction journal ${journalPath} is unreadable (${errorText(error)}). Nothing was applied from it; inspect the file before retrying.`,
       );
     }
-    if (journal.state === "prepared") {
-      await withRecoveryLocks(journal.snapshots, () => restoreSnapshots(journal.snapshots));
+    try {
+      if (journal.state === "prepared") {
+        const rolledBackJournal: BundleJournal = { ...journal, state: "rolled-back" };
+        await withResourceLocks(recoveryLockPaths(journal.snapshots), async () => {
+          await restoreSnapshots(journal.snapshots);
+          await store.writeJournal(rolledBackJournal);
+          await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
+        });
+        actions.push({
+          journalPath,
+          transactionId: journal.transactionId,
+          bundleId: journal.bundleId,
+          state: journal.state,
+          resolution: "rolled-back",
+        });
+        continue;
+      }
+      if (journal.state === "rolled-back") {
+        await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
+        actions.push({
+          journalPath,
+          transactionId: journal.transactionId,
+          bundleId: journal.bundleId,
+          state: journal.state,
+          resolution: "rolled-back",
+        });
+        continue;
+      }
+      await store.archiveLocked(journal.projectKey, journal.bundleId);
       await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
       actions.push({
         journalPath,
         transactionId: journal.transactionId,
         bundleId: journal.bundleId,
         state: journal.state,
-        resolution: "rolled-back",
+        resolution: "finalized",
       });
-      continue;
+    } catch (error) {
+      return failure(
+        "E_MEMORY_UNAVAILABLE",
+        `Recovering transaction journal ${journalPath} failed (${errorText(error)}). The journal was kept; inspect the files before retrying.`,
+      );
     }
-    await store.archiveLocked(journal.projectKey, journal.bundleId);
-    await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
-    actions.push({
-      journalPath,
-      transactionId: journal.transactionId,
-      bundleId: journal.bundleId,
-      state: journal.state,
-      resolution: "finalized",
-    });
   }
   return { ok: true, value: { actions } };
 }
 
-/** Recover any prepared or committed journal left by an interrupted transaction. */
+/** Recover any prepared, rolled-back or committed journal left by an interrupted transaction. */
 export async function recoverBundleTransactions(
   options: BundleRecoveryOptions,
 ): Promise<MemoryResult<BundleRecoveryReport>> {
@@ -698,14 +752,14 @@ async function applyBundle(
       const operation = simulation.operations[index] as BundleOperation;
       currentOperation = operation;
       if (operation.action === "create_domain") {
-        const added = await addDomainDefinition({
+        const added = await addDomainDefinitionUnlocked({
           name: operation.name,
           description: operation.description,
           configPath: userConfigPath,
         });
         if (!added.ok) throw new BundleApplyError(added);
         configChanged = true;
-        const activated = await activateProjectDomain({
+        const activated = await activateProjectDomainUnlocked({
           name: added.value.name,
           configPath: projectConfigPath,
           activeFallback: simulation.activeFallback,
@@ -720,7 +774,7 @@ async function applyBundle(
         continue;
       }
       if (operation.action === "update_domain") {
-        const updated = await updateDomainDefinition({
+        const updated = await updateDomainDefinitionUnlocked({
           name: operation.name,
           description: operation.description,
           configPath: userConfigPath,
@@ -751,7 +805,7 @@ async function applyBundle(
         if (!result.ok) throw new BundleApplyError(result);
         const outcome = result.value;
         if (outcome.action !== "unchanged" && options.changeLog !== undefined) {
-          await options.changeLog.append({
+          await options.changeLog.appendUnlocked({
             ...changeOriginFor(location),
             operation: "upsert",
             oldContent: outcome.previous?.body ?? null,
@@ -778,7 +832,7 @@ async function applyBundle(
       if (!result.ok) throw new BundleApplyError(result);
       const deleted = result.value.deleted;
       if (options.changeLog !== undefined) {
-        await options.changeLog.append({
+        await options.changeLog.appendUnlocked({
           ...changeOriginFor(location),
           operation: "delete",
           oldContent: deleted.body,
@@ -841,7 +895,10 @@ async function applyBundle(
     if (journalPath === undefined) return mapped;
     try {
       await restoreSnapshots(snapshots);
+      const rolledBackJournal: BundleJournal = { ...preparedJournal, state: "rolled-back" };
+      await store.writeJournal(rolledBackJournal);
       await store.removeJournal(options.projectKey, transactionId, bundle.id);
+      journalPath = undefined;
       return failure(
         mapped.code,
         `${mapped.message} The bundle was rolled back; nothing was changed.`,
@@ -849,7 +906,7 @@ async function applyBundle(
     } catch (rollbackError) {
       return failure(
         "E_MEMORY_UNAVAILABLE",
-        `The bundle failed (${mapped.message}) and rollback also failed (${errorText(rollbackError)}). The journal at ${journalPath} holds the snapshots; run recovery before retrying.`,
+        `The bundle failed (${mapped.message}) and rollback also failed (${errorText(rollbackError)}). The journal at ${journalPath} records the rollback state; run recovery before retrying.`,
       );
     }
   }
@@ -861,6 +918,9 @@ export async function confirmBundle(
   id: string,
 ): Promise<MemoryResult<BundleConfirmOutcome>> {
   try {
+    if (!isSafeBundleId(id)) {
+      return failure("E_INVALID", `Invalid proposal bundle id "${id}".`);
+    }
     const store = storeFor(options);
     return await store.withTransactionLock(options.projectKey, async () => {
       const recovery = await recoverUnlocked(options, store);
@@ -898,11 +958,14 @@ export async function confirmBundle(
         }
         stores.set(resolved.value.store.dir, resolved.value.store);
       }
-      return withEntryLocks([...stores.values()], async () => {
-        const simulated = await simulateBundle(options, "preflight", bundle.operations);
-        if (!simulated.ok) return simulated;
-        return applyBundle(options, store, bundle, simulated.value);
-      });
+      return withResourceLocks(
+        transactionResourceLockPaths(options, [...stores.values()]),
+        async () => {
+          const simulated = await simulateBundle(options, "preflight", bundle.operations);
+          if (!simulated.ok) return simulated;
+          return applyBundle(options, store, bundle, simulated.value);
+        },
+      );
     });
   } catch (error) {
     return mapException(error);
@@ -915,6 +978,9 @@ export async function rejectBundle(
   id: string,
 ): Promise<MemoryResult<ProposalBundle>> {
   try {
+    if (!isSafeBundleId(id)) {
+      return failure("E_INVALID", `Invalid proposal bundle id "${id}".`);
+    }
     const store = storeFor(options);
     return await store.withTransactionLock(options.projectKey, async () => {
       const recovery = await recoverUnlocked(options, store);

@@ -10,8 +10,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import {
   DOMAIN_NAME_PATTERN,
   defaultUserConfig,
@@ -19,7 +19,7 @@ import {
   resolveConfig,
   SCHEMA_URL,
 } from "./config.js";
-import { failure, type MemoryResult } from "./store.js";
+import { failure, type MemoryResult, withLock } from "./store.js";
 
 export interface AddDomainDefinitionInput {
   readonly name: string;
@@ -56,6 +56,15 @@ interface LoadedConfig {
   readonly document: Record<string, unknown>;
 }
 
+/** Lock file serializing read-modify-write cycles on one config file. */
+export function configLockPath(configPath: string): string {
+  return `${resolve(configPath)}.lock`;
+}
+
+/** Run a config write while holding the config file's shared lock. */
+export function withConfigLock<T>(configPath: string, work: () => Promise<T>): Promise<T> {
+  return withLock(configLockPath(configPath), work);
+}
 function validateDomainName(input: string): MemoryResult<string> {
   const name = input.trim();
   if (!DOMAIN_NAME_PATTERN.test(name)) {
@@ -95,6 +104,13 @@ function validateDomainFields(
  * file whose JSON or shape it cannot read.
  */
 export async function addDomainDefinition(
+  input: AddDomainDefinitionInput,
+): Promise<MemoryResult<DomainDefinitionWrite>> {
+  return withConfigLock(input.configPath, () => addDomainDefinitionUnlocked(input));
+}
+
+/** Add a domain definition while the caller already holds configLockPath(input.configPath). */
+export async function addDomainDefinitionUnlocked(
   input: AddDomainDefinitionInput,
 ): Promise<MemoryResult<DomainDefinitionWrite>> {
   const fields = validateDomainFields(input.name, input.description);
@@ -174,6 +190,13 @@ export interface ProjectDomainActivation {
 export async function updateDomainDefinition(
   input: UpdateDomainDefinitionInput,
 ): Promise<MemoryResult<DomainDefinitionWrite>> {
+  return withConfigLock(input.configPath, () => updateDomainDefinitionUnlocked(input));
+}
+
+/** Update a domain definition while the caller already holds configLockPath(input.configPath). */
+export async function updateDomainDefinitionUnlocked(
+  input: UpdateDomainDefinitionInput,
+): Promise<MemoryResult<DomainDefinitionWrite>> {
   const fields = validateDomainFields(input.name, input.description);
   if (!fields.ok) return fields;
   const { name, description } = fields.value;
@@ -221,6 +244,13 @@ export async function updateDomainDefinition(
  * from the effective active domains when the project file has none yet.
  */
 export async function activateProjectDomain(
+  input: ActivateProjectDomainInput,
+): Promise<MemoryResult<ProjectDomainActivation>> {
+  return withConfigLock(input.configPath, () => activateProjectDomainUnlocked(input));
+}
+
+/** Activate a project domain while the caller already holds configLockPath(input.configPath). */
+export async function activateProjectDomainUnlocked(
   input: ActivateProjectDomainInput,
 ): Promise<MemoryResult<ProjectDomainActivation>> {
   const nameResult = validateDomainName(input.name);
@@ -275,6 +305,12 @@ export async function activateProjectDomain(
  * `$schema` is kept or added first. A file with every key is left untouched.
  */
 export async function fillConfigDefaults(
+  input: FillConfigDefaultsInput,
+): Promise<MemoryResult<FillConfigDefaultsResult>> {
+  return withConfigLock(input.configPath, () => fillConfigDefaultsUnlocked(input));
+}
+
+async function fillConfigDefaultsUnlocked(
   input: FillConfigDefaultsInput,
 ): Promise<MemoryResult<FillConfigDefaultsResult>> {
   const configPath = input.configPath;
@@ -346,6 +382,12 @@ export async function loadConfigDraft(configPath: string): Promise<MemoryResult<
  * atomically. Existing unknown keys stay in the saved document.
  */
 export async function saveConfigDraft(
+  input: SaveConfigDraftInput,
+): Promise<MemoryResult<SaveConfigDraftResult>> {
+  return withConfigLock(input.configPath, () => saveConfigDraftUnlocked(input));
+}
+
+async function saveConfigDraftUnlocked(
   input: SaveConfigDraftInput,
 ): Promise<MemoryResult<SaveConfigDraftResult>> {
   const loaded = await loadConfigDocument(input.configPath);
@@ -427,6 +469,7 @@ async function writeConfigDocument(
   refusalSuffix: string,
 ): Promise<MemoryResult<string | undefined>> {
   let backupPath: string | undefined;
+  const temporary = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   try {
     await mkdir(dirname(configPath), { recursive: true });
     if (raw !== undefined) {
@@ -434,10 +477,10 @@ async function writeConfigDocument(
       await copyFile(configPath, backupPath);
     }
     const serialized = `${JSON.stringify(next, null, 2)}\n`;
-    const temporary = `${configPath}.tmp`;
     await writeFile(temporary, serialized, "utf8");
     await rename(temporary, configPath);
   } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
     return failure(
       "E_MEMORY_UNAVAILABLE",
       `Could not write ${configPath} (${errorText(error)}). ${refusalSuffix}`,

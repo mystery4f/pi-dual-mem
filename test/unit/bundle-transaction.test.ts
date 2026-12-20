@@ -22,6 +22,7 @@ import {
 } from "../../src/bundle-transaction.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig } from "../../src/config.js";
+import { addDomainDefinition } from "../../src/config-writer.js";
 import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import { EntryStore } from "../../src/entry-store.js";
@@ -117,6 +118,45 @@ async function setup(extra: SetupOptions = {}) {
   };
 }
 
+async function addProject(
+  env: Awaited<ReturnType<typeof setup>>,
+  name: string,
+  projectKey: string,
+) {
+  const projectDir = join(env.root, name);
+  await mkdir(projectDir, { recursive: true });
+  const config = loadConfig({ agentDir: env.agentDir, cwd: projectDir });
+  const layout = new DomainLayout({
+    dataDir: config.dataDir,
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+    keyOptions: {},
+    activeDomains: config.activeDomains,
+    definedDomains: config.domainDefinitions,
+  });
+  const domainStores = new DomainStores({
+    layout,
+    globalEntriesDir: join(config.dataDir, "global", "entries"),
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+  });
+  const projectConfigPath = join(projectDir, ".pi", "pi-dual-mem.json");
+  const bundleStore = new BundleStore(config.dataDir);
+  const changeLog = new ChangeLog(config.dataDir);
+  const options: BundleTransactionOptions = {
+    ctx: createFakeContext({ cwd: projectDir }) as unknown as BundleTransactionOptions["ctx"],
+    projectKey,
+    dataDir: config.dataDir,
+    bundleStore,
+    userConfigPath: env.userConfigPath,
+    projectConfigPath,
+    domainStores,
+    changeLog,
+  };
+  return { projectDir, projectConfigPath, domainStores, bundleStore, options };
+}
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
@@ -684,5 +724,276 @@ describe("bundle transactions", () => {
     expect((await readdir(env.bundleStore.journalDir(env.projectKey))).sort()).toEqual([
       "broken.json",
     ]);
+  });
+
+  it("serializes config and change-log snapshots across concurrent projects", async () => {
+    const env = await setup();
+    const other = await addProject(env, "project-b", "project-b");
+    const proposalA = await createBundleProposal(env.options, {
+      summary: "Create alpha domain",
+      operations: [
+        { action: "create_domain", name: "alpha", description: "Alpha domain" },
+        {
+          action: "upsert",
+          scope: "domain",
+          domain: "alpha",
+          category: "convention",
+          name: "a-entry",
+          content: "alpha body",
+        },
+      ],
+    });
+    const proposalB = await createBundleProposal(other.options, {
+      summary: "Create beta domain",
+      operations: [
+        { action: "create_domain", name: "beta", description: "Beta domain" },
+        {
+          action: "upsert",
+          scope: "domain",
+          domain: "beta",
+          category: "convention",
+          name: "b-entry",
+          content: "beta body",
+        },
+      ],
+    });
+    expect(proposalA.ok).toBe(true);
+    expect(proposalB.ok).toBe(true);
+    if (!proposalA.ok || !proposalB.ok) return;
+
+    const originalUpsert = EntryStore.prototype.upsertUnlocked;
+    let markReached!: () => void;
+    const reached = new Promise<void>((resolve) => {
+      markReached = resolve;
+    });
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    vi.spyOn(EntryStore.prototype, "upsertUnlocked").mockImplementation(async function (
+      this: EntryStore,
+      input,
+      upsertOptions,
+    ) {
+      if (input.name === "a-entry") {
+        markReached();
+        await gate;
+        throw new Error("simulated failure after competing writes");
+      }
+      return originalUpsert.call(this, input, upsertOptions);
+    });
+
+    const pendingA = confirmBundle(env.options, proposalA.value.id);
+    await reached;
+    const pendingB = confirmBundle(other.options, proposalB.value.id);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    releaseGate();
+    const [confirmedA, confirmedB] = await Promise.all([pendingA, pendingB]);
+
+    expect(confirmedA.ok).toBe(false);
+    expect(confirmedB.ok).toBe(true);
+    const userConfig = JSON.parse(await readFile(env.userConfigPath, "utf8")) as {
+      domains: { definitions: Record<string, string> };
+    };
+    expect(userConfig.domains.definitions).toEqual({ beta: "Beta domain" });
+    const projectBConfig = JSON.parse(await readFile(other.projectConfigPath, "utf8")) as {
+      domains: { active: string[] };
+    };
+    expect(projectBConfig.domains.active).toContain("beta");
+    const records = await env.changeLog.read();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ domain: "beta", name: "b-entry" });
+    expect(
+      (await env.layout.sharedStore("beta").read()).entries.map((entry) => entry.name),
+    ).toEqual(["b-entry"]);
+    expect((await env.layout.sharedStore("alpha").read()).entries).toEqual([]);
+  });
+
+  it("serializes concurrent config writes and change-log appends", async () => {
+    const env = await setup();
+    const names = Array.from({ length: 8 }, (_, index) => `shared-${index}`);
+    const writes = await Promise.all(
+      names.map((name) =>
+        addDomainDefinition({
+          name,
+          description: `${name} description`,
+          configPath: env.userConfigPath,
+        }),
+      ),
+    );
+    expect(writes.every((write) => write.ok)).toBe(true);
+    const userConfig = JSON.parse(await readFile(env.userConfigPath, "utf8")) as {
+      domains: { definitions: Record<string, string> };
+    };
+    expect(Object.keys(userConfig.domains.definitions).sort()).toEqual([...names].sort());
+    const appends = await Promise.all(
+      names.map((name, index) =>
+        env.changeLog.append({
+          scope: "domain",
+          domain: name,
+          operation: "upsert",
+          oldContent: null,
+          newContent: `body ${index}`,
+          oldCategory: null,
+          newCategory: "convention",
+          name: `entry-${index}`,
+        }),
+      ),
+    );
+    expect(appends).toHaveLength(names.length);
+    expect(await env.changeLog.read()).toHaveLength(names.length);
+  });
+
+  it("records rolled-back state before journal removal and never re-restores later writes", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Fails after snapshot restore",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "changed",
+          content: "new body",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const originalUpsert = EntryStore.prototype.upsertUnlocked;
+    vi.spyOn(EntryStore.prototype, "upsertUnlocked").mockImplementation(function (
+      this: EntryStore,
+      input,
+      upsertOptions,
+    ) {
+      if (input.name === "changed") return Promise.reject(new Error("disk full"));
+      return originalUpsert.call(this, input, upsertOptions);
+    });
+    vi.spyOn(env.bundleStore, "removeJournal").mockRejectedValueOnce(
+      new Error("simulated crash before journal removal"),
+    );
+
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(false);
+    if (!confirmed.ok) expect(confirmed.code).toBe("E_MEMORY_UNAVAILABLE");
+    const journalPaths = await env.bundleStore.listJournalPaths(env.projectKey);
+    expect(journalPaths).toHaveLength(1);
+    const journalPath = journalPaths[0] as string;
+    const journal = await env.bundleStore.readJournal(env.projectKey, journalPath);
+    expect(journal.state).toBe("rolled-back");
+    expect((await env.selfStore.read()).entries).toEqual([]);
+
+    const later = await env.selfStore.upsert({
+      name: "later",
+      type: "convention",
+      body: "later body",
+    });
+    expect(later.ok).toBe(true);
+    const recovered = await recoverBundleTransactions({
+      projectKey: env.projectKey,
+      bundleStore: env.bundleStore,
+    });
+    expect(recovered.ok).toBe(true);
+    if (recovered.ok) {
+      expect(recovered.value.actions).toEqual([
+        expect.objectContaining({
+          transactionId: journal.transactionId,
+          state: "rolled-back",
+          resolution: "rolled-back",
+        }),
+      ]);
+    }
+    expect((await env.selfStore.read()).entries.map((entry) => entry.name)).toEqual(["later"]);
+    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+  });
+
+  it("keeps a rolled-back journal idempotent when recovery crashes before removal", async () => {
+    const env = await setup();
+    const statePath = join(env.root, "state.txt");
+    await writeFile(statePath, "original\n", "utf8");
+    const rolledBackJournal: BundleJournal = {
+      version: 1,
+      transactionId: "tx-rollback",
+      bundleId: "bundle-rollback",
+      projectKey: env.projectKey,
+      state: "prepared",
+      startedAt: new Date().toISOString(),
+      snapshots: [{ kind: "file", path: statePath, existed: true, content: "original\n" }],
+    };
+    await env.bundleStore.writeJournal(rolledBackJournal);
+    await writeFile(statePath, "changed\n", "utf8");
+    vi.spyOn(env.bundleStore, "removeJournal").mockRejectedValueOnce(
+      new Error("simulated crash before journal removal"),
+    );
+
+    const first = await recoverBundleTransactions({
+      projectKey: env.projectKey,
+      bundleStore: env.bundleStore,
+    });
+    expect(first.ok).toBe(false);
+    if (!first.ok) expect(first.code).toBe("E_MEMORY_UNAVAILABLE");
+    expect(await readFile(statePath, "utf8")).toBe("original\n");
+    const journalPaths = await env.bundleStore.listJournalPaths(env.projectKey);
+    expect(journalPaths).toHaveLength(1);
+    const stored = await env.bundleStore.readJournal(env.projectKey, journalPaths[0] as string);
+    expect(stored.state).toBe("rolled-back");
+
+    await writeFile(statePath, "later\n", "utf8");
+    const second = await recoverBundleTransactions({
+      projectKey: env.projectKey,
+      bundleStore: env.bundleStore,
+    });
+    expect(second.ok).toBe(true);
+    if (second.ok) {
+      expect(second.value.actions[0]).toMatchObject({
+        state: "rolled-back",
+        resolution: "rolled-back",
+      });
+    }
+    expect(await readFile(statePath, "utf8")).toBe("later\n");
+    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+  });
+
+  it("rejects unsafe bundle ids and traversal snapshot paths", async () => {
+    const env = await setup();
+    const badConfirm = await confirmBundle(env.options, "../escape");
+    expect(badConfirm.ok).toBe(false);
+    if (!badConfirm.ok) expect(badConfirm.code).toBe("E_INVALID");
+    const badReject = await rejectBundle(env.options, "nested/id");
+    expect(badReject.ok).toBe(false);
+    if (!badReject.ok) expect(badReject.code).toBe("E_INVALID");
+    expect(() => env.bundleStore.activePath(env.projectKey, "../escape")).toThrow(
+      /Invalid bundle id/,
+    );
+
+    const snapDir = join(env.root, "snapdir");
+    const unsafeJournal: BundleJournal = {
+      version: 1,
+      transactionId: "tx-escape",
+      bundleId: "bundle-escape",
+      projectKey: env.projectKey,
+      state: "prepared",
+      startedAt: new Date().toISOString(),
+      snapshots: [
+        {
+          kind: "dir",
+          path: snapDir,
+          existed: false,
+          files: [{ path: "../escape.txt", content: "unsafe" }],
+        },
+      ],
+    };
+    await env.bundleStore.writeJournal(unsafeJournal);
+    const recovered = await recoverBundleTransactions({
+      projectKey: env.projectKey,
+      bundleStore: env.bundleStore,
+    });
+    expect(recovered.ok).toBe(false);
+    if (!recovered.ok) {
+      expect(recovered.code).toBe("E_MEMORY_UNAVAILABLE");
+      expect(recovered.message).toContain("unreadable");
+    }
+    expect(await exists(join(env.root, "escape.txt"))).toBe(false);
+    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toHaveLength(1);
   });
 });

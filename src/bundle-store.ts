@@ -6,7 +6,7 @@
  */
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import { withLock } from "./store.js";
@@ -104,12 +104,13 @@ export interface BundleDirectorySnapshot {
 
 export type BundleSnapshot = BundleFileSnapshot | BundleDirectorySnapshot;
 
+export type BundleJournalState = "prepared" | "committed" | "rolled-back";
 export interface BundleJournal {
   readonly version: 1;
   readonly transactionId: string;
   readonly bundleId: string;
   readonly projectKey: string;
-  readonly state: "prepared" | "committed";
+  readonly state: BundleJournalState;
   readonly startedAt: string;
   readonly snapshots: readonly BundleSnapshot[];
 }
@@ -176,6 +177,52 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether a value is a single safe path segment for a bundle or transaction id. */
+export function isSafeBundleId(value: string): boolean {
+  return value.length > 0 && value.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
+}
+
+function assertSafeSegment(label: string, value: string): void {
+  if (!isSafeBundleId(value)) {
+    throw new Error(
+      `Invalid ${label} "${value}": use only letters, digits, dots, hyphens and underscores.`,
+    );
+  }
+}
+
+/** Whether a snapshot path is absolute and already normalized (no traversal segments). */
+export function isNormalizedAbsolutePath(value: string): boolean {
+  return isAbsolute(value) && resolve(value) === value;
+}
+
+/** Whether a directory snapshot's relative file path stays inside its snapshot directory. */
+export function isSafeSnapshotRelativePath(value: string): boolean {
+  if (value === "" || isAbsolute(value) || value.includes("\0")) return false;
+  const segments = value.split(/[\\/]/);
+  return segments.every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
+
+function isJournalSnapshot(value: unknown): value is BundleSnapshot {
+  if (!isRecord(value)) return false;
+  if (typeof value.path !== "string" || !isNormalizedAbsolutePath(value.path)) return false;
+  if (value.kind === "file") {
+    if (typeof value.existed !== "boolean") return false;
+    return value.content === undefined || typeof value.content === "string";
+  }
+  if (value.kind === "dir") {
+    if (value.existed !== undefined && typeof value.existed !== "boolean") return false;
+    if (!Array.isArray(value.files)) return false;
+    return value.files.every(
+      (file) =>
+        isRecord(file) &&
+        typeof file.path === "string" &&
+        isSafeSnapshotRelativePath(file.path) &&
+        typeof file.content === "string",
+    );
+  }
+  return false;
+}
+
 function isBundleOperation(value: unknown): value is BundleOperation {
   if (!isRecord(value) || typeof value.action !== "string") return false;
   if (typeof value.baseline !== "string") return false;
@@ -237,10 +284,12 @@ export class BundleStore {
   }
 
   activePath(projectKey: string, id: string): string {
+    assertSafeSegment("bundle id", id);
     return join(this.activeDir(projectKey), `${id}.json`);
   }
 
   archivePath(projectKey: string, id: string): string {
+    assertSafeSegment("bundle id", id);
     return join(this.archiveDir(projectKey), `${id}.json`);
   }
 
@@ -253,6 +302,8 @@ export class BundleStore {
   }
 
   journalPath(projectKey: string, bundleIdValue: string, transactionId: string): string {
+    assertSafeSegment("bundle id", bundleIdValue);
+    assertSafeSegment("transaction id", transactionId);
     return join(this.journalDir(projectKey), `${bundleIdValue}-${transactionId}.json`);
   }
 
@@ -354,11 +405,17 @@ export class BundleStore {
       !isRecord(parsed) ||
       parsed.version !== 1 ||
       typeof parsed.transactionId !== "string" ||
+      !isSafeBundleId(parsed.transactionId) ||
       typeof parsed.bundleId !== "string" ||
+      !isSafeBundleId(parsed.bundleId) ||
       typeof parsed.projectKey !== "string" ||
-      (parsed.state !== "prepared" && parsed.state !== "committed") ||
+      parsed.projectKey === "" ||
+      (parsed.state !== "prepared" &&
+        parsed.state !== "committed" &&
+        parsed.state !== "rolled-back") ||
       typeof parsed.startedAt !== "string" ||
-      !Array.isArray(parsed.snapshots)
+      !Array.isArray(parsed.snapshots) ||
+      !parsed.snapshots.every(isJournalSnapshot)
     ) {
       throw new Error(
         `Transaction journal ${path} is unreadable. Nothing was applied from it; inspect the file before retrying.`,

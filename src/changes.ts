@@ -7,8 +7,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { MemoryCategory, MemoryScope } from "./memory.js";
+import { withLock } from "./store.js";
 
 export type ChangeOperation = "upsert" | "delete" | "move" | "undo";
 
@@ -59,6 +60,11 @@ export function changeTargetFor(location: string): {
   if (location === "self") return { targetScope: "domain" };
   return { targetScope: "domain", targetDomain: location };
 }
+
+/** Lock file serializing appends and snapshot rollbacks for one change log. */
+export function changeLogLockPath(filePath: string): string {
+  return `${resolve(filePath)}.lock`;
+}
 export class ChangeLog {
   filePath: string;
 
@@ -72,6 +78,11 @@ export class ChangeLog {
   }
 
   async append(input: ChangeInput): Promise<ChangeRecord> {
+    return withLock(changeLogLockPath(this.filePath), () => this.appendUnlocked(input));
+  }
+
+  /** Append without taking the change-log lock; the caller must hold changeLogLockPath. */
+  async appendUnlocked(input: ChangeInput): Promise<ChangeRecord> {
     const record: ChangeRecord = {
       id: randomUUID(),
       timestamp: new Date().toISOString(),
