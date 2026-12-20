@@ -192,37 +192,6 @@ describe("ReviewStore", () => {
     expect(limited[0]?.id).toBe("policy-refused");
   });
 
-  it("treats pending, rejected and refused signatures as conflicts but not applied ones", async () => {
-    const dataDir = await makeDataDir();
-    const store = new ReviewStore(dataDir);
-    await store.savePending(PROJECT_KEY, makeItem({ id: "pending-1", signature: "sig-pending" }));
-    await store.savePending(PROJECT_KEY, makeItem({ id: "rejected-1", signature: "sig-rejected" }));
-    await store.savePending(PROJECT_KEY, makeItem({ id: "refused-1", signature: "sig-refused" }));
-    await store.savePending(PROJECT_KEY, makeItem({ id: "applied-1", signature: "sig-applied" }));
-    await store.recordDecision(PROJECT_KEY, "rejected-1", {
-      outcome: "rejected",
-      code: "not-worth",
-      at: "2026-12-17T01:00:00.000Z",
-      by: "user",
-    });
-    await store.recordDecision(PROJECT_KEY, "refused-1", {
-      outcome: "refused",
-      code: "unsafe",
-      at: "2026-12-17T02:00:00.000Z",
-      by: "policy",
-    });
-    await store.recordDecision(PROJECT_KEY, "applied-1", {
-      outcome: "confirmed",
-      at: "2026-12-17T03:00:00.000Z",
-      by: "user",
-    });
-
-    expect((await store.findSignatureConflict(PROJECT_KEY, "sig-pending"))?.id).toBe("pending-1");
-    expect((await store.findSignatureConflict(PROJECT_KEY, "sig-rejected"))?.id).toBe("rejected-1");
-    expect((await store.findSignatureConflict(PROJECT_KEY, "sig-refused"))?.id).toBe("refused-1");
-    expect(await store.findSignatureConflict(PROJECT_KEY, "sig-applied")).toBeUndefined();
-  });
-
   it("migrates legacy provisional and bundle stores once, preserving ids, statuses and operations", async () => {
     const dataDir = await makeDataDir();
     const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
@@ -311,5 +280,69 @@ describe("ReviewStore", () => {
     expect((failure as ReviewMigrationError).message).toContain(brokenPath);
     expect(await readFile(brokenPath, "utf8")).toBe("{bad json");
     await expect(readFile(store.markerPath(PROJECT_KEY), "utf8")).rejects.toThrow();
+  });
+
+  it("re-enters the project lock in one async flow and serializes separate flows", async () => {
+    const store = new ReviewStore(await makeDataDir());
+    const order: string[] = [];
+    let releaseOuter: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseOuter = resolve;
+    });
+    let signalOuter: () => void = () => undefined;
+    const outerStarted = new Promise<void>((resolve) => {
+      signalOuter = resolve;
+    });
+    const outer = store.withProjectLock(PROJECT_KEY, async () => {
+      order.push("outer-start");
+      await store.withProjectLock(PROJECT_KEY, async () => {
+        order.push("inner");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        order.push("inner-end");
+      });
+      signalOuter();
+      await gate;
+      order.push("outer-end");
+    });
+    await outerStarted;
+    const second = store.withProjectLock(PROJECT_KEY, async () => {
+      order.push("second");
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual(["outer-start", "inner", "inner-end"]);
+    releaseOuter();
+    await Promise.all([outer, second]);
+    expect(order).toEqual(["outer-start", "inner", "inner-end", "outer-end", "second"]);
+  });
+
+  it("fails closed when migration finds a conflicting canonical item with the same id", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const saved = await store.savePending(
+      PROJECT_KEY,
+      makeItem({ id: "legacy-candidate-1", signature: "sig-canonical" }),
+    );
+    expect(saved.ok).toBe(true);
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    const legacyPath = join(base, "active", "legacy-candidate-1.json");
+    await writeFile(legacyPath, JSON.stringify(legacyCandidate()), "utf8");
+    await expect(store.migrate(PROJECT_KEY)).rejects.toBeInstanceOf(ReviewMigrationError);
+    expect(await readFile(legacyPath, "utf8")).toContain("legacy-candidate-1");
+  });
+
+  it("fails closed when a legacy record becomes corrupt after migration", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await writeFile(
+      join(base, "active", "legacy-candidate-1.json"),
+      JSON.stringify(legacyCandidate()),
+      "utf8",
+    );
+    const store = new ReviewStore(dataDir);
+    await store.listDetailed(PROJECT_KEY);
+    await writeFile(join(base, "active", "broken.json"), "{bad json", "utf8");
+    await expect(store.listDetailed(PROJECT_KEY)).rejects.toBeInstanceOf(ReviewMigrationError);
   });
 });

@@ -14,7 +14,7 @@
 - 旧 `provisional` 单条候选与 bundle 在首次读取时一次性迁移到 v2，保留原 id、状态、签名和操作；迁移失败（损坏 JSON、重复 id 等）失败关闭，抛出带路径列表的 `ReviewMigrationError`，不改动旧文件。迁移后旧数据仍留在原位置，事务引擎继续按旧目录读写，并通过 `recordDecision` 同步 canonical 历史。
 - 拒绝原因代码固定为 `duplicate`、`not-worth`、`wrong-scope`、`wrong-domain`、`wrong-category`、`bad-wording`、`unsafe`、`other`；说明为可选短文本。拒绝原因随决定持久化。
 - 冲突/重复检查覆盖 `pending`、`rejected`、`refused` 的签名，`applied` 不参与；用户拒绝（`rejected`/`user`）与策略拒绝（`refused`/`policy`）分开记录。
-- `buildDreamPrompt` 和 `dream_list_candidates` 注入有限窗口（默认 10 条，可配置上限 50）的最近拒绝反馈：仅包含签名、动作/目标/领域、操作摘要、原因码、脱敏后的短说明和时间；字段折叠为单行、移除控制字符、超过内容安全扫描规则的字段替换为 `[redacted]` 并截断，不包含被拒全文。提示词明确要求不要重复违规提案并区分用户拒绝与策略拒绝。
+- `buildDreamPrompt` 和 `dream_list_candidates` 注入有限窗口（`recentRejections()` 默认 10 条，调用方 `limit` 上限 50，无配置键）的最近拒绝反馈：仅包含签名、动作/目标/领域、操作摘要、原因码、脱敏后的短说明和时间；字段折叠为单行、移除控制字符、超过内容安全扫描规则的字段替换为 `[redacted]` 并截断，不包含被拒全文。提示词明确要求不要重复违规提案并区分用户拒绝与策略拒绝。
 
 ### 纵向卡片工作台面板
 

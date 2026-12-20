@@ -773,11 +773,13 @@ async function confirmPendingWrite(
   options: MemoryCommandOptions,
   ctx: ExtensionCommandContext,
   id: string,
+  projectKey?: string,
 ): Promise<PendingActionResult> {
   if (options.pendingWrites === undefined) {
     return { ok: false, message: "No pending write queue is configured." };
   }
-  const known = options.pendingWrites.list().find((item) => item.id === id);
+  const queue = options.pendingWrites;
+  const known = queue.list().find((item) => item.id === id);
   await options.reconcilePending?.(ctx).catch(() => undefined);
   const pending = options.pendingWrites.take(id);
   if (pending === undefined) {
@@ -787,25 +789,53 @@ async function confirmPendingWrite(
     }
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
-  try {
-    const result = await pending.execute();
-    const text = result.content.map((part) => part.text).join("\n");
-    const stale = result.isError === true && isStalePendingResult(result.details);
-    if (result.isError === true && !stale) {
-      options.pendingWrites.add(pending);
+  const key =
+    options.reviewStore !== undefined && pending.origin === "shared"
+      ? (projectKey ?? (await resolveProjectKeyForOptions(ctx, options)))
+      : undefined;
+  const run = async (): Promise<PendingActionResult> => {
+    try {
+      const result = await pending.execute();
+      const text = result.content.map((part) => part.text).join("\n");
+      const stale = result.isError === true && isStalePendingResult(result.details);
+      if (result.isError === true && !stale) {
+        queue.add(pending);
+      }
+      if (stale) {
+        await options.reconcilePending?.(ctx).catch(() => undefined);
+        await options.onChanged?.(ctx).catch(() => undefined);
+      }
+      if (
+        !stale &&
+        result.isError !== true &&
+        options.reviewStore !== undefined &&
+        key !== undefined
+      ) {
+        const recorded = await options.reviewStore.recordDecision(key, pending.id, {
+          outcome: "confirmed",
+          at: new Date().toISOString(),
+          by: "user",
+        });
+        if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
+          return {
+            ok: false,
+            message: `Pending write ${id} was applied, but recording its review decision failed: ${recorded.message}`,
+          };
+        }
+      }
+      return { ok: result.isError !== true, message: text };
+    } catch (error) {
+      queue.add(pending);
+      return {
+        ok: false,
+        message: `Pending write ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
-    if (stale) {
-      await options.reconcilePending?.(ctx).catch(() => undefined);
-      await options.onChanged?.(ctx).catch(() => undefined);
-    }
-    return { ok: result.isError !== true, message: text };
-  } catch (error) {
-    options.pendingWrites.add(pending);
-    return {
-      ok: false,
-      message: `Pending write ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
-    };
+  };
+  if (options.reviewStore !== undefined && key !== undefined) {
+    return options.reviewStore.withProjectLock(key, run);
   }
+  return run();
 }
 
 async function resolveProjectKeyForOptions(
@@ -830,7 +860,8 @@ async function rejectPendingWrite(
   if (options.pendingWrites === undefined) {
     return { ok: false, message: "No pending write queue is configured." };
   }
-  const known = options.pendingWrites.list().find((item) => item.id === id);
+  const queue = options.pendingWrites;
+  const known = queue.list().find((item) => item.id === id);
   await options.reconcilePending?.(ctx).catch(() => undefined);
   const pending = options.pendingWrites.reject(id);
   if (pending === undefined) {
@@ -840,23 +871,26 @@ async function rejectPendingWrite(
     }
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
-  try {
-    await pending.onReject?.();
-  } catch (error) {
-    if (error instanceof PendingWriteStaleError) {
-      await options.reconcilePending?.(ctx).catch(() => undefined);
-      await options.onChanged?.(ctx).catch(() => undefined);
-      return { ok: false, message: error.message };
+  const key =
+    options.reviewStore !== undefined && pending.origin === "shared"
+      ? (projectKey ?? (await resolveProjectKeyForOptions(ctx, options)))
+      : undefined;
+  const run = async (): Promise<PendingActionResult> => {
+    try {
+      await pending.onReject?.();
+    } catch (error) {
+      if (error instanceof PendingWriteStaleError) {
+        await options.reconcilePending?.(ctx).catch(() => undefined);
+        await options.onChanged?.(ctx).catch(() => undefined);
+        return { ok: false, message: error.message };
+      }
+      queue.add(pending);
+      return {
+        ok: false,
+        message: `Pending write ${id} reject hook failed: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
-    options.pendingWrites.add(pending);
-    return {
-      ok: false,
-      message: `Pending write ${id} reject hook failed: ${error instanceof Error ? error.message : String(error)}`,
-    };
-  }
-  if (options.reviewStore !== undefined && pending.origin === "shared") {
-    const key = projectKey ?? (await resolveProjectKeyForOptions(ctx, options));
-    if (key !== undefined) {
+    if (options.reviewStore !== undefined && key !== undefined) {
       const note = rejection?.note?.trim();
       const recorded = await options.reviewStore.recordDecision(key, pending.id, {
         outcome: "rejected",
@@ -869,8 +903,12 @@ async function rejectPendingWrite(
         return { ok: false, message: recorded.message };
       }
     }
+    return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
+  };
+  if (options.reviewStore !== undefined && key !== undefined) {
+    return options.reviewStore.withProjectLock(key, run);
   }
-  return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
+  return run();
 }
 
 async function showDreamView(
@@ -1050,8 +1088,41 @@ async function showPendingPanel(
       getBundles: () => bundleEntries,
       getReviewItems: () => reviewEntries,
       getMeta: () => meta,
-      confirm: (item) => confirmPendingWrite(options, ctx, item.id),
+      confirm: (item) => confirmPendingWrite(options, ctx, item.id, projectKey),
       reject: (item, rejection) => rejectPendingWrite(options, ctx, item.id, rejection, projectKey),
+      confirmReviewItem: async (item) => {
+        if (options.reviewStore === undefined || projectKey === undefined) {
+          return { ok: false, message: "Review item actions are not configured." };
+        }
+        if (item.kind === "bundle") {
+          return {
+            ok: false,
+            message: `Bundle ${item.id} has no active proposal bundle to apply; use its bundle entry or reject it.`,
+          };
+        }
+        const recorded = await options.reviewStore.recordDecision(projectKey, item.id, {
+          outcome: "confirmed",
+          at: new Date().toISOString(),
+          by: "user",
+        });
+        if (!recorded.ok) return { ok: false, message: recorded.message };
+        return { ok: true, message: `Confirmed review item ${item.id}.` };
+      },
+      rejectReviewItem: async (item, rejection) => {
+        if (options.reviewStore === undefined || projectKey === undefined) {
+          return { ok: false, message: "Review item actions are not configured." };
+        }
+        const note = rejection?.note?.trim();
+        const recorded = await options.reviewStore.recordDecision(projectKey, item.id, {
+          outcome: "rejected",
+          ...(rejection?.code === undefined ? {} : { code: rejection.code }),
+          ...(note === undefined || note === "" ? {} : { note }),
+          at: new Date().toISOString(),
+          by: "user",
+        });
+        if (!recorded.ok) return { ok: false, message: recorded.message };
+        return { ok: true, message: `Rejected review item ${item.id}; nothing was written.` };
+      },
       confirmBundle: async (entry) => {
         const txOptions = transactionOptions();
         if (txOptions === undefined) {

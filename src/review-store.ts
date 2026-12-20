@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -22,6 +23,9 @@ import type { ProvisionalCandidate } from "./provisional-store.js";
 import { candidateSignature, normalizeCandidateName } from "./provisional-store.js";
 import { scanTextForQuarantine } from "./quarantine.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
+
+/** Tracks review locks held by the current async flow so nested calls re-enter safely. */
+const heldReviewLocks = new AsyncLocalStorage<Set<string>>();
 
 export const REJECTION_CODES = [
   "duplicate",
@@ -495,6 +499,22 @@ export class ReviewStore {
     this.dataDir = dataDir;
   }
 
+  /**
+   * Run work while holding this project's review lock. Nested calls from the same
+   * async flow (for example legacy mutation followed by recordDecision) re-enter
+   * the same lock instead of deadlocking, while other processes stay serialized.
+   */
+  async withProjectLock<T>(projectKey: string, work: () => Promise<T>): Promise<T> {
+    const lockPath = this.lockPath(projectKey);
+    const held = heldReviewLocks.getStore();
+    if (held?.has(lockPath) === true) return work();
+    return withLock(lockPath, async () => {
+      const next = new Set(held ?? []);
+      next.add(lockPath);
+      return heldReviewLocks.run(next, work);
+    });
+  }
+
   rootDir(projectKey: string): string {
     return join(this.dataDir, "reviews", encodeProjectKey(projectKey));
   }
@@ -641,7 +661,7 @@ export class ReviewStore {
     }
     if (!hasInput) return { migrated: false, pending: 0, history: 0 };
     await mkdir(this.rootDir(projectKey), { recursive: true });
-    return withLock(this.lockPath(projectKey), async () => this.migrateLocked(projectKey));
+    return this.withProjectLock(projectKey, async () => this.migrateLocked(projectKey));
   }
 
   private async migrateLocked(projectKey: string): Promise<ReviewMigrationResult> {
@@ -669,7 +689,15 @@ export class ReviewStore {
       }
       ids.add(item.id);
       const existing = known.get(item.id);
-      if (existing !== undefined) continue;
+      if (existing !== undefined) {
+        if (existing.signature !== item.signature || existing.status !== item.status) {
+          throw new ReviewMigrationError(
+            `Review migration found conflicting canonical item "${item.id}" for project ${projectKey}.`,
+            [this.itemPath(projectKey, existing)],
+          );
+        }
+        continue;
+      }
       await this.writeItem(projectKey, item);
       if (item.status === "pending") pendingCount += 1;
       else historyCount += 1;
@@ -713,7 +741,7 @@ export class ReviewStore {
 
   /** Mirror legacy items that appeared or changed after the one-time migration. */
   private async syncLegacyLocked(projectKey: string): Promise<void> {
-    const { snapshot } = await this.readLegacy(projectKey, { failOnInvalid: false });
+    const { snapshot } = await this.readLegacy(projectKey, { failOnInvalid: true });
     const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
     const history = await this.readCanonicalDir(this.historyDir(projectKey));
     const known = new Map<string, ReviewItem>();
@@ -742,7 +770,7 @@ export class ReviewStore {
 
   async listDetailed(projectKey: string): Promise<ReviewListing> {
     await this.migrate(projectKey);
-    return withLock(this.lockPath(projectKey), async () => {
+    return this.withProjectLock(projectKey, async () => {
       await this.syncLegacyLocked(projectKey);
       const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
       const history = await this.readCanonicalDir(this.historyDir(projectKey));
@@ -792,7 +820,7 @@ export class ReviewStore {
       return failure("E_INVALID", "Only undecided pending ReviewItems can be saved as pending.");
     }
     await this.migrate(projectKey);
-    return withLock(this.lockPath(projectKey), async () => {
+    return this.withProjectLock(projectKey, async () => {
       const existing = await this.getRawLocked(projectKey, item.id);
       if (existing !== undefined) {
         if (existing.signature !== item.signature) {
@@ -832,7 +860,7 @@ export class ReviewStore {
       }
     }
     await this.migrate(projectKey);
-    return withLock(this.lockPath(projectKey), async () => {
+    return this.withProjectLock(projectKey, async () => {
       const existing = await this.getRawLocked(projectKey, id);
       if (existing !== undefined) {
         if (existing.decision !== undefined || existing.status !== "pending") {
@@ -848,8 +876,18 @@ export class ReviewStore {
       }
       // The item may still live only in the legacy store (for example a bundle
       // rejected before the first canonical read).
-      const { snapshot } = await this.readLegacy(projectKey, { failOnInvalid: false });
-      const legacy = [...snapshot.pending, ...snapshot.history].find((item) => item.id === id);
+      let legacySnapshot: LegacySnapshot;
+      try {
+        legacySnapshot = (await this.readLegacy(projectKey, { failOnInvalid: true })).snapshot;
+      } catch (error) {
+        if (error instanceof ReviewMigrationError) {
+          return failure("E_MEMORY_UNAVAILABLE", error.message);
+        }
+        throw error;
+      }
+      const legacy = [...legacySnapshot.pending, ...legacySnapshot.history].find(
+        (item) => item.id === id,
+      );
       if (legacy === undefined) {
         return failure("E_NO_BUNDLE", `No review item "${id}" exists for this project.`);
       }
@@ -930,18 +968,6 @@ export class ReviewStore {
     rows.sort((left, right) => right.at.localeCompare(left.at) || left.id.localeCompare(right.id));
     const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(50, Math.floor(limit))) : 10;
     return rows.slice(0, safeLimit);
-  }
-
-  async findSignatureConflict(
-    projectKey: string,
-    signature: string,
-  ): Promise<ReviewItem | undefined> {
-    const listing = await this.listDetailed(projectKey);
-    return [...listing.pending, ...listing.history].find(
-      (item) =>
-        item.signature === signature &&
-        (item.status === "pending" || item.status === "rejected" || item.status === "refused"),
-    );
   }
 
   /** Build a stable signature for a candidate-shaped proposal. */

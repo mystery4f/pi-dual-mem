@@ -1041,55 +1041,76 @@ export async function confirmBundle(
     const outcome = await store.withTransactionLock(options.projectKey, async () => {
       const recovery = await recoverUnlocked(options, store);
       if (!recovery.ok) return recovery;
-      const bundle = await store.get(options.projectKey, id);
-      if (bundle === undefined) {
-        return failure(
-          "E_NO_BUNDLE",
-          `No active proposal bundle "${id}" exists for this project. It may already have been confirmed and archived.`,
-        );
-      }
-      if (bundle.status !== "pending") {
-        return failure(
-          "E_STALE",
-          `Proposal bundle "${id}" is already ${bundle.status} and cannot be confirmed again.`,
-        );
-      }
-      await reviewStore.get(options.projectKey, id);
-      const extras = bundle.operations
-        .filter((operation) => operation.action === "create_domain")
-        .map((operation) => operation.name.trim());
-      const stores = new Map<string, EntryStore>();
-      for (const operation of bundle.operations) {
-        if (operation.action !== "upsert" && operation.action !== "delete") continue;
-        const location = entryLocation(operation);
-        const resolved = await options.domainStores.resolveWithExtras(
-          options.ctx,
-          location,
-          extras,
-        );
-        if (!resolved.ok) {
+      // Hold the review lock across the legacy mutation and the canonical decision
+      // write so syncLegacyLocked cannot interleave and overwrite the audit record.
+      return reviewStore.withProjectLock(options.projectKey, async () => {
+        const bundle = await store.get(options.projectKey, id);
+        if (bundle === undefined) {
           return failure(
-            resolved.code,
-            `Cannot prepare proposal bundle "${bundle.id}": ${resolved.message}`,
+            "E_NO_BUNDLE",
+            `No active proposal bundle "${id}" exists for this project. It may already have been confirmed and archived.`,
           );
         }
-        stores.set(resolved.value.store.dir, resolved.value.store);
-      }
-      return withResourceLocks(
-        transactionResourceLockPaths(options, [...stores.values()]),
-        async () => {
-          const simulated = await simulateBundle(options, "preflight", bundle.operations);
-          if (!simulated.ok) return simulated;
-          return applyBundle(options, store, bundle, simulated.value);
-        },
-      );
+        if (bundle.status !== "pending") {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${id}" is already ${bundle.status} and cannot be confirmed again.`,
+          );
+        }
+        const existingReview = await reviewStore.get(options.projectKey, id);
+        if (
+          existingReview !== undefined &&
+          (existingReview.decision !== undefined || existingReview.status !== "pending")
+        ) {
+          return failure(
+            "E_STALE",
+            `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be confirmed again.`,
+          );
+        }
+        const extras = bundle.operations
+          .filter((operation) => operation.action === "create_domain")
+          .map((operation) => operation.name.trim());
+        const stores = new Map<string, EntryStore>();
+        for (const operation of bundle.operations) {
+          if (operation.action !== "upsert" && operation.action !== "delete") continue;
+          const location = entryLocation(operation);
+          const resolved = await options.domainStores.resolveWithExtras(
+            options.ctx,
+            location,
+            extras,
+          );
+          if (!resolved.ok) {
+            return failure(
+              resolved.code,
+              `Cannot prepare proposal bundle "${bundle.id}": ${resolved.message}`,
+            );
+          }
+          stores.set(resolved.value.store.dir, resolved.value.store);
+        }
+        return withResourceLocks(
+          transactionResourceLockPaths(options, [...stores.values()]),
+          async () => {
+            const simulated = await simulateBundle(options, "preflight", bundle.operations);
+            if (!simulated.ok) return simulated;
+            const applied = await applyBundle(options, store, bundle, simulated.value);
+            if (!applied.ok) return applied;
+            const recorded = await reviewStore.recordDecision(options.projectKey, id, {
+              outcome: "confirmed",
+              at: (options.now ?? (() => new Date()))().toISOString(),
+              by: "user",
+            });
+            if (!recorded.ok) {
+              return failure(
+                "E_MEMORY_UNAVAILABLE",
+                `The bundle "${id}" was applied, but recording its review decision failed: ${recorded.message}`,
+              );
+            }
+            return applied;
+          },
+        );
+      });
     });
     if (!outcome.ok) return outcome;
-    await reviewStore.recordDecision(options.projectKey, id, {
-      outcome: "confirmed",
-      at: (options.now ?? (() => new Date()))().toISOString(),
-      by: "user",
-    });
     return outcome;
   } catch (error) {
     return mapException(error);
@@ -1116,38 +1137,51 @@ export async function rejectBundle(
       async () => {
         const recovery = await recoverUnlocked(options, store);
         if (!recovery.ok) return recovery;
-        const existing = await store.get(options.projectKey, id);
-        if (existing === undefined) {
-          return failure(
-            "E_NO_BUNDLE",
-            `No active proposal bundle "${id}" exists for this project.`,
-          );
-        }
-        if (existing.status !== "pending") {
-          return failure("E_STALE", `Proposal bundle "${id}" is already ${existing.status}.`);
-        }
-        await reviewStore.get(options.projectKey, id);
-        const now = (options.now ?? (() => new Date()))().toISOString();
-        const refused = await store.markRefusedLocked(options.projectKey, id, now);
-        if (refused === undefined) {
-          return failure(
-            "E_NO_BUNDLE",
-            `No active proposal bundle "${id}" exists for this project.`,
-          );
-        }
-        return { ok: true, value: refused };
+        // Serialize the legacy refusal and the canonical audit decision under the
+        // same review lock so a concurrent sync cannot derive a policy refusal first.
+        return reviewStore.withProjectLock(options.projectKey, async () => {
+          const existing = await store.get(options.projectKey, id);
+          if (existing === undefined) {
+            return failure(
+              "E_NO_BUNDLE",
+              `No active proposal bundle "${id}" exists for this project.`,
+            );
+          }
+          if (existing.status !== "pending") {
+            return failure("E_STALE", `Proposal bundle "${id}" is already ${existing.status}.`);
+          }
+          const existingReview = await reviewStore.get(options.projectKey, id);
+          if (
+            existingReview !== undefined &&
+            (existingReview.decision !== undefined || existingReview.status !== "pending")
+          ) {
+            return failure(
+              "E_STALE",
+              `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be rejected again.`,
+            );
+          }
+          const now = (options.now ?? (() => new Date()))().toISOString();
+          const refused = await store.markRefusedLocked(options.projectKey, id, now);
+          if (refused === undefined) {
+            return failure(
+              "E_NO_BUNDLE",
+              `No active proposal bundle "${id}" exists for this project.`,
+            );
+          }
+          const note = rejection?.note?.trim();
+          const recorded = await reviewStore.recordDecision(options.projectKey, id, {
+            outcome: "rejected",
+            ...(rejection?.code === undefined ? {} : { code: rejection.code }),
+            ...(note === undefined || note === "" ? {} : { note }),
+            at: now,
+            by: "user",
+          });
+          if (!recorded.ok) return recorded;
+          return { ok: true, value: refused };
+        });
       },
     );
     if (!outcome.ok) return outcome;
-    const note = rejection?.note?.trim();
-    const recorded = await reviewStore.recordDecision(options.projectKey, id, {
-      outcome: "rejected",
-      ...(rejection?.code === undefined ? {} : { code: rejection.code }),
-      ...(note === undefined || note === "" ? {} : { note }),
-      at: (options.now ?? (() => new Date()))().toISOString(),
-      by: "user",
-    });
-    if (!recorded.ok) return recorded;
     return outcome;
   } catch (error) {
     return mapException(error);

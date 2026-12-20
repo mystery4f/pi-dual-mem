@@ -28,6 +28,7 @@ import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import { EntryStore } from "../../src/entry-store.js";
 import { QuarantineStore } from "../../src/quarantine.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
@@ -521,6 +522,58 @@ describe("bundle transactions", () => {
     const missingReject = await rejectBundle(env.options, "bundle-missing");
     expect(missingReject.ok).toBe(false);
     if (!missingReject.ok) expect(missingReject.code).toBe("E_NO_BUNDLE");
+  });
+
+  it("fails closed when the canonical review decision cannot be recorded", async () => {
+    const env = await setup();
+    const spy = vi.spyOn(ReviewStore.prototype, "recordDecision").mockResolvedValue({
+      ok: false,
+      code: "E_MEMORY_UNAVAILABLE",
+      message: "decision store down",
+    });
+    try {
+      const created = await createBundleProposal(env.options, {
+        summary: "Decision failure",
+        operations: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "convention",
+            name: "decision-rule",
+            content: "body",
+          },
+        ],
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok) return;
+      const confirmed = await confirmBundle(env.options, created.value.id);
+      expect(confirmed.ok).toBe(false);
+      if (!confirmed.ok) {
+        expect(confirmed.message).toContain(
+          "was applied, but recording its review decision failed",
+        );
+        expect(confirmed.message).toContain("decision store down");
+      }
+      const second = await createBundleProposal(env.options, {
+        summary: "Decision rejection failure",
+        operations: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "convention",
+            name: "decision-rule-2",
+            content: "body",
+          },
+        ],
+      });
+      expect(second.ok).toBe(true);
+      if (!second.ok) return;
+      const rejected = await rejectBundle(env.options, second.value.id);
+      expect(rejected.ok).toBe(false);
+      if (!rejected.ok) expect(rejected.message).toContain("decision store down");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("fails preflight when the bundle would exceed the index budget", async () => {
