@@ -32,6 +32,8 @@ export interface DreamProjectCounts {
   readonly pending?: number;
   readonly pendingShared?: number;
   readonly pendingLocal?: number;
+  readonly attempt?: number;
+  readonly attempts?: number;
 }
 
 export interface DreamProjectActiveState extends DreamProjectCounts {
@@ -98,6 +100,8 @@ const DREAM_PROGRESS_COUNT_FIELDS = [
   "pending",
   "pendingShared",
   "pendingLocal",
+  "attempt",
+  "attempts",
 ] as const;
 
 function stringField(value: unknown): string | undefined {
@@ -313,6 +317,7 @@ export interface DreamManualRequest {
   readonly requestedAt: string;
   readonly sessionId: string;
   readonly domains?: readonly string[];
+  readonly previousError?: string;
 }
 
 function parseManualRequest(raw: string, projectKey: string): DreamManualRequest | undefined {
@@ -337,6 +342,8 @@ function parseManualRequest(raw: string, projectKey: string): DreamManualRequest
       ? (parsed.domains as readonly string[])
       : undefined;
   if (parsed.domains !== undefined && domains === undefined) return undefined;
+  const previousError = typeof parsed.previousError === "string" ? parsed.previousError : undefined;
+  if (parsed.previousError !== undefined && previousError === undefined) return undefined;
   return {
     version: DREAM_MANUAL_REQUEST_VERSION,
     projectKey,
@@ -344,6 +351,7 @@ function parseManualRequest(raw: string, projectKey: string): DreamManualRequest
     requestedAt: parsed.requestedAt,
     sessionId: parsed.sessionId,
     ...(domains === undefined ? {} : { domains }),
+    ...(previousError === undefined ? {} : { previousError }),
   };
 }
 
@@ -375,6 +383,7 @@ export class DreamManualRequestStore {
     readonly projectKey: string;
     readonly sessionId: string;
     readonly domains?: readonly string[];
+    readonly previousError?: string;
     readonly now?: () => Date;
   }): Promise<boolean> {
     const path = this.pathFor(options.projectKey);
@@ -386,6 +395,7 @@ export class DreamManualRequestStore {
       requestedAt: (options.now ?? (() => new Date()))().toISOString(),
       sessionId: options.sessionId,
       ...(options.domains === undefined ? {} : { domains: options.domains }),
+      ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
     };
     const payload = `${JSON.stringify(request, null, 2)}\n`;
     for (let attempt = 0; attempt < 2; attempt += 1) {

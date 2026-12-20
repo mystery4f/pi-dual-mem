@@ -50,6 +50,7 @@ const DURABLE_MODULE = "@earendil-works/pi-durable";
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
 const CHORD_CONTEXT_MODULE = "@earendil-works/chord/context";
 const DREAM_DURABLE_TIMEOUT_MS = 180_000;
+const DREAM_PROVIDER_RETRY_DELAYS_MS = [1_000, 3_000] as const;
 
 function abortError(): Error {
   const error = new Error("Dream cancelled.");
@@ -103,6 +104,8 @@ export interface DurableDreamRuntimeOptions {
    * the read-only dream-view panel reads it without opening the store for write.
    */
   readonly onProgress?: (progress: DreamProgress) => void;
+  /** Internal retry delays for tests; production uses 1s then 3s. */
+  readonly retryDelaysMs?: readonly number[];
 }
 
 export interface DurableDreamRuntime {
@@ -137,6 +140,32 @@ async function loadModule<T>(loader: DurableModuleLoader, specifier: string): Pr
       `Optional dependency ${specifier} is unavailable: ${errorText(error)}. Install @earendil-works/pi-durable to enable dreaming.`,
     );
   }
+}
+
+function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  throwIfDreamAborted(signal);
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      reject(abortError());
+    };
+    timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    if (signal?.aborted) {
+      clearTimeout(timer);
+      reject(abortError());
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function isRetryableDreamFailure(error: unknown): boolean {
+  return error instanceof DreamExecutorError && error.stage === "provider";
 }
 
 function readCheckpoint(raw: string | undefined, projectKey: string): DreamCheckpoint {
@@ -351,7 +380,7 @@ export async function openDurableDreamRuntime(
       throwIfDreamAborted(signal);
       if (input.projectKey !== options.projectKey) {
         throw new DreamExecutorError(
-          "provider",
+          "validation",
           `Durable dream runtime opened for project ${options.projectKey}, got ${input.projectKey}`,
         );
       }
@@ -519,22 +548,49 @@ export async function openDurableDreamRuntime(
       }
     };
     const runWithProgress: DreamExecutor["run"] = async (input, onStage, signal) => {
+      const retryDelays = options.retryDelaysMs ?? DREAM_PROVIDER_RETRY_DELAYS_MS;
+      const maxAttempts = retryDelays.length + 1;
+      let attempt = 0;
       try {
-        await recordProgress({ outcome: "running", stage: "asking-model" });
-        const result = await runExecution(input, onStage, signal);
-        await recordProgress({ outcome: "completed" });
-        return result;
+        for (;;) {
+          attempt += 1;
+          throwIfDreamAborted(signal);
+          await recordProgress({
+            outcome: "running",
+            stage: "asking-model",
+            ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
+          });
+          try {
+            const result = await runExecution(input, onStage, signal);
+            await recordProgress({ outcome: "completed" });
+            return result;
+          } catch (error) {
+            const aborted =
+              signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+            if (aborted) throw error;
+            if (!isRetryableDreamFailure(error)) throw error;
+            const delayMs = retryDelays[attempt - 1];
+            if (delayMs === undefined) {
+              if (attempt > 1) {
+                const message = error instanceof Error ? error.message : String(error);
+                throw new DreamExecutorError("provider", `${message} (after ${attempt} attempts)`);
+              }
+              throw error;
+            }
+            await delayWithAbort(delayMs, signal);
+          }
+        }
       } catch (error) {
         const aborted =
           signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
         await recordProgress({
           outcome: aborted ? "skipped" : "failed",
+          ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
           ...(error instanceof Error ? { error: error.message } : {}),
         });
         throw error;
       }
     };
-
     return {
       executor: { run: runWithProgress },
       progressRecord: { record: recordProgress },

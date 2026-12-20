@@ -323,6 +323,8 @@ export interface DreamProgress {
   readonly pending?: number;
   readonly pendingShared?: number;
   readonly pendingLocal?: number;
+  readonly attempt?: number;
+  readonly attempts?: number;
   readonly error?: string;
   readonly reportPath?: string;
 }

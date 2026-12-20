@@ -222,7 +222,7 @@ interface FakeCall {
   readonly options: { cacheRetention?: string; sessionId?: string; reasoning?: string };
 }
 
-function fakeModels(reply: (index: number) => string): {
+function fakeModels(reply: (index: number) => string | Error): {
   models: unknown;
   calls: FakeCall[];
 } {
@@ -288,13 +288,16 @@ function fakeModels(reply: (index: number) => string): {
     ) => {
       const next = calls.length;
       calls.push({ model: requested, context, options });
-      const answer = answerFor(requested, reply(next));
+      const replyValue = reply(next);
+      const answer = answerFor(requested, replyValue instanceof Error ? "" : replyValue);
       return {
         async *[Symbol.asyncIterator]() {
+          if (replyValue instanceof Error) throw replyValue;
           yield { type: "start", partial: answer };
           yield { type: "done", reason: "stop", message: answer };
         },
         async result() {
+          if (replyValue instanceof Error) throw replyValue;
           return answer;
         },
       };
@@ -569,6 +572,104 @@ describe("pi-durable dream adapter", () => {
       const error = await runtime.executor.run(input).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(DreamExecutorError);
       expect((error as DreamExecutorError).stage).toBe("validation");
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("retries provider failures and succeeds on the third attempt", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels((index) => (index < 2 ? new Error("temporary outage") : validReply));
+    const seen: DreamProgress[] = [];
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      retryDelaysMs: [1, 1],
+      onProgress: (value) => seen.push(value),
+    });
+    try {
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+      expect(fake.calls).toHaveLength(3);
+      const running = seen.filter((progress) => progress.outcome === "running");
+      expect(running.map((progress) => [progress.attempt, progress.attempts])).toEqual([
+        [undefined, undefined],
+        [2, 3],
+        [3, 3],
+      ]);
+      expect(seen.at(-1)?.outcome).toBe("completed");
+      expect(seen.some((progress) => progress.outcome === "failed")).toBe(false);
+      const resets = (await readJsonlEntries(directory)).filter(
+        (entry) => entry.kind === "pi.reset",
+      );
+      expect(resets.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("exhausts provider retries after three attempts with a single final failure", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => new Error("temporary outage"));
+    const seen: DreamProgress[] = [];
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      retryDelaysMs: [1, 1],
+      onProgress: (value) => seen.push(value),
+    });
+    try {
+      const error = await runtime.executor.run(input).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(DreamExecutorError);
+      expect((error as DreamExecutorError).stage).toBe("provider");
+      expect((error as DreamExecutorError).message).toContain("temporary outage");
+      expect((error as DreamExecutorError).message).toContain("after 3 attempts");
+      expect(fake.calls).toHaveLength(3);
+      const failures = seen.filter((progress) => progress.outcome === "failed");
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatchObject({ outcome: "failed", attempt: 3, attempts: 3 });
+      expect(failures[0]?.error).toContain("temporary outage");
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("aborts a retry backoff delay when the signal is cancelled", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => new Error("provider down"));
+    const seen: DreamProgress[] = [];
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      retryDelaysMs: [10_000],
+      onProgress: (value) => seen.push(value),
+    });
+    try {
+      const controller = new AbortController();
+      const pending = runtime.executor
+        .run(input, undefined, controller.signal)
+        .catch((caught: unknown) => caught);
+      const deadline = Date.now() + 5_000;
+      while (fake.calls.length === 0) {
+        if (Date.now() >= deadline) throw new Error("timed out waiting for provider call");
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const abortedAt = Date.now();
+      controller.abort();
+      const error = await pending;
+      expect(Date.now() - abortedAt).toBeLessThan(1_000);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).name).toBe("AbortError");
+      expect((error as Error).message).toBe("Dream cancelled.");
+      expect(fake.calls).toHaveLength(1);
+      expect(seen.at(-1)?.outcome).toBe("skipped");
     } finally {
       await runtime.close();
     }
@@ -1380,6 +1481,7 @@ describe("pi-durable dream adapter", () => {
       models: models as never,
       dreamTools: { state: {}, createExtension: createDreamToolExtension },
       maxToolTurns: 2,
+      retryDelaysMs: [1, 1],
     });
     try {
       let caught: unknown;
@@ -1393,7 +1495,8 @@ describe("pi-durable dream adapter", () => {
       expect(executorError.stage).toBe("provider");
       expect(executorError.message).toContain("dream model returned no answer: turn_limit");
       expect(executorError.message).toContain("2 turns");
-      expect(calls).toHaveLength(2);
+      expect(executorError.message).toContain("after 3 attempts");
+      expect(calls).toHaveLength(6);
     } finally {
       await runtime.close();
     }

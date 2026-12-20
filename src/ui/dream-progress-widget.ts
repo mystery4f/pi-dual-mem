@@ -155,6 +155,14 @@ function headerLine(progress: DreamProgress): string {
   if (progress.outcome === "running" && progress.stage !== undefined) {
     header = `${header} ${muted("·")} ${muted(STAGE_LABELS[progress.stage])}`;
   }
+  if (
+    progress.outcome === "running" &&
+    progress.attempt !== undefined &&
+    progress.attempts !== undefined &&
+    progress.attempts > 1
+  ) {
+    header = `${header} ${muted("·")} ${muted(`attempt ${progress.attempt}/${progress.attempts}`)}`;
+  }
   return header;
 }
 
