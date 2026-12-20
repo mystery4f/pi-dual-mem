@@ -476,7 +476,10 @@ function listCandidates(input: DreamRunInput, args: Record<string, unknown>) {
       if (status !== "all" && bundle.status !== status) continue;
       const signature = bundleSignature(bundle.projectKey, bundle.summary, bundle.operations);
       rows.push(
-        `- ${bundle.id} [${bundle.status} bundle] signature=${signature} summary=${JSON.stringify(bundle.summary)} operations=${bundle.operations.length}${bundle.reason === undefined ? "" : ` reason=${JSON.stringify(bundle.reason)}`} updated=${bundle.updatedAt}`,
+        [
+          `- ${bundle.id} [${bundle.status} bundle] signature=${signature} summary=${JSON.stringify(bundle.summary)} operations=${bundle.operations.length}${bundle.reason === undefined ? "" : ` reason=${JSON.stringify(bundle.reason)}`} updated=${bundle.updatedAt}`,
+          ...bundle.operations.map(compactOperationRow),
+        ].join("\n"),
       );
     }
   }
@@ -505,6 +508,41 @@ function listCandidates(input: DreamRunInput, args: Record<string, unknown>) {
   ];
   if (rows.length === 0) lines.push("(no candidates)");
   return textResult(lines.join("\n"));
+}
+
+/** Maximum length of one compact bundle-operation summary line. */
+export const DREAM_OPERATION_ROW_MAX_CHARS = 200;
+
+function compactOperationField(text: string, maxChars: number): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  return oneLine.length <= maxChars ? oneLine : `${oneLine.slice(0, Math.max(0, maxChars - 1))}…`;
+}
+
+/**
+ * One bounded summary line per bundle operation for dream_list_candidates:
+ * action, target, category, name and description, never a long JSON dump.
+ */
+export function compactOperationRow(operation: BundleOperation): string {
+  const isDomain = operation.action === "create_domain" || operation.action === "update_domain";
+  const location =
+    operation.action === "create_domain" || operation.action === "update_domain"
+      ? operation.name
+      : operation.scope === "global"
+        ? "global"
+        : domainLabel(operation.domain ?? "self");
+  const target = isDomain ? location : `${location}:${operation.name}`;
+  const category =
+    "category" in operation
+      ? ` category=${compactOperationField(String(operation.category), 20)}`
+      : "";
+  const description =
+    "description" in operation && operation.description !== undefined
+      ? ` description=${JSON.stringify(compactOperationField(operation.description, 60))}`
+      : "";
+  const line = `  - action=${operation.action} target=${compactOperationField(target, 60)}${category} name=${JSON.stringify(compactOperationField(operation.name, 60))}${description}`;
+  return line.length <= DREAM_OPERATION_ROW_MAX_CHARS
+    ? line
+    : `${line.slice(0, DREAM_OPERATION_ROW_MAX_CHARS - 1)}…`;
 }
 
 function entryTokens(entry: DreamEntrySnapshot): Set<string> {

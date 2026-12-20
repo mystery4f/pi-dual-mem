@@ -99,6 +99,7 @@ import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
+import { buildRecall, RECALL_CUSTOM_TYPE, RECALL_QUERY_MAX_CHARS } from "./recall.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
@@ -275,6 +276,28 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   });
 
   let configSignature = "";
+  let recallQuery: string | undefined;
+  let recallInputGeneration = 0;
+  let recallCache:
+    | {
+        readonly key: string;
+        readonly promise: Promise<
+          | {
+              text: string;
+              confirmedCount: number;
+              confirmedTotal: number;
+              pendingCount: number;
+              pendingTotal: number;
+              truncated: boolean;
+            }
+          | undefined
+        >;
+      }
+    | undefined;
+  const clearRecallQuery = (): void => {
+    recallQuery = undefined;
+    recallCache = undefined;
+  };
   const configureStores = (next: DualMemConfig): void => {
     changeLog.configure(next.dataDir);
     usage.configure(next.dataDir);
@@ -315,6 +338,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     config = next;
     configLoaded = true;
     configSignature = JSON.stringify(next);
+    recallCache = undefined;
     configureStores(next);
     debugLogger.configure({ enabled: next.debug.enabled, path: next.debug.path });
     debugLogger.log("config", "resolved", configSnapshot(next));
@@ -1380,6 +1404,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ctx.ui.notify(`[pi-dual-mem] ${legacyMemoryWarning(legacyTools)}`, "warning");
     }
     snapshots.reset();
+    clearRecallQuery();
     domainLayout.clear();
     domainStores.clear();
     captureWarningShown = false;
@@ -1431,8 +1456,68 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     coordinatorProjectKey = undefined;
     if (current !== undefined) await current.stop();
   });
+  pi.on("input", async (event) => {
+    recallInputGeneration += 1;
+    recallCache = undefined;
+    const raw = event.text.trim().slice(0, RECALL_QUERY_MAX_CHARS);
+    recallQuery = raw.length === 0 || raw.startsWith("/") ? undefined : raw;
+  });
+  pi.on("context", async (event, ctx) => {
+    const active = ensureConfig();
+    if (active.recall.auto.enabled !== true) return undefined;
+    if (recallQuery === undefined) return undefined;
+    const query = recallQuery;
+    const activeDomains = resolveActiveDomains(active, sessionDomains);
+    const key = [
+      String(recallInputGeneration),
+      query,
+      configSignature,
+      activeDomains.join(","),
+      active.projectKey ?? "",
+      configCwd,
+    ].join("\u0000");
+    if (recallCache === undefined || recallCache.key !== key) {
+      const promise = buildRecall({
+        config: active,
+        projectKey: active.projectKey ?? "",
+        activeDomains,
+        query,
+      }).catch(() => undefined);
+      recallCache = { key, promise };
+    }
+    const started = Date.now();
+    const built = await recallCache.promise;
+    if (built === undefined || built.text.length === 0) return undefined;
+    const message = {
+      role: "custom" as const,
+      customType: RECALL_CUSTOM_TYPE,
+      content: built.text,
+      display: false,
+      timestamp: Date.now(),
+    };
+    await debugLog("recall", "context", ctx, {
+      durationMs: Date.now() - started,
+      chars: built.text.length,
+      confirmedCount: built.confirmedCount,
+      pendingCount: built.pendingCount,
+      confirmedTotal: built.confirmedTotal,
+      pendingTotal: built.pendingTotal,
+      truncated: built.truncated,
+    }).catch(() => undefined);
+    return { messages: [...event.messages, message] };
+  });
+  pi.on("agent_end", async () => {
+    clearRecallQuery();
+  });
   pi.on("before_agent_start", async (event, ctx) => {
     ensureConfig();
+    if (event.messageType === "user") {
+      const expanded = event.prompt.trim().slice(0, RECALL_QUERY_MAX_CHARS);
+      recallQuery = expanded.length === 0 || expanded.startsWith("/") ? undefined : expanded;
+    } else {
+      recallQuery = undefined;
+    }
+    recallCache = undefined;
     if (coordinator?.isLeader() === true) {
       sessionEndScheduler.cancel();
       await sessionEndScheduler.prepare(ctx).catch(() => undefined);
@@ -1507,6 +1592,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.on("session_compact", async (_event, ctx) => {
     ensureConfig();
     await snapshots.refresh(ctx);
+    clearRecallQuery();
     await debugLog("session", "session_compact", ctx, { pending: pendingWrites.list().length });
     await refreshStatus(ctx).catch(() => {});
   });
@@ -1521,6 +1607,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     // Navigating the tree can switch branches; the next turn must select the
     // snapshot stored on the new branch instead of reusing the cache.
     snapshots.reset();
+    clearRecallQuery();
     captureWarningShown = false;
     clearToolStarts();
     if (coordinator?.isLeader() === true) sessionEndScheduler.cancel();

@@ -12,7 +12,14 @@ import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 
 /** Modules allowed as the `[pi-dual-mem:<tag>]` prefix. */
-export type DebugModule = "config" | "session" | "inject" | "capture" | "dream" | "tools";
+export type DebugModule =
+  | "config"
+  | "session"
+  | "inject"
+  | "capture"
+  | "dream"
+  | "tools"
+  | "recall";
 
 export interface DebugSettings {
   readonly enabled: boolean;

@@ -62,6 +62,11 @@ export interface MemorySearchOptions {
   readonly activeDomains: readonly string[];
   readonly query: string;
   readonly limit?: number;
+  /**
+   * Pre-tokenized query terms (for example from the opt-in recall layer after
+   * its own stopword filtering). When absent the query is tokenized here.
+   */
+  readonly terms?: readonly string[];
 }
 
 interface PreparedEntry {
@@ -129,7 +134,7 @@ function searchLibraries(
 export async function searchMemories(options: MemorySearchOptions): Promise<MemorySearchResult> {
   const query = options.query.trim();
   const limit = Math.max(1, Math.floor(options.limit ?? SEARCH_RESULT_LIMIT));
-  const terms = searchTerms(query);
+  const terms = options.terms === undefined ? searchTerms(query) : [...options.terms];
   if (terms.length === 0) {
     return failedResult(query, limit, [
       "A search query is required. Usage: /dual-mem search <query...>.",

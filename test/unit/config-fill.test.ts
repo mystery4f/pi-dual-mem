@@ -50,7 +50,7 @@ describe("fillConfigDefaults", () => {
     expect(result.value.configPath).toBe(configPath);
     expect(result.value.backupPath).toBeUndefined();
     expect(result.value.addedKeys[0]).toBe("$schema");
-    expect(result.value.addedKeys).toHaveLength(11);
+    expect(result.value.addedKeys).toHaveLength(12);
 
     const config = await readConfig();
     expect(Object.keys(config)[0]).toBe("$schema");
@@ -86,6 +86,9 @@ describe("fillConfigDefaults", () => {
         candidateSummaryWindow: 120,
       },
       semantic: { provider: null },
+      recall: {
+        auto: { enabled: false, maxConfirmed: 3, maxPending: 2, maxChars: 1200 },
+      },
       debug: { enabled: false },
       writePolicy: { global: "auto", domain: "auto" },
       project: { aliases: {} },

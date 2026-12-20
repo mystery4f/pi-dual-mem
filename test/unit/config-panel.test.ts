@@ -117,7 +117,7 @@ describe("ConfigPanel", () => {
   it("renders every user config field and group with width-safe lines", () => {
     const { panel } = makeHarness({ visibleRows: 80 });
     const screens: string[] = [];
-    for (let tab = 0; tab < 8; tab += 1) {
+    for (let tab = 0; tab < 9; tab += 1) {
       screens.push(render(panel, 100));
       panel.handleInput("\t");
     }
@@ -153,6 +153,11 @@ describe("ConfigPanel", () => {
       "Candidate summary window",
       "Semantic",
       "Semantic search provider",
+      "Recall",
+      "Automatic recall",
+      "Recall confirmed limit",
+      "Recall pending limit",
+      "Recall char budget",
       "Debug & project",
       "Debug logging",
       "Debug log path",
@@ -200,6 +205,7 @@ describe("ConfigPanel", () => {
     panel.handleInput("\t");
     panel.handleInput("\t");
     panel.handleInput("\t");
+    panel.handleInput("\t");
     screen = render(panel);
     expect(screen).toContain("[All]");
     expect(screen).toContain("Data directory");
@@ -213,7 +219,7 @@ describe("ConfigPanel", () => {
     const { panel } = makeHarness();
     const baseline = panel.render(140).length;
     expect(baseline).toBe(14);
-    for (let tab = 0; tab < 8; tab += 1) {
+    for (let tab = 0; tab < 9; tab += 1) {
       const lines = panel.render(140);
       expect(lines.length).toBe(baseline);
       if (tab === 5) {
@@ -233,14 +239,14 @@ describe("ConfigPanel", () => {
     const baseline = panel.render(140).length;
     expect(baseline).toBe(14);
     expect(render(panel)).toContain(CONFIG_PATH);
-    for (let step = 0; step < 31; step += 1) panel.handleInput(DOWN);
+    for (let step = 0; step < 45; step += 1) panel.handleInput(DOWN);
     const after = panel.render(140);
     expect(after).toHaveLength(baseline);
     const screen = after.join("\n");
     expect(screen).not.toContain(CONFIG_PATH);
     expect(screen).toContain("❯ Legacy project policy");
     expect(screen).toContain("Write policy");
-    for (let step = 0; step < 31; step += 1) panel.handleInput("\x1b[A");
+    for (let step = 0; step < 45; step += 1) panel.handleInput("\x1b[A");
     const back = panel.render(140);
     expect(back).toHaveLength(baseline);
     expect(back.join("\n")).toContain("❯ Data directory");

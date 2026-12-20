@@ -227,6 +227,21 @@ const ROOT_FIELDS: readonly RootField[] = [
     page: "semantic",
   },
 
+  { group: "Recall", path: "recall.auto.enabled", label: "Automatic recall", kind: "boolean" },
+  {
+    group: "Recall",
+    path: "recall.auto.maxConfirmed",
+    label: "Recall confirmed limit",
+    kind: "integer",
+  },
+  {
+    group: "Recall",
+    path: "recall.auto.maxPending",
+    label: "Recall pending limit",
+    kind: "integer",
+  },
+  { group: "Recall", path: "recall.auto.maxChars", label: "Recall char budget", kind: "integer" },
+
   { group: "Debug & project", path: "debug.enabled", label: "Debug logging", kind: "boolean" },
   {
     group: "Debug & project",

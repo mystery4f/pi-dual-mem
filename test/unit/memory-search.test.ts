@@ -326,4 +326,34 @@ describe("memory search", () => {
     ).toBeDefined();
     expect(formatMemorySearchReport(result)).toContain("Search problem:");
   });
+  it("accepts caller-provided filtered terms without changing default behavior", async () => {
+    const { dataDir, config } = await setup();
+    await seedEntry(dataDir, "global", {
+      name: "pnpm installs",
+      description: "package manager",
+      body: "frozen lockfile",
+    });
+    await seedEntry(dataDir, "global", {
+      name: "vitest tests",
+      description: "test runner",
+      body: "pnpm can also run scripts",
+    });
+    const base = {
+      config,
+      projectKey: "local",
+      activeDomains: config.activeDomains,
+      query: "Please help me with pnpm now",
+    };
+    const withTerms = await searchMemories({ ...base, terms: ["pnpm"] });
+    expect(withTerms.hits.map((hit) => hit.name)).toEqual(["pnpm installs", "vitest tests"]);
+    const onlyName = await searchMemories({ ...base, terms: ["vitest"] });
+    expect(onlyName.hits.map((hit) => hit.name)).toEqual(["vitest tests"]);
+    const defaultBehavior = await searchMemories(base);
+    expect(defaultBehavior.hits.map((hit) => hit.name)).toEqual(
+      withTerms.hits.map((hit) => hit.name),
+    );
+    const empty = await searchMemories({ ...base, terms: [] });
+    expect(empty.ok).toBe(false);
+    expect(empty.hits).toHaveLength(0);
+  });
 });

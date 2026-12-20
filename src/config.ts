@@ -27,6 +27,12 @@ export const DEFAULT_CAPTURE_TOOL_CALLS_PATHS = false;
 export const DEFAULT_CAPTURE_TOOL_CALLS_FAILURES = false;
 export const DEFAULT_CANDIDATE_SUMMARY_WINDOW = 120;
 export const DEFAULT_DEBUG_ENABLED = false;
+export const DEFAULT_RECALL_AUTO_ENABLED = false;
+export const DEFAULT_RECALL_MAX_CONFIRMED = 3;
+export const DEFAULT_RECALL_MAX_PENDING = 2;
+export const DEFAULT_RECALL_MAX_CHARS = 1_200;
+export const RECALL_ITEM_LIMIT_RANGE = { min: 0, max: 10 } as const;
+export const RECALL_MAX_CHARS_RANGE = { min: 200, max: 4_000 } as const;
 export const DEFAULT_DREAM_NIGHTLY_AT = "03:00";
 export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
@@ -96,6 +102,18 @@ export interface DebugConfig {
   readonly path: string;
 }
 
+/** Opt-in automatic recall settings; user-level only and off by default. */
+export interface RecallAutoConfig {
+  readonly enabled: boolean;
+  readonly maxConfirmed: number;
+  readonly maxPending: number;
+  readonly maxChars: number;
+}
+
+export interface RecallConfig {
+  readonly auto: RecallAutoConfig;
+}
+
 export interface DomainDefinition {
   readonly name: string;
   readonly description?: string;
@@ -117,6 +135,7 @@ export interface DualMemConfig {
   readonly capture?: CaptureConfig;
   readonly dream?: DreamConfig;
   readonly semantic?: SemanticConfig;
+  readonly recall: RecallConfig;
   readonly debug: DebugConfig;
   readonly dataDir: string;
   readonly writePolicy: WritePolicyConfig;
@@ -192,6 +211,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const dream = resolveDreamConfig(values, warnings);
   const capture = resolveCaptureConfig(values, warnings);
   const semantic = resolveSemanticConfig(values, warnings);
+  const recall = resolveRecallConfig(values, warnings);
   const debug = resolveDebugConfig(values, dataDir, warnings);
   const defaultDomains = resolveDomainList(domains.defaults, "domains.defaults", warnings);
   const activeDomains =
@@ -211,6 +231,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     capture,
     dream,
     semantic,
+    recall,
     debug,
     projectAliases,
     domainDefinitions,
@@ -673,6 +694,85 @@ function resolveSemanticConfig(
     },
   };
 }
+function resolveRecallConfig(values: Record<string, unknown>, warnings: string[]): RecallConfig {
+  const fallback: RecallConfig = {
+    auto: {
+      enabled: DEFAULT_RECALL_AUTO_ENABLED,
+      maxConfirmed: DEFAULT_RECALL_MAX_CONFIRMED,
+      maxPending: DEFAULT_RECALL_MAX_PENDING,
+      maxChars: DEFAULT_RECALL_MAX_CHARS,
+    },
+  };
+  const raw = values.recall;
+  if (raw === undefined) return fallback;
+  if (!isRecord(raw)) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "recall": expected an object with auto, got ${describe(raw)}; using defaults.`,
+    );
+    return fallback;
+  }
+  const rawAuto = raw.auto;
+  if (rawAuto === undefined) return fallback;
+  if (!isRecord(rawAuto)) {
+    warnings.push(
+      `Invalid pi-dual-mem setting "recall.auto": expected an object with enabled, maxConfirmed, maxPending and maxChars, got ${describe(rawAuto)}; using defaults.`,
+    );
+    return fallback;
+  }
+  return {
+    auto: {
+      enabled: resolveConfigBool(
+        rawAuto,
+        "enabled",
+        "recall.auto.enabled",
+        DEFAULT_RECALL_AUTO_ENABLED,
+        warnings,
+      ),
+      maxConfirmed: resolveBoundedInteger(
+        rawAuto.maxConfirmed,
+        DEFAULT_RECALL_MAX_CONFIRMED,
+        RECALL_ITEM_LIMIT_RANGE.min,
+        RECALL_ITEM_LIMIT_RANGE.max,
+        "recall.auto.maxConfirmed",
+        warnings,
+      ),
+      maxPending: resolveBoundedInteger(
+        rawAuto.maxPending,
+        DEFAULT_RECALL_MAX_PENDING,
+        RECALL_ITEM_LIMIT_RANGE.min,
+        RECALL_ITEM_LIMIT_RANGE.max,
+        "recall.auto.maxPending",
+        warnings,
+      ),
+      maxChars: resolveBoundedInteger(
+        rawAuto.maxChars,
+        DEFAULT_RECALL_MAX_CHARS,
+        RECALL_MAX_CHARS_RANGE.min,
+        RECALL_MAX_CHARS_RANGE.max,
+        "recall.auto.maxChars",
+        warnings,
+      ),
+    },
+  };
+}
+
+function resolveBoundedInteger(
+  value: unknown,
+  fallback: number,
+  min: number,
+  max: number,
+  key: string,
+  warnings: string[],
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) {
+    return value;
+  }
+  warnings.push(
+    `Invalid pi-dual-mem setting "${key}": expected an integer from ${min} to ${max}, got ${describe(value)}; using ${fallback}.`,
+  );
+  return fallback;
+}
 
 function resolveDebugConfig(
   values: Record<string, unknown>,
@@ -876,6 +976,14 @@ export function defaultUserConfig(
       candidateSummaryWindow: DEFAULT_CANDIDATE_SUMMARY_WINDOW,
     },
     semantic: { provider: null },
+    recall: {
+      auto: {
+        enabled: DEFAULT_RECALL_AUTO_ENABLED,
+        maxConfirmed: DEFAULT_RECALL_MAX_CONFIRMED,
+        maxPending: DEFAULT_RECALL_MAX_PENDING,
+        maxChars: DEFAULT_RECALL_MAX_CHARS,
+      },
+    },
     debug: { enabled: DEFAULT_DEBUG_ENABLED },
     writePolicy: { global: "auto", domain: "auto" },
     project: { aliases: {} },

@@ -26,6 +26,7 @@ import {
 } from "../../src/dream.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
 import {
+  compactOperationRow,
   computeDreamToolResultBudget,
   createDreamToolExtension,
   DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
@@ -406,7 +407,31 @@ describe("dream investigation tools", () => {
     expect(textOf(listed)).toContain("bundle-pending-1 [pending bundle] signature=");
     expect(textOf(listed)).toContain('summary="Runtime preferences"');
     expect(textOf(listed)).toContain("operations=1");
+    expect(textOf(listed)).toContain("  - action=delete target=global:pnpm");
     expect(textOf(listed)).not.toContain("bundle-refused-1");
+
+    const upsertRow = compactOperationRow({
+      action: "upsert",
+      scope: "domain",
+      domain: "pi-plugin",
+      category: "convention",
+      name: "use-pnpm",
+      description: "Use pnpm for installs",
+      content: "body",
+      baseline: "absent",
+    });
+    expect(upsertRow).toContain(
+      "action=upsert target=domain pi-plugin:use-pnpm category=convention",
+    );
+    expect(upsertRow).toContain('name="use-pnpm" description="Use pnpm for installs"');
+    const domainRow = compactOperationRow({
+      action: "create_domain",
+      name: "typescript",
+      description: "TypeScript conventions with a deliberately long description that keeps going",
+      baseline: "absent",
+    });
+    expect(domainRow).toContain("action=create_domain target=typescript");
+    expect(domainRow.length).toBeLessThanOrEqual(200);
 
     const refused = await runTool(
       DREAM_TOOL_NAMES.listCandidates,
