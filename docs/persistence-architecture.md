@@ -31,8 +31,8 @@ Windows/POSIX differences:
 
 | Store | Location | Format | Authority and owner |
 | --- | --- | --- | --- |
-| User config | `<agentDir>/pi-dual-mem.json` | JSON | Plugin settings; written by `addDomainDefinition()` and `fillConfigDefaults()` in `src/config-writer.ts` |
-| Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Read-only for the plugin; only `domains`, `writePolicy`, and tolerated `$schema` |
+| User config | `<agentDir>/pi-dual-mem.json` | JSON | Plugin settings; written by `addDomainDefinition()`, `updateDomainDefinition()`, `fillConfigDefaults()`, and `saveConfigDraft()` in `src/config-writer.ts` |
+| Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Only `domains`, `writePolicy`, and tolerated `$schema`; the plugin writes `domains.active` through `activateProjectDomain()` |
 | Schema | repo root `pi-dual-mem.schema.json` | JSON Schema draft-07 | Static package file; referenced by `$schema` URL, never written at runtime |
 | Entries | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
 | Provenance | `<dataDir>/provenance.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
@@ -363,6 +363,12 @@ Layout and format:
 ```
 
 Lifecycle: save writes `<id>.json` through temp+rename; existing ids keep their prior status and creation time while updating content; rejection writes `status: "refused"` into the active file, keeping the text and verdict for future dream summaries and collision checks; confirmation moves the file to `archive/`; `listActive()` ignores corrupt files. Candidate mutations serialize per candidate with `active/<id>.json.lock` (token, pid and timestamp; stale after 30 seconds without an update; callers wait up to 5 seconds): save, refusal, archive and the `withPendingCandidate` confirm transaction cross sessions safely, confirm holds the lock across the memory write and archive, and concurrent confirm/reject has one winner while the loser returns stale. `runDream` snapshots active candidate signatures at run start and skips a signature that disappeared before the save phase, so a candidate confirmed during scan or model wait is not recreated; a save returning a refused verdict records `refused-collision` and is not queued. Active and archive files have no automatic expiry; refused records stay in `active/` intentionally as durable verdicts, and archive files are not loaded by the active list.
+
+### Proposal bundles and transactions: `<dataDir>/provisional/<encoded-key>/bundles/` and `<dataDir>/transactions/<encoded-key>/`
+
+`BundleStore` in `src/bundle-store.ts` persists ordered groups of related dream operations separately from singleton provisional candidates. `active/<bundle-id>.json` holds pending and refused bundles, `archive/<bundle-id>.json` receives confirmed bundles, and `bundles.lock` serializes bundle writes. A bundle's id is `bundle-<first 8 hex of sha256(projectKey + "\n" + summary + "\n" + operation identities)>`. Operations support `upsert`, `delete`, `create_domain`, and `update_domain`; moves are expressed as a `delete` plus an `upsert` in one bundle. Each operation carries a baseline fingerprint: `absent` or a SHA-256 hash for an entry (name, type, description, body), and a SHA-256 hash for a shared domain definition plus activation state.
+
+`src/bundle-transaction.ts` validates the whole bundle, captures baselines at proposal time with `createBundleProposal()`, and confirms or refuses it with `confirmBundle()` / `rejectBundle()`. Execution order is domain operations, then deletes, then upserts. Confirmation holds `bundles.lock` and every affected library lock (`<entries-dir>.lock`, sorted by path), preflights all operations against live state, and rejects changed baselines with `E_STALE` before writing anything. It snapshots affected entry directories, bundle directories, user and project config files plus their `.bak` files, and `changes.jsonl` into `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json` before applying operations. A failure rolls the snapshots back and removes the journal; a crash leaves the journal for `recoverBundleTransactions()`, which rolls back `prepared` journals and finalizes `committed` journals by archiving the bundle. A corrupt journal fails closed and stays on disk for inspection. Applied entry changes append normal `changes.jsonl` records; `/dual-mem undo` still reverses the latest individual record.
 
 ### Dream run: `<dataDir>/dreams/` and project checkpoints
 

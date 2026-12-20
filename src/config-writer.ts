@@ -56,20 +56,12 @@ interface LoadedConfig {
   readonly document: Record<string, unknown>;
 }
 
-/**
- * Add one shared-domain definition to the user config file. Refuses an invalid
- * name, a reserved name and an already-defined domain, and refuses to write a
- * file whose JSON or shape it cannot read.
- */
-export async function addDomainDefinition(
-  input: AddDomainDefinitionInput,
-): Promise<MemoryResult<DomainDefinitionWrite>> {
-  const name = input.name.trim();
-  const description = input.description.trim();
+function validateDomainName(input: string): MemoryResult<string> {
+  const name = input.trim();
   if (!DOMAIN_NAME_PATTERN.test(name)) {
     return failure(
       "E_INVALID",
-      `Invalid domain name "${input.name}". Names start with a lowercase letter and contain only lowercase letters, digits and hyphens (max 64 characters).`,
+      `Invalid domain name "${input}". Names start with a lowercase letter and contain only lowercase letters, digits and hyphens (max 64 characters).`,
     );
   }
   if ((RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)) {
@@ -78,12 +70,36 @@ export async function addDomainDefinition(
       `"${name}" is reserved: global is the shared library and self is each project's own domain. Pick another name.`,
     );
   }
+  return { ok: true, value: name };
+}
+
+function validateDomainFields(
+  inputName: string,
+  inputDescription: string,
+): MemoryResult<{ name: string; description: string }> {
+  const name = validateDomainName(inputName);
+  if (!name.ok) return name;
+  const description = inputDescription.trim();
   if (description === "") {
     return failure(
       "E_INVALID",
       "The domain description must not be empty; one sentence on what belongs here.",
     );
   }
+  return { ok: true, value: { name: name.value, description } };
+}
+
+/**
+ * Add one shared-domain definition to the user config file. Refuses an invalid
+ * name, a reserved name and an already-defined domain, and refuses to write a
+ * file whose JSON or shape it cannot read.
+ */
+export async function addDomainDefinition(
+  input: AddDomainDefinitionInput,
+): Promise<MemoryResult<DomainDefinitionWrite>> {
+  const fields = validateDomainFields(input.name, input.description);
+  if (!fields.ok) return fields;
+  const { name, description } = fields.value;
   const configPath = input.configPath;
   const loaded = await loadConfigDocument(configPath);
   if (!loaded.ok) return loaded;
@@ -127,6 +143,130 @@ export async function addDomainDefinition(
     ok: true,
     value: { name, description, configPath, backupPath: written.value },
   };
+}
+
+export interface UpdateDomainDefinitionInput {
+  readonly name: string;
+  readonly description: string;
+  /** The user config file to change; callers pass `userConfigPath(agentDir)`. */
+  readonly configPath: string;
+}
+
+export interface ActivateProjectDomainInput {
+  readonly name: string;
+  /** The project config file to change; callers pass `projectConfigPath(cwd)`. */
+  readonly configPath: string;
+  /** Effective active domains when the project file does not set `domains.active` yet. */
+  readonly activeFallback: readonly string[];
+}
+
+export interface ProjectDomainActivation {
+  readonly name: string;
+  readonly configPath: string;
+  readonly changed: boolean;
+  readonly backupPath?: string;
+}
+
+/**
+ * Change one shared-domain description in the user config file. Validation and
+ * backup rules match addDomainDefinition.
+ */
+export async function updateDomainDefinition(
+  input: UpdateDomainDefinitionInput,
+): Promise<MemoryResult<DomainDefinitionWrite>> {
+  const fields = validateDomainFields(input.name, input.description);
+  if (!fields.ok) return fields;
+  const { name, description } = fields.value;
+  const configPath = input.configPath;
+  const loaded = await loadConfigDocument(configPath);
+  if (!loaded.ok) return loaded;
+  const { raw, document } = loaded.value;
+  const existingDomains = document.domains;
+  let domains: Record<string, unknown>;
+  if (existingDomains === undefined) {
+    domains = {};
+  } else if (isPlainObject(existingDomains)) {
+    domains = { ...existingDomains };
+  } else {
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `"domains" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
+    );
+  }
+  const existingDefinitions = domains.definitions;
+  let definitions: Record<string, unknown>;
+  if (existingDefinitions === undefined) {
+    definitions = {};
+  } else if (isPlainObject(existingDefinitions)) {
+    definitions = { ...existingDefinitions };
+  } else {
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `"domains.definitions" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
+    );
+  }
+  definitions[name] = description;
+  const schema = typeof document.$schema === "string" ? document.$schema : SCHEMA_URL;
+  const next = { $schema: schema, ...document, domains: { ...domains, definitions } };
+  const written = await writeConfigDocument(configPath, raw, next, "The domain was not updated.");
+  if (!written.ok) return written;
+  return {
+    ok: true,
+    value: { name, description, configPath, backupPath: written.value },
+  };
+}
+
+/**
+ * Add a shared domain to a project's active domain list, seeding the list
+ * from the effective active domains when the project file has none yet.
+ */
+export async function activateProjectDomain(
+  input: ActivateProjectDomainInput,
+): Promise<MemoryResult<ProjectDomainActivation>> {
+  const nameResult = validateDomainName(input.name);
+  if (!nameResult.ok) return nameResult;
+  const name = nameResult.value;
+  const configPath = input.configPath;
+  const loaded = await loadConfigDocument(configPath);
+  if (!loaded.ok) return loaded;
+  const { raw, document } = loaded.value;
+  const existingDomains = document.domains;
+  let domains: Record<string, unknown>;
+  if (existingDomains === undefined) {
+    domains = {};
+  } else if (isPlainObject(existingDomains)) {
+    domains = { ...existingDomains };
+  } else {
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `"domains" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
+    );
+  }
+  let active: string[];
+  if (domains.active === undefined) {
+    active = input.activeFallback.filter((value): value is string => typeof value === "string");
+  } else if (Array.isArray(domains.active)) {
+    active = domains.active.filter((value): value is string => typeof value === "string");
+  } else {
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `"domains.active" in ${configPath} is not an array. Fix it by hand; nothing was written.`,
+    );
+  }
+  if (active.includes(name)) {
+    return { ok: true, value: { name, configPath, changed: false } };
+  }
+  active = [...active, name];
+  const schema = typeof document.$schema === "string" ? document.$schema : SCHEMA_URL;
+  const next = { $schema: schema, ...document, domains: { ...domains, active } };
+  const written = await writeConfigDocument(
+    configPath,
+    raw,
+    next,
+    "The project domain activation was not written.",
+  );
+  if (!written.ok) return written;
+  return { ok: true, value: { name, configPath, changed: true, backupPath: written.value } };
 }
 
 /**

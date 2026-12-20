@@ -32,8 +32,8 @@ Windows 与 POSIX 的差异：
 
 | 存储 | 位置 | 格式 | 权威性与所有者 |
 | --- | --- | --- | --- |
-| 用户配置 | `<agentDir>/pi-dual-mem.json` | JSON | 插件设置；由 `src/config-writer.ts` 中的 `addDomainDefinition()` 和 `fillConfigDefaults()` 写入 |
-| 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 插件只读；只允许 `domains`、`writePolicy`，以及被容忍的 `$schema` |
+| 用户配置 | `<agentDir>/pi-dual-mem.json` | JSON | 插件设置；由 `src/config-writer.ts` 中的 `addDomainDefinition()`、`updateDomainDefinition()`、`fillConfigDefaults()` 和 `saveConfigDraft()` 写入 |
+| 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 只允许 `domains`、`writePolicy`，以及被容忍的 `$schema`；插件通过 `activateProjectDomain()` 写入 `domains.active` |
 | Schema | 仓库根 `pi-dual-mem.schema.json` | JSON Schema draft-07 | 静态包文件；通过 `$schema` URL 引用，运行时从不写入 |
 | 条目 | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
 | 来源 | `<dataDir>/provenance.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
@@ -363,6 +363,12 @@ Run `git --no-pager status -sb` before editing files.
 ```
 
 生命周期：save 通过临时文件+重命名写入 `<id>.json`；已有 id 保留之前的状态和创建时间，同时更新内容；拒绝把 `status: "refused"` 写入活动文件，保留文本和判定供以后的 dream 摘要和冲突检查使用；确认把文件移动到 `archive/`；`listActive()` 忽略损坏文件。候选变更按候选文件串行化，使用 `active/<id>.json.lock`（携带 token、pid 与时间戳；30 秒无更新视为陈旧；调用方最长等待 5 秒）：save、拒绝、归档与 `withPendingCandidate` 确认事务可跨会话安全进行，确认持有锁完成记忆写入与归档，并发确认/拒绝只有一个成功，失败方返回 stale。`runDream` 在开始时快照活跃候选签名，保存阶段跳过已消失的签名，因此扫描或模型等待期间被确认的候选不会被重新创建；保存返回 refused 判定时记 `refused-collision` 且不入队。活动和归档文件没有自动过期；拒绝记录有意留在 `active/` 中作为持久判定，归档文件不会被活动列表加载。
+
+### 提案 bundle 与事务：`<dataDir>/provisional/<encoded-key>/bundles/` 和 `<dataDir>/transactions/<encoded-key>/`
+
+`src/bundle-store.ts` 中的 `BundleStore` 把相关的 dream 操作按顺序保存为一个 bundle，与单条临时候选分开存放。`active/<bundle-id>.json` 保存待处理和已拒绝的 bundle，`archive/<bundle-id>.json` 保存已确认的 bundle，`bundles.lock` 串行化 bundle 写入。bundle id 为 `bundle-<sha256(projectKey + "\n" + summary + "\n" + 操作标识) 的前 8 个十六进制字符>`。操作支持 `upsert`、`delete`、`create_domain` 和 `update_domain`；移动在同一个 bundle 中用 `delete` 加 `upsert` 表示。每个操作携带基线指纹：条目为 `absent` 或基于 name、type、description、body 的 SHA-256；共享域为定义描述与激活状态的 SHA-256。
+
+`src/bundle-transaction.ts` 负责整体校验：`createBundleProposal()` 生成提案并记录基线，`confirmBundle()` / `rejectBundle()` 整体确认或拒绝。执行顺序是域操作、删除、写入。确认时持有 `bundles.lock` 以及所有受影响条目库的锁（`<entries-dir>.lock`，按路径排序），先按当前状态预检全部操作，基线不一致时在任何写入前返回 `E_STALE`。写入前把受影响的条目目录、bundle 目录、用户与项目配置文件及其 `.bak`、`changes.jsonl` 快照保存到 `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json`。任一操作失败会回滚快照并删除事务文件；崩溃留下的文件由 `recoverBundleTransactions()` 处理：`prepared` 回滚，`committed` 归档 bundle。损坏的事务文件会失败关闭并留在磁盘上供检查。应用的条目变更仍写入普通 `changes.jsonl` 记录；`/dual-mem undo` 仍按最新单条记录撤销。
 
 ### Dream 运行：`<dataDir>/dreams/` 和 durable checkpoint
 

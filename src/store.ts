@@ -17,7 +17,10 @@ export type MemoryFailureCode =
   | "E_NO_MATCH"
   | "E_INVALID"
   | "E_MEMORY_UNAVAILABLE"
-  | "E_LOCK_TIMEOUT";
+  | "E_LOCK_TIMEOUT"
+  | "E_STALE"
+  | "E_CONFLICT"
+  | "E_NO_BUNDLE";
 
 export interface MemoryFailure {
   readonly ok: false;

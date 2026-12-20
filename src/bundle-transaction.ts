@@ -1,0 +1,942 @@
+/**
+ * Atomic application of proposal bundles: baseline checks, whole-bundle
+ * confirm/reject, snapshot rollback and crash recovery from transaction
+ * journals.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { randomUUID } from "node:crypto";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import {
+  type BundleDirectorySnapshot,
+  type BundleFileSnapshot,
+  type BundleJournal,
+  type BundleOperation,
+  type BundleOperationAction,
+  type BundleOperationInput,
+  type BundleProposalInput,
+  type BundleSnapshot,
+  BundleStore,
+  bundleId,
+  domainFingerprint,
+  entryFingerprint,
+  normalizeBundleEntryName,
+  type ProposalBundle,
+} from "./bundle-store.js";
+import { type ChangeLog, changeOriginFor } from "./changes.js";
+import {
+  DOMAIN_NAME_PATTERN,
+  loadConfig as loadDualMemConfig,
+  projectConfigPath as projectConfigFile,
+  RESERVED_DOMAIN_NAMES,
+} from "./config.js";
+import {
+  activateProjectDomain,
+  addDomainDefinition,
+  updateDomainDefinition,
+} from "./config-writer.js";
+import type { DomainStores } from "./domain-stores.js";
+import type { EntryRecord } from "./entry-file.js";
+import {
+  type EntryStore,
+  type EntryUpsertInput,
+  normalizeEntryFields,
+  renderEntryIndexBlock,
+  sortEntryRecords,
+} from "./entry-store.js";
+import { isMemoryCategory } from "./memory.js";
+import {
+  failure,
+  type MemoryFailure,
+  MemoryLockTimeoutError,
+  type MemoryResult,
+  MemoryUnavailableError,
+  withLock,
+} from "./store.js";
+
+export interface BundleTransactionOptions {
+  readonly ctx: ExtensionContext;
+  readonly projectKey: string;
+  /** Data directory the bundle store and change log live under. */
+  readonly dataDir?: string;
+  /** Reuse an existing bundle store instead of constructing one from dataDir. */
+  readonly bundleStore?: BundleStore;
+  /** User config file that holds shared-domain definitions. */
+  readonly userConfigPath: string;
+  /** Project config file that holds domain activation; default from ctx.cwd. */
+  readonly projectConfigPath?: string;
+  readonly domainStores: DomainStores;
+  /** When present, every applied entry change is appended to this log. */
+  readonly changeLog?: ChangeLog;
+  readonly now?: () => Date;
+  /** Called after a bundle changed configuration and the transaction committed. */
+  readonly onConfigChanged?: () => void | Promise<void>;
+}
+
+export interface BundleRecoveryOptions {
+  readonly projectKey: string;
+  readonly dataDir?: string;
+  readonly bundleStore?: BundleStore;
+}
+
+export interface BundleAppliedOperation {
+  /** 1-based position in the bundle's execution order. */
+  readonly index: number;
+  readonly action: BundleOperationAction;
+  readonly target: string;
+  readonly result: string;
+}
+
+export interface BundleConfirmOutcome {
+  readonly bundle: ProposalBundle;
+  readonly transactionId: string;
+  readonly applied: readonly BundleAppliedOperation[];
+  readonly changeCount: number;
+  readonly configChanged: boolean;
+  readonly archived: boolean;
+  readonly warnings: readonly string[];
+}
+
+export interface BundleRecoveryAction {
+  readonly journalPath: string;
+  readonly transactionId: string;
+  readonly bundleId: string;
+  readonly state: BundleJournal["state"];
+  readonly resolution: "rolled-back" | "finalized";
+}
+
+export interface BundleRecoveryReport {
+  readonly actions: readonly BundleRecoveryAction[];
+}
+
+interface SimulatedStore {
+  readonly store: EntryStore;
+  readonly initialUsage: number;
+  readonly entries: Map<string, EntryRecord>;
+}
+
+interface SimulationResult {
+  readonly operations: BundleOperation[];
+  readonly storesByDir: Map<string, SimulatedStore>;
+  readonly activeFallback: readonly string[];
+}
+
+class BundleApplyError extends Error {
+  readonly failure: MemoryFailure;
+
+  constructor(memoryFailure: MemoryFailure) {
+    super(memoryFailure.message);
+    this.name = "BundleApplyError";
+    this.failure = memoryFailure;
+  }
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorCode(error: unknown): string | undefined {
+  return typeof error === "object" && error !== null && "code" in error
+    ? String((error as { code?: unknown }).code)
+    : undefined;
+}
+
+function storeFor(options: {
+  readonly dataDir?: string;
+  readonly bundleStore?: BundleStore;
+}): BundleStore {
+  if (options.bundleStore !== undefined) return options.bundleStore;
+  if (options.dataDir === undefined) {
+    throw new Error("A bundle transaction needs either bundleStore or dataDir.");
+  }
+  return new BundleStore(options.dataDir);
+}
+
+function mapException(error: unknown): MemoryFailure {
+  if (error instanceof BundleApplyError) return error.failure;
+  if (error instanceof MemoryLockTimeoutError) return failure("E_LOCK_TIMEOUT", error.message);
+  if (error instanceof MemoryUnavailableError) {
+    return failure("E_MEMORY_UNAVAILABLE", error.message);
+  }
+  return failure("E_MEMORY_UNAVAILABLE", errorText(error));
+}
+
+function entryLocation(op: {
+  readonly scope: "global" | "domain";
+  readonly domain?: string;
+}): string {
+  if (op.scope === "global") return "global";
+  const domain = (op.domain ?? "").trim();
+  return domain === "" || domain === "self" ? "self" : domain;
+}
+
+function operationLabel(op: BundleOperation | BundleOperationInput, index: number): string {
+  if (op.action === "create_domain" || op.action === "update_domain") {
+    return `#${index + 1} ${op.action} "${op.name.trim()}"`;
+  }
+  const location = entryLocation(op);
+  return `#${index + 1} ${op.action} ${location}:${normalizeBundleEntryName(op.name)}`;
+}
+
+function shortFingerprint(fingerprint: string): string {
+  return fingerprint.length > 12 ? `${fingerprint.slice(0, 12)}…` : fingerprint;
+}
+
+function staleFailure(label: string, expected: string, current: string): MemoryFailure {
+  return failure(
+    "E_STALE",
+    `Operation ${label} is stale: its baseline ${shortFingerprint(expected)} no longer matches the current state ${shortFingerprint(current)}. Nothing was applied. Regenerate the proposal bundle from the current memory and confirm it again.`,
+  );
+}
+
+function validateSimDomainName(input: string): MemoryResult<string> {
+  const name = input.trim();
+  if (!DOMAIN_NAME_PATTERN.test(name)) {
+    return failure(
+      "E_INVALID",
+      `Invalid domain name "${input}". Names start with a lowercase letter and contain only lowercase letters, digits and hyphens (max 64 characters).`,
+    );
+  }
+  if ((RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)) {
+    return failure(
+      "E_INVALID",
+      `"${name}" is reserved: global is the shared library and self is each project's own domain. Pick another name.`,
+    );
+  }
+  return { ok: true, value: name };
+}
+
+function validateSimDomainDescription(input: string): MemoryResult<string> {
+  const description = input.trim();
+  if (description === "") {
+    return failure(
+      "E_INVALID",
+      "The domain description must not be empty; one sentence on what belongs here.",
+    );
+  }
+  return { ok: true, value: description };
+}
+
+/**
+ * Execution order: domain operations first, then deletes, then upserts,
+ * keeping the caller's order inside each group.
+ */
+export function orderBundleOperations(
+  operations: readonly BundleOperationInput[],
+): BundleOperationInput[] {
+  const domains: BundleOperationInput[] = [];
+  const deletes: BundleOperationInput[] = [];
+  const upserts: BundleOperationInput[] = [];
+  for (const operation of operations) {
+    if (operation.action === "create_domain" || operation.action === "update_domain") {
+      domains.push(operation);
+    } else if (operation.action === "delete") {
+      deletes.push(operation);
+    } else {
+      upserts.push(operation);
+    }
+  }
+  return [...domains, ...deletes, ...upserts];
+}
+
+async function simulateBundle(
+  options: Pick<BundleTransactionOptions, "ctx" | "userConfigPath" | "domainStores">,
+  mode: "propose" | "preflight",
+  operations: readonly (BundleOperation | BundleOperationInput)[],
+): Promise<MemoryResult<SimulationResult>> {
+  const fresh = loadDualMemConfig({
+    agentDir: dirname(options.userConfigPath),
+    cwd: options.ctx.cwd,
+  });
+  const definitions = new Map<string, string>();
+  for (const [name, definition] of Object.entries(fresh.domainDefinitions)) {
+    definitions.set(name, definition.description ?? "");
+  }
+  const active = new Set<string>(fresh.activeDomains);
+  const extras = operations
+    .filter((operation) => operation.action === "create_domain")
+    .map((operation) => operation.name.trim());
+  const simStores = new Map<string, SimulatedStore>();
+  const touchedStores = new Map<string, SimulatedStore>();
+  const normalizedOperations: BundleOperation[] = [];
+
+  for (let index = 0; index < operations.length; index += 1) {
+    const operation = operations[index] as BundleOperation | BundleOperationInput;
+    const label = operationLabel(operation, index);
+    const storedBaseline =
+      "baseline" in operation && typeof operation.baseline === "string"
+        ? operation.baseline
+        : undefined;
+
+    if (operation.action === "create_domain" || operation.action === "update_domain") {
+      const nameResult = validateSimDomainName(operation.name);
+      if (!nameResult.ok) {
+        return failure(nameResult.code, `Operation ${label}: ${nameResult.message}`);
+      }
+      const descriptionResult = validateSimDomainDescription(operation.description);
+      if (!descriptionResult.ok) {
+        return failure(descriptionResult.code, `Operation ${label}: ${descriptionResult.message}`);
+      }
+      const name = nameResult.value;
+      const description = descriptionResult.value;
+      const currentDefinition = definitions.has(name)
+        ? { description: definitions.get(name) }
+        : undefined;
+      const baseline = domainFingerprint(currentDefinition, active.has(name));
+      if (mode === "preflight" && storedBaseline !== baseline) {
+        return staleFailure(label, storedBaseline ?? "missing", baseline);
+      }
+      if (operation.action === "create_domain") {
+        if (definitions.has(name) || active.has(name)) {
+          return failure(
+            "E_CONFLICT",
+            `Operation ${label}: domain "${name}" is already defined or active. Nothing was applied.`,
+          );
+        }
+        definitions.set(name, description);
+        active.add(name);
+      } else {
+        if (!definitions.has(name)) {
+          return failure(
+            "E_CONFLICT",
+            `Operation ${label}: domain "${name}" is not defined, so its description cannot be updated. Define it first with create_domain. Nothing was applied.`,
+          );
+        }
+        definitions.set(name, description);
+      }
+      normalizedOperations.push({
+        ...operation,
+        name,
+        description,
+        baseline,
+      } as BundleOperation);
+      continue;
+    }
+
+    if (operation.scope === "global" && (operation.domain ?? "").trim() !== "") {
+      return failure(
+        "E_INVALID",
+        `Operation ${label}: scope "global" must not name a domain. Omit domain or use scope "domain". Nothing was applied.`,
+      );
+    }
+    const location = entryLocation(operation);
+    const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
+    if (!resolved.ok) {
+      return failure(resolved.code, `Operation ${label}: ${resolved.message}`);
+    }
+    const store = resolved.value.store;
+    let simulated = simStores.get(store.dir);
+    if (simulated === undefined) {
+      const state = await store.read();
+      simulated = {
+        store,
+        initialUsage: state.indexUsage,
+        entries: new Map(state.entries.map((entry) => [entry.name, entry])),
+      };
+      simStores.set(store.dir, simulated);
+    }
+
+    if (operation.action === "upsert") {
+      if (!isMemoryCategory(operation.category)) {
+        return failure(
+          "E_INVALID",
+          `Operation ${label}: unknown entry category "${String(operation.category)}". Nothing was applied.`,
+        );
+      }
+      const rawInput: EntryUpsertInput = {
+        name: operation.name,
+        type: operation.category,
+        body: operation.content,
+        ...(operation.description === undefined ? {} : { description: operation.description }),
+      };
+      const valid = store.validateUpsertInput(rawInput);
+      if (!valid.ok) {
+        return failure(valid.code, `Operation ${label}: ${valid.message}`);
+      }
+      const normalizedName = normalizeBundleEntryName(operation.name);
+      const normalized = normalizeEntryFields({
+        name: operation.name,
+        ...(operation.description === undefined ? {} : { description: operation.description }),
+        body: operation.content,
+      });
+      const existing = simulated.entries.get(normalizedName);
+      const baseline = entryFingerprint(existing);
+      if (mode === "preflight" && storedBaseline !== baseline) {
+        return staleFailure(label, storedBaseline ?? "missing", baseline);
+      }
+      const now = new Date(0).toISOString();
+      const record: EntryRecord = {
+        name: normalized.name,
+        ...(normalized.description === undefined ? {} : { description: normalized.description }),
+        type: operation.category,
+        body: normalized.body,
+        createdAt: existing?.createdAt ?? now,
+        modifiedAt: existing?.modifiedAt ?? now,
+      };
+      simulated.entries.set(normalized.name, record);
+      touchedStores.set(store.dir, simulated);
+      normalizedOperations.push({
+        ...operation,
+        name: normalized.name,
+        ...(operation.description === undefined ? {} : { description: normalized.description }),
+        baseline,
+      } as BundleOperation);
+      continue;
+    }
+
+    const normalizedName = normalizeBundleEntryName(operation.name);
+    if (normalizedName === "") {
+      return failure(
+        "E_INVALID",
+        `Operation ${label}: the entry name must not be empty. Nothing was applied.`,
+      );
+    }
+    const existing = simulated.entries.get(normalizedName);
+    const baseline = entryFingerprint(existing);
+    if (mode === "preflight" && storedBaseline !== baseline) {
+      return staleFailure(label, storedBaseline ?? "missing", baseline);
+    }
+    if (existing === undefined) {
+      return failure(
+        "E_CONFLICT",
+        `Operation ${label}: no entry named "${normalizedName}" exists in ${location}. Nothing was applied.`,
+      );
+    }
+    simulated.entries.delete(normalizedName);
+    touchedStores.set(store.dir, simulated);
+    normalizedOperations.push({ ...operation, name: normalizedName, baseline } as BundleOperation);
+  }
+
+  for (const simulated of touchedStores.values()) {
+    const projected = renderEntryIndexBlock(
+      sortEntryRecords([...simulated.entries.values()]),
+      simulated.store.descriptionLimit,
+    ).length;
+    if (projected > simulated.store.indexLimit && projected > simulated.initialUsage) {
+      return failure(
+        "E_CAPACITY",
+        `The bundle would grow the index at ${simulated.store.dir} to ${projected} characters, past its ${simulated.store.indexLimit}-character budget. Merge or delete entries first; nothing was applied.`,
+      );
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      operations: normalizedOperations,
+      storesByDir: simStores,
+      activeFallback: fresh.activeDomains,
+    },
+  };
+}
+
+/** Create a pending proposal bundle with baseline fingerprints captured now. */
+export async function createBundleProposal(
+  options: BundleTransactionOptions,
+  input: BundleProposalInput,
+): Promise<MemoryResult<ProposalBundle>> {
+  const summary = input.summary.trim();
+  if (summary === "") {
+    return failure("E_INVALID", "A proposal bundle needs a non-empty summary.");
+  }
+  if (input.operations.length === 0) {
+    return failure("E_INVALID", "A proposal bundle needs at least one operation.");
+  }
+  const ordered = orderBundleOperations(input.operations);
+  const simulated = await simulateBundle(options, "propose", ordered);
+  if (!simulated.ok) return simulated;
+  const now = (options.now ?? (() => new Date()))().toISOString();
+  const operations = simulated.value.operations;
+  const proposal: ProposalBundle = {
+    version: 1,
+    id: bundleId(options.projectKey, summary, operations),
+    projectKey: options.projectKey,
+    summary,
+    ...(input.reason === undefined ? {} : { reason: input.reason }),
+    operations,
+    status: "pending",
+    source: "dream",
+    createdAt: now,
+    updatedAt: now,
+  };
+  try {
+    const store = storeFor(options);
+    const saved = await store.save(options.projectKey, proposal);
+    return { ok: true, value: saved };
+  } catch (error) {
+    return mapException(error);
+  }
+}
+
+async function snapshotFile(path: string): Promise<BundleFileSnapshot> {
+  const absolute = resolve(path);
+  try {
+    const content = await readFile(absolute, "utf8");
+    return { kind: "file", path: absolute, existed: true, content };
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return { kind: "file", path: absolute, existed: false };
+    throw error;
+  }
+}
+
+async function snapshotDirectory(path: string): Promise<BundleDirectorySnapshot> {
+  const absolute = resolve(path);
+  const files: { readonly path: string; readonly content: string }[] = [];
+  const walk = async (directory: string, prefix: string): Promise<void> => {
+    const entries = (await readdir(directory, { withFileTypes: true })).sort((left, right) =>
+      left.name.localeCompare(right.name),
+    );
+    for (const entry of entries) {
+      const relativePath = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
+      const fullPath = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath, relativePath);
+      } else if (entry.isFile()) {
+        files.push({ path: relativePath, content: await readFile(fullPath, "utf8") });
+      }
+    }
+  };
+  try {
+    await walk(absolute, "");
+    return { kind: "dir", path: absolute, existed: true, files };
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") {
+      return { kind: "dir", path: absolute, existed: false, files: [] };
+    }
+    throw error;
+  }
+}
+
+async function restoreSnapshots(snapshots: readonly BundleSnapshot[]): Promise<void> {
+  for (const snapshot of snapshots) {
+    if (snapshot.kind === "file") {
+      if (snapshot.existed) {
+        await mkdir(dirname(snapshot.path), { recursive: true });
+        await writeFile(snapshot.path, snapshot.content ?? "", "utf8");
+      } else {
+        await rm(snapshot.path, { force: true });
+      }
+      continue;
+    }
+    await rm(snapshot.path, { recursive: true, force: true });
+    if (snapshot.existed === false) continue;
+    await mkdir(snapshot.path, { recursive: true });
+    for (const file of snapshot.files) {
+      const target = join(snapshot.path, file.path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, file.content, "utf8");
+    }
+  }
+}
+
+async function withEntryLocks<T>(
+  stores: readonly EntryStore[],
+  work: () => Promise<T>,
+): Promise<T> {
+  const unique = new Map<string, EntryStore>();
+  for (const store of stores) unique.set(store.dir, store);
+  const ordered = [...unique.values()].sort((left, right) => left.dir.localeCompare(right.dir));
+  const run = (index: number): Promise<T> => {
+    const store = ordered[index];
+    if (store === undefined) return work();
+    return store.withLibraryLock(() => run(index + 1));
+  };
+  return run(0);
+}
+
+async function withRecoveryLocks<T>(
+  snapshots: readonly BundleSnapshot[],
+  work: () => Promise<T>,
+): Promise<T> {
+  const lockPaths = [
+    ...new Set(
+      snapshots
+        .filter(
+          (snapshot) =>
+            snapshot.kind === "dir" &&
+            basename(snapshot.path) !== "active" &&
+            basename(snapshot.path) !== "archive",
+        )
+        .map((snapshot) => `${snapshot.path}.lock`),
+    ),
+  ].sort();
+  const run = (index: number): Promise<T> => {
+    const lockPath = lockPaths[index];
+    if (lockPath === undefined) return work();
+    return withLock(lockPath, () => run(index + 1));
+  };
+  return run(0);
+}
+
+async function recoverUnlocked(
+  options: BundleRecoveryOptions,
+  store: BundleStore,
+): Promise<MemoryResult<BundleRecoveryReport>> {
+  const actions: BundleRecoveryAction[] = [];
+  const journalPaths = await store.listJournalPaths(options.projectKey);
+  for (const journalPath of journalPaths) {
+    let journal: BundleJournal;
+    try {
+      journal = await store.readJournal(options.projectKey, journalPath);
+    } catch (error) {
+      return failure(
+        "E_MEMORY_UNAVAILABLE",
+        `Transaction journal ${journalPath} is unreadable (${errorText(error)}). Nothing was applied from it; inspect the file before retrying.`,
+      );
+    }
+    if (journal.state === "prepared") {
+      await withRecoveryLocks(journal.snapshots, () => restoreSnapshots(journal.snapshots));
+      await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
+      actions.push({
+        journalPath,
+        transactionId: journal.transactionId,
+        bundleId: journal.bundleId,
+        state: journal.state,
+        resolution: "rolled-back",
+      });
+      continue;
+    }
+    await store.archiveLocked(journal.projectKey, journal.bundleId);
+    await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
+    actions.push({
+      journalPath,
+      transactionId: journal.transactionId,
+      bundleId: journal.bundleId,
+      state: journal.state,
+      resolution: "finalized",
+    });
+  }
+  return { ok: true, value: { actions } };
+}
+
+/** Recover any prepared or committed journal left by an interrupted transaction. */
+export async function recoverBundleTransactions(
+  options: BundleRecoveryOptions,
+): Promise<MemoryResult<BundleRecoveryReport>> {
+  try {
+    const store = storeFor(options);
+    return await store.withTransactionLock(options.projectKey, () =>
+      recoverUnlocked(options, store),
+    );
+  } catch (error) {
+    return mapException(error);
+  }
+}
+
+async function applyBundle(
+  options: BundleTransactionOptions,
+  store: BundleStore,
+  bundle: ProposalBundle,
+  simulation: SimulationResult,
+): Promise<MemoryResult<BundleConfirmOutcome>> {
+  const projectConfigPath = resolve(
+    options.projectConfigPath ?? projectConfigFile(options.ctx.cwd),
+  );
+  const userConfigPath = resolve(options.userConfigPath);
+  const transactionId = randomUUID();
+  const startedAt = (options.now ?? (() => new Date()))().toISOString();
+  const snapshots: BundleSnapshot[] = [];
+  const filePaths = new Set<string>([
+    userConfigPath,
+    `${userConfigPath}.bak`,
+    projectConfigPath,
+    `${projectConfigPath}.bak`,
+  ]);
+  if (options.changeLog !== undefined) {
+    filePaths.add(resolve(options.changeLog.filePath));
+  }
+  for (const path of [...filePaths].sort()) {
+    snapshots.push(await snapshotFile(path));
+  }
+  const directoryPaths = new Set<string>([
+    ...[...simulation.storesByDir.keys()].map((path) => resolve(path)),
+    resolve(store.activeDir(options.projectKey)),
+    resolve(store.archiveDir(options.projectKey)),
+  ]);
+  for (const path of [...directoryPaths].sort()) {
+    snapshots.push(await snapshotDirectory(path));
+  }
+
+  const preparedJournal: BundleJournal = {
+    version: 1,
+    transactionId,
+    bundleId: bundle.id,
+    projectKey: options.projectKey,
+    state: "prepared",
+    startedAt,
+    snapshots,
+  };
+  const applied: BundleAppliedOperation[] = [];
+  const warnings: string[] = [];
+  let configChanged = false;
+  let changeCount = 0;
+  let journalPath: string | undefined;
+  let committed = false;
+  let currentIndex = 0;
+  let currentOperation: BundleOperation | undefined;
+
+  const failWithOperation = (
+    index: number,
+    operation: BundleOperation | undefined,
+    error: unknown,
+  ): MemoryFailure => {
+    const base = error instanceof BundleApplyError ? error.failure : mapException(error);
+    if (operation === undefined) return base;
+    return failure(base.code, `Operation ${operationLabel(operation, index)}: ${base.message}`);
+  };
+
+  try {
+    journalPath = await store.writeJournal(preparedJournal);
+    const extras = simulation.operations
+      .filter((operation) => operation.action === "create_domain")
+      .map((operation) => operation.name.trim());
+
+    for (let index = 0; index < simulation.operations.length; index += 1) {
+      currentIndex = index;
+      const operation = simulation.operations[index] as BundleOperation;
+      currentOperation = operation;
+      if (operation.action === "create_domain") {
+        const added = await addDomainDefinition({
+          name: operation.name,
+          description: operation.description,
+          configPath: userConfigPath,
+        });
+        if (!added.ok) throw new BundleApplyError(added);
+        configChanged = true;
+        const activated = await activateProjectDomain({
+          name: added.value.name,
+          configPath: projectConfigPath,
+          activeFallback: simulation.activeFallback,
+        });
+        if (!activated.ok) throw new BundleApplyError(activated);
+        applied.push({
+          index: index + 1,
+          action: operation.action,
+          target: added.value.name,
+          result: "created",
+        });
+        continue;
+      }
+      if (operation.action === "update_domain") {
+        const updated = await updateDomainDefinition({
+          name: operation.name,
+          description: operation.description,
+          configPath: userConfigPath,
+        });
+        if (!updated.ok) throw new BundleApplyError(updated);
+        configChanged = true;
+        applied.push({
+          index: index + 1,
+          action: operation.action,
+          target: updated.value.name,
+          result: "updated",
+        });
+        continue;
+      }
+
+      const location = entryLocation(operation);
+      const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
+      if (!resolved.ok) throw new BundleApplyError(resolved);
+      const targetStore = resolved.value.store;
+      if (operation.action === "upsert") {
+        const input: EntryUpsertInput = {
+          name: operation.name,
+          type: operation.category,
+          body: operation.content,
+          ...(operation.description === undefined ? {} : { description: operation.description }),
+        };
+        const result = await targetStore.upsertUnlocked(input, { skipIndexLimitCheck: true });
+        if (!result.ok) throw new BundleApplyError(result);
+        const outcome = result.value;
+        if (outcome.action !== "unchanged" && options.changeLog !== undefined) {
+          await options.changeLog.append({
+            ...changeOriginFor(location),
+            operation: "upsert",
+            oldContent: outcome.previous?.body ?? null,
+            newContent: outcome.entry.body,
+            oldCategory: outcome.previous?.type ?? null,
+            newCategory: outcome.entry.type,
+            name: outcome.entry.name,
+            oldDescription: outcome.previous?.description ?? null,
+            newDescription: outcome.entry.description ?? null,
+            storePath: targetStore.dir,
+          });
+          changeCount += 1;
+        }
+        applied.push({
+          index: index + 1,
+          action: operation.action,
+          target: `${location}:${outcome.entry.name}`,
+          result: outcome.action,
+        });
+        continue;
+      }
+
+      const result = await targetStore.deleteExactUnlocked(operation.name);
+      if (!result.ok) throw new BundleApplyError(result);
+      const deleted = result.value.deleted;
+      if (options.changeLog !== undefined) {
+        await options.changeLog.append({
+          ...changeOriginFor(location),
+          operation: "delete",
+          oldContent: deleted.body,
+          newContent: null,
+          oldCategory: deleted.type,
+          newCategory: null,
+          name: deleted.name,
+          oldDescription: deleted.description ?? null,
+          newDescription: null,
+          storePath: targetStore.dir,
+        });
+        changeCount += 1;
+      }
+      applied.push({
+        index: index + 1,
+        action: operation.action,
+        target: `${location}:${deleted.name}`,
+        result: "deleted",
+      });
+    }
+
+    const committedJournal: BundleJournal = { ...preparedJournal, state: "committed" };
+    await store.writeJournal(committedJournal);
+    committed = true;
+    const archived = await store.archiveLocked(options.projectKey, bundle.id);
+    if (!archived) {
+      throw new Error(`Proposal bundle "${bundle.id}" disappeared from the active directory.`);
+    }
+    await store.removeJournal(options.projectKey, transactionId, bundle.id);
+    journalPath = undefined;
+    if (configChanged && options.onConfigChanged !== undefined) {
+      try {
+        await options.onConfigChanged();
+      } catch (error) {
+        warnings.push(
+          `The bundle was applied, but refreshing the running configuration failed: ${errorText(error)}`,
+        );
+      }
+    }
+    return {
+      ok: true,
+      value: {
+        bundle,
+        transactionId,
+        applied,
+        changeCount,
+        configChanged,
+        archived: true,
+        warnings,
+      },
+    };
+  } catch (error) {
+    if (committed) {
+      return failure(
+        "E_MEMORY_UNAVAILABLE",
+        `The bundle "${bundle.id}" was committed, but finishing its archive failed (${errorText(error)}). The journal at ${journalPath ?? "(removed)"} will finish the cleanup during recovery.`,
+      );
+    }
+    const mapped = failWithOperation(currentIndex, currentOperation, error);
+    if (journalPath === undefined) return mapped;
+    try {
+      await restoreSnapshots(snapshots);
+      await store.removeJournal(options.projectKey, transactionId, bundle.id);
+      return failure(
+        mapped.code,
+        `${mapped.message} The bundle was rolled back; nothing was changed.`,
+      );
+    } catch (rollbackError) {
+      return failure(
+        "E_MEMORY_UNAVAILABLE",
+        `The bundle failed (${mapped.message}) and rollback also failed (${errorText(rollbackError)}). The journal at ${journalPath} holds the snapshots; run recovery before retrying.`,
+      );
+    }
+  }
+}
+
+/** Confirm and atomically apply every operation in a pending proposal bundle. */
+export async function confirmBundle(
+  options: BundleTransactionOptions,
+  id: string,
+): Promise<MemoryResult<BundleConfirmOutcome>> {
+  try {
+    const store = storeFor(options);
+    return await store.withTransactionLock(options.projectKey, async () => {
+      const recovery = await recoverUnlocked(options, store);
+      if (!recovery.ok) return recovery;
+      const bundle = await store.get(options.projectKey, id);
+      if (bundle === undefined) {
+        return failure(
+          "E_NO_BUNDLE",
+          `No active proposal bundle "${id}" exists for this project. It may already have been confirmed and archived.`,
+        );
+      }
+      if (bundle.status !== "pending") {
+        return failure(
+          "E_STALE",
+          `Proposal bundle "${id}" is already ${bundle.status} and cannot be confirmed again.`,
+        );
+      }
+      const extras = bundle.operations
+        .filter((operation) => operation.action === "create_domain")
+        .map((operation) => operation.name.trim());
+      const stores = new Map<string, EntryStore>();
+      for (const operation of bundle.operations) {
+        if (operation.action !== "upsert" && operation.action !== "delete") continue;
+        const location = entryLocation(operation);
+        const resolved = await options.domainStores.resolveWithExtras(
+          options.ctx,
+          location,
+          extras,
+        );
+        if (!resolved.ok) {
+          return failure(
+            resolved.code,
+            `Cannot prepare proposal bundle "${bundle.id}": ${resolved.message}`,
+          );
+        }
+        stores.set(resolved.value.store.dir, resolved.value.store);
+      }
+      return withEntryLocks([...stores.values()], async () => {
+        const simulated = await simulateBundle(options, "preflight", bundle.operations);
+        if (!simulated.ok) return simulated;
+        return applyBundle(options, store, bundle, simulated.value);
+      });
+    });
+  } catch (error) {
+    return mapException(error);
+  }
+}
+
+/** Refuse a whole pending proposal bundle; nothing in memory is changed. */
+export async function rejectBundle(
+  options: BundleTransactionOptions,
+  id: string,
+): Promise<MemoryResult<ProposalBundle>> {
+  try {
+    const store = storeFor(options);
+    return await store.withTransactionLock(options.projectKey, async () => {
+      const recovery = await recoverUnlocked(options, store);
+      if (!recovery.ok) return recovery;
+      const existing = await store.get(options.projectKey, id);
+      if (existing === undefined) {
+        return failure("E_NO_BUNDLE", `No active proposal bundle "${id}" exists for this project.`);
+      }
+      if (existing.status !== "pending") {
+        return failure("E_STALE", `Proposal bundle "${id}" is already ${existing.status}.`);
+      }
+      const now = (options.now ?? (() => new Date()))().toISOString();
+      const refused = await store.markRefusedLocked(options.projectKey, id, now);
+      if (refused === undefined) {
+        return failure("E_NO_BUNDLE", `No active proposal bundle "${id}" exists for this project.`);
+      }
+      return { ok: true, value: refused };
+    });
+  } catch (error) {
+    return mapException(error);
+  }
+}
+
+// Type-only re-export guard: keep the ProposalBundle import used in signatures.
+export type { BundleOperation, BundleOperationAction, BundleProposalInput, ProposalBundle };

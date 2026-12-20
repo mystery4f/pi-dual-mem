@@ -67,10 +67,28 @@ export interface EntryDeleteOutcome {
   readonly indexUsage: number;
 }
 
+export interface NormalizedEntryFields {
+  readonly name: string;
+  readonly description: string | undefined;
+  readonly body: string;
+}
+
+/** Canonical field normalization shared by entry writes and bundle simulation. */
+export function normalizeEntryFields(input: {
+  readonly name: string;
+  readonly description?: string;
+  readonly body: string;
+}): NormalizedEntryFields {
+  return {
+    name: trimTrailingBreaks(foldSingleLine(input.name)),
+    description: input.description === undefined ? undefined : foldSingleLine(input.description),
+    body: input.body.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim(),
+  };
+}
 export class EntryStore {
   readonly dir: string;
-  private readonly bodyLimit: number;
-  private readonly descriptionLimit: number;
+  readonly bodyLimit: number;
+  readonly descriptionLimit: number;
   readonly indexLimit: number;
 
   constructor(options: EntryStoreOptions) {
@@ -95,15 +113,73 @@ export class EntryStore {
     return withLock(`${this.dir}.lock`, () => this.upsertLocked(input));
   }
 
+  /** Run work while holding this library's lock, for multi-operation transactions. */
+  async withLibraryLock<T>(work: () => Promise<T>): Promise<T> {
+    return withLock(`${this.dir}.lock`, work);
+  }
+
+  /**
+   * Upsert without taking the library lock. The caller must hold withLibraryLock.
+   * A transaction already checked final index capacity, so it may skip the
+   * per-write check while applying ordered operations.
+   */
+  async upsertUnlocked(
+    input: EntryUpsertInput,
+    options: { readonly skipIndexLimitCheck?: boolean } = {},
+  ): Promise<MemoryResult<EntryUpsertOutcome>> {
+    return this.upsertLocked(input, options.skipIndexLimitCheck === true);
+  }
+
+  /** Delete one entry by exact name without taking the library lock. */
+  async deleteExactUnlocked(name: string): Promise<MemoryResult<EntryDeleteOutcome>> {
+    const targetName = name.trim();
+    if (targetName === "") return failure("E_INVALID", "The entry name must not be empty.");
+    const { entries } = await this.readAll();
+    const matches = entries.filter((candidate) => candidate.name === targetName);
+    if (matches.length === 0) {
+      return failure(
+        "E_NO_MATCH",
+        `No entry named "${targetName}" exists. The library is unchanged.`,
+      );
+    }
+    if (matches.length > 1) {
+      return failure(
+        "E_AMBIGUOUS",
+        `"${targetName}" matches ${matches.length} entry files. The library is unchanged.`,
+      );
+    }
+    const target = matches[0];
+    if (target === undefined) return failure("E_INVALID", "No entry matches the query.");
+    try {
+      await rm(target.file, { force: true });
+    } catch (error) {
+      throw new MemoryUnavailableError(target.file, error);
+    }
+    const state = await this.read();
+    return { ok: true, value: { deleted: target, indexUsage: state.indexUsage } };
+  }
+
   async delete(query: string): Promise<MemoryResult<EntryDeleteOutcome>> {
     return withLock(`${this.dir}.lock`, () => this.deleteLocked(query));
   }
 
-  private async upsertLocked(input: EntryUpsertInput): Promise<MemoryResult<EntryUpsertOutcome>> {
-    const name = trimTrailingBreaks(foldSingleLine(input.name));
-    const description =
-      input.description === undefined ? undefined : foldSingleLine(input.description);
-    const body = input.body.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+  /**
+   * Stateless validation of an upsert payload: the same checks the store
+   * applies before touching disk, usable by transaction preflight.
+   */
+  validateUpsertInput(input: EntryUpsertInput): MemoryResult<void> {
+    return this.validateNormalizedUpsert(this.normalizeUpsert(input), input.type);
+  }
+
+  private normalizeUpsert(input: EntryUpsertInput): NormalizedEntryFields {
+    return normalizeEntryFields(input);
+  }
+
+  private validateNormalizedUpsert(
+    normalized: { name: string; description: string | undefined; body: string },
+    type: MemoryCategory,
+  ): MemoryResult<void> {
+    const { name, description, body } = normalized;
     if (name === "") return failure("E_INVALID", "The entry name must not be empty.");
     if (name.length > ENTRY_NAME_LIMIT) {
       return failure(
@@ -140,10 +216,20 @@ export class EntryStore {
       const unsafe = findUnsafeContent(field, text);
       if (unsafe !== undefined) return failure("E_INVALID", unsafe);
     }
-    if (!isMemoryCategory(input.type)) {
-      return failure("E_INVALID", `Unknown entry type "${input.type}".`);
+    if (!isMemoryCategory(type)) {
+      return failure("E_INVALID", `Unknown entry type "${type}".`);
     }
+    return { ok: true, value: undefined };
+  }
 
+  private async upsertLocked(
+    input: EntryUpsertInput,
+    skipIndexLimitCheck = false,
+  ): Promise<MemoryResult<EntryUpsertOutcome>> {
+    const normalized = this.normalizeUpsert(input);
+    const valid = this.validateNormalizedUpsert(normalized, input.type);
+    if (!valid.ok) return valid;
+    const { name, description, body } = normalized;
     const { entries } = await this.readAll();
     const existing = entries.find((candidate) => candidate.name === name);
     const now = new Date().toISOString();
@@ -179,7 +265,7 @@ export class EntryStore {
       this.descriptionLimit,
     ).length;
     const current = renderEntryIndexBlock(sortEntryRecords(entries), this.descriptionLimit).length;
-    if (projected > this.indexLimit && projected > current) {
+    if (!skipIndexLimitCheck && projected > this.indexLimit && projected > current) {
       return failure(
         "E_CAPACITY",
         `The index would reach ${projected} characters and pass its ${this.indexLimit}-character budget. Merge or delete entries first; /dual-mem audit lists candidates.`,

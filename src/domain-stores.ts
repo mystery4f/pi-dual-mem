@@ -69,6 +69,18 @@ export class DomainStores {
     ctx: ExtensionContext,
     location: MemoryLocation,
   ): Promise<MemoryResult<ResolvedLocation>> {
+    return this.resolveWithExtras(ctx, location, []);
+  }
+
+  /**
+   * Resolve like resolve, additionally accepting shared domain names that are
+   * created earlier in the same proposal bundle.
+   */
+  async resolveWithExtras(
+    ctx: ExtensionContext,
+    location: MemoryLocation,
+    extraActiveNames: readonly string[],
+  ): Promise<MemoryResult<ResolvedLocation>> {
     if (location === "global") {
       return { ok: true, value: { location, store: this.globalStore() } };
     }
@@ -77,19 +89,22 @@ export class DomainStores {
       return { ok: true, value: { location, store: resolved.self } };
     }
     const shared = resolved.shared.find((candidate) => candidate.name === location);
-    if (shared === undefined) {
-      return {
-        ...failure(
-          "E_INVALID",
-          `Unknown domain "${location}". Active domains for this project: ${
-            resolved.shared.length > 0
-              ? resolved.shared.map((entry) => entry.name).join(", ")
-              : "(none)"
-          }. Omit the domain to write to this project's own domain (self). To activate a shared domain, add its name to the "domains" list in the project's .pi/pi-dual-mem.json, then start a new session or run /dual-mem refresh; dual_mem_list_domains shows defined domains and their activation state.`,
-        ),
-      };
+    if (shared !== undefined) {
+      return { ok: true, value: { location, store: shared.store } };
     }
-    return { ok: true, value: { location, store: shared.store } };
+    if (extraActiveNames.includes(location)) {
+      return { ok: true, value: { location, store: this.layout.sharedStore(location) } };
+    }
+    return {
+      ...failure(
+        "E_INVALID",
+        `Unknown domain "${location}". Active domains for this project: ${
+          resolved.shared.length > 0
+            ? resolved.shared.map((entry) => entry.name).join(", ")
+            : "(none)"
+        }. Omit the domain to write to this project's own domain (self). To activate a shared domain, add its name to the "domains" list in the project's .pi/pi-dual-mem.json, then start a new session or run /dual-mem refresh; dual_mem_list_domains shows defined domains and their activation state.`,
+      ),
+    };
   }
 
   /** Every library a read-with-no-scope call should list: global, active shared domains, then self. */
