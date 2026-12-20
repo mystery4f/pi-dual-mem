@@ -1183,6 +1183,7 @@ describe("pi-durable dream adapter", () => {
       expect(prompt).not.toContain("total=111");
     }
     expect(order.slice(0, 5)).toEqual(["abort", "configure", "reset", "waitForIdle", "submit"]);
+  });
 
   it("runs multiple tool rounds, stages a proposal and finishes with dream_finish_dream", async () => {
     expect(DREAM_MAX_TOOL_TURNS).toBeGreaterThanOrEqual(32);

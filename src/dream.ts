@@ -11,7 +11,7 @@ import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
-import type { ProposalBundle } from "./bundle-store.js";
+import { BundleStore, type ProposalBundle } from "./bundle-store.js";
 import { type CaptureRecord, CaptureStore } from "./capture-store.js";
 import { type ChangeLog, changeOriginFor } from "./changes.js";
 import {
@@ -271,6 +271,8 @@ export interface DreamRunInput {
   readonly domainCatalog?: readonly DreamDomainSnapshot[];
   /** Full active provisional candidate pool (pending + refused). */
   readonly candidates?: readonly ProvisionalCandidate[];
+  /** Pending and refused proposal bundles already persisted for this project. */
+  readonly proposalBundles?: readonly ProposalBundle[];
   /** Quarantine records from the data directory, when readable. */
   readonly quarantine?: readonly QuarantineRecord[];
   /** Capture ids still present in the active records directory. */
@@ -1789,6 +1791,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       candidateSummaryWindow,
     );
     const candidates = await provisionalStore.listActive(options.projectKey);
+    const proposalBundles: readonly ProposalBundle[] = await new BundleStore(config.dataDir)
+      .listActive(options.projectKey)
+      .catch(() => []);
     const windowIds = new Set(snapshot.records.map((record) => record.id));
     const input: DreamRunInput = {
       projectKey: options.projectKey,
@@ -1806,6 +1811,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       candidateSummaries,
       domainCatalog,
       candidates,
+      proposalBundles,
       ...(quarantineState.ok ? { quarantine: quarantineState.records } : {}),
       activeCaptureIds,
       indexCharLimit: config.indexCharLimit,
@@ -1899,6 +1905,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     }
     if (options.extraNotes !== undefined) notes.push(...options.extraNotes);
     for (const bundle of result.proposalBundles ?? []) {
+      if (bundle.status !== "pending") {
+        notes.push(
+          `proposal bundle ${bundle.id} was not staged as pending (status ${bundle.status}): ${bundle.summary}`,
+        );
+        continue;
+      }
       notes.push(
         `proposal bundle ${bundle.id} staged as pending (${bundle.operations.length} operations): ${bundle.summary}`,
       );

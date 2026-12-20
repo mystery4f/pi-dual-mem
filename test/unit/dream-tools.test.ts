@@ -90,6 +90,36 @@ const candidate = (overrides: Partial<ProvisionalCandidate> = {}): ProvisionalCa
   ...overrides,
 });
 
+const proposalBundle = (overrides: Partial<ProposalBundle> = {}): ProposalBundle => ({
+  version: 1,
+  id: "bundle-pending-1",
+  projectKey: "project-key",
+  summary: "Runtime preferences",
+  operations: [
+    {
+      action: "delete",
+      scope: "global",
+      name: "pnpm",
+      baseline: "present",
+    },
+  ],
+  status: "pending",
+  source: "dream",
+  createdAt: "2026-12-17T05:00:00.000Z",
+  updatedAt: "2026-12-17T05:00:00.000Z",
+  ...overrides,
+});
+
+const normalizedPnpmUpsert: ProposalBundle["operations"][number] = {
+  action: "upsert",
+  scope: "global",
+  category: "convention",
+  name: "pnpm",
+  description: "use pnpm",
+  content: "Always use pnpm for installs.",
+  baseline: "test-baseline",
+};
+
 const domainCatalog: DreamDomainSnapshot[] = [
   {
     name: "pi-plugin",
@@ -358,6 +388,36 @@ describe("dream investigation tools", () => {
       }),
     );
     expect(textOf(all)).toContain("[quarantined]");
+  });
+
+  it("lists pending and refused proposal bundles with signatures in the candidate pool", async () => {
+    const inputValue = input({
+      proposalBundles: [
+        proposalBundle(),
+        proposalBundle({ id: "bundle-refused-1", status: "refused", summary: "Refused bundle" }),
+      ],
+    });
+    const listed = await runTool(
+      DREAM_TOOL_NAMES.listCandidates,
+      { status: "pending" },
+      inputValue,
+    );
+    expect(textOf(listed)).toContain("candidates: total=2");
+    expect(textOf(listed)).toContain("bundle-pending-1 [pending bundle] signature=");
+    expect(textOf(listed)).toContain('summary="Runtime preferences"');
+    expect(textOf(listed)).toContain("operations=1");
+    expect(textOf(listed)).not.toContain("bundle-refused-1");
+
+    const refused = await runTool(
+      DREAM_TOOL_NAMES.listCandidates,
+      { status: "refused" },
+      inputValue,
+    );
+    expect(textOf(refused)).toContain("bundle-refused-1 [refused bundle] signature=");
+    expect(textOf(refused)).not.toContain("bundle-pending-1");
+
+    const context = await runTool(DREAM_TOOL_NAMES.projectContext, {}, inputValue);
+    expect(textOf(context)).toContain("2 proposal bundle(s)");
   });
 
   it("finds duplicate clusters and reports library stats", async () => {
@@ -738,5 +798,96 @@ describe("dream investigation tools", () => {
     expect(
       getFinishedDreamResult(reportOnlyState, reportOnlyState.current as DreamRunInput),
     ).toEqual({ report: "Nothing to propose.", proposalBundles: [] });
+  });
+  it("refuses staged proposals and finish when they match pending or refused bundles", async () => {
+    for (const status of ["pending", "refused"] as const) {
+      const fake = fakeProposalService();
+      const state: DreamToolState = {
+        current: input({
+          proposalBundles: [
+            proposalBundle({
+              status,
+              operations: [normalizedPnpmUpsert],
+            }),
+          ],
+        }),
+        proposals: fake.service,
+      };
+      const run = toolRunner(state);
+      const refused = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+        scope: "global",
+        category: "convention",
+        name: "pnpm",
+        description: "use pnpm",
+        content: "Always use pnpm for installs.",
+        summary: "Runtime preferences",
+      });
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toContain("Proposal refused [E_STALE]");
+      expect(textOf(refused)).toContain(
+        status === "refused" ? "previously refused" : "already pending",
+      );
+      expect(textOf(refused)).toContain("Nothing was staged");
+      const afterRefusal = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+      expect(afterRefusal.isError).toBe(true);
+      expect(textOf(afterRefusal)).toContain("No proposals are staged");
+    }
+
+    const fake = fakeProposalService();
+    const current = input();
+    const state: DreamToolState = {
+      current,
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs.",
+      summary: "Runtime preferences",
+    });
+    expect(staged.isError).toBeUndefined();
+    (current as { proposalBundles?: readonly ProposalBundle[] }).proposalBundles = [
+      proposalBundle({ status: "refused", operations: [normalizedPnpmUpsert] }),
+    ];
+    const finish = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Final report.",
+    });
+    expect(finish.isError).toBe(true);
+    expect(textOf(finish)).toContain("Cannot finish dream");
+    expect(textOf(finish)).toContain("previously refused");
+    expect(fake.created).toHaveLength(0);
+    expect(state.run?.finished).toBeUndefined();
+  });
+
+  it("charges proposal arguments and results to the tool budget without blocking finish", async () => {
+    const fake = fakeProposalService();
+    const args = {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "x".repeat(80),
+      summary: "Budget test",
+    };
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+      toolResultBudgetChars: JSON.stringify(args).length + 5,
+    };
+    const run = toolRunner(state);
+    const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, args);
+    expect(staged.isError).toBeUndefined();
+    expect(textOf(staged)).toContain("[truncated: showed 5 of");
+    expect(textOf(staged)).toContain("tool-result budget exhausted");
+    expect(fake.validated).toHaveLength(1);
+    expect(state.run?.remainingChars).toBe(0);
+
+    const finish = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, { report: "Done." });
+    expect(finish.isError).toBeUndefined();
+    expect(textOf(finish)).toContain("Pending proposal bundles (1)");
+    expect(getFinishedDreamResult(state, state.current as DreamRunInput)?.report).toBe("Done.");
   });
 });

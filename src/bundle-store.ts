@@ -9,7 +9,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
-import { withLock } from "./store.js";
+import { failure, type MemoryResult, withLock } from "./store.js";
 
 export type BundleOperationAction = "upsert" | "delete" | "create_domain" | "update_domain";
 export type BundleEntryScope = "global" | "domain";
@@ -318,22 +318,30 @@ export class BundleStore {
     return join(this.journalDir(projectKey), `${bundleIdValue}-${transactionId}.json`);
   }
 
-  async save(projectKey: string, proposal: ProposalBundle): Promise<ProposalBundle> {
+  async save(projectKey: string, proposal: ProposalBundle): Promise<MemoryResult<ProposalBundle>> {
     return this.withTransactionLock(projectKey, async () => {
       const existing = await this.readActivePath(this.activePath(projectKey, proposal.id));
-      if (existing !== undefined && existing.status !== "pending") return existing;
+      if (existing !== undefined) {
+        if (existing.status === "refused") {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${existing.id}" was previously refused and cannot be proposed again. Change the bundle summary or operations so it forms a different bundle.`,
+          );
+        }
+        return { ok: true, value: existing };
+      }
       const record: ProposalBundle = {
         ...proposal,
         version: 1,
         source: "dream",
         status: "pending",
-        createdAt: existing?.createdAt ?? proposal.createdAt,
+        createdAt: proposal.createdAt,
       };
       await this.writeAtomic(
         this.activePath(projectKey, record.id),
         `${JSON.stringify(record, null, 2)}\n`,
       );
-      return record;
+      return { ok: true, value: record };
     });
   }
 

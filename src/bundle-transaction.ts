@@ -41,6 +41,7 @@ import {
   configLockPath,
   updateDomainDefinitionUnlocked,
 } from "./config-writer.js";
+import { findUnsafeContent } from "./content-safety.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
 import {
@@ -51,6 +52,7 @@ import {
   sortEntryRecords,
 } from "./entry-store.js";
 import { isMemoryCategory } from "./memory.js";
+import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import {
   failure,
   type MemoryFailure,
@@ -71,6 +73,8 @@ export interface BundleTransactionOptions {
   readonly userConfigPath: string;
   /** Project config file that holds domain activation; default from ctx.cwd. */
   readonly projectConfigPath?: string;
+  /** Quarantine store for unsafe proposal text; defaults to dataDir/quarantine. */
+  readonly quarantine?: QuarantineStore;
   readonly domainStores: DomainStores;
   /** When present, every applied entry change is appended to this log. */
   readonly changeLog?: ChangeLog;
@@ -220,6 +224,10 @@ function validateSimDomainDescription(input: string): MemoryResult<string> {
       "The domain description must not be empty; one sentence on what belongs here.",
     );
   }
+  const unsafe = findUnsafeContent("description", description);
+  if (unsafe !== undefined) {
+    return failure("E_INVALID", unsafe);
+  }
   return { ok: true, value: description };
 }
 
@@ -245,8 +253,62 @@ export function orderBundleOperations(
   return [...domains, ...deletes, ...upserts];
 }
 
+function proposalOperationScanText(operation: BundleOperationInput): string {
+  if (operation.action === "upsert") {
+    return [
+      operation.name,
+      operation.description ?? "",
+      operation.content,
+      operation.reason ?? "",
+    ].join("\n");
+  }
+  if (operation.action === "delete") {
+    return [operation.name, operation.reason ?? ""].join("\n");
+  }
+  return [operation.name, operation.description, operation.reason ?? ""].join("\n");
+}
+
+async function scanProposalOperation(
+  options: Pick<BundleTransactionOptions, "dataDir" | "quarantine">,
+  label: string,
+  operation: BundleOperationInput,
+): Promise<MemoryFailure | undefined> {
+  const finding = scanTextForQuarantine(proposalOperationScanText(operation));
+  if (finding === undefined) return undefined;
+  const quarantine =
+    options.quarantine ??
+    (options.dataDir === undefined ? undefined : new QuarantineStore(options.dataDir));
+  if (quarantine === undefined) {
+    return failure(
+      "E_QUARANTINED",
+      `Operation ${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied, but no quarantine store is available to record it. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
+    );
+  }
+  try {
+    const stored = await quarantine.record({ source: "model", finding });
+    if (!stored.ok) {
+      return failure(
+        "E_QUARANTINED",
+        `Operation ${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied; recording the quarantine record also failed: ${stored.message}. Nothing was applied or staged.`,
+      );
+    }
+    return failure(
+      "E_QUARANTINED",
+      `Operation ${label}: text was quarantined as ${stored.value.id} (${finding.rule}) and cannot be proposed or applied. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
+    );
+  } catch (error) {
+    return failure(
+      "E_QUARANTINED",
+      `Operation ${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied; recording the quarantine record failed: ${errorText(error)}. Nothing was applied or staged.`,
+    );
+  }
+}
+
 async function simulateBundle(
-  options: Pick<BundleTransactionOptions, "ctx" | "userConfigPath" | "domainStores">,
+  options: Pick<
+    BundleTransactionOptions,
+    "ctx" | "userConfigPath" | "domainStores" | "dataDir" | "quarantine"
+  >,
   mode: "propose" | "preflight",
   operations: readonly (BundleOperation | BundleOperationInput)[],
 ): Promise<MemoryResult<SimulationResult>> {
@@ -269,6 +331,8 @@ async function simulateBundle(
   for (let index = 0; index < operations.length; index += 1) {
     const operation = operations[index] as BundleOperation | BundleOperationInput;
     const label = operationLabel(operation, index);
+    const unsafeOperation = await scanProposalOperation(options, label, operation);
+    if (unsafeOperation !== undefined) return unsafeOperation;
     const storedBaseline =
       "baseline" in operation && typeof operation.baseline === "string"
         ? operation.baseline
@@ -443,7 +507,10 @@ export interface BundleProposalValidation {
 
 /** Validate and normalize a pending proposal without writing anything. */
 export async function validateBundleProposal(
-  options: Pick<BundleTransactionOptions, "ctx" | "userConfigPath" | "domainStores">,
+  options: Pick<
+    BundleTransactionOptions,
+    "ctx" | "userConfigPath" | "domainStores" | "dataDir" | "quarantine"
+  >,
   input: BundleProposalInput,
 ): Promise<MemoryResult<BundleProposalValidation>> {
   const summary = input.summary.trim();
@@ -491,7 +558,7 @@ export async function createBundleProposal(
   try {
     const store = storeFor(options);
     const saved = await store.save(options.projectKey, proposal);
-    return { ok: true, value: saved };
+    return saved;
   } catch (error) {
     return mapException(error);
   }

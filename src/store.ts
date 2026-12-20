@@ -20,7 +20,8 @@ export type MemoryFailureCode =
   | "E_LOCK_TIMEOUT"
   | "E_STALE"
   | "E_CONFLICT"
-  | "E_NO_BUNDLE";
+  | "E_NO_BUNDLE"
+  | "E_QUARANTINED";
 
 export interface MemoryFailure {
   readonly ok: false;
