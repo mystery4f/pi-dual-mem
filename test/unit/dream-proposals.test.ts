@@ -390,4 +390,88 @@ describe("dream proposal tools with bundle backend", () => {
     expect(textOf(refusedList)).toContain("[refused bundle] signature=");
     expect(textOf(refusedList)).toContain('summary="Refuse once"');
   });
+  it("saves a modified-content proposal as a separate bundle instead of reusing a pending one", async () => {
+    const env = await setup();
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+    const base = {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      summary: "Runtime preferences",
+    };
+    const first = await proposeUpsert({ ...base, content: "Always use pnpm for installs." });
+    expect(first.isError).toBeUndefined();
+    const firstFinish = await finish({ report: "First report." });
+    expect(firstFinish.isError).toBeUndefined();
+    const afterFirst = await env.bundleStore.listPending("project-a");
+    expect(afterFirst).toHaveLength(1);
+    const firstBundle = afterFirst[0];
+    expect(firstBundle).toBeDefined();
+    if (firstBundle === undefined) return;
+
+    env.state.current = runInput({
+      proposalBundles: await env.bundleStore.listActive("project-a"),
+    });
+    const second = await proposeUpsert({ ...base, content: "Always use pnpm v9 for installs." });
+    expect(second.isError).toBeUndefined();
+    expect(textOf(second)).toContain("Staged 1 operation(s)");
+    const secondFinish = await finish({ report: "Second report." });
+    expect(secondFinish.isError).toBeUndefined();
+    expect(textOf(secondFinish)).toContain("Pending proposal bundles (1)");
+
+    const pending = await env.bundleStore.listPending("project-a");
+    expect(pending).toHaveLength(2);
+    expect(new Set(pending.map((bundle) => bundle.id)).size).toBe(2);
+    const original = await env.bundleStore.get("project-a", firstBundle.id);
+    expect(original?.operations[0]).toMatchObject({ content: "Always use pnpm for installs." });
+    const modified = pending.find((bundle) => bundle.id !== firstBundle.id);
+    expect(modified?.operations[0]).toMatchObject({ content: "Always use pnpm v9 for installs." });
+  });
+
+  it("allows modified content after the original bundle was refused while exact duplicates stay stale", async () => {
+    const env = await setup();
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+    const base = {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      summary: "Runtime preferences",
+    };
+    const first = await proposeUpsert({ ...base, content: "Original content." });
+    expect(first.isError).toBeUndefined();
+    const firstFinish = await finish({ report: "First." });
+    expect(firstFinish.isError).toBeUndefined();
+    const staged = await env.bundleStore.listPending("project-a");
+    expect(staged).toHaveLength(1);
+    const target = staged[0];
+    if (target === undefined) return;
+    const rejected = await rejectBundle(env.options, target.id);
+    expect(rejected.ok).toBe(true);
+
+    env.state.current = runInput({
+      proposalBundles: await env.bundleStore.listActive("project-a"),
+    });
+    const exact = await proposeUpsert({ ...base, content: "Original content." });
+    expect(exact.isError).toBe(true);
+    expect(textOf(exact)).toContain("E_STALE");
+    expect(textOf(exact)).toContain("previously refused");
+
+    const modified = await proposeUpsert({ ...base, content: "Modified content." });
+    expect(modified.isError).toBeUndefined();
+    const modifiedFinish = await finish({ report: "Modified." });
+    expect(modifiedFinish.isError).toBeUndefined();
+    expect(textOf(modifiedFinish)).toContain("Pending proposal bundles (1)");
+
+    const pending = await env.bundleStore.listPending("project-a");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.id).not.toBe(target.id);
+    expect(pending[0]?.operations[0]).toMatchObject({ content: "Modified content." });
+    expect((await env.bundleStore.get("project-a", target.id))?.status).toBe("refused");
+  });
 });

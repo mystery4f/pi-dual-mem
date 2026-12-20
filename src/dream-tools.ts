@@ -49,6 +49,12 @@ export const DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS = 32_000;
 export const MIN_DREAM_TOOL_RESULT_BUDGET_CHARS = 2_000;
 export const MAX_DREAM_TOOL_RESULT_BUDGET_CHARS = 64_000;
 
+const PROPOSAL_TOOL_OPTIONS = {
+  budgeted: false,
+  chargeArgs: true,
+  accountResult: true,
+} as const;
+
 /**
  * Estimate a safe cumulative tool-result budget from the model context window.
  * Prompt size is intentionally counted as characters, matching the conservative
@@ -138,9 +144,9 @@ function consumeResultBudget(run: DreamToolRunState, text: string): string {
   }
   const shown = Math.max(0, run.remainingChars);
   run.remainingChars = 0;
-  const notice = `\n...[truncated: showed ${shown} of ${text.length} characters; tool-result budget exhausted. Stop investigating and call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.]`;
+  const notice = `\n...[truncated: showed ${shown} of ${text.length} characters; tool-result budget exhausted. Stop investigating; stage proposals or call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.]`;
   if (shown === 0) {
-    return `Dream tool-result budget exhausted before this result could be shown. Stop investigating and call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.`;
+    return `Dream tool-result budget exhausted before this result could be shown. Stop investigating; stage proposals or call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.`;
   }
   return `${text.slice(0, shown)}${notice}`;
 }
@@ -926,7 +932,7 @@ function withInput(
     }
     if (budgeted && run.remainingChars <= 0) {
       return textResult(
-        `Dream tool-result budget exhausted. Stop investigating and call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.`,
+        `Dream tool-result budget exhausted. Stop investigating; stage proposals with the proposal tools or call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} with the evidence you have.`,
       );
     }
     try {
@@ -1067,7 +1073,7 @@ function proposalBundleConflictReason(conflict: {
 }): string {
   const state =
     conflict.bundle.status === "refused" ? "was previously refused" : "is already pending";
-  return `it matches proposal bundle "${conflict.bundle.id}" which ${state} (signature ${conflict.signature}); do not re-propose a refused bundle. Change the summary or operations, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
+  return `it matches proposal bundle "${conflict.bundle.id}" which ${state} (signature ${conflict.signature}); do not re-propose a refused bundle. Change the summary, operations, or their content, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
 }
 
 function revertStagedGroup(
@@ -1689,9 +1695,11 @@ export function createDreamToolExtension(state: DreamToolState): {
         bundle: Type.Optional(Type.String()),
         summary: Type.Optional(Type.String()),
       }),
-      withInput(state, (input, args, run) => proposeUpsert(state, input, args, run), {
-        chargeArgs: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => proposeUpsert(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeDelete,
@@ -1704,9 +1712,11 @@ export function createDreamToolExtension(state: DreamToolState): {
         bundle: Type.Optional(Type.String()),
         summary: Type.Optional(Type.String()),
       }),
-      withInput(state, (input, args, run) => proposeDelete(state, input, args, run), {
-        chargeArgs: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => proposeDelete(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeMove,
@@ -1724,9 +1734,11 @@ export function createDreamToolExtension(state: DreamToolState): {
         bundle: Type.Optional(Type.String()),
         summary: Type.Optional(Type.String()),
       }),
-      withInput(state, (input, args, run) => proposeMove(state, input, args, run), {
-        chargeArgs: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => proposeMove(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeCreateDomain,
@@ -1738,9 +1750,11 @@ export function createDreamToolExtension(state: DreamToolState): {
         bundle: Type.Optional(Type.String()),
         summary: Type.Optional(Type.String()),
       }),
-      withInput(state, (input, args, run) => proposeCreateDomain(state, input, args, run), {
-        chargeArgs: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => proposeCreateDomain(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeUpdateDomain,
@@ -1752,27 +1766,31 @@ export function createDreamToolExtension(state: DreamToolState): {
         bundle: Type.Optional(Type.String()),
         summary: Type.Optional(Type.String()),
       }),
-      withInput(state, (input, args, run) => proposeUpdateDomain(state, input, args, run), {
-        chargeArgs: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => proposeUpdateDomain(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.validateProposal,
       "Dry-run validate one staged bundle by name, or every staged bundle when bundle is omitted. Reports normalized execution order and actionable refusal errors; writes nothing.",
       Type.Object({ bundle: Type.Optional(Type.String()) }),
-      withInput(state, (input, args, run) => validateProposal(state, input, args, run), {
-        chargeArgs: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => validateProposal(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.finishDream,
       "Finish the dream run: validate all staged bundles, persist them as pending transactional bundles, record the final report, and return the bundle ids. Nothing is applied until the user confirms.",
       Type.Object({ report: Type.String() }),
-      withInput(state, (input, args, run) => finishDream(state, input, args, run), {
-        budgeted: false,
-        chargeArgs: true,
-        accountResult: true,
-      }),
+      withInput(
+        state,
+        (input, args, run) => finishDream(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
     ),
   ];
   return {

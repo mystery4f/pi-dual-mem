@@ -880,8 +880,8 @@ describe("dream investigation tools", () => {
     const run = toolRunner(state);
     const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, args);
     expect(staged.isError).toBeUndefined();
-    expect(textOf(staged)).toContain("[truncated: showed 5 of");
-    expect(textOf(staged)).toContain("tool-result budget exhausted");
+    expect(textOf(staged)).toContain("Staged 1 operation(s)");
+    expect(textOf(staged)).not.toContain("budget exhausted");
     expect(fake.validated).toHaveLength(1);
     expect(state.run?.remainingChars).toBe(0);
 
@@ -889,5 +889,72 @@ describe("dream investigation tools", () => {
     expect(finish.isError).toBeUndefined();
     expect(textOf(finish)).toContain("Pending proposal bundles (1)");
     expect(getFinishedDreamResult(state, state.current as DreamRunInput)?.report).toBe("Done.");
+  });
+  it("keeps proposal staging and validation usable after the read-only budget is exhausted", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+      toolResultBudgetChars: 10,
+    };
+    const run = toolRunner(state);
+    const read = await run(DREAM_TOOL_NAMES.readMemory, {
+      location: "global",
+      name: "pnpm",
+    });
+    expect(textOf(read)).toContain("tool-result budget exhausted");
+    expect(state.run?.remainingChars).toBe(0);
+
+    const stagedUpsert = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs.",
+      bundle: "runtime",
+      summary: "Runtime preferences",
+    });
+    expect(stagedUpsert.isError).toBeUndefined();
+    expect(textOf(stagedUpsert)).toContain("Staged 1 operation(s)");
+
+    const stagedDelete = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeDelete, {
+      scope: "global",
+      name: "yarn",
+      bundle: "runtime",
+    });
+    expect(stagedDelete.isError).toBeUndefined();
+
+    const stagedMove = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMove, {
+      fromScope: "global",
+      name: "pnpm",
+      toScope: "domain",
+      toDomain: "pi-plugin",
+      bundle: "moves",
+      summary: "Move pnpm",
+    });
+    expect(stagedMove.isError).toBeUndefined();
+
+    const stagedCreateDomain = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeCreateDomain, {
+      name: "creative-writing",
+      description: "Writing conventions",
+      bundle: "domain",
+    });
+    expect(stagedCreateDomain.isError).toBeUndefined();
+
+    const stagedUpdateDomain = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpdateDomain, {
+      name: "creative-writing",
+      description: "Writing conventions shared",
+      bundle: "domain",
+    });
+    expect(stagedUpdateDomain.isError).toBeUndefined();
+
+    const validated = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validated.isError).toBeUndefined();
+    expect(textOf(validated)).toContain("Proposal validation passed");
+
+    const finish = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, { report: "Done." });
+    expect(finish.isError).toBeUndefined();
+    expect(textOf(finish)).toContain("Pending proposal bundles (3)");
+    expect(fake.created).toHaveLength(3);
   });
 });

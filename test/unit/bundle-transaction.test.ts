@@ -1145,4 +1145,63 @@ describe("bundle transactions", () => {
     expect(await env.bundleStore.listPending(env.projectKey)).toEqual([]);
     expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("refused");
   });
+  it("treats changed content as a distinct bundle and rejects same-id content mismatches", async () => {
+    const env = await setup();
+    const baseOperation = {
+      action: "upsert" as const,
+      scope: "domain" as const,
+      category: "convention" as const,
+      name: "content-entry",
+      content: "original body",
+    };
+    const input = { summary: "Content identity", operations: [baseOperation] };
+    const original = await createBundleProposal(env.options, input);
+    expect(original.ok).toBe(true);
+    if (!original.ok) return;
+
+    const modified = await createBundleProposal(env.options, {
+      summary: input.summary,
+      operations: [{ ...baseOperation, content: "modified body" }],
+    });
+    expect(modified.ok).toBe(true);
+    if (!modified.ok) return;
+    expect(modified.value.id).not.toBe(original.value.id);
+    expect(modified.value.operations[0]).toMatchObject({ content: "modified body" });
+
+    const mismatched = await env.bundleStore.save(env.projectKey, {
+      ...original.value,
+      operations: original.value.operations.map((operation) =>
+        operation.action === "upsert" ? { ...operation, content: "tampered body" } : operation,
+      ),
+    });
+    expect(mismatched.ok).toBe(false);
+    if (!mismatched.ok) {
+      expect(mismatched.code).toBe("E_STALE");
+      expect(mismatched.message).toContain("different content");
+    }
+    const storedOriginal = await env.bundleStore.get(env.projectKey, original.value.id);
+    expect(storedOriginal?.operations[0]).toMatchObject({ content: "original body" });
+
+    const duplicatePending = await createBundleProposal(env.options, {
+      summary: input.summary,
+      operations: [{ ...baseOperation, content: "modified body" }],
+    });
+    expect(duplicatePending.ok).toBe(true);
+    if (duplicatePending.ok) expect(duplicatePending.value.id).toBe(modified.value.id);
+
+    const rejected = await rejectBundle(env.options, original.value.id);
+    expect(rejected.ok).toBe(true);
+    const refusedAgain = await createBundleProposal(env.options, input);
+    expect(refusedAgain.ok).toBe(false);
+    if (!refusedAgain.ok) expect(refusedAgain.code).toBe("E_STALE");
+    const third = await createBundleProposal(env.options, {
+      summary: input.summary,
+      operations: [{ ...baseOperation, content: "third body" }],
+    });
+    expect(third.ok).toBe(true);
+    if (third.ok) {
+      expect(third.value.id).not.toBe(original.value.id);
+      expect(third.value.operations[0]).toMatchObject({ content: "third body" });
+    }
+  });
 });

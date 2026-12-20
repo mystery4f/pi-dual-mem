@@ -120,11 +120,40 @@ export function normalizeBundleEntryName(value: string): string {
 }
 
 function operationIdentity(operation: BundleOperationInput): string {
-  if (operation.action === "upsert" || operation.action === "delete") {
-    const domain = operation.scope === "domain" ? (operation.domain ?? "self").trim() : "";
-    return `${operation.action}|${operation.scope}|${domain}|${normalizeBundleEntryName(operation.name)}`;
+  const baseline = (operation as { readonly baseline?: unknown }).baseline;
+  const baselineValue = typeof baseline === "string" ? baseline : "";
+  if (operation.action === "create_domain" || operation.action === "update_domain") {
+    return JSON.stringify([
+      operation.action,
+      operation.name.trim(),
+      operation.description,
+      operation.reason ?? "",
+      baselineValue,
+    ]);
   }
-  return `${operation.action}|domain|${operation.name.trim()}`;
+  const domain = operation.scope === "domain" ? (operation.domain ?? "self").trim() : "";
+  const name = normalizeBundleEntryName(operation.name);
+  if (operation.action === "upsert") {
+    return JSON.stringify([
+      "upsert",
+      operation.scope,
+      domain,
+      operation.category,
+      name,
+      operation.description ?? "",
+      operation.content,
+      operation.reason ?? "",
+      baselineValue,
+    ]);
+  }
+  return JSON.stringify([
+    "delete",
+    operation.scope,
+    domain,
+    name,
+    operation.reason ?? "",
+    baselineValue,
+  ]);
 }
 
 export function bundleSignature(
@@ -322,10 +351,26 @@ export class BundleStore {
     return this.withTransactionLock(projectKey, async () => {
       const existing = await this.readActivePath(this.activePath(projectKey, proposal.id));
       if (existing !== undefined) {
+        const existingSignature = bundleSignature(
+          existing.projectKey,
+          existing.summary,
+          existing.operations,
+        );
+        const proposalSignature = bundleSignature(
+          proposal.projectKey,
+          proposal.summary,
+          proposal.operations,
+        );
+        if (existingSignature !== proposalSignature) {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${existing.id}" already exists with different content and cannot be overwritten. Change the summary or operations (including content) so it forms a different bundle.`,
+          );
+        }
         if (existing.status === "refused") {
           return failure(
             "E_STALE",
-            `Proposal bundle "${existing.id}" was previously refused and cannot be proposed again. Change the bundle summary or operations so it forms a different bundle.`,
+            `Proposal bundle "${existing.id}" was previously refused and cannot be proposed again. Change the bundle summary or operations (including content) so it forms a different bundle.`,
           );
         }
         return { ok: true, value: existing };
