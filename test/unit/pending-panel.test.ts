@@ -548,6 +548,60 @@ describe("PendingPanel proposal bundles", () => {
     expect(text.split("Result:")[0]).not.toContain("Operation 1 is stale");
   });
 
+  it("keeps bundle actions busy while the change callback runs", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const { panel, confirmBundle, rejectBundle, refresh } = makeBundlePanel([entry], {
+      onChanged: vi.fn(async () => {
+        await gate;
+      }),
+    });
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(confirmBundle).toHaveBeenCalledTimes(1));
+    await flush();
+    panel.handleInput("r");
+    await panel.refresh();
+    release();
+    await flush();
+    expect(confirmBundle).toHaveBeenCalledTimes(1);
+    expect(rejectBundle).not.toHaveBeenCalled();
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("allows rejecting a parsed bundle after a local E_INVALID override", async () => {
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const confirmBundle = vi.fn(async () => ({
+      ok: false,
+      state: "invalid" as const,
+      message: "Invalid proposal bundle.",
+    }));
+    const rejectBundle = vi.fn(async (target: PendingBundleEntry) => ({
+      ok: true,
+      message: `Rejected bundle ${target.id}`,
+    }));
+    const { panel } = makeBundlePanel([entry], { confirmBundle, rejectBundle });
+    panel.handleInput("\r");
+    await flush();
+    expect(panel.render(120).join("\n")).toContain("[invalid] bundle-a");
+    panel.handleInput("r");
+    await flush();
+    expect(rejectBundle).toHaveBeenCalledTimes(1);
+    expect(panel.resultMessage).toBe("Rejected bundle bundle-a");
+  });
+
   it("turns thrown bundle actions into an error label and keeps the panel open", async () => {
     const entry: PendingBundleEntry = {
       id: "bundle-a",

@@ -991,7 +991,9 @@ export class PendingPanel implements Component {
       }
       return `Bundle ${entry.id} is invalid and cannot be ${verb}.`;
     }
-    if (state === "invalid") return `Bundle ${entry.id} is invalid and cannot be ${verb}.`;
+    if (state === "invalid" && action === "confirm") {
+      return `Bundle ${entry.id} is invalid and cannot be ${verb}.`;
+    }
     if (entry.bundle.status === "refused" || state === "refused") {
       return `Bundle ${entry.id} was already refused; there is nothing to ${action}.`;
     }
@@ -1027,7 +1029,6 @@ export class PendingPanel implements Component {
         state: "error",
       };
     }
-    this.busy = false;
     if (outcome.ok) {
       this.overrides.delete(entry.id);
     } else {
@@ -1044,6 +1045,7 @@ export class PendingPanel implements Component {
       // A status refresh failure must not hide the bundle action result.
     }
     this.syncSources();
+    this.busy = false;
     this.result = outcome;
     this.requestRender();
     if (outcome.ok && this.selectableRows().length === 0) this.finish();

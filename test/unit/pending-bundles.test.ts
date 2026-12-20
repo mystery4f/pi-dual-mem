@@ -259,4 +259,23 @@ describe("pending bundle helpers", () => {
     );
     expect(listing.meta.loadError).toContain("Could not read quarantine: quarantine corrupt");
   });
+
+  it("skips active bundle files that disappear between listing and reading", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
+    roots.push(root);
+    const store = new BundleStore(root);
+    await store.save("project-a", makeBundle("bundle-1"));
+    await store.save("project-a", makeBundle("bundle-2"));
+    const internals = store as unknown as { readActiveFile(path: string): Promise<unknown> };
+    const original = internals.readActiveFile.bind(store);
+    internals.readActiveFile = async (path: string) => {
+      if (path.includes("bundle-1")) await rm(path);
+      return original(path);
+    };
+    const listing = await loadPendingBundleReview({ projectKey: "project-a", bundleStore: store });
+    expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([
+      ["bundle-2", "pending"],
+    ]);
+    expect(listing.meta.loadError).toBeUndefined();
+  });
 });

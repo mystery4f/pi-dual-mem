@@ -421,6 +421,7 @@ export class BundleStore {
       const fileName = name;
       const id = name.slice(0, -".json".length);
       const parsed = await this.readActiveFile(join(dir, name));
+      if (parsed === undefined) continue;
       if (!parsed.ok) {
         invalid.push({ id, fileName, reason: parsed.reason });
         continue;
@@ -574,13 +575,13 @@ export class BundleStore {
 
   private async readActiveFile(
     path: string,
-  ): Promise<{ ok: true; value: ProposalBundle } | { ok: false; reason: string }> {
+  ): Promise<{ ok: true; value: ProposalBundle } | { ok: false; reason: string } | undefined> {
     let text: string;
     try {
       text = await readFile(path, "utf8");
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") return { ok: false, reason: "Bundle file disappeared" };
+      if (code === "ENOENT") return undefined;
       return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
     let parsed: unknown;

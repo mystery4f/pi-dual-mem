@@ -273,6 +273,47 @@ describe("pending review bundle panel", () => {
     expect(projectConfig.domains?.active).toContain("bundle-domain");
   });
 
+  it("clears stale bundle entries when a reload fails", async () => {
+    const env = await setup();
+    const id = await createBundle(env, "Reload failure", [
+      {
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "reload-rule",
+        description: "reload preference",
+        content: "reload body",
+      },
+    ]);
+    const { panel, running } = await openPending(env);
+    expect(panel.render(120).join("\n")).toContain(`[pending] ${id}`);
+    const bundle = await env.bundleStore.get(PROJECT_KEY, id);
+    if (bundle === undefined) throw new Error("missing proposal bundle");
+    const throwing = { ...bundle };
+    const throwingOther = { ...bundle, id: `${id}-other` };
+    for (const bad of [throwing, throwingOther]) {
+      Object.defineProperty(bad, "createdAt", {
+        enumerable: true,
+        get() {
+          throw new Error("reload boom");
+        },
+      });
+    }
+    const spy = vi
+      .spyOn(BundleStore.prototype, "listActiveDetailed")
+      .mockResolvedValueOnce({ bundles: [throwing, throwingOther], invalid: [] });
+    try {
+      await panel.refresh();
+      const text = panel.render(140).join("\n");
+      expect(text).toContain("reload boom");
+      expect(text).not.toContain(id);
+    } finally {
+      spy.mockRestore();
+      panel.handleInput("\x1b");
+      await running;
+    }
+  });
+
   it("surfaces unreadable active bundle files and blocks confirmation", async () => {
     const env = await setup();
     await mkdir(env.bundleStore.activeDir(PROJECT_KEY), { recursive: true });

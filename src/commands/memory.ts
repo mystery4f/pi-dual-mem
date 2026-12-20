@@ -958,6 +958,7 @@ async function showPendingPanel(
       bundleEntries = [...listing.entries];
       meta = listing.meta;
     } catch (error) {
+      bundleEntries = [];
       meta = {
         ...(meta ?? {}),
         loadError: error instanceof Error ? error.message : String(error),
