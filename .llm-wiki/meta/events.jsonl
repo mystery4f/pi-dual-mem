@@ -68,3 +68,4 @@
 {"slug":"pi-dual-mem-multi-session-pending-design","title":"多会话待确认项设计：共享候选与会话本地项","category":"architecture","timestamp":"2026-12-18T14:37:33.764Z","kind":"retro"}
 {"slug":"git-push-gh-credential-helper-stale-path","title":"git push 失败：gh credential helper 指向旧 mise 路径","category":"devops","timestamp":"2026-12-18T14:37:38.062Z","kind":"retro"}
 {"slug":"obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时","title":"pi-dual-mem 默认启用 pi-durable 做梦运行时","relevance":"high","timestamp":"2026-12-18T15:45:34.420Z","kind":"observe"}
+{"slug":"obs-2026-12-20-issue-69-review-blockers-fixed","title":"Issue #69 review blockers fixed","relevance":"medium","timestamp":"2026-12-20T09:52:15.524Z","kind":"observe"}

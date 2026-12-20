@@ -212,3 +212,6 @@
 ## [2026-12-18T15:45:34.420Z] observe
 - slug: "obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时", title: "pi-dual-mem 默认启用 pi-durable 做梦运行时", relevance: "high"
 
+## [2026-12-20T09:52:15.524Z] observe
+- slug: "obs-2026-12-20-issue-69-review-blockers-fixed", title: "Issue #69 review blockers fixed", relevance: "medium"
+

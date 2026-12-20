@@ -56,6 +56,7 @@
 - [Observation: session-end dream trigger implemented and verified (#37)](obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37.md)
 - [Observation: pi-dual-mem 旧待确认草稿成僵尸记录](obs-2026-12-18-pi-dual-mem-%E6%97%A7%E5%BE%85%E7%A1%AE%E8%AE%A4%E8%8D%89%E7%A8%BF%E6%88%90%E5%83%B5%E5%B0%B8%E8%AE%B0%E5%BD%95.md)
 - [Observation: pi-dual-mem 默认启用 pi-durable 做梦运行时](obs-2026-12-18-pi-dual-mem-%E9%BB%98%E8%AE%A4%E5%90%AF%E7%94%A8-pi-durable-%E5%81%9A%E6%A2%A6%E8%BF%90%E8%A1%8C%E6%97%B6.md)
+- [Observation: Issue #69 review blockers fixed](obs-2026-12-20-issue-69-review-blockers-fixed.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)

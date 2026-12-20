@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-18T15:45:34.435Z",
+  "last_updated": "2026-12-20T09:52:15.541Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -874,6 +874,24 @@
       "source_context": "pi-dual-mem default pi-durable dream runtime",
       "created": "2026-12-18",
       "updated": "2026-12-18"
+    },
+    "sources/obs-2026-12-20-issue-69-review-blockers-fixed": {
+      "type": "source",
+      "title": "Observation: Issue #69 review blockers fixed",
+      "tags": [
+        "pi-dual-mem",
+        "review",
+        "lock",
+        "pending-panel",
+        "issue-69"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-20-issue-69-review-blockers-fixed",
+      "relevance": "medium",
+      "observed_at": "2026-12-20T09:52:15.521Z",
+      "source_context": "issue #69 review fixes",
+      "created": "2026-12-20",
+      "updated": "2026-12-20"
     },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",

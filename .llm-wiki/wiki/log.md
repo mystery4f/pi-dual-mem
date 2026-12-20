@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-20
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-20-issue-69-review-blockers-fixed","title":"Issue #69 review blockers fixed"}
+
 ## 2026-12-18
 
 - **observe**: {"relevance":"high","slug":"obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时","title":"pi-dual-mem 默认启用 pi-durable 做梦运行时"}
