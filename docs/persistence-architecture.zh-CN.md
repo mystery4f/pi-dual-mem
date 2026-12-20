@@ -373,7 +373,7 @@ Run `git --no-pager status -sb` before editing files.
 
 ### Canonical 复核存储与拒绝反馈：`<dataDir>/reviews/<encoded-key>/`
 
-`src/review-store.ts` 中的 `ReviewStore` 拥有 canonical `ReviewItem` v2 记录（`schema: 2`）。`pending/<id>.json` 保存待确认条目；`history/<id>.json` 保存 applied/rejected/refused 条目以及不可覆盖的 `decision` 审计（`outcome`：`confirmed`/`rejected`/`refused`，`by`：`user`/`policy`，可选 `code`/`note`，`at`）。写入使用临时文件+重命名与项目锁 `reviews.lock`。首次读取时，旧 provisional 单条候选和提案 bundle 会一次性迁移为 v2，保留 id、状态、签名和操作；`<dataDir>/reviews/<encoded-key>/migrated-v2.json` 标记迁移完成。迁移失败关闭：损坏或重复的旧记录抛出带路径的 `ReviewMigrationError`，旧文件保持不变。旧 provisional/bundle 目录继续保留用于事务兼容；`confirmBundle()` / `rejectBundle()` 通过 `recordDecision` 记录 canonical 决定。决定不可覆盖（陈旧更新返回 `E_STALE`）。canonical 存储不提供跨状态冲突查询；被拒绝和策略拒绝的签名通过 `recentRejections()` 反馈进入做梦去重，pending 候选仍留在 provisional 池中。拒绝原因码为 `duplicate`、`not-worth`、`wrong-scope`、`wrong-domain`、`wrong-category`、`bad-wording`、`unsafe`、`other`，说明可选。`recentRejections()` 最多返回最近 10 条（上限 50）用户拒绝或策略拒绝条目，仅含签名、动作/目标/领域、操作摘要、原因码/短说明和时间；字段折叠为单行、移除控制字符、命中隔离/安全扫描的字段替换为 `[redacted]` 并截断，不返回被拒全文。`buildDreamPrompt` 和 `dream_list_candidates` 注入这些反馈并附不要重复的提示，同时区分 `user-rejected` 与 `policy-refused`。
+`src/review-store.ts` 中的 `ReviewStore` 拥有 canonical `ReviewItem` v2 记录（`schema: 2`）。`pending/<id>.json` 保存待确认条目；`history/<id>.json` 保存 applied/rejected/refused 条目以及不可覆盖的 `decision` 审计（`outcome`：`confirmed`/`rejected`/`refused`，`by`：`user`/`policy`，可选 `code`/`note`，`at`）。写入使用临时文件+重命名与项目锁 `reviews.lock`。首次读取时，旧 provisional 单条候选和提案 bundle 会一次性迁移为 v2，保留 id、状态、签名和操作；`<dataDir>/reviews/<encoded-key>/migrated-v2.json` 标记迁移完成。同一确定性旧 id 可以合法地同时出现在 `active/` 与 `archive/`：迁移让 active 记录保留原 id，把 archived 副本写入确定性的 `<id>-archive`（必要时追加数字后缀）以保留两条决定，重试和同步按同一规则匹配而不重复写入。迁移在写入前校验全部旧输入以及与现有 canonical 文件冲突；写入失败回滚本次新建文件，缺少迁移标记但已有部分 canonical 文件时按 id、签名和状态识别已迁移项并继续补齐。损坏的旧 JSON 抛出带路径的 `ReviewMigrationError` 且不改动旧文件，与现有 canonical 冲突仍失败关闭。旧 provisional/bundle 目录继续保留用于事务兼容；`confirmBundle()` / `rejectBundle()` 通过 `recordDecision` 记录 canonical 决定。决定不可覆盖（陈旧更新返回 `E_STALE`）。canonical 存储不提供跨状态冲突查询；被拒绝和策略拒绝的签名通过 `recentRejections()` 反馈进入做梦去重，pending 候选仍留在 provisional 池中。拒绝原因码为 `duplicate`、`not-worth`、`wrong-scope`、`wrong-domain`、`wrong-category`、`bad-wording`、`unsafe`、`other`，说明可选。`recentRejections()` 最多返回最近 10 条（上限 50）用户拒绝或策略拒绝条目，仅含签名、动作/目标/领域、操作摘要、原因码/短说明和时间；字段折叠为单行、移除控制字符、命中隔离/安全扫描的字段替换为 `[redacted]` 并截断，不返回被拒全文。`buildDreamPrompt` 和 `dream_list_candidates` 注入这些反馈并附不要重复的提示，同时区分 `user-rejected` 与 `policy-refused`。
 
 ### Dream 运行：`<dataDir>/dreams/` 和 durable checkpoint
 
@@ -478,7 +478,7 @@ provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + prov
 | `provisional/<key>/active/*.json` | 只在想丢弃待处理/拒绝候选时删除 | 待处理候选或持久拒绝判定丢失 |
 | `reviews/<key>/pending/*.json` | 只在想丢弃待确认复核条目时删除 | 待确认复核条目丢失 |
 | `reviews/<key>/history/*.json` | 手动归档/删除 | 决定审计和拒绝反馈历史丢失；条目不受影响 |
-| `reviews/<key>/migrated-v2.json` | 旧 provisional 文件仍在时保留；删除会再次触发迁移尝试 | 从旧文件重建 canonical 条目；可能重新出现旧重复 id |
+| `reviews/<key>/migrated-v2.json` | 旧 provisional 文件仍在时保留；删除会再次触发迁移尝试 | 从旧文件补齐缺失的 canonical 条目；已存在且匹配的条目保留，同 id 的 active/archive 组合复用确定性 id |
 | `dreams/*.md` | 归档/删除旧报告 | 报告历史丢失；条目/checkpoint 不受影响 |
 | `dreams/projects/<key>/checkpoint.json` | 已移除本地回退留下的旧 checkpoint；没有旧版本运行时活动时可安全删除 | 当前运行时把 checkpoint 存在 `dream-durable/<key>/`；删除旧文件只丢失旧本地恢复状态 |
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
