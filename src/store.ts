@@ -65,13 +65,24 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-export async function withLock<T>(lockPath: string, work: () => Promise<T>): Promise<T> {
+export interface LockOptions {
+  readonly waitMs?: number;
+  readonly staleMs?: number;
+}
+
+export async function withLock<T>(
+  lockPath: string,
+  work: () => Promise<T>,
+  options: LockOptions = {},
+): Promise<T> {
   try {
     await mkdir(dirname(lockPath), { recursive: true });
   } catch (error) {
     throw new MemoryUnavailableError(lockPath, error);
   }
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const waitMs = options.waitMs ?? LOCK_WAIT_MS;
+  const staleMs = options.staleMs ?? LOCK_STALE_MS;
+  const deadline = Date.now() + waitMs;
   let handle: Awaited<ReturnType<typeof open>> | undefined;
   while (handle === undefined) {
     try {
@@ -92,7 +103,7 @@ ${Date.now()}
         throw new MemoryUnavailableError(lockPath, error);
       }
       const lockStat = await stat(lockPath).catch(() => undefined);
-      if (lockStat && Date.now() - lockStat.mtimeMs > LOCK_STALE_MS) {
+      if (lockStat && Date.now() - lockStat.mtimeMs > staleMs) {
         await rm(lockPath, { force: true }).catch(() => {});
         continue;
       }

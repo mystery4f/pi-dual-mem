@@ -1176,7 +1176,12 @@ export async function rejectBundle(
             at: now,
             by: "user",
           });
-          if (!recorded.ok) return recorded;
+          if (!recorded.ok) {
+            return failure(
+              "E_MEMORY_UNAVAILABLE",
+              `The bundle "${id}" was refused, but recording its review decision failed: ${recorded.message}`,
+            );
+          }
           return { ok: true, value: refused };
         });
       },

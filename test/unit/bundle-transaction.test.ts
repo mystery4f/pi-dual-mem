@@ -570,12 +570,74 @@ describe("bundle transactions", () => {
       if (!second.ok) return;
       const rejected = await rejectBundle(env.options, second.value.id);
       expect(rejected.ok).toBe(false);
-      if (!rejected.ok) expect(rejected.message).toContain("decision store down");
+      if (!rejected.ok) {
+        expect(rejected.code).toBe("E_MEMORY_UNAVAILABLE");
+        expect(rejected.message).toContain("was refused, but recording its review decision failed");
+        expect(rejected.message).toContain("decision store down");
+      }
     } finally {
       spy.mockRestore();
     }
   });
 
+  it("keeps a concurrent listDetailed from overwriting a user bundle rejection", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Race rejection",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "race-rule",
+          content: "body",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const store = new ReviewStore(env.dataDir);
+    await store.listDetailed(env.projectKey);
+    let releaseListing: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      releaseListing = resolve;
+    });
+    const listingPromise = (async () => {
+      await gate;
+      return new ReviewStore(env.dataDir).listDetailed(env.projectKey);
+    })();
+    const originalRecord = ReviewStore.prototype.recordDecision;
+    const spy = vi
+      .spyOn(ReviewStore.prototype, "recordDecision")
+      .mockImplementationOnce(async function (
+        this: ReviewStore,
+        ...args: Parameters<ReviewStore["recordDecision"]>
+      ) {
+        releaseListing();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return originalRecord.apply(this, args);
+      });
+    try {
+      const rejected = await rejectBundle(env.options, created.value.id, {
+        code: "duplicate",
+        note: "race check",
+      });
+      expect(rejected.ok).toBe(true);
+      const listing = await listingPromise;
+      const item = [...listing.pending, ...listing.history].find(
+        (entry) => entry.id === created.value.id,
+      );
+      expect(item?.decision).toMatchObject({
+        outcome: "rejected",
+        by: "user",
+        code: "duplicate",
+        note: "race check",
+      });
+    } finally {
+      spy.mockRestore();
+      releaseListing();
+    }
+  });
   it("fails preflight when the bundle would exceed the index budget", async () => {
     const env = await setup({ user: { limits: { index: 10 } } });
     const created = await createBundleProposal(env.options, {

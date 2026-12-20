@@ -781,8 +781,8 @@ async function confirmPendingWrite(
   const queue = options.pendingWrites;
   const known = queue.list().find((item) => item.id === id);
   await options.reconcilePending?.(ctx).catch(() => undefined);
-  const pending = options.pendingWrites.take(id);
-  if (pending === undefined) {
+  const peeked = queue.list().find((item) => item.id === id);
+  if (peeked === undefined) {
     if (known !== undefined && known.origin === "shared") {
       await options.onChanged?.(ctx).catch(() => undefined);
       return { ok: false, message: new PendingWriteStaleError(id).message };
@@ -790,10 +790,19 @@ async function confirmPendingWrite(
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
   const key =
-    options.reviewStore !== undefined && pending.origin === "shared"
+    options.reviewStore !== undefined && peeked.origin === "shared"
       ? (projectKey ?? (await resolveProjectKeyForOptions(ctx, options)))
       : undefined;
   const run = async (): Promise<PendingActionResult> => {
+    const pending = queue.take(id);
+    if (pending === undefined) {
+      if (peeked.origin === "shared") {
+        await options.reconcilePending?.(ctx).catch(() => undefined);
+        await options.onChanged?.(ctx).catch(() => undefined);
+        return { ok: false, message: new PendingWriteStaleError(id).message };
+      }
+      return { ok: false, message: `Unknown pending write: ${id}.` };
+    }
     try {
       const result = await pending.execute();
       const text = result.content.map((part) => part.text).join("\n");
@@ -833,7 +842,14 @@ async function confirmPendingWrite(
     }
   };
   if (options.reviewStore !== undefined && key !== undefined) {
-    return options.reviewStore.withProjectLock(key, run);
+    try {
+      return await options.reviewStore.withProjectLock(key, run);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Pending write ${id} could not acquire the review lock; nothing was changed. ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   }
   return run();
 }
@@ -863,8 +879,8 @@ async function rejectPendingWrite(
   const queue = options.pendingWrites;
   const known = queue.list().find((item) => item.id === id);
   await options.reconcilePending?.(ctx).catch(() => undefined);
-  const pending = options.pendingWrites.reject(id);
-  if (pending === undefined) {
+  const peeked = queue.list().find((item) => item.id === id);
+  if (peeked === undefined) {
     if (known !== undefined && known.origin === "shared") {
       await options.onChanged?.(ctx).catch(() => undefined);
       return { ok: false, message: new PendingWriteStaleError(id).message };
@@ -872,10 +888,19 @@ async function rejectPendingWrite(
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
   const key =
-    options.reviewStore !== undefined && pending.origin === "shared"
+    options.reviewStore !== undefined && peeked.origin === "shared"
       ? (projectKey ?? (await resolveProjectKeyForOptions(ctx, options)))
       : undefined;
   const run = async (): Promise<PendingActionResult> => {
+    const pending = queue.reject(id);
+    if (pending === undefined) {
+      if (peeked.origin === "shared") {
+        await options.reconcilePending?.(ctx).catch(() => undefined);
+        await options.onChanged?.(ctx).catch(() => undefined);
+        return { ok: false, message: new PendingWriteStaleError(id).message };
+      }
+      return { ok: false, message: `Unknown pending write: ${id}.` };
+    }
     try {
       await pending.onReject?.();
     } catch (error) {
@@ -906,7 +931,14 @@ async function rejectPendingWrite(
     return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
   };
   if (options.reviewStore !== undefined && key !== undefined) {
-    return options.reviewStore.withProjectLock(key, run);
+    try {
+      return await options.reviewStore.withProjectLock(key, run);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Pending write ${id} could not acquire the review lock; nothing was changed. ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
   }
   return run();
 }
@@ -1100,17 +1132,37 @@ async function showPendingPanel(
             message: `Bundle ${item.id} has no active proposal bundle to apply; use its bundle entry or reject it.`,
           };
         }
-        const recorded = await options.reviewStore.recordDecision(projectKey, item.id, {
-          outcome: "confirmed",
-          at: new Date().toISOString(),
-          by: "user",
-        });
-        if (!recorded.ok) return { ok: false, message: recorded.message };
-        return { ok: true, message: `Confirmed review item ${item.id}.` };
+        const activeBefore = options.pendingWrites
+          ?.list()
+          .find((pending) => pending.id === item.id);
+        if (activeBefore !== undefined) {
+          return confirmPendingWrite(options, ctx, item.id, projectKey);
+        }
+        await options.reconcilePending?.(ctx).catch(() => undefined);
+        const activeAfter = options.pendingWrites?.list().find((pending) => pending.id === item.id);
+        if (activeAfter !== undefined) {
+          return confirmPendingWrite(options, ctx, item.id, projectKey);
+        }
+        return {
+          ok: false,
+          message: `Review item ${item.id} has no active pending write to apply; nothing was changed.`,
+        };
       },
       rejectReviewItem: async (item, rejection) => {
         if (options.reviewStore === undefined || projectKey === undefined) {
           return { ok: false, message: "Review item actions are not configured." };
+        }
+        let legacyRefused = false;
+        if (item.kind !== "bundle" && options.provisionalStore !== undefined) {
+          try {
+            const legacy = await options.provisionalStore.get(projectKey, item.id);
+            if (legacy !== undefined && legacy.status === "pending") {
+              legacyRefused =
+                (await options.provisionalStore.markRefused(projectKey, item.id)) !== undefined;
+            }
+          } catch {
+            // Keep the canonical decision path authoritative; legacy cleanup is best effort.
+          }
         }
         const note = rejection?.note?.trim();
         const recorded = await options.reviewStore.recordDecision(projectKey, item.id, {
@@ -1120,7 +1172,14 @@ async function showPendingPanel(
           at: new Date().toISOString(),
           by: "user",
         });
-        if (!recorded.ok) return { ok: false, message: recorded.message };
+        if (!recorded.ok) {
+          return {
+            ok: false,
+            message: legacyRefused
+              ? `Legacy candidate ${item.id} was marked refused, but recording its review decision failed: ${recorded.message}`
+              : recorded.message,
+          };
+        }
         return { ok: true, message: `Rejected review item ${item.id}; nothing was written.` };
       },
       confirmBundle: async (entry) => {

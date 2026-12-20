@@ -488,11 +488,23 @@ async function readJsonFiles(dir: string): Promise<{
   return { files, errors };
 }
 
+export const REVIEW_LOCK_WAIT_MS = 15_000;
+export const REVIEW_LOCK_STALE_MS = 60_000;
+
+export interface ReviewStoreOptions {
+  readonly lockWaitMs?: number;
+  readonly lockStaleMs?: number;
+}
+
 export class ReviewStore {
   private dataDir: string;
+  private lockWaitMs: number;
+  private lockStaleMs: number;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options: ReviewStoreOptions = {}) {
     this.dataDir = dataDir;
+    this.lockWaitMs = options.lockWaitMs ?? REVIEW_LOCK_WAIT_MS;
+    this.lockStaleMs = options.lockStaleMs ?? REVIEW_LOCK_STALE_MS;
   }
 
   configure(dataDir: string): void {
@@ -508,11 +520,15 @@ export class ReviewStore {
     const lockPath = this.lockPath(projectKey);
     const held = heldReviewLocks.getStore();
     if (held?.has(lockPath) === true) return work();
-    return withLock(lockPath, async () => {
-      const next = new Set(held ?? []);
-      next.add(lockPath);
-      return heldReviewLocks.run(next, work);
-    });
+    return withLock(
+      lockPath,
+      async () => {
+        const next = new Set(held ?? []);
+        next.add(lockPath);
+        return heldReviewLocks.run(next, work);
+      },
+      { waitMs: this.lockWaitMs, staleMs: this.lockStaleMs },
+    );
   }
 
   rootDir(projectKey: string): string {

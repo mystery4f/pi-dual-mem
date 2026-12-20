@@ -20,7 +20,9 @@ import { loadConfig } from "../../src/config.js";
 import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import piDualMemExtension from "../../src/index.js";
+import { ProvisionalStore } from "../../src/provisional-store.js";
 import { ReviewStore, reviewOperationFromBundle } from "../../src/review-store.js";
+import { MemoryLockTimeoutError } from "../../src/store.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 
@@ -341,7 +343,7 @@ describe("pending review bundle panel", () => {
     await running;
   });
 
-  it("renders canonical-only review items and confirms them through the review store", async () => {
+  it("fails closed when confirming a canonical-only review item without an executable pending write", async () => {
     const env = await setup();
     const store = new ReviewStore(env.dataDir);
     const saved = await store.savePending(PROJECT_KEY, {
@@ -375,15 +377,46 @@ describe("pending review bundle panel", () => {
     expect(rendered).toContain("[pending] canonical-confirm upsert global:canonical-rule");
     panel.handleInput("y");
     await vi.waitFor(
-      () => expect(panel.resultMessage).toContain("Confirmed review item canonical-confirm"),
+      () =>
+        expect(panel.resultMessage).toContain(
+          "has no active pending write to apply; nothing was changed.",
+        ),
       { timeout: 5_000 },
     );
-    expect(panel.isFinished).toBe(true);
+    expect(panel.isFinished).toBe(false);
+    expect(panel.render(120).join("\n")).toContain("[error] canonical-confirm");
+    expect(await listEntryFiles(env.dataDir)).toEqual([]);
+    const stored = await store.get(PROJECT_KEY, "canonical-confirm");
+    expect(stored?.status).toBe("pending");
+    expect(stored?.decision).toBeUndefined();
+    panel.handleInput("\x1b");
     await running;
-    expect((await store.get(PROJECT_KEY, "canonical-confirm"))?.decision).toMatchObject({
-      outcome: "confirmed",
-      by: "user",
+  });
+
+  it("confirms a shared provisional candidate through the pending write path and writes the entry", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "confirmed-single",
+      description: "confirmed single description",
+      content: "confirmed single body",
+      reason: "test",
     });
+    const { panel, running } = await openPending(env);
+    expect(panel.render(120).join("\n")).toContain(candidate.id);
+    panel.handleInput("y");
+    await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
+    await running;
+    const files = await listEntryFiles(env.dataDir);
+    expect(files).toHaveLength(1);
+    const content = await readFile(join(env.dataDir, "global", "entries", files[0] ?? ""), "utf8");
+    expect(content).toContain("confirmed single body");
+    const stored = await new ReviewStore(env.dataDir).get(PROJECT_KEY, candidate.id);
+    expect(stored?.status).toBe("applied");
+    expect(stored?.decision).toMatchObject({ outcome: "confirmed", by: "user" });
   });
 
   it("rejects canonical-only review items with a reason and renders the history decision", async () => {
@@ -449,5 +482,130 @@ describe("pending review bundle panel", () => {
     expect(expanded).toContain("already covered");
     second.panel.handleInput("\x1b");
     await second.running;
+  });
+  it("keeps a pending write queued when the review lock times out and confirms on retry", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "lock-timeout-confirm",
+      description: "lock timeout confirm",
+      content: "confirmed after lock timeout",
+      reason: "test",
+    });
+    const { panel, running } = await openPending(env);
+    const spy = vi
+      .spyOn(ReviewStore.prototype, "withProjectLock")
+      .mockRejectedValueOnce(new MemoryLockTimeoutError(join(env.dataDir, "reviews.lock")));
+    try {
+      panel.handleInput("y");
+      await vi.waitFor(
+        () =>
+          expect(panel.resultMessage).toContain(
+            "could not acquire the review lock; nothing was changed.",
+          ),
+        { timeout: 5_000 },
+      );
+      expect(panel.render(120).join("\n")).toContain(candidate.id);
+    } finally {
+      spy.mockRestore();
+    }
+    panel.handleInput("y");
+    await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
+    await running;
+    const files = await listEntryFiles(env.dataDir);
+    expect(files).toHaveLength(1);
+    const content = await readFile(join(env.dataDir, "global", "entries", files[0] ?? ""), "utf8");
+    expect(content).toContain("confirmed after lock timeout");
+  });
+
+  it("keeps a pending write queued when the reject lock times out and rejects on retry", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "lock-timeout-reject",
+      description: "lock timeout reject",
+      content: "rejected after lock timeout",
+      reason: "test",
+    });
+    const { panel, running } = await openPending(env);
+    const spy = vi
+      .spyOn(ReviewStore.prototype, "withProjectLock")
+      .mockRejectedValueOnce(new MemoryLockTimeoutError(join(env.dataDir, "reviews.lock")));
+    try {
+      panel.handleInput("r");
+      panel.handleInput("0");
+      await vi.waitFor(
+        () =>
+          expect(panel.resultMessage).toContain(
+            "could not acquire the review lock; nothing was changed.",
+          ),
+        { timeout: 5_000 },
+      );
+      expect(panel.render(120).join("\n")).toContain(candidate.id);
+    } finally {
+      spy.mockRestore();
+    }
+    panel.handleInput("r");
+    panel.handleInput("0");
+    await vi.waitFor(
+      () => expect(panel.resultMessage).toContain(`Rejected pending write ${candidate.id}`),
+      { timeout: 5_000 },
+    );
+    expect(panel.isFinished).toBe(false);
+    panel.handleInput("\x1b");
+    await running;
+    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
+    expect(
+      (await new ReviewStore(env.dataDir).get(PROJECT_KEY, candidate.id))?.decision,
+    ).toMatchObject({
+      outcome: "rejected",
+      by: "user",
+    });
+  });
+  it("marks a same-id legacy provisional candidate refused when rejecting a canonical-only item", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "legacy-refusal",
+      description: "legacy refusal",
+      content: "legacy refusal body",
+      reason: "test",
+    });
+    const reviewStore = new ReviewStore(env.dataDir);
+    await reviewStore.listDetailed(PROJECT_KEY);
+    const readActiveSpy = vi
+      .spyOn(ProvisionalStore.prototype, "readActive")
+      .mockResolvedValue({ ok: true, candidates: [] });
+    let opened: Awaited<ReturnType<typeof openPending>>;
+    try {
+      opened = await openPending(env);
+    } finally {
+      readActiveSpy.mockRestore();
+    }
+    const { panel, running } = opened;
+    expect(panel.render(120).join("\n")).toContain(`[pending] ${candidate.id}`);
+    panel.handleInput("r");
+    panel.handleInput("0");
+    await vi.waitFor(
+      () => expect(panel.resultMessage).toContain(`Rejected review item ${candidate.id}`),
+      { timeout: 5_000 },
+    );
+    expect(panel.isFinished).toBe(false);
+    panel.handleInput("\x1b");
+    await running;
+    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
+    expect((await reviewStore.get(PROJECT_KEY, candidate.id))?.decision).toMatchObject({
+      outcome: "rejected",
+      by: "user",
+    });
   });
 });

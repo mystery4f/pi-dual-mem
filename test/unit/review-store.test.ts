@@ -17,6 +17,7 @@ import {
   ReviewStore,
   reviewOperationFromBundle,
 } from "../../src/review-store.js";
+import { MemoryLockTimeoutError } from "../../src/store.js";
 
 const PROJECT_KEY = "review-store-project";
 const roots: string[] = [];
@@ -344,5 +345,42 @@ describe("ReviewStore", () => {
     await store.listDetailed(PROJECT_KEY);
     await writeFile(join(base, "active", "broken.json"), "{bad json", "utf8");
     await expect(store.listDetailed(PROJECT_KEY)).rejects.toBeInstanceOf(ReviewMigrationError);
+  });
+  it("times out waiting for a held review lock without removing the holder", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir, { lockWaitMs: 50, lockStaleMs: 60_000 });
+    await mkdir(store.rootDir(PROJECT_KEY), { recursive: true });
+    const lockPath = store.lockPath(PROJECT_KEY);
+    await writeFile(lockPath, "held-by-another-process\n", "utf8");
+    const started = Date.now();
+    await expect(store.withProjectLock(PROJECT_KEY, async () => "ran")).rejects.toBeInstanceOf(
+      MemoryLockTimeoutError,
+    );
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(await readFile(lockPath, "utf8")).toBe("held-by-another-process\n");
+  });
+
+  it("returns E_MEMORY_UNAVAILABLE when recordDecision cannot migrate corrupt legacy data", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await writeFile(
+      join(base, "active", "legacy-candidate-1.json"),
+      JSON.stringify(legacyCandidate()),
+      "utf8",
+    );
+    const store = new ReviewStore(dataDir);
+    await store.listDetailed(PROJECT_KEY);
+    await writeFile(join(base, "active", "broken.json"), "{bad json", "utf8");
+    const result = await store.recordDecision(PROJECT_KEY, "new-item", {
+      outcome: "confirmed",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "user",
+    });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.code).toBe("E_MEMORY_UNAVAILABLE");
+      expect(result.message).toContain("broken.json");
+    }
   });
 });
