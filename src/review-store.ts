@@ -748,8 +748,8 @@ export class ReviewStore {
       }
       plan.push(item);
     }
-    let pendingCount = 0;
-    let historyCount = 0;
+    let pendingCount = existingPending.items.length;
+    let historyCount = existingHistory.items.length;
     for (const item of plan) {
       if (item.status === "pending") pendingCount += 1;
       else historyCount += 1;

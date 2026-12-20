@@ -494,11 +494,82 @@ describe("ReviewStore", () => {
     await writeFile(partialPath, partialContent, "utf8");
 
     const result = await store.migrate(PROJECT_KEY);
-    expect(result).toEqual({ migrated: true, pending: 1, history: 1 });
+    expect(result).toEqual({ migrated: true, pending: 1, history: 2 });
     expect(await readFile(partialPath, "utf8")).toBe(partialContent);
     const ids = (await store.list(PROJECT_KEY)).map((item) => item.id).sort();
     expect(ids).toEqual(["dream-partial", "dream-partial-archive", "legacy-candidate-1"]);
-    expect(await readFile(store.markerPath(PROJECT_KEY), "utf8")).toContain(`"history": 1`);
+    const marker = JSON.parse(await readFile(store.markerPath(PROJECT_KEY), "utf8")) as {
+      pending: number;
+      history: number;
+    };
+    expect(marker).toMatchObject({ pending: 1, history: 2 });
+  });
+
+  it("resumes the old failure shape with pending and refused canonical files", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await mkdir(join(base, "archive"), { recursive: true });
+    const keepCandidate = legacyCandidate({
+      id: "dream-keep",
+      status: "pending",
+      createdAt: "2026-12-19T09:00:00.000Z",
+      updatedAt: "2026-12-19T09:00:00.000Z",
+    });
+    const activeRefused = legacyCandidate({
+      id: "dream-09aa1361",
+      status: "refused",
+      createdAt: "2026-12-19T10:00:00.000Z",
+      updatedAt: "2026-12-19T10:30:34.000Z",
+    });
+    await writeFile(join(base, "active", "dream-keep.json"), JSON.stringify(keepCandidate), "utf8");
+    await writeFile(
+      join(base, "active", "dream-09aa1361.json"),
+      JSON.stringify(activeRefused),
+      "utf8",
+    );
+    await writeFile(
+      join(base, "archive", "dream-09aa1361.json"),
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-09aa1361",
+          status: "pending",
+          createdAt: "2026-12-19T06:22:03.000Z",
+          updatedAt: "2026-12-19T06:22:03.000Z",
+        }),
+      ),
+      "utf8",
+    );
+
+    const store = new ReviewStore(dataDir);
+    const keepItem = reviewItemFromCandidate(keepCandidate as unknown as ProvisionalCandidate);
+    const refusedItem = reviewItemFromCandidate(activeRefused as unknown as ProvisionalCandidate);
+    await mkdir(store.pendingDir(PROJECT_KEY), { recursive: true });
+    await mkdir(store.historyDir(PROJECT_KEY), { recursive: true });
+    const keepPath = join(store.pendingDir(PROJECT_KEY), "dream-keep.json");
+    const refusedPath = join(store.historyDir(PROJECT_KEY), "dream-09aa1361.json");
+    const keepContent = `${JSON.stringify(keepItem, null, 2)}\n`;
+    const refusedContent = `${JSON.stringify(refusedItem, null, 2)}\n`;
+    await writeFile(keepPath, keepContent, "utf8");
+    await writeFile(refusedPath, refusedContent, "utf8");
+
+    const result = await store.migrate(PROJECT_KEY);
+    expect(result).toEqual({ migrated: true, pending: 1, history: 2 });
+    expect(await readFile(keepPath, "utf8")).toBe(keepContent);
+    expect(await readFile(refusedPath, "utf8")).toBe(refusedContent);
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.pending.map((item) => [item.id, item.status])).toEqual([
+      ["dream-keep", "pending"],
+    ]);
+    expect(listing.history.map((item) => [item.id, item.status])).toEqual([
+      ["dream-09aa1361", "refused"],
+      ["dream-09aa1361-archive", "applied"],
+    ]);
+    const marker = JSON.parse(await readFile(store.markerPath(PROJECT_KEY), "utf8")) as {
+      pending: number;
+      history: number;
+    };
+    expect(marker).toMatchObject({ pending: 1, history: 2 });
   });
 
   it("validates all legacy inputs against canonical state before writing anything", async () => {
