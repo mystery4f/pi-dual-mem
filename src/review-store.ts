@@ -456,6 +456,32 @@ interface LegacyFileError {
   readonly reason: string;
 }
 
+interface LegacyEntry {
+  readonly archived: boolean;
+  readonly item: ReviewItem;
+}
+
+function resolveLegacyEntryIds(entries: readonly LegacyEntry[]): ReviewItem[] {
+  const originalIds = new Set(entries.map((entry) => entry.item.id));
+  const usedIds = new Set<string>();
+  const resolved: ReviewItem[] = [];
+  for (const entry of entries) {
+    let id = entry.item.id;
+    if (usedIds.has(id)) {
+      const base = entry.archived ? `${entry.item.id}-archive` : `${entry.item.id}-legacy`;
+      id = base;
+      let suffix = 2;
+      while (usedIds.has(id) || originalIds.has(id)) {
+        id = `${base}-${suffix}`;
+        suffix += 1;
+      }
+    }
+    usedIds.add(id);
+    resolved.push(id === entry.item.id ? entry.item : { ...entry.item, id });
+  }
+  return resolved;
+}
+
 async function readJsonFiles(dir: string): Promise<{
   files: Array<{ path: string; value: unknown }>;
   errors: LegacyFileError[];
@@ -572,17 +598,16 @@ export class ReviewStore {
     options: { readonly failOnInvalid: boolean },
   ): Promise<{ snapshot: LegacySnapshot; errors: LegacyFileError[] }> {
     const paths = this.legacyPaths(projectKey);
-    const pending: ReviewItem[] = [];
-    const history: ReviewItem[] = [];
     const errors: LegacyFileError[] = [];
+    const entries: LegacyEntry[] = [];
     const dirs: Array<{
       dir: string;
       kind: "candidate" | "bundle";
       archived: boolean;
     }> = [
       { dir: paths.candidateActive, kind: "candidate", archived: false },
-      { dir: paths.candidateArchive, kind: "candidate", archived: true },
       { dir: paths.bundleActive, kind: "bundle", archived: false },
+      { dir: paths.candidateArchive, kind: "candidate", archived: true },
       { dir: paths.bundleArchive, kind: "bundle", archived: true },
     ];
     for (const entry of dirs) {
@@ -599,9 +624,10 @@ export class ReviewStore {
             errors.push({ path: file.path, reason: "Bundle belongs to a different project" });
             continue;
           }
-          const item = reviewItemFromBundle(value, { archived: entry.archived });
-          if (item.status === "pending") pending.push(item);
-          else history.push(item);
+          entries.push({
+            archived: entry.archived,
+            item: reviewItemFromBundle(value, { archived: entry.archived }),
+          });
         } else {
           if (!isLegacyCandidate(value)) {
             errors.push({ path: file.path, reason: "Invalid provisional candidate shape" });
@@ -611,9 +637,10 @@ export class ReviewStore {
             errors.push({ path: file.path, reason: "Candidate belongs to a different project" });
             continue;
           }
-          const item = reviewItemFromCandidate(value, { archived: entry.archived });
-          if (item.status === "pending") pending.push(item);
-          else history.push(item);
+          entries.push({
+            archived: entry.archived,
+            item: reviewItemFromCandidate(value, { archived: entry.archived }),
+          });
         }
       }
     }
@@ -623,6 +650,12 @@ export class ReviewStore {
         `Review migration failed; old files were left untouched: ${list}`,
         errors.map((error) => error.path),
       );
+    }
+    const pending: ReviewItem[] = [];
+    const history: ReviewItem[] = [];
+    for (const item of resolveLegacyEntryIds(entries)) {
+      if (item.status === "pending") pending.push(item);
+      else history.push(item);
     }
     return { snapshot: { pending, history }, errors };
   }
@@ -693,17 +726,16 @@ export class ReviewStore {
     const known = new Map<string, ReviewItem>();
     for (const item of [...existingPending.items, ...existingHistory.items])
       known.set(item.id, item);
-    const ids = new Set<string>();
-    let pendingCount = 0;
-    let historyCount = 0;
+    const seen = new Set<string>();
+    const plan: ReviewItem[] = [];
     for (const item of [...snapshot.pending, ...snapshot.history]) {
-      if (ids.has(item.id)) {
+      if (seen.has(item.id)) {
         throw new ReviewMigrationError(
           `Review migration found duplicate legacy item id "${item.id}" for project ${projectKey}.`,
           [this.rootDir(projectKey)],
         );
       }
-      ids.add(item.id);
+      seen.add(item.id);
       const existing = known.get(item.id);
       if (existing !== undefined) {
         if (existing.signature !== item.signature || existing.status !== item.status) {
@@ -714,24 +746,39 @@ export class ReviewStore {
         }
         continue;
       }
-      await this.writeItem(projectKey, item);
+      plan.push(item);
+    }
+    let pendingCount = 0;
+    let historyCount = 0;
+    for (const item of plan) {
       if (item.status === "pending") pendingCount += 1;
       else historyCount += 1;
     }
-    await this.writeAtomic(
-      this.markerPath(projectKey),
-      `${JSON.stringify(
-        {
-          version: 2,
-          projectKey,
-          migratedAt: new Date().toISOString(),
-          pending: pendingCount,
-          history: historyCount,
-        },
-        null,
-        2,
-      )}\n`,
-    );
+    const written: string[] = [];
+    try {
+      for (const item of plan) {
+        const path = this.itemPath(projectKey, item);
+        await this.writeAtomic(path, `${JSON.stringify(item, null, 2)}\n`);
+        written.push(path);
+      }
+      await this.writeAtomic(
+        this.markerPath(projectKey),
+        `${JSON.stringify(
+          {
+            version: 2,
+            projectKey,
+            migratedAt: new Date().toISOString(),
+            pending: pendingCount,
+            history: historyCount,
+          },
+          null,
+          2,
+        )}\n`,
+      );
+    } catch (error) {
+      for (const path of written) await rm(path, { force: true }).catch(() => undefined);
+      throw error;
+    }
     return { migrated: true, pending: pendingCount, history: historyCount };
   }
 
@@ -747,8 +794,13 @@ export class ReviewStore {
   private async writeAtomic(path: string, content: string): Promise<void> {
     await mkdir(dirname(path), { recursive: true });
     const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temp, content, "utf8");
-    await rename(temp, path);
+    try {
+      await writeFile(temp, content, "utf8");
+      await rename(temp, path);
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   private async removeItemFile(projectKey: string, id: string): Promise<void> {

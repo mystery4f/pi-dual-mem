@@ -11,10 +11,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BundleOperation } from "../../src/bundle-store.js";
 import { encodeProjectKey } from "../../src/project-key.js";
+import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import {
   type ReviewItem,
   ReviewMigrationError,
   ReviewStore,
+  reviewItemFromCandidate,
   reviewOperationFromBundle,
 } from "../../src/review-store.js";
 import { MemoryLockTimeoutError } from "../../src/store.js";
@@ -382,5 +384,220 @@ describe("ReviewStore", () => {
       expect(result.code).toBe("E_MEMORY_UNAVAILABLE");
       expect(result.message).toContain("broken.json");
     }
+  });
+
+  it("migrates the same legacy id from active and archive without losing decisions", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await mkdir(join(base, "archive"), { recursive: true });
+    await writeFile(
+      join(base, "active", "dream-09aa1361.json"),
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-09aa1361",
+          status: "refused",
+          createdAt: "2026-12-19T10:00:00.000Z",
+          updatedAt: "2026-12-19T10:30:34.000Z",
+        }),
+      ),
+      "utf8",
+    );
+    await writeFile(
+      join(base, "archive", "dream-09aa1361.json"),
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-09aa1361",
+          status: "pending",
+          createdAt: "2026-12-19T06:22:03.000Z",
+          updatedAt: "2026-12-19T06:22:03.000Z",
+        }),
+      ),
+      "utf8",
+    );
+
+    const store = new ReviewStore(dataDir);
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.pending).toEqual([]);
+    expect(
+      listing.history.map((item) => ({
+        id: item.id,
+        legacyId: item.legacyId,
+        status: item.status,
+        outcome: item.decision?.outcome,
+        at: item.decision?.at,
+      })),
+    ).toEqual([
+      {
+        id: "dream-09aa1361",
+        legacyId: "dream-09aa1361",
+        status: "refused",
+        outcome: "refused",
+        at: "2026-12-19T10:30:34.000Z",
+      },
+      {
+        id: "dream-09aa1361-archive",
+        legacyId: "dream-09aa1361",
+        status: "applied",
+        outcome: "confirmed",
+        at: "2026-12-19T06:22:03.000Z",
+      },
+    ]);
+    const second = await store.listDetailed(PROJECT_KEY);
+    expect(second.history.map((item) => item.id)).toEqual(listing.history.map((item) => item.id));
+    const archived = await readFile(
+      join(store.historyDir(PROJECT_KEY), "dream-09aa1361-archive.json"),
+      "utf8",
+    );
+    expect(archived).toContain(`"legacyId": "dream-09aa1361"`);
+  });
+
+  it("resumes a partial migration of previously written canonical files", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await mkdir(join(base, "archive"), { recursive: true });
+    const activeCandidate = legacyCandidate({
+      id: "dream-partial",
+      status: "refused",
+      createdAt: "2026-12-19T10:00:00.000Z",
+      updatedAt: "2026-12-19T10:30:34.000Z",
+    });
+    await writeFile(
+      join(base, "active", "dream-partial.json"),
+      JSON.stringify(activeCandidate),
+      "utf8",
+    );
+    await writeFile(
+      join(base, "archive", "dream-partial.json"),
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-partial",
+          status: "pending",
+          createdAt: "2026-12-19T06:22:03.000Z",
+          updatedAt: "2026-12-19T06:22:03.000Z",
+        }),
+      ),
+      "utf8",
+    );
+    await writeFile(
+      join(base, "active", "legacy-candidate-1.json"),
+      JSON.stringify(legacyCandidate()),
+      "utf8",
+    );
+
+    const store = new ReviewStore(dataDir);
+    const partial = reviewItemFromCandidate(activeCandidate as unknown as ProvisionalCandidate);
+    await mkdir(store.historyDir(PROJECT_KEY), { recursive: true });
+    const partialPath = join(store.historyDir(PROJECT_KEY), "dream-partial.json");
+    const partialContent = `${JSON.stringify(partial, null, 2)}\n`;
+    await writeFile(partialPath, partialContent, "utf8");
+
+    const result = await store.migrate(PROJECT_KEY);
+    expect(result).toEqual({ migrated: true, pending: 1, history: 1 });
+    expect(await readFile(partialPath, "utf8")).toBe(partialContent);
+    const ids = (await store.list(PROJECT_KEY)).map((item) => item.id).sort();
+    expect(ids).toEqual(["dream-partial", "dream-partial-archive", "legacy-candidate-1"]);
+    expect(await readFile(store.markerPath(PROJECT_KEY), "utf8")).toContain(`"history": 1`);
+  });
+
+  it("validates all legacy inputs against canonical state before writing anything", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const saved = await store.savePending(
+      PROJECT_KEY,
+      makeItem({ id: "z-conflict", signature: "sig-canonical" }),
+    );
+    expect(saved.ok).toBe(true);
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await writeFile(
+      join(base, "active", "a-new.json"),
+      JSON.stringify(legacyCandidate({ id: "a-new" })),
+      "utf8",
+    );
+    await writeFile(
+      join(base, "active", "z-conflict.json"),
+      JSON.stringify(legacyCandidate({ id: "z-conflict" })),
+      "utf8",
+    );
+
+    await expect(store.migrate(PROJECT_KEY)).rejects.toBeInstanceOf(ReviewMigrationError);
+    await expect(
+      readFile(join(store.pendingDir(PROJECT_KEY), "a-new.json"), "utf8"),
+    ).rejects.toThrow();
+    const existing = JSON.parse(
+      await readFile(join(store.pendingDir(PROJECT_KEY), "z-conflict.json"), "utf8"),
+    ) as { id: string };
+    expect(existing.id).toBe("z-conflict");
+    await expect(readFile(store.markerPath(PROJECT_KEY), "utf8")).rejects.toThrow();
+  });
+
+  it("syncs legacy changes after migration without duplicating collided ids", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await mkdir(join(base, "archive"), { recursive: true });
+    const activePath = join(base, "active", "dream-sync.json");
+    await writeFile(
+      activePath,
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-sync",
+          status: "pending",
+          createdAt: "2026-12-19T10:00:00.000Z",
+          updatedAt: "2026-12-19T10:00:00.000Z",
+        }),
+      ),
+      "utf8",
+    );
+    await writeFile(
+      join(base, "archive", "dream-sync.json"),
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-sync",
+          status: "pending",
+          createdAt: "2026-12-19T06:22:03.000Z",
+          updatedAt: "2026-12-19T06:22:03.000Z",
+        }),
+      ),
+      "utf8",
+    );
+
+    const store = new ReviewStore(dataDir);
+    const first = await store.listDetailed(PROJECT_KEY);
+    expect(first.pending.map((item) => item.id)).toEqual(["dream-sync"]);
+    expect(first.history.map((item) => item.id)).toEqual(["dream-sync-archive"]);
+    const marker = await readFile(store.markerPath(PROJECT_KEY), "utf8");
+    const pendingPath = join(store.pendingDir(PROJECT_KEY), "dream-sync.json");
+    const archivePath = join(store.historyDir(PROJECT_KEY), "dream-sync-archive.json");
+    const pendingBefore = await readFile(pendingPath, "utf8");
+    const archiveBefore = await readFile(archivePath, "utf8");
+
+    const unchanged = await store.listDetailed(PROJECT_KEY);
+    expect(unchanged.pending.map((item) => item.id)).toEqual(["dream-sync"]);
+    expect(unchanged.history.map((item) => item.id)).toEqual(["dream-sync-archive"]);
+    expect(await readFile(store.markerPath(PROJECT_KEY), "utf8")).toBe(marker);
+    expect(await readFile(pendingPath, "utf8")).toBe(pendingBefore);
+    expect(await readFile(archivePath, "utf8")).toBe(archiveBefore);
+
+    await writeFile(
+      activePath,
+      JSON.stringify(
+        legacyCandidate({
+          id: "dream-sync",
+          status: "refused",
+          createdAt: "2026-12-19T10:00:00.000Z",
+          updatedAt: "2026-12-19T11:00:00.000Z",
+        }),
+      ),
+      "utf8",
+    );
+    const synced = await store.listDetailed(PROJECT_KEY);
+    expect(synced.pending).toEqual([]);
+    expect(synced.history.map((item) => [item.id, item.status])).toEqual([
+      ["dream-sync", "refused"],
+      ["dream-sync-archive", "applied"],
+    ]);
   });
 });
