@@ -46,3 +46,4 @@
 
 - 2026-12-18：`/dual-mem confirm <id>` 与 `/dual-mem reject <id>` 子命令已移除，待确认项统一通过 `/dual-mem pending` 面板确认或拒绝；内部 `confirmPendingWrite` / `rejectPendingWrite` 继续供面板使用。
 - 2026-12-18：多会话项目中的共享候选与会话本地待确认项的设计见 ADR-0033（`docs/adr/0033-multi-session-pending.md`）。
+- 2026-12-20：面板布局与复核数据模型已由 ADR-0040 重做为纵向卡片工作台（ReviewItem v2、整包卡片、可选拒绝原因）；本 ADR 的扁平列表/底部详情布局被取代，面板入口与交互安全边界保留。见 `docs/adr/0040-review-item-v2-and-workbench.md`。

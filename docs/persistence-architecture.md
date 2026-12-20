@@ -45,6 +45,7 @@ Windows/POSIX differences:
 | Domain detectors | `<agentDir>/dual-mem/domain-detectors/{tsconfig.json,*.domain.ts}` | JSON config and TypeScript modules | User detectors; plugin auto-creates only `tsconfig.json` if missing |
 | Captures (T0) | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` and `dream.lock` | JSON v1 per record | Raw capture buffer for dream input |
 | Provisional candidates (T1) | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | Persistent dream proposals and refused verdicts |
+| Review items v2 | `<dataDir>/reviews/<encoded-key>/{pending,history}/<id>.json` and `migrated-v2.json` | ReviewItem JSON v2 + `reviews.lock` | Canonical review records with immutable decision audit and rejection reasons; one-time migration from provisional candidates/bundles |
 | Dream output | `<dataDir>/dreams/<timestamp>.md` and `projects/<encoded-key>/checkpoint.json` | Markdown report and JSON checkpoint | Run reports and idempotence state |
 | Durable dream runtime (default) | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL storage (session doc) | One conversation per project plus durable dream checkpoint; enabled by default and requires `dream.model` |
 | Pending review queue | Process memory (`src/pending.ts`) | In-memory map | Ephemeral pending writes; not persisted by this store |
@@ -370,6 +371,10 @@ Lifecycle: save writes `<id>.json` through temp+rename; existing ids keep their 
 
 `src/bundle-transaction.ts` validates the whole bundle, captures baselines at proposal time with `createBundleProposal()`, and confirms or refuses it with `confirmBundle()` / `rejectBundle()`. Execution order is domain operations, then deletes, then upserts. Confirmation holds `bundles.lock` and every affected library lock (`<entries-dir>.lock`, sorted by path), preflights all operations against live state, and rejects changed baselines with `E_STALE` before writing anything. It snapshots affected entry directories, bundle directories, user and project config files plus their `.bak` files, and `changes.jsonl` into `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json` before applying operations. A failure rolls the snapshots back and removes the journal; a crash leaves the journal for `recoverBundleTransactions()`, which rolls back `prepared` journals and finalizes `committed` journals by archiving the bundle. A corrupt journal fails closed and stays on disk for inspection. Applied entry changes append normal `changes.jsonl` records; `/dual-mem undo` still reverses the latest individual record.
 
+### Canonical review store and rejection feedback: `<dataDir>/reviews/<encoded-key>/`
+
+`ReviewStore` in `src/review-store.ts` owns canonical `ReviewItem` v2 records (`schema: 2`). `pending/<id>.json` holds pending items; `history/<id>.json` holds applied, rejected and refused items with an immutable `decision` audit (`outcome`: `confirmed`/`rejected`/`refused`, `by`: `user`/`policy`, optional `code`/`note`, `at`). Writes use temp+rename and the project lock `reviews.lock`. On first read, existing provisional singleton candidates and proposal bundles are migrated once into v2 while preserving ids, statuses, signatures and operations; `<dataDir>/reviews/<encoded-key>/migrated-v2.json` marks completion. Migration is fail-closed: corrupt or duplicate legacy records raise `ReviewMigrationError` with the file paths and leave legacy files untouched. Legacy provisional/bundle directories remain in place for transaction compatibility; `confirmBundle()` / `rejectBundle()` record canonical decisions through `recordDecision`. Decisions cannot be overwritten (stale updates return `E_STALE`). Conflict/duplicate checks include `pending`, `rejected` and `refused` signatures and exclude `applied`. Rejection codes are `duplicate`, `not-worth`, `wrong-scope`, `wrong-domain`, `wrong-category`, `bad-wording`, `unsafe` and `other`; the note is optional. `recentRejections()` returns at most the latest 10 (limit capped at 50) user-rejected or policy-refused items with signature, action/target/domain, operation summaries, code/note and timestamp; fields are single-line, control characters are stripped, quarantine-scanner matches are replaced with `[redacted]`, and fields are truncated. Rejected full bodies are never returned. `buildDreamPrompt` and `dream_list_candidates` include this feedback with anti-repeat guidance and distinguish `user-rejected` from `policy-refused`.
+
 ### Dream run: `<dataDir>/dreams/` and project checkpoints
 
 `src/dream.ts` coordinates a manual `/dual-mem dream-run`. It takes the project lease lock `<dataDir>/captures/<encoded-key>/dream.lock` via `acquireDreamLock()`; a competing run receives `"Dream is already running for this project."`. The lock carries a unique token and refreshes its mtime every 30 seconds; a lock without a refresh for 10 minutes is treated as stale, moved aside with an atomic rename, and rechecked before takeover. Release only removes the file when its token still matches, and write phases verify the lock still belongs to the run before proceeding.
@@ -441,9 +446,10 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► dream-durable/<project>/ (pi-durable conversation + checkpoint; sole dream runtime)
                              └─► captures/archive/<id>.json (consumed)
                                       │
-provisional candidate + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
-                                      ├─► provisional/archive/<id>.json (confirmed)
-                                      └─► provisional/active/<id>.json status=refused (rejected)
+provisional candidate/bundle + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
+                                      ├─► reviews/<key>/pending|history/<id>.json (ReviewItem v2 decision audit)
+                                      ├─► provisional/archive/<id>.json (confirmed legacy)
+                                      └─► provisional/active/<id>.json status=refused (legacy policy rejection)
 ```
 
 Authority rules:
@@ -452,7 +458,7 @@ Authority rules:
 - Provenance controls whether an entry passes the injection gate; missing/damaged provenance fails closed to `capture`, so no entry is injected until it is restored.
 - Usage is observational and best effort; it never blocks memory operations, and resetting it does not change entries.
 - `changes.jsonl` is an append-only audit/undo log; deleting it loses undo history, not memory content.
-- Pending review alone is ephemeral process state; dream candidates are durable in `provisional/active/` until confirmed/rejected.
+- Pending review alone is ephemeral process state; dream candidates and bundle decisions are durable: legacy files remain in `provisional/` while canonical ReviewItem v2 records (including rejection reasons and immutable decision audit) live in `reviews/<key>/pending|history/`.
 - Capture/dream state is upstream draft material. Until confirmation it never enters `entries/`, injection, `provenance.json`, or formal memory tools.
 - Snapshots and session domain overrides are derived/session-local; they are persisted inside Pi's session JSONL rather than `<dataDir>`.
 
@@ -470,6 +476,9 @@ Authority rules:
 | `captures/<key>/records/*.json` | Delete only if you intentionally discard observations | Deleted observations can never be scanned; active count drops |
 | `provisional/<key>/archive/*.json` | Archive/delete manually | Candidate audit history is lost; active candidates unaffected |
 | `provisional/<key>/active/*.json` | Delete only to discard pending/refused candidate | Pending candidate or durable refused verdict is lost |
+| `reviews/<key>/pending/*.json` | Delete only to discard a pending review item | Pending review item is lost |
+| `reviews/<key>/history/*.json` | Archive/delete manually | Decision audit and rejection-feedback history are lost; entries unaffected |
+| `reviews/<key>/migrated-v2.json` | Leave in place while legacy provisional files exist; deleting triggers another migration attempt | Rebuilds canonical items from legacy files; may surface old duplicate ids |
 | `dreams/*.md` | Archive/delete old reports | Report history lost; entries/checkpoints unaffected |
 | `dreams/projects/<key>/checkpoint.json` | Legacy local checkpoint from the removed fallback; safe to delete when no old-version run is active | Current runtime stores checkpoints under `dream-durable/<key>/`; deleting legacy files loses only old local recovery state |
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |

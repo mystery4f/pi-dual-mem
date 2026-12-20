@@ -46,6 +46,7 @@ Windows 与 POSIX 的差异：
 | 域识别器 | `<agentDir>/dual-mem/domain-detectors/{tsconfig.json,*.domain.ts}` | JSON 配置和 TypeScript 模块 | 用户识别器；插件只在缺失时自动创建 `tsconfig.json` |
 | Capture（T0） | `<dataDir>/captures/<encoded-key>/{records,archive}/<id>.json` 和 `dream.lock` | 每条记录 JSON v1 | 供 dream 使用的原始 capture 缓冲 |
 | 临时候选（T1） | `<dataDir>/provisional/<encoded-key>/{active,archive}/<dream-id>.json` | JSON | 持久化的 dream 提案和被拒绝的判定 |
+| 复核条目 v2 | `<dataDir>/reviews/<encoded-key>/{pending,history}/<id>.json` 和 `migrated-v2.json` | ReviewItem JSON v2 与 `reviews.lock` | canonical 复核记录，含不可覆盖的决定审计和拒绝原因；从 provisional 候选/bundle 一次性迁移 |
 | Dream 输出 | `<dataDir>/dreams/<timestamp>.md` 和 `projects/<encoded-key>/checkpoint.json` | Markdown 报告和 JSON checkpoint | 运行报告和幂等状态 |
 | Durable dream 运行时（默认） | `<dataDir>/dream-durable/<encoded-key>/` | pi-durable JSONL 存储（session doc） | 默认开启且要求 `dream.model`；每个项目一个 conversation 及其持久 checkpoint |
 | 待审队列 | 进程内存（`src/pending.ts`） | 内存 Map | 临时待确认写入；这个存储不持久化它 |
@@ -370,6 +371,10 @@ Run `git --no-pager status -sb` before editing files.
 
 `src/bundle-transaction.ts` 负责整体校验：`createBundleProposal()` 生成提案并记录基线，`confirmBundle()` / `rejectBundle()` 整体确认或拒绝。执行顺序是域操作、删除、写入。确认时持有 `bundles.lock` 以及所有受影响条目库的锁（`<entries-dir>.lock`，按路径排序），先按当前状态预检全部操作，基线不一致时在任何写入前返回 `E_STALE`。写入前把受影响的条目目录、bundle 目录、用户与项目配置文件及其 `.bak`、`changes.jsonl` 快照保存到 `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json`。任一操作失败会回滚快照并删除事务文件；崩溃留下的文件由 `recoverBundleTransactions()` 处理：`prepared` 回滚，`committed` 归档 bundle。损坏的事务文件会失败关闭并留在磁盘上供检查。应用的条目变更仍写入普通 `changes.jsonl` 记录；`/dual-mem undo` 仍按最新单条记录撤销。
 
+### Canonical 复核存储与拒绝反馈：`<dataDir>/reviews/<encoded-key>/`
+
+`src/review-store.ts` 中的 `ReviewStore` 拥有 canonical `ReviewItem` v2 记录（`schema: 2`）。`pending/<id>.json` 保存待确认条目；`history/<id>.json` 保存 applied/rejected/refused 条目以及不可覆盖的 `decision` 审计（`outcome`：`confirmed`/`rejected`/`refused`，`by`：`user`/`policy`，可选 `code`/`note`，`at`）。写入使用临时文件+重命名与项目锁 `reviews.lock`。首次读取时，旧 provisional 单条候选和提案 bundle 会一次性迁移为 v2，保留 id、状态、签名和操作；`<dataDir>/reviews/<encoded-key>/migrated-v2.json` 标记迁移完成。迁移失败关闭：损坏或重复的旧记录抛出带路径的 `ReviewMigrationError`，旧文件保持不变。旧 provisional/bundle 目录继续保留用于事务兼容；`confirmBundle()` / `rejectBundle()` 通过 `recordDecision` 记录 canonical 决定。决定不可覆盖（陈旧更新返回 `E_STALE`）。冲突/重复检查包含 `pending`、`rejected`、`refused` 的签名，排除 `applied`。拒绝原因码为 `duplicate`、`not-worth`、`wrong-scope`、`wrong-domain`、`wrong-category`、`bad-wording`、`unsafe`、`other`，说明可选。`recentRejections()` 最多返回最近 10 条（上限 50）用户拒绝或策略拒绝条目，仅含签名、动作/目标/领域、操作摘要、原因码/短说明和时间；字段折叠为单行、移除控制字符、命中隔离/安全扫描的字段替换为 `[redacted]` 并截断，不返回被拒全文。`buildDreamPrompt` 和 `dream_list_candidates` 注入这些反馈并附不要重复的提示，同时区分 `user-rejected` 与 `policy-refused`。
+
 ### Dream 运行：`<dataDir>/dreams/` 和 durable checkpoint
 
 `src/dream.ts` 协调手动 `/dual-mem dream-run`。它通过 `acquireDreamLock()` 获取项目租约锁 `<dataDir>/captures/<encoded-key>/dream.lock`；竞争运行会收到 `"Dream is already running for this project."`。锁带唯一 token，并每 30 秒刷新一次 mtime；连续 10 分钟没有刷新的锁视为陈旧，通过原子 rename 移走后重新检查再接管。释放时只删除 token 仍匹配的锁，写入型阶段前也会校验锁仍属于本次运行。
@@ -441,9 +446,10 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► dream-durable/<project>/（pi-durable conversation + checkpoint；唯一 dream 运行时）
                              └─► captures/archive/<id>.json（已消费）
                                       │
-provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
-                                      ├─► provisional/archive/<id>.json（已确认）
-                                      └─► provisional/active/<id>.json status=refused（已拒绝）
+provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
+                                      ├─► reviews/<key>/pending|history/<id>.json（ReviewItem v2 决定审计）
+                                      ├─► provisional/archive/<id>.json（旧版已确认）
+                                      └─► provisional/active/<id>.json status=refused（旧版策略拒绝）
 ```
 
 权威规则：
@@ -452,7 +458,7 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 - 来源控制条目是否通过注入门；来源缺失/损坏时失败关闭为 `capture`，因此在恢复前不会注入任何条目。
 - 使用计数是观察性、尽力而为的；它绝不阻止记忆操作，重置它也不改变条目。
 - `changes.jsonl` 是只追加的审计/撤销日志；删除它只丢失撤销历史，不丢失记忆内容。
-- 待审队列本身是临时进程状态；dream 候选在 `provisional/active/` 中持久，直到确认/拒绝。
+- 待审队列本身是临时进程状态；dream 候选和 bundle 决定是持久的：旧文件保留在 `provisional/`，canonical ReviewItem v2 记录（含拒绝原因和不可覆盖的决定审计）存放在 `reviews/<key>/pending|history/`。
 - Capture/dream 状态是上游草稿材料。确认之前，它永远不会进入 `entries/`、注入、`provenance.json` 或正式记忆工具。
 - 快照和会话域覆盖是派生/会话本地的；它们持久化在 Pi 会话 JSONL 中，而不是 `<dataDir>`。
 
@@ -470,6 +476,9 @@ provisional 候选 + /dual-mem pending ──► entries/<slug>.md + provenance 
 | `captures/<key>/records/*.json` | 只在你确实想丢弃观察时删除 | 被删除的观察永远不会被扫描；活动计数下降 |
 | `provisional/<key>/archive/*.json` | 手动归档/删除 | 候选审计历史丢失；活动候选不受影响 |
 | `provisional/<key>/active/*.json` | 只在想丢弃待处理/拒绝候选时删除 | 待处理候选或持久拒绝判定丢失 |
+| `reviews/<key>/pending/*.json` | 只在想丢弃待确认复核条目时删除 | 待确认复核条目丢失 |
+| `reviews/<key>/history/*.json` | 手动归档/删除 | 决定审计和拒绝反馈历史丢失；条目不受影响 |
+| `reviews/<key>/migrated-v2.json` | 旧 provisional 文件仍在时保留；删除会再次触发迁移尝试 | 从旧文件重建 canonical 条目；可能重新出现旧重复 id |
 | `dreams/*.md` | 归档/删除旧报告 | 报告历史丢失；条目/checkpoint 不受影响 |
 | `dreams/projects/<key>/checkpoint.json` | 已移除本地回退留下的旧 checkpoint；没有旧版本运行时活动时可安全删除 | 当前运行时把 checkpoint 存在 `dream-durable/<key>/`；删除旧文件只丢失旧本地恢复状态 |
 | `dreams/schedule/<key>.json` | 没有夜间运行时可安全删除；下个会话会重建 | 丢失退避/重试和跳过历史；条目/报告不受影响 |
