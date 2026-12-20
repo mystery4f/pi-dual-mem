@@ -1286,6 +1286,75 @@ describe("pi-durable dream adapter", () => {
     }
   });
 
+  it("rejects legacy JSON when staged proposal bundles were never finished", async () => {
+    const directory = await tempDir();
+    let calls = 0;
+    const service: DreamProposalService = {
+      validate: async (proposal) => ({
+        ok: true,
+        value: {
+          operations: proposal.operations.map(
+            (operation) => ({ ...operation, baseline: "test-baseline" }) as BundleOperation,
+          ),
+        },
+      }),
+      create: async () => {
+        throw new Error("create should not be called for legacy JSON output");
+      },
+    };
+    const base = fakeModels(() => validReply);
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        _context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        calls += 1;
+        if (calls === 1) {
+          return assistantToolCall(requested, {
+            id: "call-staged-1",
+            name: DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,
+            args: {
+              scope: "global",
+              category: "convention",
+              name: "pnpm",
+              description: "use pnpm",
+              content: "Always use pnpm for installs.",
+              summary: "Runtime preferences",
+            },
+          });
+        }
+        return assistantText(requested, '{"report":"legacy finish","candidates":[]}');
+      },
+    };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: {
+        state: { proposals: service },
+        createExtension: createDreamToolExtension,
+      },
+    });
+    try {
+      let caught: unknown;
+      try {
+        await runtime.executor.run(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(DreamExecutorError);
+      const executorError = caught as DreamExecutorError;
+      expect(executorError.stage).toBe("validation");
+      expect(executorError.message).toContain("legacy JSON");
+      expect(executorError.message).toContain("proposal-1");
+      expect(executorError.message).toContain("dream_finish_dream");
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("cuts off a tool loop at maxToolTurns with an actionable turn_limit error", async () => {
     const directory = await tempDir();
     const calls: Array<{ context: { messages?: Array<{ role: string; content: unknown }> } }> = [];

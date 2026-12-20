@@ -253,6 +253,42 @@ export function orderBundleOperations(
   return [...domains, ...deletes, ...upserts];
 }
 
+async function scanProposalText(
+  options: Pick<BundleTransactionOptions, "dataDir" | "quarantine">,
+  label: string,
+  text: string,
+): Promise<MemoryFailure | undefined> {
+  const finding = scanTextForQuarantine(text);
+  if (finding === undefined) return undefined;
+  const quarantine =
+    options.quarantine ??
+    (options.dataDir === undefined ? undefined : new QuarantineStore(options.dataDir));
+  if (quarantine === undefined) {
+    return failure(
+      "E_QUARANTINED",
+      `${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied, but no quarantine store is available to record it. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
+    );
+  }
+  try {
+    const stored = await quarantine.record({ source: "model", finding });
+    if (!stored.ok) {
+      return failure(
+        "E_QUARANTINED",
+        `${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied; recording the quarantine record also failed: ${stored.message}. Nothing was applied or staged.`,
+      );
+    }
+    return failure(
+      "E_QUARANTINED",
+      `${label}: text was quarantined as ${stored.value.id} (${finding.rule}) and cannot be proposed or applied. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
+    );
+  } catch (error) {
+    return failure(
+      "E_QUARANTINED",
+      `${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied; recording the quarantine record failed: ${errorText(error)}. Nothing was applied or staged.`,
+    );
+  }
+}
+
 function proposalOperationScanText(operation: BundleOperationInput): string {
   if (operation.action === "upsert") {
     return [
@@ -268,40 +304,23 @@ function proposalOperationScanText(operation: BundleOperationInput): string {
   return [operation.name, operation.description, operation.reason ?? ""].join("\n");
 }
 
-async function scanProposalOperation(
+function scanProposalOperation(
   options: Pick<BundleTransactionOptions, "dataDir" | "quarantine">,
   label: string,
   operation: BundleOperationInput,
 ): Promise<MemoryFailure | undefined> {
-  const finding = scanTextForQuarantine(proposalOperationScanText(operation));
-  if (finding === undefined) return undefined;
-  const quarantine =
-    options.quarantine ??
-    (options.dataDir === undefined ? undefined : new QuarantineStore(options.dataDir));
-  if (quarantine === undefined) {
-    return failure(
-      "E_QUARANTINED",
-      `Operation ${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied, but no quarantine store is available to record it. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
-    );
-  }
-  try {
-    const stored = await quarantine.record({ source: "model", finding });
-    if (!stored.ok) {
-      return failure(
-        "E_QUARANTINED",
-        `Operation ${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied; recording the quarantine record also failed: ${stored.message}. Nothing was applied or staged.`,
-      );
-    }
-    return failure(
-      "E_QUARANTINED",
-      `Operation ${label}: text was quarantined as ${stored.value.id} (${finding.rule}) and cannot be proposed or applied. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
-    );
-  } catch (error) {
-    return failure(
-      "E_QUARANTINED",
-      `Operation ${label}: text matches quarantine rule "${finding.rule}" and cannot be proposed or applied; recording the quarantine record failed: ${errorText(error)}. Nothing was applied or staged.`,
-    );
-  }
+  return scanProposalText(options, `Operation ${label}`, proposalOperationScanText(operation));
+}
+
+async function scanProposalBundleFields(
+  options: Pick<BundleTransactionOptions, "dataDir" | "quarantine">,
+  summary: string,
+  reason: string | undefined,
+): Promise<MemoryFailure | undefined> {
+  const summaryFailure = await scanProposalText(options, "Proposal summary", summary);
+  if (summaryFailure !== undefined) return summaryFailure;
+  if (reason === undefined || reason.trim() === "") return undefined;
+  return scanProposalText(options, "Proposal reason", reason);
 }
 
 async function simulateBundle(
@@ -520,6 +539,8 @@ export async function validateBundleProposal(
   if (input.operations.length === 0) {
     return failure("E_INVALID", "A proposal bundle needs at least one operation.");
   }
+  const unsafeFields = await scanProposalBundleFields(options, summary, input.reason);
+  if (unsafeFields !== undefined) return unsafeFields;
   const ordered = orderBundleOperations(input.operations);
   const simulated = await simulateBundle(options, "propose", ordered);
   if (!simulated.ok) return simulated;
@@ -538,6 +559,8 @@ export async function createBundleProposal(
   if (input.operations.length === 0) {
     return failure("E_INVALID", "A proposal bundle needs at least one operation.");
   }
+  const unsafeFields = await scanProposalBundleFields(options, summary, input.reason);
+  if (unsafeFields !== undefined) return unsafeFields;
   const ordered = orderBundleOperations(input.operations);
   const simulated = await simulateBundle(options, "propose", ordered);
   if (!simulated.ok) return simulated;

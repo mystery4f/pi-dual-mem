@@ -124,6 +124,16 @@ export function getFinishedDreamResult(
   return { report: run.finished.report, proposalBundles: run.finished.bundles };
 }
 
+/** Return staged proposal bundle keys when the run is still open with unpersisted groups. */
+export function getStagedDreamProposalKeys(
+  state: DreamToolState,
+  input: DreamRunInput,
+): readonly string[] {
+  const run = state.run;
+  if (run === undefined || run.input !== input || run.finished !== undefined) return [];
+  return [...run.groupOrder];
+}
+
 function ensureRun(state: DreamToolState, input: DreamRunInput): DreamToolRunState {
   if (state.run !== undefined && state.run.input === input) return state.run;
   const run: DreamToolRunState = {
@@ -1184,7 +1194,7 @@ async function stageProposal(
 
 async function validateProposal(
   state: DreamToolState,
-  _input: DreamRunInput,
+  input: DreamRunInput,
   args: Record<string, unknown>,
   run: DreamToolRunState,
 ): Promise<string | TextToolResult> {
@@ -1223,6 +1233,11 @@ async function validateProposal(
     });
     if (!validation.ok) {
       failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
+      continue;
+    }
+    const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
+    if (conflict !== undefined) {
+      failures.push(`[E_STALE] bundle "${key}": ${proposalBundleConflictReason(conflict)}.`);
       continue;
     }
     successes.push(
@@ -1774,7 +1789,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.validateProposal,
-      "Dry-run validate one staged bundle by name, or every staged bundle when bundle is omitted. Reports normalized execution order and actionable refusal errors; writes nothing.",
+      "Dry-run validate one staged bundle by name, or every staged bundle when bundle is omitted. Reports normalized execution order and actionable refusal errors, including existing-bundle conflicts; does not stage or apply bundles (unsafe text validation may record quarantine evidence).",
       Type.Object({ bundle: Type.Optional(Type.String()) }),
       withInput(
         state,

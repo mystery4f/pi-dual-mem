@@ -59,7 +59,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 
 dream 运行使用内部 `dream_*` 工具扩展：只读调查工具（`dream_list_domains`、`dream_project_context`、`dream_search_memories`、`dream_read_memory`、`dream_search_captures`、`dream_read_capture`、`dream_list_candidates`、`dream_find_duplicates`、`dream_memory_stats`、`dream_search_docs`、`dream_read_doc`）以及只写待确认提案的工具（`dream_propose_upsert`、`dream_propose_delete`、`dream_propose_move`、`dream_propose_create_domain`、`dream_propose_update_domain`、`dream_validate_proposal`、`dream_finish_dream`）。相关操作合并为一个事务 bundle；`dream_finish_dream` 记录报告并且只写入待确认 bundle，用户确认始终是唯一的应用路径。
 
-工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
+`dual_mem_*` 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；`dream_*` 工具以及每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
 
 ## 开发
 

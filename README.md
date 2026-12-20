@@ -54,7 +54,7 @@ The extension registers the `dual_mem_*` tools (`dual_mem_upsert`, `dual_mem_rea
 
 Dream runs use an internal `dream_*` tool extension: read-only investigation tools (`dream_list_domains`, `dream_project_context`, `dream_search_memories`, `dream_read_memory`, `dream_search_captures`, `dream_read_capture`, `dream_list_candidates`, `dream_find_duplicates`, `dream_memory_stats`, `dream_search_docs`, `dream_read_doc`) plus pending-only proposal tools (`dream_propose_upsert`, `dream_propose_delete`, `dream_propose_move`, `dream_propose_create_domain`, `dream_propose_update_domain`, `dream_validate_proposal`, `dream_finish_dream`). Related operations form one transactional bundle; `dream_finish_dream` records the report and writes only pending bundles, and user confirmation remains the only apply path.
 
-See [`docs/tools-v1.md`](docs/tools-v1.md) for the tool contract and [`docs/persistence-architecture.md`](docs/persistence-architecture.md) for the exact files each command and tool touches.
+See [`docs/tools-v1.md`](docs/tools-v1.md) for the `dual_mem_*` tool contract and [`docs/persistence-architecture.md`](docs/persistence-architecture.md) for the `dream_*` tools and the exact files each command and tool touches.
 
 ## Development
 

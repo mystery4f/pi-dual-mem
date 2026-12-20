@@ -852,6 +852,11 @@ describe("dream investigation tools", () => {
     (current as { proposalBundles?: readonly ProposalBundle[] }).proposalBundles = [
       proposalBundle({ status: "refused", operations: [normalizedPnpmUpsert] }),
     ];
+    const validate = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validate.isError).toBe(true);
+    expect(textOf(validate)).toContain("Proposal validation failed");
+    expect(textOf(validate)).toContain("E_STALE");
+    expect(textOf(validate)).toContain("previously refused");
     const finish = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
       report: "Final report.",
     });

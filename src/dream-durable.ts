@@ -20,6 +20,7 @@ import {
   assertDreamPromptFitsContext,
   buildDreamHandoff,
   buildDreamPrompt,
+  DREAM_PROPOSAL_TOOL_NAMES,
   type DreamCheckpoint,
   type DreamCheckpointStore,
   type DreamExecutor,
@@ -42,6 +43,7 @@ import {
   beginDreamToolRun,
   computeDreamToolResultBudget,
   getFinishedDreamResult,
+  getStagedDreamProposalKeys,
 } from "./dream-tools.js";
 
 const DURABLE_MODULE = "@earendil-works/pi-durable";
@@ -445,6 +447,16 @@ export async function openDurableDreamRuntime(
           proposals: [],
           proposalBundles: finishedResult.proposalBundles,
         };
+      }
+      const stagedKeys =
+        options.dreamTools === undefined
+          ? []
+          : getStagedDreamProposalKeys(options.dreamTools.state, input);
+      if (stagedKeys.length > 0) {
+        throw new DreamExecutorError(
+          "validation",
+          `dream model returned legacy JSON without calling ${DREAM_PROPOSAL_TOOL_NAMES.finishDream}; staged proposal bundle(s) ${stagedKeys.join(", ")} were not saved. Call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} to validate and persist staged proposals.`,
+        );
       }
       return validateDreamResult(raw, input, {
         ...(options.descriptionLimit === undefined
