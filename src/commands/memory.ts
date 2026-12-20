@@ -79,7 +79,7 @@ export interface MemoryCommandOptions {
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
-  /** The user config file `/dual-mem domain new` and `/dual-mem config fill` write to. */
+  /** The user config file `/dual-mem domain new` and `/dual-mem config-fill` write to. */
   readonly userConfigPath?: string;
   /** Apply a session-level domain selection and refresh the live layout. */
   readonly onSessionDomainsChanged?: (
@@ -137,14 +137,6 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       if (head[0] === "show" && head.length === 1) return pick(showTargetItems(options));
       if (head[0] === "domain" && head.length === 1)
         return pick([{ value: "new", label: "new", description: "Define a shared domain" }]);
-      if (head[0] === "config" && head.length === 1)
-        return pick([
-          {
-            value: "fill",
-            label: "fill",
-            description: "Fill missing default values into the user config",
-          },
-        ]);
       return null;
     },
     handler: async (args, ctx) => {
@@ -205,7 +197,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await openConfigPanel(ctx, options);
         return;
       }
-      if (action === "config" && parts[1] === "fill" && parts.length === 2) {
+      if (action === "config-fill" && parts.length <= 1) {
         await fillConfigDefaultsCommand(ctx, options);
         return;
       }
@@ -230,7 +222,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config [fill] | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-view",
         "info",
       );
     },
@@ -1065,7 +1057,12 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
     value: "config",
     label: "config",
-    description: "Open the config panel, or fill missing defaults: config [fill]",
+    description: "Open the config panel",
+  },
+  {
+    value: "config-fill",
+    label: "config-fill",
+    description: "Fill missing default values into the user config",
   },
   {
     value: "quarantine",

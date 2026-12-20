@@ -255,6 +255,7 @@ describe("/dual-mem argument completion", () => {
         "dream-run",
         "dream-view",
         "config",
+        "config-fill",
       ]),
     );
     expect(values("")).not.toContain("confirm");
@@ -263,7 +264,8 @@ describe("/dual-mem argument completion", () => {
     expect(values("show ")).toEqual(expect.arrayContaining(["all", "global", "self"]));
     expect(values("show g")).toEqual(["global", "git"]);
     expect(values("domain ")).toEqual(["new"]);
-    expect(values("config ")).toEqual(["fill"]);
+    expect(values("config ")).toEqual([]);
+    expect(values("config-f")).toEqual(["config-fill"]);
     expect(values("zz")).toEqual([]);
   });
 });
@@ -531,12 +533,12 @@ describe("/dual-mem domain new", () => {
   });
 });
 
-describe("/dual-mem config fill", () => {
+describe("/dual-mem config-fill", () => {
   it("fills missing defaults into the user config and preserves existing values", async () => {
     const { root, fake, ctx } = await setup({ limits: { index: 500 }, customKey: "keep" });
     const configPath = join(root, "agent", "pi-dual-mem.json");
     const original = await readFile(configPath, "utf8");
-    const message = await runCommand(fake, ctx, "config fill");
+    const message = await runCommand(fake, ctx, "config-fill");
     expect(message).toContain("Filled ");
     expect(message).toContain(configPath);
     expect(message).toContain("$schema");
@@ -554,8 +556,9 @@ describe("/dual-mem config fill", () => {
     expect(dream.nightly).toEqual({ enabled: false, at: "03:00" });
     expect(config.writePolicy).toEqual({ global: "auto", domain: "auto" });
     expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
-    const again = await runCommand(fake, ctx, "config fill");
+    const again = await runCommand(fake, ctx, "config-fill");
     expect(again).toContain("already has every default key");
+    expect(await runCommand(fake, ctx, "config fill")).toContain("Usage: /dual-mem");
   });
 });
 
