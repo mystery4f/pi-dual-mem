@@ -13,7 +13,7 @@
 - 存储布局为 `<dataDir>/reviews/<encoded-key>/{pending,history}/<id>.json`，迁移标记 `<dataDir>/reviews/<encoded-key>/migrated-v2.json`，项目锁 `<dataDir>/reviews/<encoded-key>/reviews.lock`。写入使用临时文件加原子重命名，路径和 id 做校验。
 - 旧 `provisional` 单条候选与 bundle 在首次读取时一次性迁移到 v2，保留原 id、状态、签名和操作；迁移失败（损坏 JSON、重复 id 等）失败关闭，抛出带路径列表的 `ReviewMigrationError`，不改动旧文件。迁移后旧数据仍留在原位置，事务引擎继续按旧目录读写，并通过 `recordDecision` 同步 canonical 历史。
 - 拒绝原因代码固定为 `duplicate`、`not-worth`、`wrong-scope`、`wrong-domain`、`wrong-category`、`bad-wording`、`unsafe`、`other`；说明为可选短文本。拒绝原因随决定持久化。
-- 冲突/重复检查覆盖 `pending`、`rejected`、`refused` 的签名，`applied` 不参与；用户拒绝（`rejected`/`user`）与策略拒绝（`refused`/`policy`）分开记录。
+- canonical 存储不提供跨状态冲突查询（原 `findSignatureConflict` 已移除）；被拒绝和策略拒绝的签名通过 `recentRejections()` 反馈进入做梦去重，pending 候选继续由 provisional 池去重。用户拒绝（`rejected`/`user`）与策略拒绝（`refused`/`policy`）分开记录。
 - `buildDreamPrompt` 和 `dream_list_candidates` 注入有限窗口（`recentRejections()` 默认 10 条，调用方 `limit` 上限 50，无配置键）的最近拒绝反馈：仅包含签名、动作/目标/领域、操作摘要、原因码、脱敏后的短说明和时间；字段折叠为单行、移除控制字符、超过内容安全扫描规则的字段替换为 `[redacted]` 并截断，不包含被拒全文。提示词明确要求不要重复违规提案并区分用户拒绝与策略拒绝。
 
 ### 纵向卡片工作台面板
@@ -35,6 +35,6 @@
 ## 后果
 
 - 新增 `reviews/` canonical 存储和一次性迁移标记；旧 `provisional/` 文件保持原样可追踪，迁移失败不会丢数据。
-- 面板测试覆盖 60/80/120 列渲染、语义色与双编码、旧单条卡片、两条操作同一卡片且整包确认、可选拒绝原因持久化、跳过/取消拒绝和实时刷新结果；数据层测试覆盖迁移、不可覆盖决定、冲突签名、脱敏反馈和 `E_STALE`。
+- 面板测试覆盖 60/80/120 列渲染、语义色与双编码、旧单条卡片、两条操作同一卡片且整包确认、可选拒绝原因持久化、跳过/取消拒绝和实时刷新结果；数据层测试覆盖迁移、不可覆盖决定、拒绝签名进入做梦去重、脱敏反馈和 `E_STALE`。
 - 本次不新增配置键或 schema 字段：拒绝反馈窗口是内部默认值，用户配置形状不变。
 - ADR-0027 的扁平列表布局和 ADR-0038 中“pending 面板展示改造不在本次范围内”的说明由本 ADR 取代；ADR-0038 的整包事务语义继续有效。
