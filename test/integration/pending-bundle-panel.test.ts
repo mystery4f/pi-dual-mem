@@ -20,6 +20,7 @@ import { loadConfig } from "../../src/config.js";
 import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import piDualMemExtension from "../../src/index.js";
+import { PendingWrites } from "../../src/pending.js";
 import { ProvisionalStore } from "../../src/provisional-store.js";
 import { ReviewStore, reviewOperationFromBundle } from "../../src/review-store.js";
 import { MemoryLockTimeoutError } from "../../src/store.js";
@@ -607,5 +608,153 @@ describe("pending review bundle panel", () => {
       outcome: "rejected",
       by: "user",
     });
+  });
+
+  it("serializes a concurrent listDetailed behind rejectReviewItem so the user rejection is preserved", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "reject-race",
+      description: "reject race",
+      content: "reject race body",
+      reason: "test",
+    });
+    const reviewStore = new ReviewStore(env.dataDir);
+    await reviewStore.listDetailed(PROJECT_KEY);
+    const readActiveSpy = vi
+      .spyOn(ProvisionalStore.prototype, "readActive")
+      .mockResolvedValue({ ok: true, candidates: [] });
+    let opened: Awaited<ReturnType<typeof openPending>>;
+    try {
+      opened = await openPending(env);
+    } finally {
+      readActiveSpy.mockRestore();
+    }
+    const { panel, running } = opened;
+    expect(panel.render(120).join("\n")).toContain(`[pending] ${candidate.id}`);
+
+    let releaseListing: () => void = () => undefined;
+    const listingGate = new Promise<void>((resolve) => {
+      releaseListing = resolve;
+    });
+    const listing = (async () => {
+      await listingGate;
+      return new ReviewStore(env.dataDir).listDetailed(PROJECT_KEY);
+    })();
+    const originalRecordDecision = ReviewStore.prototype.recordDecision;
+    const recordSpy = vi
+      .spyOn(ReviewStore.prototype, "recordDecision")
+      .mockImplementationOnce(async function (
+        this: ReviewStore,
+        ...args: Parameters<ReviewStore["recordDecision"]>
+      ) {
+        releaseListing();
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return originalRecordDecision.apply(this, args);
+      });
+    try {
+      panel.handleInput("r");
+      panel.handleInput("1");
+      for (const character of "race note") panel.handleInput(character);
+      panel.handleInput("\r");
+      await vi.waitFor(
+        () => expect(panel.resultMessage).toContain(`Rejected review item ${candidate.id}`),
+        { timeout: 5_000 },
+      );
+    } finally {
+      recordSpy.mockRestore();
+    }
+    panel.handleInput("\x1b");
+    await running;
+    const listed = await listing;
+    const item = [...listed.pending, ...listed.history].find((entry) => entry.id === candidate.id);
+    expect(item?.decision).toMatchObject({
+      outcome: "rejected",
+      by: "user",
+      code: "duplicate",
+      note: "race note",
+    });
+    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
+  });
+
+  it("reports unexpected confirm run failures as pending write failures instead of lock failures", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "run-failure-confirm",
+      description: "run failure confirm",
+      content: "confirmed after run failure",
+      reason: "test",
+    });
+    const { panel, running } = await openPending(env);
+    const spy = vi.spyOn(PendingWrites.prototype, "take").mockImplementationOnce(() => {
+      throw new Error("unexpected take failure");
+    });
+    try {
+      panel.handleInput("y");
+      await vi.waitFor(
+        () =>
+          expect(panel.resultMessage).toContain(
+            `Pending write ${candidate.id} failed: unexpected take failure`,
+          ),
+        { timeout: 5_000 },
+      );
+      expect(panel.resultMessage).not.toContain("could not acquire the review lock");
+      expect(panel.render(120).join("\n")).toContain(candidate.id);
+    } finally {
+      spy.mockRestore();
+    }
+    panel.handleInput("y");
+    await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
+    await running;
+    expect(await listEntryFiles(env.dataDir)).toHaveLength(1);
+  });
+
+  it("reports unexpected reject run failures as pending write failures instead of lock failures", async () => {
+    const env = await setup();
+    const provisionalStore = new ProvisionalStore(env.dataDir);
+    const candidate = await provisionalStore.save(PROJECT_KEY, {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "run-failure-reject",
+      description: "run failure reject",
+      content: "rejected after run failure",
+      reason: "test",
+    });
+    const { panel, running } = await openPending(env);
+    const spy = vi.spyOn(PendingWrites.prototype, "reject").mockImplementationOnce(() => {
+      throw new Error("unexpected reject failure");
+    });
+    try {
+      panel.handleInput("r");
+      panel.handleInput("0");
+      await vi.waitFor(
+        () =>
+          expect(panel.resultMessage).toContain(
+            `Pending write ${candidate.id} failed: unexpected reject failure`,
+          ),
+        { timeout: 5_000 },
+      );
+      expect(panel.resultMessage).not.toContain("could not acquire the review lock");
+      expect(panel.render(120).join("\n")).toContain(candidate.id);
+    } finally {
+      spy.mockRestore();
+    }
+    panel.handleInput("r");
+    panel.handleInput("0");
+    await vi.waitFor(
+      () => expect(panel.resultMessage).toContain(`Rejected pending write ${candidate.id}`),
+      { timeout: 5_000 },
+    );
+    panel.handleInput("\x1b");
+    await running;
+    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
   });
 });

@@ -769,6 +769,29 @@ function isStalePendingResult(details: unknown): boolean {
   );
 }
 
+async function runPendingUnderReviewLock(
+  reviewStore: ReviewStore,
+  key: string,
+  id: string,
+  run: () => Promise<PendingActionResult>,
+): Promise<PendingActionResult> {
+  let runStarted = false;
+  try {
+    return await reviewStore.withProjectLock(key, async () => {
+      runStarted = true;
+      return run();
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      message: runStarted
+        ? `Pending write ${id} failed: ${detail}`
+        : `Pending write ${id} could not acquire the review lock; nothing was changed. ${detail}`,
+    };
+  }
+}
+
 async function confirmPendingWrite(
   options: MemoryCommandOptions,
   ctx: ExtensionCommandContext,
@@ -842,14 +865,7 @@ async function confirmPendingWrite(
     }
   };
   if (options.reviewStore !== undefined && key !== undefined) {
-    try {
-      return await options.reviewStore.withProjectLock(key, run);
-    } catch (error) {
-      return {
-        ok: false,
-        message: `Pending write ${id} could not acquire the review lock; nothing was changed. ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
+    return runPendingUnderReviewLock(options.reviewStore, key, id, run);
   }
   return run();
 }
@@ -931,14 +947,7 @@ async function rejectPendingWrite(
     return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
   };
   if (options.reviewStore !== undefined && key !== undefined) {
-    try {
-      return await options.reviewStore.withProjectLock(key, run);
-    } catch (error) {
-      return {
-        ok: false,
-        message: `Pending write ${id} could not acquire the review lock; nothing was changed. ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
+    return runPendingUnderReviewLock(options.reviewStore, key, id, run);
   }
   return run();
 }
@@ -1152,35 +1161,51 @@ async function showPendingPanel(
         if (options.reviewStore === undefined || projectKey === undefined) {
           return { ok: false, message: "Review item actions are not configured." };
         }
-        let legacyRefused = false;
-        if (item.kind !== "bundle" && options.provisionalStore !== undefined) {
-          try {
-            const legacy = await options.provisionalStore.get(projectKey, item.id);
-            if (legacy !== undefined && legacy.status === "pending") {
-              legacyRefused =
-                (await options.provisionalStore.markRefused(projectKey, item.id)) !== undefined;
+        const reviewStore = options.reviewStore;
+        const reviewKey = projectKey;
+        let runStarted = false;
+        try {
+          return await reviewStore.withProjectLock(reviewKey, async () => {
+            runStarted = true;
+            let legacyRefused = false;
+            if (item.kind !== "bundle" && options.provisionalStore !== undefined) {
+              try {
+                const legacy = await options.provisionalStore.get(reviewKey, item.id);
+                if (legacy !== undefined && legacy.status === "pending") {
+                  legacyRefused =
+                    (await options.provisionalStore.markRefused(reviewKey, item.id)) !== undefined;
+                }
+              } catch {
+                // Keep the canonical decision path authoritative; legacy cleanup is best effort.
+              }
             }
-          } catch {
-            // Keep the canonical decision path authoritative; legacy cleanup is best effort.
-          }
-        }
-        const note = rejection?.note?.trim();
-        const recorded = await options.reviewStore.recordDecision(projectKey, item.id, {
-          outcome: "rejected",
-          ...(rejection?.code === undefined ? {} : { code: rejection.code }),
-          ...(note === undefined || note === "" ? {} : { note }),
-          at: new Date().toISOString(),
-          by: "user",
-        });
-        if (!recorded.ok) {
+            const note = rejection?.note?.trim();
+            const recorded = await reviewStore.recordDecision(reviewKey, item.id, {
+              outcome: "rejected",
+              ...(rejection?.code === undefined ? {} : { code: rejection.code }),
+              ...(note === undefined || note === "" ? {} : { note }),
+              at: new Date().toISOString(),
+              by: "user",
+            });
+            if (!recorded.ok) {
+              return {
+                ok: false,
+                message: legacyRefused
+                  ? `Legacy candidate ${item.id} was marked refused, but recording its review decision failed: ${recorded.message}`
+                  : recorded.message,
+              };
+            }
+            return { ok: true, message: `Rejected review item ${item.id}; nothing was written.` };
+          });
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
           return {
             ok: false,
-            message: legacyRefused
-              ? `Legacy candidate ${item.id} was marked refused, but recording its review decision failed: ${recorded.message}`
-              : recorded.message,
+            message: runStarted
+              ? `Review item ${item.id} failed: ${detail}`
+              : `Review item ${item.id} could not acquire the review lock; nothing was changed. ${detail}`,
           };
         }
-        return { ok: true, message: `Rejected review item ${item.id}; nothing was written.` };
       },
       confirmBundle: async (entry) => {
         const txOptions = transactionOptions();
