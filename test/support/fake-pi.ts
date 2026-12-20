@@ -154,6 +154,8 @@ export interface FakeUi {
   readonly widgetComponents: Map<string, FakeWidgetComponent | undefined>;
   readonly widgetRenderRequests: number;
   readonly customComponents: unknown[];
+  readonly confirmPrompts: Array<{ title: string; message: string }>;
+  confirm(title: string, message: string): Promise<boolean>;
   notify(message: string, type?: "info" | "warning" | "error"): void;
   setStatus(key: string, text: string | undefined): void;
   setWidget(key: string, content: FakeWidgetContent, options?: { placement?: string }): void;
@@ -174,12 +176,16 @@ export interface FakeContextOptions {
   sessionId?: string;
   cwd?: string;
   branch?: unknown[];
+  confirmResponses?: readonly boolean[];
+  hasUI?: boolean;
 }
 
 export function createFakeContext(options: FakeContextOptions = {}): FakeContext {
   const sessionId = options.sessionId ?? "session-1";
   const branch = options.branch ?? [];
   const notifications: Array<{ message: string; type?: "info" | "warning" | "error" }> = [];
+  const confirmResponses = [...(options.confirmResponses ?? [])];
+  const confirmPrompts: Array<{ title: string; message: string }> = [];
   const statuses = new Map<string, string | undefined>();
   const widgets = new Map<string, string[] | undefined>();
   const widgetComponents = new Map<string, FakeWidgetComponent | undefined>();
@@ -205,11 +211,16 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   };
   const testUi: FakeUi = {
     notifications,
+    confirmPrompts,
     statuses,
     widgets,
     widgetComponents,
     get widgetRenderRequests() {
       return widgetRenderRequests;
+    },
+    confirm(title, message) {
+      confirmPrompts.push({ title, message });
+      return Promise.resolve(confirmResponses.shift() ?? false);
     },
     notify(message, type) {
       notifications.push({ message, type });
@@ -260,6 +271,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
     },
   };
   return {
+    hasUI: options.hasUI ?? true,
     cwd: options.cwd ?? process.cwd(),
     ui: testUi,
     testUi,

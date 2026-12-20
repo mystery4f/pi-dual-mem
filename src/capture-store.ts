@@ -7,10 +7,12 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  lstat,
   mkdir,
   open,
   readdir,
   readFile,
+  realpath,
   rename,
   rm,
   stat,
@@ -18,7 +20,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { hostname } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { DEFAULT_CANDIDATE_SUMMARY_WINDOW, DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import {
   encodeProjectKey,
@@ -48,6 +50,103 @@ export type DreamLockResult =
     }
   | { readonly ok: false; readonly message: string; readonly contended?: boolean };
 
+/** Maximum recent active records shown by `/dual-mem captures`. */
+export const CAPTURES_VIEW_LIMIT = 20;
+
+export type CaptureInspectResult =
+  | {
+      readonly ok: true;
+      readonly active: number;
+      readonly archive: number;
+      readonly outsideWindow: number;
+      readonly window: number;
+      readonly records: readonly CaptureRecord[];
+    }
+  | { readonly ok: false; readonly message: string; readonly path?: string };
+
+export interface CaptureClearSkippedFile {
+  readonly directory: "records" | "archive";
+  readonly name: string;
+  readonly reason:
+    | "non-json"
+    | "not-regular-file"
+    | "invalid-record"
+    | "other-project"
+    | "unreadable"
+    | "remove-failed";
+}
+
+export type CaptureClearResult =
+  | {
+      readonly ok: true;
+      readonly removed: readonly string[];
+      readonly removedArchive: readonly string[];
+      readonly skipped: readonly CaptureClearSkippedFile[];
+    }
+  | {
+      readonly ok: false;
+      readonly message: string;
+      readonly path?: string;
+      readonly removed?: { readonly active: number; readonly archive: number };
+    };
+type PathSegmentCheck =
+  | { readonly ok: true; readonly exists: boolean }
+  | { readonly ok: false; readonly message: string; readonly path: string };
+
+interface CaptureResolvedPaths {
+  readonly captureRoot: string;
+  readonly projectDir: string;
+  readonly recordsDir: string;
+  readonly archiveDir: string;
+  readonly recordsExists: boolean;
+  readonly archiveExists: boolean;
+}
+
+type CapturePathsResult =
+  | { readonly ok: true; readonly paths: CaptureResolvedPaths }
+  | { readonly ok: false; readonly message: string; readonly path?: string };
+
+/** Options for clearing capture records under the project dream lock. */
+export interface CaptureClearOptions {
+  /** Also clear archived capture records; default clears active records only. */
+  readonly archive?: boolean;
+  /** Session id recorded in the dream lock while clearing. */
+  readonly sessionId: string;
+  /** Optional abort signal checked between file operations. */
+  readonly signal?: AbortSignal;
+  /** Override the dream-lock heartbeat interval for tests. */
+  readonly heartbeatMs?: number;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function isInsideRoot(root: string, candidate: string): boolean {
+  if (candidate === root) return true;
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  return candidate.startsWith(prefix);
+}
+
+function validateProjectKeySegment(projectKey: string): string | undefined {
+  if (projectKey.length === 0) return "Project key is empty.";
+  if (projectKey.includes("\0")) return "Project key contains a NUL byte.";
+  if (projectKey === "." || projectKey === "..") {
+    return "Project key is not a safe capture directory name.";
+  }
+  const encoded = encodeProjectKey(projectKey);
+  if (
+    encoded.length === 0 ||
+    encoded === "." ||
+    encoded === ".." ||
+    encoded.includes("/") ||
+    encoded.includes("\\") ||
+    encoded.includes("\0")
+  ) {
+    return "Project key does not encode to a single safe capture directory name.";
+  }
+  return undefined;
+}
 function lockTokenFrom(raw: string): string | undefined {
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -510,6 +609,457 @@ export class CaptureStore {
       active: active.records.length,
       outsideWindow: Math.max(0, active.records.length - window),
     };
+  }
+
+  private async checkDirectorySegment(
+    path: string,
+    allowedRoot: string,
+    label: string,
+  ): Promise<PathSegmentCheck> {
+    let info: Awaited<ReturnType<typeof lstat>>;
+    try {
+      info = await lstat(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, exists: false };
+      return {
+        ok: false,
+        message: `Capture ${label} is unreadable: ${path} (${errorText(error)}).`,
+        path,
+      };
+    }
+    if (info.isSymbolicLink()) {
+      return {
+        ok: false,
+        message: `Capture ${label} is a symbolic link; refusing to follow it: ${path}.`,
+        path,
+      };
+    }
+    if (!info.isDirectory()) {
+      return { ok: false, message: `Capture ${label} is not a directory: ${path}.`, path };
+    }
+    let resolved: string;
+    try {
+      resolved = await realpath(path);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Capture ${label} is unreadable: ${path} (${errorText(error)}).`,
+        path,
+      };
+    }
+    if (!isInsideRoot(allowedRoot, resolved)) {
+      return {
+        ok: false,
+        message: `Capture ${label} resolves outside the capture root: ${path}.`,
+        path,
+      };
+    }
+    return { ok: true, exists: true };
+  }
+
+  private async resolveCapturePaths(projectKey: string): Promise<CapturePathsResult> {
+    const keyProblem = validateProjectKeySegment(projectKey);
+    if (keyProblem !== undefined) {
+      return { ok: false, message: `Refusing capture path: ${keyProblem}` };
+    }
+    let dataInfo: Awaited<ReturnType<typeof stat>>;
+    try {
+      dataInfo = await stat(this.dataDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return {
+          ok: false,
+          message: `Memory data directory was not found: ${this.dataDir}. Check dataDir in your pi-dual-mem config.`,
+          path: this.dataDir,
+        };
+      }
+      return {
+        ok: false,
+        message: `Memory data directory is unreadable: ${this.dataDir} (${errorText(error)}). Check permissions or dataDir in your pi-dual-mem config.`,
+        path: this.dataDir,
+      };
+    }
+    if (!dataInfo.isDirectory()) {
+      return {
+        ok: false,
+        message: `Memory data directory is not a directory: ${this.dataDir}. Check dataDir in your pi-dual-mem config.`,
+        path: this.dataDir,
+      };
+    }
+    let dataReal: string;
+    try {
+      dataReal = await realpath(this.dataDir);
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Memory data directory is unreadable: ${this.dataDir} (${errorText(error)}). Check permissions.`,
+        path: this.dataDir,
+      };
+    }
+    const captureRoot = join(dataReal, "captures");
+    const encodedKey = encodeProjectKey(projectKey);
+    const projectDir = join(captureRoot, encodedKey);
+    const recordsDir = join(projectDir, "records");
+    const archiveDir = join(projectDir, "archive");
+    const rootCheck = await this.checkDirectorySegment(captureRoot, dataReal, "captures root");
+    if (!rootCheck.ok) return rootCheck;
+    if (!rootCheck.exists) {
+      return {
+        ok: true,
+        paths: {
+          captureRoot,
+          projectDir,
+          recordsDir,
+          archiveDir,
+          recordsExists: false,
+          archiveExists: false,
+        },
+      };
+    }
+    const projectCheck = await this.checkDirectorySegment(
+      projectDir,
+      captureRoot,
+      "project directory",
+    );
+    if (!projectCheck.ok) return projectCheck;
+    if (!projectCheck.exists) {
+      return {
+        ok: true,
+        paths: {
+          captureRoot,
+          projectDir,
+          recordsDir,
+          archiveDir,
+          recordsExists: false,
+          archiveExists: false,
+        },
+      };
+    }
+    const recordsCheck = await this.checkDirectorySegment(
+      recordsDir,
+      captureRoot,
+      "records directory",
+    );
+    if (!recordsCheck.ok) return recordsCheck;
+    const archiveCheck = await this.checkDirectorySegment(
+      archiveDir,
+      captureRoot,
+      "archive directory",
+    );
+    if (!archiveCheck.ok) return archiveCheck;
+    return {
+      ok: true,
+      paths: {
+        captureRoot,
+        projectDir,
+        recordsDir,
+        archiveDir,
+        recordsExists: recordsCheck.exists,
+        archiveExists: archiveCheck.exists,
+      },
+    };
+  }
+
+  private async readRecordsStrict(
+    dir: string,
+    projectKey: string,
+    signal?: AbortSignal,
+  ): Promise<
+    | { readonly ok: true; readonly records: CaptureRecord[] }
+    | { readonly ok: false; readonly message: string; readonly path: string }
+  > {
+    throwIfAborted(signal);
+    let names: string[];
+    try {
+      names = (await readdir(dir)).sort();
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return {
+        ok: false,
+        message: `Capture records directory is unreadable: ${dir} (${errorText(error)}).`,
+        path: dir,
+      };
+    }
+    const records: CaptureRecord[] = [];
+    for (const name of names) {
+      throwIfAborted(signal);
+      if (!name.endsWith(".json")) continue;
+      const file = join(dir, name);
+      let info: Awaited<ReturnType<typeof lstat>>;
+      try {
+        info = await lstat(file);
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        return {
+          ok: false,
+          message: `Capture record is unreadable: ${file} (${errorText(error)}).`,
+          path: file,
+        };
+      }
+      if (info.isSymbolicLink() || !info.isFile()) {
+        return { ok: false, message: `Capture record is not a regular file: ${file}.`, path: file };
+      }
+      let raw: string;
+      try {
+        raw = await readFile(file, "utf8");
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        return {
+          ok: false,
+          message: `Capture record is unreadable: ${file} (${errorText(error)}).`,
+          path: file,
+        };
+      }
+      throwIfAborted(signal);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch (error) {
+        return {
+          ok: false,
+          message: `Capture record is corrupted: ${file} (${errorText(error)}).`,
+          path: file,
+        };
+      }
+      if (!isCaptureRecord(parsed)) {
+        return { ok: false, message: `Capture record is invalid: ${file}.`, path: file };
+      }
+      if (parsed.projectKey !== projectKey) {
+        return {
+          ok: false,
+          message: `Capture record belongs to another project: ${file}.`,
+          path: file,
+        };
+      }
+      records.push(parsed);
+    }
+    records.sort(compareRecords);
+    return { ok: true, records };
+  }
+
+  /** Read-only capture view: strict, fail-closed and bounded. Never writes files. */
+  async inspect(
+    projectKey: string,
+    options: { readonly window?: number; readonly signal?: AbortSignal } = {},
+  ): Promise<CaptureInspectResult> {
+    const window = Math.max(1, Math.floor(options.window ?? CAPTURE_WINDOW));
+    const resolved = await this.resolveCapturePaths(projectKey);
+    if (!resolved.ok) return resolved;
+    const { paths } = resolved;
+    const active = paths.recordsExists
+      ? await this.readRecordsStrict(paths.recordsDir, projectKey, options.signal)
+      : { ok: true as const, records: [] as CaptureRecord[] };
+    if (!active.ok) return active;
+    const archived = paths.archiveExists
+      ? await this.readRecordsStrict(paths.archiveDir, projectKey, options.signal)
+      : { ok: true as const, records: [] as CaptureRecord[] };
+    if (!archived.ok) return archived;
+    const activeCount = active.records.length;
+    return {
+      ok: true,
+      active: activeCount,
+      archive: archived.records.length,
+      outsideWindow: Math.max(0, activeCount - window),
+      window,
+      records: active.records.slice(-CAPTURES_VIEW_LIMIT),
+    };
+  }
+
+  private async planClearDirectory(
+    dir: string,
+    directory: "records" | "archive",
+    projectKey: string,
+    signal?: AbortSignal,
+  ): Promise<
+    | { readonly ok: true; readonly files: string[]; readonly skipped: CaptureClearSkippedFile[] }
+    | { readonly ok: false; readonly message: string; readonly path: string }
+  > {
+    throwIfAborted(signal);
+    let names: string[];
+    try {
+      names = (await readdir(dir)).sort();
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      return {
+        ok: false,
+        message: `Capture ${directory} directory is unreadable: ${dir} (${errorText(error)}).`,
+        path: dir,
+      };
+    }
+    const files: string[] = [];
+    const skipped: CaptureClearSkippedFile[] = [];
+    for (const name of names) {
+      throwIfAborted(signal);
+      if (!name.endsWith(".json")) {
+        skipped.push({ directory, name, reason: "non-json" });
+        continue;
+      }
+      const file = join(dir, name);
+      let info: Awaited<ReturnType<typeof lstat>>;
+      try {
+        info = await lstat(file);
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        skipped.push({ directory, name, reason: "unreadable" });
+        continue;
+      }
+      if (info.isSymbolicLink() || !info.isFile()) {
+        skipped.push({ directory, name, reason: "not-regular-file" });
+        continue;
+      }
+      let raw: string;
+      try {
+        raw = await readFile(file, "utf8");
+      } catch (error) {
+        if (isAbortError(error)) throw error;
+        skipped.push({ directory, name, reason: "unreadable" });
+        continue;
+      }
+      throwIfAborted(signal);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        skipped.push({ directory, name, reason: "invalid-record" });
+        continue;
+      }
+      if (!isCaptureRecord(parsed)) {
+        skipped.push({ directory, name, reason: "invalid-record" });
+        continue;
+      }
+      if (parsed.projectKey !== projectKey) {
+        skipped.push({ directory, name, reason: "other-project" });
+        continue;
+      }
+      files.push(name);
+    }
+    return { ok: true, files, skipped };
+  }
+
+  /**
+   * Clear this project's active capture records (and archive when requested)
+   * under the project dream lock. Only validated .json capture records are
+   * removed; other files are skipped and reported.
+   */
+  async clear(projectKey: string, options: CaptureClearOptions): Promise<CaptureClearResult> {
+    throwIfAborted(options.signal);
+    const resolved = await this.resolveCapturePaths(projectKey);
+    if (!resolved.ok) return resolved;
+    const { paths } = resolved;
+    const anyTarget = paths.recordsExists || (options.archive === true && paths.archiveExists);
+    if (!anyTarget) return { ok: true, removed: [], removedArchive: [], skipped: [] };
+    let lock: Extract<DreamLockResult, { readonly ok: true }>;
+    try {
+      const acquired = await this.acquireDreamLock(
+        projectKey,
+        options.sessionId,
+        options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs },
+      );
+      if (!acquired.ok) {
+        return {
+          ok: false,
+          message: `${acquired.message} Nothing was deleted.`,
+          ...(acquired.contended === true ? { path: this.lockPath(projectKey) } : {}),
+        };
+      }
+      lock = acquired;
+    } catch (error) {
+      return {
+        ok: false,
+        message: `Cannot acquire dream lock: ${errorText(error)}. Nothing was deleted.`,
+        path: this.lockPath(projectKey),
+      };
+    }
+    try {
+      throwIfAborted(options.signal);
+      const after = await this.resolveCapturePaths(projectKey);
+      if (!after.ok) return after;
+      const afterPaths = after.paths;
+      const targets: Array<{
+        readonly directory: "records" | "archive";
+        readonly dir: string;
+        readonly exists: boolean;
+      }> = [
+        {
+          directory: "records",
+          dir: afterPaths.recordsDir,
+          exists: afterPaths.recordsExists,
+        },
+      ];
+      if (options.archive === true) {
+        targets.push({
+          directory: "archive",
+          dir: afterPaths.archiveDir,
+          exists: afterPaths.archiveExists,
+        });
+      }
+      const candidates: Array<{
+        readonly directory: "records" | "archive";
+        readonly file: string;
+        readonly name: string;
+      }> = [];
+      const skipped: CaptureClearSkippedFile[] = [];
+      for (const target of targets) {
+        if (!target.exists) continue;
+        const planned = await this.planClearDirectory(
+          target.dir,
+          target.directory,
+          projectKey,
+          options.signal,
+        );
+        if (!planned.ok) {
+          return {
+            ok: false,
+            message: `${planned.message} Nothing was deleted.`,
+            path: planned.path,
+          };
+        }
+        for (const name of planned.files) {
+          candidates.push({
+            directory: target.directory,
+            file: join(target.dir, name),
+            name,
+          });
+        }
+        skipped.push(...planned.skipped);
+      }
+      if (!(await lock.verify())) {
+        return {
+          ok: false,
+          message: "Dream lock was lost before deletion. Nothing was deleted.",
+          path: this.lockPath(projectKey),
+        };
+      }
+      const removed: string[] = [];
+      const removedArchive: string[] = [];
+      for (const candidate of candidates) {
+        throwIfAborted(options.signal);
+        if (!(await lock.verify())) {
+          return {
+            ok: false,
+            message: `Dream lock was lost during clear after removing ${removed.length + removedArchive.length} record(s); remaining captures were kept.`,
+            path: this.lockPath(projectKey),
+            removed: { active: removed.length, archive: removedArchive.length },
+          };
+        }
+        try {
+          await rm(candidate.file);
+        } catch (error) {
+          if (isAbortError(error)) throw error;
+          skipped.push({
+            directory: candidate.directory,
+            name: candidate.name,
+            reason: "remove-failed",
+          });
+          continue;
+        }
+        if (candidate.directory === "records") removed.push(candidate.name);
+        else removedArchive.push(candidate.name);
+      }
+      return { ok: true, removed, removedArchive, skipped };
+    } finally {
+      await lock.release();
+    }
   }
 
   async archive(

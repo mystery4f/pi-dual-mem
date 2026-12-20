@@ -17,10 +17,12 @@ import {
   rejectBundle,
 } from "../bundle-transaction.js";
 import { indexCapacity } from "../capacity.js";
-import type { CaptureStore } from "../capture-store.js";
+import { formatCaptureClearReport, formatCaptureInspectReport } from "../capture-report.js";
+import type { CaptureClearResult, CaptureInspectResult, CaptureStore } from "../capture-store.js";
 import { resolveCaptureProject } from "../capture-store.js";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import {
+  DEFAULT_CAPTURE_WINDOW,
   DEFAULT_CURATE_MAX_PENDING,
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
@@ -180,6 +182,22 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       if (head[0] === "show" && head.length === 1) return pick(showTargetItems(options));
       if (head[0] === "domain" && head.length === 1)
         return pick([{ value: "new", label: "new", description: "Define a shared domain" }]);
+      if (head[0] === "captures" && head.length === 1)
+        return pick([
+          {
+            value: "clear",
+            label: "clear",
+            description: "Clear active capture records after confirmation",
+          },
+        ]);
+      if (head[0] === "captures" && head.length === 2 && head[1] === "clear")
+        return pick([
+          {
+            value: "archive",
+            label: "archive",
+            description: "Also clear archived capture records",
+          },
+        ]);
       return null;
     },
     handler: async (args, ctx) => {
@@ -191,6 +209,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       }
       if (action === "search") {
         await runSearchCommand(ctx, options, parts.slice(1));
+        return;
+      }
+      if (action === "captures") {
+        await runCapturesCommand(ctx, options, parts.slice(1));
         return;
       }
       options.ensureConfig?.();
@@ -281,7 +303,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -529,6 +551,93 @@ async function runSearchCommand(
   const result = await searchMemories({ config, projectKey, activeDomains, query });
   const level = result.errors.length === 0 ? "info" : "error";
   ctx.ui.notify(formatMemorySearchReport(result), level);
+}
+
+/** Read-only capture view and confirmed clear of this project's capture records. */
+async function runCapturesCommand(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  args: readonly string[],
+): Promise<void> {
+  const usage = "Usage: /dual-mem captures | /dual-mem captures clear [archive]";
+  const valid =
+    args.length === 0 ||
+    (args[0] === "clear" && (args.length === 1 || (args.length === 2 && args[1] === "archive")));
+  if (!valid) {
+    ctx.ui.notify(usage, "info");
+    return;
+  }
+  const config = options.loadDoctorConfig?.(ctx.cwd);
+  if (config === undefined) {
+    ctx.ui.notify("Captures are unavailable; no data directory is configured.", "warning");
+    return;
+  }
+  const resolved = await resolveCaptureProject(ctx.cwd, {
+    projectKey: config.projectKey,
+    aliases: config.projectAliases,
+  }).catch(() => undefined);
+  const projectKey = resolved?.projectKey;
+  if (projectKey === undefined) {
+    ctx.ui.notify("Captures are unavailable; could not resolve the project key.", "warning");
+    return;
+  }
+  const store = options.captureStore;
+  if (store === undefined) {
+    ctx.ui.notify("Captures are unavailable; no capture store is configured.", "warning");
+    return;
+  }
+  if (args.length === 0) {
+    let result: CaptureInspectResult;
+    try {
+      result = await store.inspect(projectKey, {
+        window: config.capture?.window ?? DEFAULT_CAPTURE_WINDOW,
+      });
+    } catch (error) {
+      ctx.ui.notify(
+        `Cannot view captures: ${error instanceof Error ? error.message : String(error)} Nothing was changed.`,
+        "error",
+      );
+      return;
+    }
+    ctx.ui.notify(formatCaptureInspectReport(result, projectKey), result.ok ? "info" : "error");
+    return;
+  }
+  const archiveRequested = args[1] === "archive";
+  if (ctx.hasUI !== true) {
+    ctx.ui.notify(
+      "Capture clear requires interactive confirmation; nothing was deleted.",
+      "warning",
+    );
+    return;
+  }
+  const archiveNote = archiveRequested
+    ? `Also delete archived capture records at ${store.archiveDir(projectKey)}.`
+    : `Archived capture records at ${store.archiveDir(projectKey)} will be kept.`;
+  const confirmed = await ctx.ui.confirm(
+    "Clear capture records?",
+    `Delete active capture records for project ${projectKey} at ${store.recordsDir(projectKey)}?\n${archiveNote}\nOnly validated .json capture record files are removed; other files and all memory stores stay untouched.`,
+  );
+  if (!confirmed) {
+    ctx.ui.notify("Capture clear cancelled; nothing was deleted.", "info");
+    return;
+  }
+  let result: CaptureClearResult;
+  try {
+    result = await store.clear(projectKey, {
+      archive: archiveRequested,
+      sessionId: ctx.sessionManager.getSessionId(),
+    });
+  } catch (error) {
+    ctx.ui.notify(
+      `Capture clear failed: ${error instanceof Error ? error.message : String(error)}`,
+      "error",
+    );
+    return;
+  }
+  ctx.ui.notify(
+    formatCaptureClearReport(result, projectKey, archiveRequested),
+    result.ok ? "info" : "error",
+  );
 }
 
 /** Read-only audit: list entries that look like docs, like history, or like duplicates. */
@@ -1516,6 +1625,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "search",
     label: "search",
     description: "Read-only search of global, active shared and self entries",
+  },
+  {
+    value: "captures",
+    label: "captures",
+    description: "Read-only capture view: captures | captures clear [archive]",
   },
   { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
   { value: "log", label: "log", description: "Recent change-log records" },
