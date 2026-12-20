@@ -5,15 +5,19 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
+import type { ProposalBundle } from "../../src/bundle-store.js";
 import type { PendingWrite } from "../../src/pending.js";
+import type { PendingBundleEntry } from "../../src/pending-bundles.js";
 import {
   PendingPanel,
   type PendingPanelKeybindings,
   type PendingPanelOptions,
 } from "../../src/ui/pending-panel.js";
+import { createMouseEvent } from "../support/fake-pi.js";
 
 const fakeTheme = {
   fg: (_color: string, text: string) => text,
@@ -231,5 +235,443 @@ describe("PendingPanel", () => {
     expect(at.panel.render(140).join("\n")).toContain(
       "pending dream backlog: 1 candidate at or above curate.maxPending (1); dream runs still queue new proposals",
     );
+  });
+});
+
+function makeBundle(id: string, overrides: Partial<ProposalBundle> = {}): ProposalBundle {
+  return {
+    version: 1,
+    id,
+    projectKey: "project-a",
+    summary: `summary ${id}`,
+    status: "pending",
+    source: "dream",
+    createdAt: "2026-12-17T00:00:00.000Z",
+    updatedAt: "2026-12-17T00:00:00.000Z",
+    operations: [
+      {
+        action: "upsert",
+        scope: "global",
+        category: "gotcha",
+        name: "rule-1",
+        description: "desc",
+        content: "body",
+        baseline: "absent",
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function makeBundlePanel(
+  initial: readonly PendingBundleEntry[],
+  overrides: Partial<PendingPanelOptions> = {},
+) {
+  let entries = [...initial];
+  const done = vi.fn();
+  const onChanged = vi.fn(async () => {});
+  const confirmBundle = vi.fn(async (entry: PendingBundleEntry) => {
+    entries = entries.filter((candidate) => candidate.id !== entry.id);
+    return { ok: true, message: `Confirmed bundle ${entry.id}` };
+  });
+  const rejectBundle = vi.fn(async (entry: PendingBundleEntry) => {
+    entries = entries.filter((candidate) => candidate.id !== entry.id);
+    return { ok: true, message: `Rejected bundle ${entry.id}` };
+  });
+  const refresh = vi.fn(async () => {});
+  const panel = new PendingPanel({
+    theme: fakeTheme,
+    keybindings,
+    getItems: () => [],
+    getBundles: () => entries,
+    confirm: vi.fn(async () => ({ ok: true, message: "" })),
+    reject: vi.fn(() => ({ ok: true, message: "" })),
+    confirmBundle,
+    rejectBundle,
+    refresh,
+    onChanged,
+    done,
+    ...overrides,
+  });
+  return {
+    panel,
+    done,
+    onChanged,
+    confirmBundle,
+    rejectBundle,
+    refresh,
+    setEntries(next: readonly PendingBundleEntry[]) {
+      entries = [...next];
+    },
+  };
+}
+
+describe("PendingPanel proposal bundles", () => {
+  it("renders bundle cards, ordered operations, state counts and hints within the width", () => {
+    const bundleA = makeBundle("bundle-a", {
+      summary: "Consolidate auth notes",
+      reason: "merge duplicates",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "gotcha",
+          name: "rule-1",
+          description: "desc",
+          content: "body",
+          baseline: "absent",
+        },
+        {
+          action: "delete",
+          scope: "domain",
+          domain: "self",
+          name: "old",
+          baseline: "a".repeat(64),
+        },
+        {
+          action: "create_domain",
+          name: "auth",
+          description: "Auth domain",
+          baseline: "absent",
+        },
+      ],
+    });
+    const { panel } = makeBundlePanel(
+      [
+        {
+          id: "bundle-a",
+          bundle: bundleA,
+          state: "pending",
+          revision: "r1",
+        },
+        {
+          id: "bundle-b",
+          bundle: makeBundle("bundle-b"),
+          state: "quarantine",
+          detail: "Quarantine rule secret-assignment: api_key = [REDACTED]",
+          revision: "r2",
+        },
+        {
+          id: "bundle-c",
+          bundle: makeBundle("bundle-c", { status: "refused" }),
+          state: "refused",
+          detail: "Refused by dream.",
+          revision: "r3",
+        },
+        {
+          id: "bundle-d",
+          state: "invalid",
+          detail: "bundle-d.json: Invalid JSON",
+          revision: "r4",
+          unreadable: true,
+        },
+      ],
+      {
+        visibleRows: 100,
+        getMeta: () => ({ provisionalPending: 2, provisionalRefused: 1, quarantine: 3 }),
+      },
+    );
+    const lines = panel.render(120);
+    const text = lines.join("\n");
+    expect(text).toContain("Pending review (4 bundles · 0 pending)");
+    expect(text).toContain("bundles 4 · pending 1 · refused 1 · invalid 1 · quarantine 1");
+    expect(text).toContain("❯ [pending] bundle-a Consolidate auth notes");
+    expect(text).toContain("[quarantine] bundle-b");
+    expect(text).toContain("Quarantine rule secret-assignment");
+    expect(text).toContain("[refused] bundle-c");
+    expect(text).toContain("Refused by dream.");
+    expect(text).toContain("[invalid] bundle-d (unreadable bundle)");
+    expect(text).toContain("bundle-d.json: Invalid JSON");
+    expect(text).toContain("1. upsert global:rule-1 · gotcha");
+    expect(text).toContain("effect: creates a new entry · baseline absent");
+    expect(text).toContain("description (4/200): desc");
+    expect(text).toContain("content (4/4000): body");
+    expect(text).toContain("2. delete self:old");
+    expect(text).toContain("deletes the existing entry");
+    expect(text).toContain("3. create_domain auth");
+    expect(text).toContain("creates a shared domain definition and activates it in this project");
+    expect(text).toContain("provisional 2 pending · 1 refused · quarantine 3");
+    expect(text).toContain("Bundle: ↑↓ move · Enter/y confirm · r/x reject");
+    expect(text).toContain("Space expand bundle · PgUp/PgDn scroll");
+    expect(text).toContain("PgUp/PgDn scroll · mouse wheel scroll");
+    expect(text).toContain("reason: merge duplicates");
+    for (const width of [40, 80, 120]) {
+      for (const line of panel.render(width)) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+  });
+
+  it("expands bundle and operation details and confirms the whole bundle", async () => {
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const { panel, confirmBundle, onChanged, done } = makeBundlePanel([entry], { visibleRows: 40 });
+    panel.handleInput(" ");
+    let text = panel.render(120).join("\n");
+    expect(text).toContain("Full summary:");
+    expect(text).toContain("summary bundle-a");
+    expect(text).toContain("created 2026-12-17T00:00:00.000Z");
+    panel.handleInput("down");
+    text = panel.render(120).join("\n");
+    expect(text).toContain("❯ ▸ 1. upsert global:rule-1 · gotcha");
+    expect(text).toContain("Operation: ↑↓ move · Enter/Space expand");
+    expect(text).toContain("Whole bundle: y/c confirm · r/x reject");
+    panel.handleInput("\r");
+    text = panel.render(120).join("\n");
+    expect(text).toContain("Full description (4/200):");
+    expect(text).toContain("Full content (4/4000):");
+    expect(text).toContain("baseline: absent");
+    panel.handleInput("y");
+    await flush();
+    expect(confirmBundle).toHaveBeenCalledTimes(1);
+    expect(confirmBundle.mock.calls[0]?.[0].id).toBe("bundle-a");
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(panel.bundles).toEqual([]);
+    expect(panel.isFinished).toBe(true);
+    expect(panel.resultMessage).toBe("Confirmed bundle bundle-a");
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a whole bundle with x and keeps blocking state labels visible", async () => {
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const { panel, rejectBundle, done } = makeBundlePanel([entry]);
+    panel.handleInput("x");
+    await flush();
+    expect(rejectBundle).toHaveBeenCalledTimes(1);
+    expect(panel.resultMessage).toBe("Rejected bundle bundle-a");
+    expect(panel.isFinished).toBe(true);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
+  it("blocks invalid, refused and quarantined bundles while allowing quarantine rejection", async () => {
+    const confirmBundle = vi.fn(async () => ({ ok: true, message: "unexpected" }));
+    const rejectBundle = vi.fn(async (entry: PendingBundleEntry) => ({
+      ok: true,
+      message: `Rejected bundle ${entry.id}`,
+    }));
+    const { panel } = makeBundlePanel(
+      [
+        {
+          id: "bundle-bad",
+          state: "invalid",
+          detail: "bundle-bad.json: Invalid JSON",
+          revision: "i",
+          unreadable: true,
+        },
+        {
+          id: "bundle-refused",
+          bundle: makeBundle("bundle-refused", { status: "refused", operations: [] }),
+          state: "refused",
+          detail: "Refused by dream.",
+          revision: "r",
+        },
+        {
+          id: "bundle-q",
+          bundle: makeBundle("bundle-q", { operations: [] }),
+          state: "quarantine",
+          detail: "Quarantine rule secret-assignment: preview",
+          revision: "q",
+        },
+      ],
+      { confirmBundle, rejectBundle },
+    );
+    panel.handleInput("y");
+    await flush();
+    expect(panel.resultMessage).toContain("Bundle bundle-bad is invalid and cannot be confirmed");
+    panel.handleInput("r");
+    await flush();
+    expect(panel.resultMessage).toContain("Bundle bundle-bad is invalid and cannot be rejected");
+    panel.handleInput("down");
+    panel.handleInput("\r");
+    await flush();
+    expect(panel.resultMessage).toContain(
+      "Bundle bundle-refused was already refused; there is nothing to confirm",
+    );
+    panel.handleInput("r");
+    await flush();
+    expect(panel.resultMessage).toContain(
+      "Bundle bundle-refused was already refused; there is nothing to reject",
+    );
+    panel.handleInput("down");
+    panel.handleInput("\r");
+    await flush();
+    expect(panel.resultMessage).toContain("Bundle bundle-q is quarantined");
+    expect(confirmBundle).not.toHaveBeenCalled();
+    expect(rejectBundle).not.toHaveBeenCalled();
+    panel.handleInput("r");
+    await flush();
+    expect(rejectBundle).toHaveBeenCalledTimes(1);
+    expect(panel.resultMessage).toBe("Rejected bundle bundle-q");
+    expect(panel.isFinished).toBe(false);
+  });
+
+  it("surfaces stale/conflict failures and clears the local label after a revision refresh", async () => {
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const confirmBundle = vi.fn(async () => ({
+      ok: false,
+      state: "conflict" as const,
+      message: "Operation 1 is stale: baseline changed. Nothing was applied.",
+    }));
+    const { panel, setEntries } = makeBundlePanel([entry], { confirmBundle });
+    panel.handleInput("\r");
+    await flush();
+    let text = panel.render(120).join("\n");
+    expect(text).toContain("[conflict] bundle-a");
+    expect(text).toContain("Operation 1 is stale: baseline changed. Nothing was applied.");
+    expect(text).toContain("Result: Operation 1 is stale: baseline changed. Nothing was applied.");
+    expect(panel.isFinished).toBe(false);
+    setEntries([
+      {
+        ...entry,
+        revision: "r2",
+        bundle: makeBundle("bundle-a", { updatedAt: "2026-12-17T00:01:00.000Z" }),
+      },
+    ]);
+    await panel.refresh();
+    text = panel.render(120).join("\n");
+    expect(text).toContain("[pending] bundle-a");
+    expect(text).not.toContain("[conflict]");
+    expect(text.split("Result:")[0]).not.toContain("Operation 1 is stale");
+  });
+
+  it("turns thrown bundle actions into an error label and keeps the panel open", async () => {
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const { panel } = makeBundlePanel([entry], {
+      confirmBundle: vi.fn(async () => {
+        throw new Error("lock busy");
+      }),
+    });
+    panel.handleInput("\r");
+    await flush();
+    const text = panel.render(120).join("\n");
+    expect(text).toContain("[error] bundle-a");
+    expect(text).toContain("Proposal bundle bundle-a failed: lock busy");
+    expect(panel.isFinished).toBe(false);
+  });
+
+  it("keeps legacy pending writes selectable alongside bundles", async () => {
+    const bundleEntry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const { panel, confirm, reject } = makePanel([makeItem("legacy-1")], {
+      getBundles: () => [bundleEntry],
+      confirmBundle: vi.fn(async () => ({ ok: true, message: "confirmed bundle" })),
+      rejectBundle: vi.fn(async () => ({ ok: true, message: "rejected bundle" })),
+    });
+    const initial = panel.render(120).join("\n");
+    expect(initial).toContain("Pending review (1 bundle · 1 pending)");
+    expect(initial).toContain("total 1 · shared 0 · local 1");
+    expect(initial).toContain("[pending] bundle-a");
+    expect(initial).toContain("legacy-1");
+    panel.handleInput("down");
+    panel.handleInput("down");
+    panel.handleInput("\r");
+    await flush();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0].id).toBe("legacy-1");
+    expect(reject).not.toHaveBeenCalled();
+    expect(panel.resultMessage).toBe("Confirmed pending write legacy-1");
+    expect(panel.bundles).toHaveLength(1);
+    expect(panel.isFinished).toBe(false);
+  });
+
+  it("refreshes on a timer and reports refresh failures", async () => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.fn(async () => {});
+      const { panel } = makeBundlePanel([], { refresh, refreshIntervalMs: 10 });
+      expect(panel.render(80).join("\n")).toContain("No pending writes.");
+      await vi.advanceTimersByTimeAsync(25);
+      expect(refresh).toHaveBeenCalled();
+      panel.handleInput("\x1b");
+      expect(panel.isFinished).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+    let fail = true;
+    const entry: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const failing = makeBundlePanel([entry], {
+      refresh: vi.fn(async () => {
+        if (fail) throw new Error("disk offline");
+      }),
+    });
+    await failing.panel.refresh();
+    let text = failing.panel.render(120).join("\n");
+    expect(text).toContain("Refresh failed: disk offline");
+    fail = false;
+    failing.setEntries([
+      entry,
+      {
+        id: "bundle-b",
+        bundle: makeBundle("bundle-b"),
+        state: "pending",
+        revision: "r2",
+      },
+    ]);
+    await failing.panel.refresh();
+    text = failing.panel.render(120).join("\n");
+    expect(text).not.toContain("Refresh failed");
+    expect(text).toContain("bundle-b");
+  });
+
+  it("handles mouse selection, double-click expansion and wheel scrolling", () => {
+    const first: PendingBundleEntry = {
+      id: "bundle-a",
+      bundle: makeBundle("bundle-a"),
+      state: "pending",
+      revision: "r1",
+    };
+    const second: PendingBundleEntry = {
+      id: "bundle-b",
+      bundle: makeBundle("bundle-b"),
+      state: "pending",
+      revision: "r2",
+    };
+    const { panel } = makeBundlePanel([first, second], { visibleRows: 40 });
+    let lines = panel.render(120);
+    const secondLine = lines.findIndex((line) => line.includes("bundle-b"));
+    expect(secondLine).toBeGreaterThan(0);
+    expect(
+      panel.handleMouse(
+        createMouseEvent({ type: "click", button: "left", y: secondLine, clickCount: 1 }),
+      ),
+    ).toEqual({ handled: true, render: true });
+    expect(panel.cursor).toBe(2);
+    lines = panel.render(120);
+    const bundleBLine = lines.findIndex((line) => line.includes("bundle-b"));
+    panel.handleMouse(
+      createMouseEvent({ type: "click", button: "left", y: bundleBLine, clickCount: 2 }),
+    );
+    expect(panel.render(120).join("\n")).toContain("Full summary:");
+    expect(
+      panel.handleMouse(createMouseEvent({ type: "wheel", button: "left", wheelDelta: 1 })),
+    ).toEqual({ handled: true, render: true });
   });
 });

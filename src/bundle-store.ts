@@ -260,6 +260,17 @@ export function isProposalBundle(value: unknown): value is ProposalBundle {
   );
 }
 
+export interface BundleInvalidFile {
+  readonly id: string;
+  readonly fileName: string;
+  readonly reason: string;
+}
+
+export interface BundleActiveListing {
+  readonly bundles: ProposalBundle[];
+  readonly invalid: BundleInvalidFile[];
+}
+
 export class BundleStore {
   private dataDir: string;
 
@@ -331,7 +342,52 @@ export class BundleStore {
   }
 
   async listActive(projectKey: string): Promise<ProposalBundle[]> {
-    return this.readDirectory(this.activeDir(projectKey));
+    const listing = await this.listActiveDetailed(projectKey);
+    return listing.bundles;
+  }
+
+  /**
+   * List readable active bundles alongside every `.json` file that could not be
+   * read so callers can surface invalid files instead of hiding them.
+   */
+  async listActiveDetailed(projectKey: string): Promise<BundleActiveListing> {
+    const dir = this.activeDir(projectKey);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { bundles: [], invalid: [] };
+      }
+      throw error;
+    }
+    const bundles: ProposalBundle[] = [];
+    const invalid: BundleInvalidFile[] = [];
+    for (const name of names.sort()) {
+      if (!name.endsWith(".json")) continue;
+      const fileName = name;
+      const id = name.slice(0, -".json".length);
+      const parsed = await this.readActiveFile(join(dir, name));
+      if (!parsed.ok) {
+        invalid.push({ id, fileName, reason: parsed.reason });
+        continue;
+      }
+      const bundle = parsed.value;
+      if (!isSafeBundleId(bundle.id)) {
+        invalid.push({ id, fileName, reason: "Unsafe bundle id" });
+        continue;
+      }
+      if (bundle.id !== id) {
+        invalid.push({ id, fileName, reason: "Bundle file name does not match bundle id" });
+        continue;
+      }
+      if (bundle.projectKey !== projectKey) {
+        invalid.push({ id, fileName, reason: "Bundle belongs to a different project" });
+        continue;
+      }
+      bundles.push(bundle);
+    }
+    return { bundles, invalid };
   }
 
   async listPending(projectKey: string): Promise<ProposalBundle[]> {
@@ -463,21 +519,27 @@ export class BundleStore {
     }
   }
 
-  private async readDirectory(dir: string): Promise<ProposalBundle[]> {
-    let names: string[];
+  private async readActiveFile(
+    path: string,
+  ): Promise<{ ok: true; value: ProposalBundle } | { ok: false; reason: string }> {
+    let text: string;
     try {
-      names = await readdir(dir);
+      text = await readFile(path, "utf8");
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return { ok: false, reason: "Bundle file disappeared" };
+      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
     }
-    const bundles: ProposalBundle[] = [];
-    for (const name of names.sort()) {
-      if (!name.endsWith(".json")) continue;
-      const bundle = await this.readActivePath(join(dir, name));
-      if (bundle !== undefined) bundles.push(bundle);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { ok: false, reason: "Invalid JSON" };
     }
-    return bundles;
+    if (!isProposalBundle(parsed)) {
+      return { ok: false, reason: "Invalid proposal bundle shape" };
+    }
+    return { ok: true, value: parsed };
   }
 
   private async writeAtomic(path: string, content: string): Promise<void> {

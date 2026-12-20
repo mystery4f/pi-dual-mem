@@ -10,12 +10,19 @@
 import { join, relative } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import type { BundleStore } from "../bundle-store.js";
+import {
+  type BundleTransactionOptions,
+  confirmBundle,
+  rejectBundle,
+} from "../bundle-transaction.js";
 import { indexCapacity } from "../capacity.js";
 import { resolveCaptureProject } from "../capture-store.js";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import {
   DEFAULT_CURATE_MAX_PENDING,
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   type DualMemConfig,
 } from "../config.js";
@@ -45,12 +52,19 @@ import {
   pendingCounts,
 } from "../pending.js";
 import {
+  bundleFailureState,
+  loadPendingBundleReview,
+  type PendingBundleEntry,
+  type PendingMeta,
+} from "../pending-bundles.js";
+import {
   effectiveProvenance,
   type ProvenanceLevel,
   type ProvenanceStore,
   provenanceCounts,
   provenanceLabel,
 } from "../provenance.js";
+import type { ProvisionalStore } from "../provisional-store.js";
 import type { QuarantineStore } from "../quarantine.js";
 import {
   persistSessionDomains,
@@ -74,6 +88,8 @@ export interface MemoryCommandOptions {
   readonly quarantine?: QuarantineStore;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
+  readonly bundleStore?: BundleStore;
+  readonly provisionalStore?: ProvisionalStore;
   /** Pull the authoritative shared pending pool before showing or acting on pending views. */
   readonly reconcilePending?: (ctx: ExtensionCommandContext) => Promise<void>;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
@@ -95,6 +111,8 @@ export interface MemoryCommandOptions {
   readonly dreamStateTtlMs?: number;
   /** How often the open dream-view panel re-reads the selected project (ms). */
   readonly dreamViewRefreshMs?: number;
+  /** How often the open pending review panel refreshes while visible (ms). */
+  readonly pendingRefreshMs?: number;
   /** Optional capture/provisional counters shown by `/dual-mem status`. */
   readonly captureStatus?: (ctx: ExtensionCommandContext) => Promise<
     | {
@@ -109,6 +127,9 @@ export interface MemoryCommandOptions {
 
 /** Default refresh interval of the open dream-view panel (ms). */
 const DEFAULT_DREAM_VIEW_REFRESH_MS = 1_000;
+
+/** Default live refresh interval of the open pending review panel (ms). */
+const DEFAULT_PENDING_REFRESH_MS = 1_000;
 
 interface LibraryReport {
   readonly location: MemoryLocation;
@@ -908,28 +929,157 @@ async function showPendingPanel(
   }
   const currentConfig = options.ensureConfig?.();
   const maxPending = currentConfig?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
+  const limits = {
+    description: currentConfig?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT,
+    content: currentConfig?.entryBodyCharLimit ?? DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+  };
+  const bundleStore = options.bundleStore;
+  let projectKey: string | undefined;
+  if (bundleStore !== undefined) {
+    const resolved = await resolveCaptureProject(ctx.cwd, {
+      projectKey: currentConfig?.projectKey,
+      aliases: currentConfig?.projectAliases,
+    }).catch(() => undefined);
+    projectKey = resolved?.projectKey;
+  }
+  let bundleEntries: PendingBundleEntry[] = [];
+  let meta: PendingMeta | undefined;
+  const loadBundles = async (): Promise<void> => {
+    if (bundleStore === undefined || projectKey === undefined) return;
+    try {
+      const listing = await loadPendingBundleReview({
+        projectKey,
+        bundleStore,
+        ...(options.provisionalStore === undefined
+          ? {}
+          : { provisionalStore: options.provisionalStore }),
+        ...(options.quarantine === undefined ? {} : { quarantine: options.quarantine }),
+      });
+      bundleEntries = [...listing.entries];
+      meta = listing.meta;
+    } catch (error) {
+      meta = {
+        ...(meta ?? {}),
+        loadError: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
   await options.reconcilePending?.(ctx).catch(() => undefined);
+  await loadBundles();
   await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
     const render = (): void => {
       (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
+    };
+    const transactionOptions = (): BundleTransactionOptions | undefined => {
+      if (
+        bundleStore === undefined ||
+        projectKey === undefined ||
+        options.userConfigPath === undefined
+      ) {
+        return undefined;
+      }
+      return {
+        ctx,
+        projectKey,
+        bundleStore,
+        userConfigPath: options.userConfigPath,
+        domainStores: options.domainStores,
+        ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+        onConfigChanged: () => {
+          options.ensureConfig?.();
+        },
+      };
     };
     return new PendingPanel({
       theme,
       keybindings,
       getItems: () => pendingWrites.list(),
+      getBundles: () => bundleEntries,
+      getMeta: () => meta,
       confirm: (item) => confirmPendingWrite(options, ctx, item.id),
       reject: (item) => rejectPendingWrite(options, ctx, item.id),
+      confirmBundle: async (entry) => {
+        const txOptions = transactionOptions();
+        if (txOptions === undefined) {
+          return {
+            ok: false,
+            message:
+              "Proposal bundle review is unavailable; no bundle store or config path is configured.",
+          };
+        }
+        if (entry.bundle === undefined) {
+          return {
+            ok: false,
+            message: `Bundle ${entry.id} is invalid and cannot be confirmed.`,
+            state: "invalid",
+          };
+        }
+        const result = await confirmBundle(txOptions, entry.id);
+        if (!result.ok) {
+          return { ok: false, message: result.message, state: bundleFailureState(result) };
+        }
+        const outcome = result.value;
+        let message = `Confirmed bundle ${outcome.bundle.id}: applied ${outcome.applied.length} operation(s), ${outcome.changeCount} change(s) recorded${outcome.configChanged ? ", config updated" : ""}.`;
+        if (outcome.warnings.length > 0) {
+          message += ` Warnings: ${outcome.warnings.join("; ")}`;
+        }
+        if (outcome.configChanged) {
+          try {
+            options.ensureConfig?.();
+            await options.snapshots.refresh(ctx);
+          } catch (error) {
+            message += ` Live refresh failed: ${error instanceof Error ? error.message : String(error)}`;
+          }
+        }
+        return { ok: true, message };
+      },
+      rejectBundle: async (entry) => {
+        const txOptions = transactionOptions();
+        if (txOptions === undefined) {
+          return {
+            ok: false,
+            message:
+              "Proposal bundle review is unavailable; no bundle store or config path is configured.",
+          };
+        }
+        if (entry.bundle === undefined) {
+          return {
+            ok: false,
+            message: `Bundle ${entry.id} is invalid and cannot be rejected.`,
+            state: "invalid",
+          };
+        }
+        const result = await rejectBundle(txOptions, entry.id);
+        if (!result.ok) {
+          return { ok: false, message: result.message, state: bundleFailureState(result) };
+        }
+        return {
+          ok: true,
+          message: `Rejected bundle ${result.value.id}; nothing was written.`,
+        };
+      },
+      refresh: async () => {
+        await options.reconcilePending?.(ctx).catch(() => undefined);
+        await loadBundles();
+      },
+      refreshIntervalMs: Math.max(
+        0,
+        Math.floor(options.pendingRefreshMs ?? DEFAULT_PENDING_REFRESH_MS),
+      ),
       onChanged: async () => {
         await options.reconcilePending?.(ctx).catch(() => undefined);
+        await loadBundles();
         await options.onChanged?.(ctx).catch(() => {});
         render();
       },
       requestRender: render,
       done: () => done(undefined),
       maxPending,
+      limits,
     });
   });
-  if (pendingWrites.list().length === 0) {
+  const hasPendingBundles = bundleEntries.some((entry) => entry.bundle?.status === "pending");
+  if (pendingWrites.list().length === 0 && !hasPendingBundles) {
     ctx.ui.notify("No pending writes.", "info");
   }
 }

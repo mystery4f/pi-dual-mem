@@ -10,6 +10,7 @@ import { hostname as osHostname } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { BundleStore } from "./bundle-store.js";
 import { indexCapacity } from "./capacity.js";
 import {
   type CaptureAppendInput,
@@ -170,6 +171,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const quarantine = new QuarantineStore(config.dataDir);
   const captureStore = new CaptureStore(config.dataDir);
   const provisionalStore = new ProvisionalStore(config.dataDir);
+  const bundleStore = new BundleStore(config.dataDir);
   const coordinatorStore = new DreamCoordinatorStore(config.dataDir);
   const projectStateStore = new DreamProjectStateStore(config.dataDir);
   const manualRequestStore = new DreamManualRequestStore(config.dataDir);
@@ -269,6 +271,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     quarantine.configure(next.dataDir);
     captureStore.configure(next.dataDir);
     provisionalStore.configure(next.dataDir);
+    bundleStore.configure(next.dataDir);
     nightlyStore.configure(next.dataDir);
     coordinatorStore.configure(next.dataDir);
     projectStateStore.configure(next.dataDir);
@@ -1626,6 +1629,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     snapshots,
     changeLog,
     pendingWrites,
+    bundleStore,
+    provisionalStore,
     reconcilePending: async (ctx) => {
       await reconcilePending(ctx);
     },

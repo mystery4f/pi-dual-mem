@@ -1,0 +1,296 @@
+/**
+ * Integration tests for the pending review panel wired to the transactional
+ * proposal bundle backend: whole-bundle confirm/reject, live refresh, stale
+ * conflict surfacing, config refresh and unreadable bundle files.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type BundleOperationInput, BundleStore } from "../../src/bundle-store.js";
+import {
+  type BundleTransactionOptions,
+  createBundleProposal,
+} from "../../src/bundle-transaction.js";
+import { ChangeLog } from "../../src/changes.js";
+import { loadConfig } from "../../src/config.js";
+import { DomainLayout } from "../../src/domain-store.js";
+import { DomainStores } from "../../src/domain-stores.js";
+import piDualMemExtension from "../../src/index.js";
+import { seedUserConfig } from "../support/config.js";
+import { createFakeContext, createFakePi } from "../support/fake-pi.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+const PROJECT_KEY = "bundle-panel-project";
+
+interface PanelHandle {
+  render(width: number): string[];
+  handleInput(data: string): void;
+  refresh(): Promise<void>;
+  readonly isFinished: boolean;
+  readonly resultMessage: string | undefined;
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-bundle-panel-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const { agentDir, configPath: userConfigPath } = await seedUserConfig(root, {
+    dataDir,
+    project: { key: PROJECT_KEY },
+  });
+  const config = loadConfig({ agentDir, cwd: root });
+  const layout = new DomainLayout({
+    dataDir: config.dataDir,
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+    keyOptions: { projectKey: config.projectKey, aliases: config.projectAliases },
+    activeDomains: config.activeDomains,
+    definedDomains: config.domainDefinitions,
+  });
+  const domainStores = new DomainStores({
+    layout,
+    globalEntriesDir: join(config.dataDir, "global", "entries"),
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+  });
+  const bundleStore = new BundleStore(config.dataDir);
+  const changeLog = new ChangeLog(config.dataDir);
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
+  const ctx = createFakeContext({ cwd: root, sessionId: "bundle-panel-session" });
+  const options: BundleTransactionOptions = {
+    ctx: ctx as unknown as ExtensionCommandContext,
+    projectKey: PROJECT_KEY,
+    dataDir: config.dataDir,
+    bundleStore,
+    userConfigPath,
+    domainStores,
+    changeLog,
+  };
+  return {
+    root,
+    dataDir,
+    agentDir,
+    userConfigPath,
+    config,
+    domainStores,
+    bundleStore,
+    changeLog,
+    fake,
+    ctx,
+    options,
+  };
+}
+
+async function createBundle(
+  env: Awaited<ReturnType<typeof setup>>,
+  summary: string,
+  operations: BundleOperationInput[],
+): Promise<string> {
+  const created = await createBundleProposal(env.options, { summary, operations });
+  if (!created.ok) throw new Error(created.message);
+  return created.value.id;
+}
+
+async function openPending(env: Awaited<ReturnType<typeof setup>>) {
+  const command = env.fake.commands.get("dual-mem") as {
+    handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
+  };
+  const start = env.ctx.testUi.customComponents.length;
+  const running = command.handler("pending", env.ctx as unknown as ExtensionCommandContext);
+  await vi.waitFor(() => expect(env.ctx.testUi.customComponents.length).toBeGreaterThan(start), {
+    timeout: 5_000,
+  });
+  const panel = env.ctx.testUi.customComponents[start] as PanelHandle;
+  return { panel, running };
+}
+
+async function listEntryFiles(dataDir: string): Promise<string[]> {
+  const names = await readdir(join(dataDir, "global", "entries")).catch(() => [] as string[]);
+  return names.filter((name) => name.endsWith(".md"));
+}
+
+describe("pending review bundle panel", () => {
+  it("shows a bundle card and confirms the whole bundle through the transaction backend", async () => {
+    const env = await setup();
+    const id = await createBundle(env, "Add pnpm rule", [
+      {
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "pnpm-rule",
+        description: "pnpm preference",
+        content: "use pnpm",
+      },
+    ]);
+    const { panel, running } = await openPending(env);
+    const rendered = panel.render(120).join("\n");
+    expect(rendered).toContain("Pending review (1 bundle · 0 pending)");
+    expect(rendered).toContain(`[pending] ${id} Add pnpm rule`);
+    expect(rendered).toContain("1. upsert global:pnpm-rule · convention");
+    expect(rendered).toContain("creates a new entry · baseline absent");
+    expect(rendered).toContain("Bundle: ↑↓ move · Enter/y confirm · r/x reject");
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
+    expect(panel.resultMessage).toContain(`Confirmed bundle ${id}`);
+    expect(panel.resultMessage).toContain("applied 1 operation(s)");
+    await running;
+    const files = await listEntryFiles(env.dataDir);
+    expect(files).toHaveLength(1);
+    const content = await readFile(join(env.dataDir, "global", "entries", files[0] ?? ""), "utf8");
+    expect(content).toContain("use pnpm");
+    expect(await env.bundleStore.get(PROJECT_KEY, id)).toBeUndefined();
+    expect(env.ctx.testUi.notifications.at(-1)?.message).toBe("No pending writes.");
+  });
+
+  it("rejects the whole bundle with r without writing an entry", async () => {
+    const env = await setup();
+    const id = await createBundle(env, "Reject me", [
+      {
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "rejected-rule",
+        content: "never written",
+      },
+    ]);
+    const { panel, running } = await openPending(env);
+    panel.handleInput("r");
+    await vi.waitFor(() => expect(panel.resultMessage).toContain(`Rejected bundle ${id}`), {
+      timeout: 5_000,
+    });
+    expect(panel.render(140).join("\n")).toContain(`[refused] ${id}`);
+    expect(panel.isFinished).toBe(false);
+    panel.handleInput("\x1b");
+    await running;
+    expect(await listEntryFiles(env.dataDir)).toEqual([]);
+    expect((await env.bundleStore.get(PROJECT_KEY, id))?.status).toBe("refused");
+  });
+
+  it("refreshes live while open when a new bundle appears", async () => {
+    const env = await setup();
+    const { panel, running } = await openPending(env);
+    expect(panel.render(120).join("\n")).toContain("No pending writes.");
+    const id = await createBundle(env, "Late bundle", [
+      {
+        action: "upsert",
+        scope: "global",
+        category: "gotcha",
+        name: "late-entry",
+        content: "late body",
+      },
+    ]);
+    await vi.waitFor(
+      () => expect(panel.render(120).join("\n")).toContain(`[pending] ${id} Late bundle`),
+      { timeout: 5_000 },
+    );
+    expect(panel.render(120).join("\n")).toContain("Pending review (1 bundle · 0 pending)");
+    expect(panel.isFinished).toBe(false);
+    panel.handleInput("\x1b");
+    await running;
+  });
+
+  it("surfaces a stale baseline error and keeps the conflicting bundle open", async () => {
+    const env = await setup();
+    const id = await createBundle(env, "Conflicting bundle", [
+      {
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "conflict-entry",
+        content: "from bundle",
+      },
+    ]);
+    const upsert = env.fake.tools.get("dual_mem_upsert");
+    const direct = await upsert?.execute(
+      "direct-write",
+      {
+        scope: "global",
+        category: "convention",
+        name: "conflict-entry",
+        content: "direct write",
+      },
+      undefined,
+      undefined,
+      env.ctx,
+    );
+    expect(direct?.isError).not.toBe(true);
+    const { panel, running } = await openPending(env);
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.resultMessage).toContain("is stale"), {
+      timeout: 5_000,
+    });
+    const rendered = panel.render(140).join("\n");
+    expect(rendered).toContain(`[stale] ${id}`);
+    expect(rendered).toContain("Nothing was applied");
+    expect(rendered).toContain("Result:");
+    expect(panel.isFinished).toBe(false);
+    const files = await listEntryFiles(env.dataDir);
+    expect(files).toHaveLength(1);
+    const content = await readFile(join(env.dataDir, "global", "entries", files[0] ?? ""), "utf8");
+    expect(content).toContain("direct write");
+    expect(content).not.toContain("from bundle");
+    panel.handleInput("\x1b");
+    await running;
+  });
+
+  it("confirms a create_domain bundle and refreshes user and project config", async () => {
+    const env = await setup();
+    const id = await createBundle(env, "Create bundle domain", [
+      { action: "create_domain", name: "bundle-domain", description: "Bundle domain" },
+    ]);
+    const { panel, running } = await openPending(env);
+    expect(panel.render(120).join("\n")).toContain("create_domain bundle-domain");
+    panel.handleInput("\r");
+    await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
+    expect(panel.resultMessage).toContain(`Confirmed bundle ${id}`);
+    expect(panel.resultMessage).toContain("config updated");
+    expect(panel.resultMessage).not.toContain("Live refresh failed");
+    await running;
+    const userConfig = JSON.parse(await readFile(env.userConfigPath, "utf8")) as {
+      domains?: { definitions?: Record<string, string> };
+    };
+    expect(userConfig.domains?.definitions?.["bundle-domain"]).toBe("Bundle domain");
+    const projectConfig = JSON.parse(
+      await readFile(join(env.root, ".pi", "pi-dual-mem.json"), "utf8"),
+    ) as { domains?: { active?: string[] } };
+    expect(projectConfig.domains?.active).toContain("bundle-domain");
+  });
+
+  it("surfaces unreadable active bundle files and blocks confirmation", async () => {
+    const env = await setup();
+    await mkdir(env.bundleStore.activeDir(PROJECT_KEY), { recursive: true });
+    await writeFile(
+      join(env.bundleStore.activeDir(PROJECT_KEY), "bundle-broken.json"),
+      "{bad json",
+      "utf8",
+    );
+    const { panel, running } = await openPending(env);
+    const rendered = panel.render(140).join("\n");
+    expect(rendered).toContain("[invalid] bundle-broken");
+    expect(rendered).toContain("bundle-broken.json");
+    panel.handleInput("\r");
+    await flush();
+    expect(panel.resultMessage).toContain(
+      "Bundle bundle-broken is invalid and cannot be confirmed",
+    );
+    panel.handleInput("\x1b");
+    await running;
+  });
+});
