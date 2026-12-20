@@ -9,6 +9,7 @@ import type { CaptureRecord } from "../../src/capture-store.js";
 import {
   buildDreamPrompt,
   computeDeterministicFindings,
+  DREAM_MAX_REPORT_CHARS,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
   validateDreamOutput,
@@ -422,6 +423,44 @@ describe("dream output validation", () => {
       validationOptions,
     );
     expect(result.ok).toBe(false);
+  });
+
+  it("accepts report-only legacy output as empty proposals", () => {
+    const result = validateDreamOutput(
+      JSON.stringify({ report: "Nothing worth proposing." }),
+      validationOptions,
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.report).toBe("Nothing worth proposing.");
+    expect(result.proposals).toEqual([]);
+  });
+
+  it("rejects malformed report-only shapes, extra keys and non-array candidates", () => {
+    expect(validateDreamOutput(JSON.stringify({ report: "" }), validationOptions).ok).toBe(false);
+    expect(validateDreamOutput(JSON.stringify({ report: "   " }), validationOptions).ok).toBe(
+      false,
+    );
+    expect(
+      validateDreamOutput(
+        JSON.stringify({ report: "x".repeat(DREAM_MAX_REPORT_CHARS + 1) }),
+        validationOptions,
+      ).ok,
+    ).toBe(false);
+    expect(validateDreamOutput(JSON.stringify({ report: 7 }), validationOptions).ok).toBe(false);
+    expect(validateDreamOutput(JSON.stringify({ candidates: [] }), validationOptions).ok).toBe(
+      false,
+    );
+    expect(
+      validateDreamOutput(JSON.stringify({ report: "r", extra: true }), validationOptions).ok,
+    ).toBe(false);
+    expect(
+      validateDreamOutput(JSON.stringify({ report: "r", candidates: "nope" }), validationOptions)
+        .ok,
+    ).toBe(false);
+    expect(
+      validateDreamOutput(JSON.stringify({ report: "r", candidates: [{}] }), validationOptions).ok,
+    ).toBe(false);
   });
 
   it("injects limited sanitized user rejections and policy refusals with anti-repeat guidance", () => {

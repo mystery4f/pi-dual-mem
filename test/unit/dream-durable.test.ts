@@ -578,6 +578,25 @@ describe("pi-durable dream adapter", () => {
     }
   });
 
+  it("accepts report-only legacy JSON with empty proposals", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => '{"report":"Report only."}');
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      const result = await runtime.executor.run(input);
+      expect(result.report).toBe("Report only.");
+      expect(result.proposals).toEqual([]);
+      expect(fake.calls).toHaveLength(1);
+    } finally {
+      await runtime.close();
+    }
+  });
+
   it("retries provider failures and succeeds on the third attempt", async () => {
     const directory = await tempDir();
     const fake = fakeModels((index) => (index < 2 ? new Error("temporary outage") : validReply));

@@ -59,6 +59,7 @@
 ```
 
 - `report` 非空且不超过 8,000 字符；`candidates` 最多 10 条。
+- 仅含 `report` 键的 JSON 等价于 `candidates: []`；多余顶层键、非数组 `candidates` 或格式错误的候选仍拒绝整个响应。
 - `action` 只允许 `upsert` / `delete`；未知键、缺字段、多余字段一律拒绝整个响应（与旧模型整理相同的严格校验）。
 - `upsert` 校验 scope、domain、category、name、description、content 的上限，且共享域必须已定义并处于激活状态；`delete` 的 `name` 必须在目标库存在。
 - `reason` 可选，最多 200 字符；只用于展示，不写入条目。

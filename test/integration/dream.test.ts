@@ -183,6 +183,25 @@ describe("manual dream integration", () => {
     );
   });
 
+  it("accepts report-only legacy output without candidates", async () => {
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(async () => '{"report":"Only a report."}'),
+    });
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
+    expect(result.type).toBe("info");
+    expect(result.message).toContain("Dream report:");
+    const files = await listFiles(dataDir);
+    const report = files.find(
+      (file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md"),
+    );
+    expect(report).toBeDefined();
+    expect(await readFile(report ?? "", "utf8")).toContain("Only a report.");
+    const status = await runCommand(fake, ctx, "status");
+    expect(status.message).not.toContain("dream upsert");
+  });
+
   it("writes a report, queues a candidate and confirms it through the normal write path", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
@@ -511,6 +530,78 @@ describe("manual dream integration", () => {
       contextWindow: 100_000,
       maxTokens: 8_192,
     };
+
+    it("runs a report-only legacy answer through pi-durable and writes the report", async () => {
+      const registry = {
+        getAll: () => [durableModel],
+        find: (provider: string, id: string) =>
+          provider === durableModel.provider && id === durableModel.id ? durableModel : undefined,
+        getModelsOfType: () => [],
+        getModelOfType: () => undefined,
+        refresh: async () => ({}),
+        getAvailable: () => [durableModel],
+        stream: () => {
+          throw new Error("not used");
+        },
+        complete: async () => {
+          throw new Error("not used");
+        },
+        streamSimple: (requested: { provider: string; id: string }) => {
+          const answer = {
+            role: "assistant",
+            content: [{ type: "text", text: '{"report":"Report-only durable run."}' }],
+            api: "openai-completions",
+            provider: requested.provider,
+            model: requested.id,
+            usage: {
+              input: 1,
+              output: 1,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 2,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: "stop",
+            timestamp: Date.now(),
+          };
+          return {
+            async *[Symbol.asyncIterator]() {
+              yield { type: "start", partial: answer };
+              yield { type: "done", reason: "stop", message: answer };
+            },
+            async result() {
+              return answer;
+            },
+          };
+        },
+      };
+      const { dataDir, fake, ctx } = await setup({ ...DEFAULT_DREAM_MODEL });
+      Object.assign(ctx, { modelRegistry: registry });
+      const started = await runCommand(fake, ctx, "dream-run");
+      expect(started.message).toContain("Dream started");
+      const deadline = Date.now() + 15_000;
+      let notice: { message: string } | undefined;
+      while (Date.now() < deadline) {
+        notice = ctx.testUi.notifications.find(
+          (item) =>
+            item.message.includes("Dream report:") || item.message.includes("Dream failed:"),
+        );
+        if (notice !== undefined) break;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      expect(notice?.message).toContain("Dream report:");
+      const files = await listFiles(dataDir);
+      const report = files.find(
+        (file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md"),
+      );
+      expect(report).toBeDefined();
+      expect(await readFile(report ?? "", "utf8")).toContain("Report-only durable run.");
+      const status = await runCommand(fake, ctx, "status");
+      expect(status.message).not.toContain("dream upsert");
+      expect(
+        (await listFiles(join(dataDir, "provisional"))).filter((file) => file.endsWith(".json")),
+      ).toEqual([]);
+    });
 
     it("fails closed with an actionable error when the durable runtime cannot open", async () => {
       const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
