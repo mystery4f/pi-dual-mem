@@ -13,6 +13,7 @@ import type {
   EntryRecord,
   Harness,
   HarnessOptions,
+  Tx,
 } from "@earendil-works/pi-durable";
 import type { DreamModelConfig } from "./config.js";
 import {
@@ -232,6 +233,16 @@ export async function openDurableDreamRuntime(
     );
     harness.resume();
 
+    let commitTail: Promise<void> = Promise.resolve();
+    const enqueueCommit = <T>(change: (tx: Tx) => T | Promise<T>): Promise<T> => {
+      const result = commitTail.then(() => harness.commit(change, context));
+      commitTail = result.then(
+        () => undefined,
+        () => undefined,
+      );
+      return result;
+    };
+
     const docToken = durable.defineDoc<DreamRuntimeDoc>({
       kind: "pi-dual-mem.dream-runtime",
       version: 1,
@@ -276,10 +287,10 @@ export async function openDurableDreamRuntime(
           context,
         );
         const conversationId = conversation.id;
-        await harness.commit(async (tx) => {
+        await enqueueCommit(async (tx) => {
           const current = await tx.doc(docToken);
           current.projects[options.projectKey] = Number(conversationId);
-        }, context);
+        });
         return conversation;
       }
       await conversation.waitForIdle(context);
@@ -376,10 +387,10 @@ export async function openDurableDreamRuntime(
         return readCheckpoint(document.checkpoints[projectKey], projectKey);
       },
       save: async (projectKey: string, checkpoint: DreamCheckpoint): Promise<void> => {
-        await harness.commit(async (tx) => {
+        await enqueueCommit(async (tx) => {
           const document = await tx.doc(docToken);
           document.checkpoints[projectKey] = JSON.stringify(checkpoint);
-        }, context);
+        });
       },
     };
 
@@ -392,10 +403,10 @@ export async function openDurableDreamRuntime(
         if (typeof value === "string" || typeof value === "number") fields[key] = value;
       }
       try {
-        await harness.commit(async (tx) => {
+        await enqueueCommit(async (tx) => {
           const document = await tx.doc(docToken);
           document.progress = fields;
-        }, context);
+        });
       } catch {
         // The dream outcome itself is unaffected; the panel keeps the last value.
       }
@@ -422,6 +433,7 @@ export async function openDurableDreamRuntime(
       progressRecord: { record: recordProgress },
       checkpointStore,
       close: async () => {
+        await commitTail;
         await harness.close(context);
       },
     };

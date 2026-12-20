@@ -1,6 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Context } from "@earendil-works/chord/context";
+import type { CommitOptions, Tx } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type DreamCheckpoint,
@@ -43,6 +45,88 @@ const input: DreamRunInput = {
   candidateSummaries: [],
   checkpoint,
 };
+
+interface CommitProbe {
+  active: number;
+  maxActive: number;
+  delayMs: number;
+  failNext: boolean;
+  calls: number;
+}
+
+function observedLoader(probe: CommitProbe): (specifier: string) => Promise<unknown> {
+  return async (specifier: string) => {
+    if (specifier === "@earendil-works/pi-durable") {
+      const durable = await import("@earendil-works/pi-durable");
+      return {
+        ...durable,
+        Harness: {
+          open: async (...args: Parameters<typeof durable.Harness.open>) => {
+            const harness = await durable.Harness.open(...args);
+            const originalCommit = harness.commit;
+            harness.commit = async <T>(
+              change: (tx: Tx) => T | Promise<T>,
+              context: Context,
+              options?: CommitOptions,
+            ): Promise<T> => {
+              probe.calls += 1;
+              probe.active += 1;
+              probe.maxActive = Math.max(probe.maxActive, probe.active);
+              try {
+                if (probe.delayMs > 0) {
+                  await new Promise((resolve) => setTimeout(resolve, probe.delayMs));
+                }
+                if (probe.failNext) {
+                  probe.failNext = false;
+                  throw new Error("injected durable commit failure");
+                }
+                return (await originalCommit.call(harness, change, context, options)) as T;
+              } finally {
+                probe.active -= 1;
+              }
+            };
+            return harness;
+          },
+        },
+      };
+    }
+    if (specifier === "@earendil-works/pi-durable/storage/jsonl/node") {
+      return import("@earendil-works/pi-durable/storage/jsonl/node");
+    }
+    if (specifier === "@earendil-works/chord/context") {
+      return import("@earendil-works/chord/context");
+    }
+    throw new Error(`Unexpected durable module: ${specifier}`);
+  };
+}
+
+async function readJsonlSequences(directory: string): Promise<Map<string, number[]>> {
+  const sequences = new Map<string, number[]>();
+  const files = (await readdir(directory)).filter((name) => name.endsWith(".jsonl")).sort();
+  for (const file of files) {
+    const lines = (await readFile(join(directory, file), "utf8"))
+      .split("\n")
+      .filter((line) => line.trim() !== "");
+    const seqs = lines.map((line) => {
+      const record = JSON.parse(line) as { seq?: unknown };
+      expect(typeof record.seq, file).toBe("number");
+      return record.seq as number;
+    });
+    sequences.set(file, seqs);
+  }
+  return sequences;
+}
+
+function expectStrictlyIncreasingSequences(sequences: Map<string, number[]>): void {
+  expect(sequences.size).toBeGreaterThan(0);
+  for (const [file, seqs] of sequences) {
+    expect(seqs.length, file).toBeGreaterThan(0);
+    expect(new Set(seqs).size, file).toBe(seqs.length);
+    for (let index = 1; index < seqs.length; index += 1) {
+      expect(seqs[index], `${file} line ${index + 1}`).toBeGreaterThan(seqs[index - 1] ?? 0);
+    }
+  }
+}
 
 interface FakeCall {
   readonly model: { provider: string; id: string };
@@ -355,6 +439,121 @@ describe("pi-durable dream adapter", () => {
       expect(streamSignal?.aborted).toBe(true);
     } finally {
       await runtime.close();
+    }
+  });
+
+  it("serializes overlapping dream progress commits without JSONL sequence collisions", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const probe: CommitProbe = { active: 0, maxActive: 0, delayMs: 2, failNext: false, calls: 0 };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      loader: observedLoader(probe),
+    });
+    const progress = runtime.progressRecord;
+    expect(progress).toBeDefined();
+    if (progress === undefined) {
+      await runtime.close();
+      return;
+    }
+    try {
+      await Promise.all([
+        ...Array.from({ length: 8 }, (_, index) =>
+          progress.record({ outcome: "running", stage: "scanning", scanned: index }),
+        ),
+        runtime.checkpointStore.save("project", checkpoint),
+      ]);
+    } finally {
+      await runtime.close();
+    }
+    expect(probe.calls).toBe(9);
+    expect(probe.maxActive).toBe(1);
+    expectStrictlyIncreasingSequences(await readJsonlSequences(directory));
+    const loaded = await loadDreamViewProject(directory);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.progress).toEqual({
+      outcome: "running",
+      stage: "scanning",
+      scanned: 7,
+      updatedAt: expect.any(String),
+    });
+  });
+
+  it("keeps a failed progress commit from poisoning later durable commits", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const probe: CommitProbe = { active: 0, maxActive: 0, delayMs: 0, failNext: true, calls: 0 };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      loader: observedLoader(probe),
+    });
+    const progress = runtime.progressRecord;
+    expect(progress).toBeDefined();
+    if (progress === undefined) {
+      await runtime.close();
+      return;
+    }
+    try {
+      await expect(
+        progress.record({ outcome: "running", stage: "scanning", scanned: 1 }),
+      ).resolves.toBeUndefined();
+      await progress.record({ outcome: "running", stage: "scanning", scanned: 2 });
+      await runtime.checkpointStore.save("project", checkpoint);
+    } finally {
+      await runtime.close();
+    }
+    expect(probe.calls).toBe(3);
+    expectStrictlyIncreasingSequences(await readJsonlSequences(directory));
+    const loaded = await loadDreamViewProject(directory);
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.progress?.scanned).toBe(2);
+    const reopened = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      expect(await reopened.checkpointStore.load("project")).toEqual(checkpoint);
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it("waits for queued commits before closing the durable runtime", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const probe: CommitProbe = { active: 0, maxActive: 0, delayMs: 10, failNext: false, calls: 0 };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      loader: observedLoader(probe),
+    });
+    const save = runtime.checkpointStore.save("project", checkpoint);
+    const close = runtime.close();
+    await Promise.all([save, close]);
+    expect(probe.maxActive).toBe(1);
+    expectStrictlyIncreasingSequences(await readJsonlSequences(directory));
+    const reopened = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      expect(await reopened.checkpointStore.load("project")).toEqual(checkpoint);
+    } finally {
+      await reopened.close();
     }
   });
 });
