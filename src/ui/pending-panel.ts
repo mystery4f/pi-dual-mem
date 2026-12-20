@@ -181,6 +181,10 @@ const STATE_ORDER: readonly PendingBundleState[] = [
   "error",
 ];
 
+function isHistoryState(state: PendingBundleState): boolean {
+  return state === "applied" || state === "rejected" || state === "refused";
+}
+
 function stateColor(
   state: PendingBundleState,
 ): "success" | "muted" | "warning" | "error" | "accent" {
@@ -505,7 +509,9 @@ export class PendingPanel implements Component {
     const muted = (text: string): string => this.options.theme.fg("muted", text);
     const cards = this.cards();
     const bundleCount = cards.filter((card) => card.kind === "bundle").length;
-    const singleCount = cards.filter((card) => card.kind === "single").length;
+    const singleCount = cards.filter(
+      (card) => card.kind === "single" && this.displayCard(card).state === "pending",
+    ).length;
     const titleText =
       bundleCount === 0
         ? `Pending writes (${singleCount})`
@@ -871,8 +877,11 @@ export class PendingPanel implements Component {
       }
     }
 
-    const actionHint =
-      card.kind === "bundle" ? "y confirm bundle · r reject" : "y confirm · r reject";
+    const actionHint = isHistoryState(this.displayCard(card).state)
+      ? "history · read-only"
+      : card.kind === "bundle"
+        ? "y confirm bundle · r reject"
+        : "y confirm · r reject";
     lines.push({
       text: truncateToWidth(
         `  ${muted(`[${actionHint}] [Enter ${expanded ? "collapse" : "expand"}]`)}`,
@@ -1086,7 +1095,7 @@ export class PendingPanel implements Component {
               ...(entry === undefined ? {} : { entry }),
               ...(legacy === undefined ? {} : { legacy }),
             };
-      if (item.status !== "pending" && entry === undefined && legacy === undefined) continue;
+
       cards.push(this.cardFromReview(item, source, entry, legacy));
       seen.add(item.id);
     }
@@ -1338,7 +1347,8 @@ export class PendingPanel implements Component {
     }
     this.requestRender();
     const allOk = results.every((entry) => entry.outcome.ok);
-    if (this.cards().length === 0 && allOk) this.finish();
+    const hasUnresolved = this.cards().some((card) => this.displayCard(card).state !== "applied");
+    if (!hasUnresolved && allOk) this.finish();
   }
 
   private async executeCard(
@@ -1423,7 +1433,7 @@ export class PendingPanel implements Component {
       return `${label} ${card.id} was already applied; there is nothing to ${action}.`;
     }
     if (display.state === "quarantine" && action === "confirm") {
-      return `Bundle ${card.id} is quarantined by the memory safety scan; reject it or review the source before confirming.`;
+      return `${label} ${card.id} is quarantined by the memory safety scan; reject it or review the source before confirming.`;
     }
     return undefined;
   }

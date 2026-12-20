@@ -20,6 +20,7 @@ import { loadConfig } from "../../src/config.js";
 import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import piDualMemExtension from "../../src/index.js";
+import { ReviewStore, reviewOperationFromBundle } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 
@@ -182,6 +183,10 @@ describe("pending review bundle panel", () => {
     await running;
     expect(await listEntryFiles(env.dataDir)).toEqual([]);
     expect((await env.bundleStore.get(PROJECT_KEY, id))?.status).toBe("refused");
+    expect((await new ReviewStore(env.dataDir).get(PROJECT_KEY, id))?.decision).toMatchObject({
+      outcome: "rejected",
+      by: "user",
+    });
   });
 
   it("refreshes live while open when a new bundle appears", async () => {
@@ -334,5 +339,115 @@ describe("pending review bundle panel", () => {
     );
     panel.handleInput("\x1b");
     await running;
+  });
+
+  it("renders canonical-only review items and confirms them through the review store", async () => {
+    const env = await setup();
+    const store = new ReviewStore(env.dataDir);
+    const saved = await store.savePending(PROJECT_KEY, {
+      schema: 2,
+      id: "canonical-confirm",
+      projectKey: PROJECT_KEY,
+      kind: "single",
+      revision: "r1",
+      signature: "sig-canonical-confirm",
+      title: "Canonical rule",
+      summary: "Canonical rule",
+      source: { kind: "dream" },
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
+      operations: [
+        reviewOperationFromBundle({
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "canonical-rule",
+          description: "desc",
+          content: "body",
+          baseline: "absent",
+        }),
+      ],
+      status: "pending",
+    });
+    expect(saved.ok).toBe(true);
+    const { panel, running } = await openPending(env);
+    const rendered = panel.render(120).join("\n");
+    expect(rendered).toContain("[pending] canonical-confirm upsert global:canonical-rule");
+    panel.handleInput("y");
+    await vi.waitFor(
+      () => expect(panel.resultMessage).toContain("Confirmed review item canonical-confirm"),
+      { timeout: 5_000 },
+    );
+    expect(panel.isFinished).toBe(true);
+    await running;
+    expect((await store.get(PROJECT_KEY, "canonical-confirm"))?.decision).toMatchObject({
+      outcome: "confirmed",
+      by: "user",
+    });
+  });
+
+  it("rejects canonical-only review items with a reason and renders the history decision", async () => {
+    const env = await setup();
+    const store = new ReviewStore(env.dataDir);
+    const saved = await store.savePending(PROJECT_KEY, {
+      schema: 2,
+      id: "canonical-reject",
+      projectKey: PROJECT_KEY,
+      kind: "single",
+      revision: "r1",
+      signature: "sig-canonical-reject",
+      title: "Rejected rule",
+      summary: "Rejected rule",
+      source: { kind: "dream" },
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
+      operations: [
+        reviewOperationFromBundle({
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "rejected-rule",
+          description: "desc",
+          content: "body",
+          baseline: "absent",
+        }),
+      ],
+      status: "pending",
+    });
+    expect(saved.ok).toBe(true);
+    const first = await openPending(env);
+    first.panel.handleInput("r");
+    first.panel.handleInput("1");
+    for (const character of "already covered") first.panel.handleInput(character);
+    first.panel.handleInput("\r");
+    await vi.waitFor(
+      () => expect(first.panel.resultMessage).toContain("Rejected review item canonical-reject"),
+      { timeout: 5_000 },
+    );
+    expect(first.panel.isFinished).toBe(false);
+    first.panel.handleInput("\x1b");
+    await first.running;
+    expect((await store.get(PROJECT_KEY, "canonical-reject"))?.decision).toMatchObject({
+      outcome: "rejected",
+      by: "user",
+      code: "duplicate",
+      note: "already covered",
+    });
+
+    const second = await openPending(env);
+    const historyView = second.panel.render(120).join("\n");
+    expect(historyView).toContain("[rejected] canonical-reject");
+    second.panel.handleInput("\r");
+    let expanded = second.panel.render(120).join("\n");
+    for (let attempt = 0; attempt < 4 && !expanded.includes("decision:"); attempt += 1) {
+      second.panel.handleInput("\x1b[6~");
+      expanded = second.panel.render(120).join("\n");
+    }
+    expect(expanded).toContain("decision:");
+    expect(expanded).toContain("rejected");
+    expect(expanded).toContain("duplicate");
+    expect(expanded).toContain("already covered");
+    second.panel.handleInput("\x1b");
+    await second.running;
   });
 });

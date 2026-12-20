@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ProposalBundle } from "../../src/bundle-store.js";
 import type { PendingWrite } from "../../src/pending.js";
 import type { PendingBundleEntry } from "../../src/pending-bundles.js";
+import type { ReviewItem } from "../../src/review-store.js";
 import {
   PendingPanel,
   type PendingPanelKeybindings,
@@ -513,6 +514,46 @@ describe("PendingPanel proposal bundles", () => {
     expect(rejectBundle).toHaveBeenCalledTimes(1);
     expect(panel.resultMessage).toBe("Rejected bundle bundle-q");
     expect(panel.isFinished).toBe(false);
+  });
+
+  it("labels quarantined single review items as Item in blocked messages", async () => {
+    const confirmReviewItem = vi.fn(async () => ({ ok: true, message: "unexpected" }));
+    const item: ReviewItem = {
+      schema: 2,
+      id: "single-q",
+      projectKey: "project-q",
+      kind: "single",
+      revision: "r1",
+      signature: "sig-single-q",
+      title: "Quarantined single",
+      summary: "Quarantined single",
+      source: { kind: "dream" },
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "quarantined-rule",
+          description: "desc",
+          content: "body",
+          baseline: "absent",
+          diff: { added: 1, removed: 0, summary: "new content" },
+        },
+      ],
+      status: "pending",
+      quarantine: "unsafe text",
+      risks: ["quarantine"],
+    };
+    const { panel } = makePanel([], {
+      getReviewItems: () => [item],
+      confirmReviewItem,
+    });
+    panel.handleInput("y");
+    await flush();
+    expect(panel.resultMessage).toContain("Item single-q is quarantined");
+    expect(confirmReviewItem).not.toHaveBeenCalled();
   });
 
   it("surfaces stale/conflict failures and clears the local label after a revision refresh", async () => {
