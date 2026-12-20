@@ -1,0 +1,908 @@
+/**
+ * Read-only health check behind `/dual-mem doctor`: collects OK/WARN/FAIL
+ * findings with paths and next-step commands without mutating any file or
+ * calling a model/provider.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { BundleStore } from "./bundle-store.js";
+import { CAPTURE_MAX_ACTIVE_PER_PROJECT, type CaptureStore } from "./capture-store.js";
+import type { ChangeLog } from "./changes.js";
+import { isChangeRecord } from "./changes.js";
+import { DEFAULT_CAPTURE_WINDOW, type DualMemConfig } from "./config.js";
+import { DREAM_COORDINATOR_TTL_MS, type DreamCoordinatorStore } from "./dream-coordinator.js";
+import type { NightlyScheduleStore } from "./dream-nightly.js";
+import type { SessionEndDreamStateStore } from "./dream-session-end.js";
+import type { DreamManualRequestStore, DreamProjectStateStore } from "./dream-state.js";
+import { loadDreamViewProject } from "./dream-view.js";
+import { EntryStore } from "./entry-store.js";
+import type { PendingWrites } from "./pending.js";
+import { encodeProjectKey } from "./project-key.js";
+import type { ProvenanceStore } from "./provenance.js";
+import type { ProvisionalStore } from "./provisional-store.js";
+import type { QuarantineStore } from "./quarantine.js";
+import { isReviewItem, type ReviewStore } from "./review-store.js";
+import type { UsageStore } from "./usage.js";
+
+export type DoctorStatus = "OK" | "WARN" | "FAIL";
+
+export interface DoctorFinding {
+  readonly check: string;
+  readonly status: DoctorStatus;
+  readonly message: string;
+  readonly path?: string;
+  readonly next?: string;
+}
+
+export interface DoctorReport {
+  readonly findings: readonly DoctorFinding[];
+  readonly counts: { readonly ok: number; readonly warn: number; readonly fail: number };
+  /** False when any finding is FAIL. */
+  readonly ok: boolean;
+}
+
+export interface DoctorOptions {
+  readonly config: DualMemConfig;
+  readonly projectKey: string;
+  readonly userConfigPath?: string;
+  readonly projectConfigPath?: string;
+  readonly now?: () => Date;
+  readonly changeLog?: ChangeLog;
+  readonly usage?: UsageStore;
+  readonly provenance?: ProvenanceStore;
+  readonly quarantine?: QuarantineStore;
+  readonly pendingWrites?: PendingWrites;
+  readonly reviewStore?: ReviewStore;
+  readonly provisionalStore?: ProvisionalStore;
+  readonly bundleStore?: BundleStore;
+  readonly captureStore?: CaptureStore;
+  readonly coordinatorStore?: DreamCoordinatorStore;
+  readonly projectStateStore?: DreamProjectStateStore;
+  readonly manualRequestStore?: DreamManualRequestStore;
+  readonly scheduleStore?: NightlyScheduleStore;
+  readonly sessionEndStore?: SessionEndDreamStateStore;
+}
+
+/** Maximum findings rendered per check before an "omitted" summary line. */
+const MAX_PER_CHECK = 4;
+/** Hard cap on total findings returned, keeping doctor output bounded. */
+const MAX_FINDINGS = 40;
+
+type TextRead =
+  | { readonly exists: false }
+  | { readonly exists: true; readonly text?: string; readonly error?: string };
+
+async function readTextIfExists(path: string): Promise<TextRead> {
+  try {
+    return { exists: true, text: await readFile(path, "utf8") };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { exists: false };
+    return { exists: true, error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function listJsonFiles(dir: string): Promise<{ names: string[]; error?: string }> {
+  try {
+    const names = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort();
+    return { names };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { names: [] };
+    return { names: [], error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function oneLine(text: string, limit = 160): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > limit ? `${flat.slice(0, limit - 3)}...` : flat;
+}
+
+async function checkConfig(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const path = options.userConfigPath ?? options.projectConfigPath;
+  const warnings = options.config.warnings;
+  if (warnings.length > 0) {
+    const shown = warnings.slice(0, 3).map(oneLine).join(" | ");
+    const more = warnings.length > 3 ? ` | ... and ${warnings.length - 3} more` : "";
+    add("config", "WARN", `${warnings.length} configuration warning(s): ${shown}${more}`, {
+      path,
+      next: "/dual-mem config-fill",
+    });
+    return;
+  }
+  const dream = options.config.dream;
+  if (dream !== undefined && dream.model === null) {
+    add("config", "OK", "configuration valid; dream model is not configured (dreaming disabled)", {
+      path,
+    });
+    return;
+  }
+  add("config", "OK", "configuration valid", { path });
+}
+
+async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const config = options.config;
+  const encoded = encodeProjectKey(options.projectKey);
+  const libraries: Array<{ location: string; label: string; dir: string }> = [
+    { location: "global", label: "global", dir: join(config.dataDir, "global", "entries") },
+  ];
+  for (const name of config.activeDomains) {
+    if (!(name in config.domainDefinitions)) continue;
+    libraries.push({
+      location: name,
+      label: `shared domain ${name}`,
+      dir: join(config.dataDir, "domains", "shared", name, "entries"),
+    });
+  }
+  libraries.push({
+    location: "self",
+    label: "self domain",
+    dir: join(config.dataDir, "domains", "self", encoded, "entries"),
+  });
+  let totalEntries = 0;
+  const failures: Array<{ label: string; message: string; path: string }> = [];
+  for (const library of libraries) {
+    const store = new EntryStore({
+      dir: library.dir,
+      bodyLimit: config.entryBodyCharLimit,
+      descriptionLimit: config.descriptionCharLimit,
+      indexLimit: config.indexCharLimit,
+    });
+    try {
+      const state = await store.read();
+      totalEntries += state.entries.length;
+      if (state.invalid.length > 0) {
+        failures.push({
+          label: library.label,
+          message: `${state.invalid.length} invalid entry file(s)`,
+          path: library.dir,
+        });
+      }
+    } catch (error) {
+      failures.push({ label: library.label, message: errorText(error), path: library.dir });
+    }
+  }
+  if (failures.length === 0) {
+    add(
+      "entries",
+      "OK",
+      `${libraries.length} librar${libraries.length === 1 ? "y" : "ies"} readable (${totalEntries} entr${totalEntries === 1 ? "y" : "ies"})`,
+    );
+    return;
+  }
+  for (const failure of failures.slice(0, MAX_PER_CHECK - 1)) {
+    add("entries", "FAIL", `${failure.label}: ${failure.message}`, {
+      path: failure.path,
+      next: "/dual-mem audit",
+    });
+  }
+  if (failures.length > MAX_PER_CHECK - 1) {
+    add(
+      "entries",
+      "FAIL",
+      `${failures.length - (MAX_PER_CHECK - 1)} more librar${failures.length - (MAX_PER_CHECK - 1) === 1 ? "y has" : "ies have"} invalid or unreadable entry files`,
+      { next: "/dual-mem audit" },
+    );
+  }
+}
+
+async function checkSidecars(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const issues: Array<{ message: string; path: string; next: string }> = [];
+
+  if (options.provenance !== undefined) {
+    const state = await options.provenance.read();
+    if (!state.ok) {
+      const missing = state.message?.includes("is missing") === true;
+      if (!missing) {
+        issues.push({
+          message: state.message ?? "provenance sidecar is unreadable",
+          path: state.path,
+          next: "/dual-mem audit",
+        });
+      }
+    }
+  }
+
+  if (options.usage !== undefined) {
+    const read = await readTextIfExists(options.usage.path);
+    if (read.exists) {
+      if (read.error !== undefined) {
+        issues.push({
+          message: `cannot read usage sidecar: ${oneLine(read.error)}`,
+          path: options.usage.path,
+          next: "/dual-mem status reset",
+        });
+      } else {
+        let valid = false;
+        try {
+          const parsed: unknown = JSON.parse(read.text ?? "");
+          valid = isRecord(parsed) && parsed.version === 1 && isRecord(parsed.entries);
+        } catch {
+          valid = false;
+        }
+        if (!valid) {
+          issues.push({
+            message: "usage sidecar is damaged",
+            path: options.usage.path,
+            next: "/dual-mem status reset",
+          });
+        }
+      }
+    }
+  }
+
+  if (options.quarantine !== undefined) {
+    const listing = await options.quarantine.list();
+    if (!listing.ok) {
+      issues.push({
+        message: oneLine(listing.message),
+        path: options.quarantine.dir,
+        next: "/dual-mem quarantine list",
+      });
+    } else {
+      const { names, error } = await listJsonFiles(options.quarantine.dir);
+      if (error !== undefined) {
+        issues.push({
+          message: `cannot read quarantine directory: ${oneLine(error)}`,
+          path: options.quarantine.dir,
+          next: "/dual-mem quarantine list",
+        });
+      } else {
+        let damaged = 0;
+        let firstPath: string | undefined;
+        for (const name of names) {
+          const path = join(options.quarantine.dir, name);
+          const read = await readTextIfExists(path);
+          let valid = false;
+          if (read.exists && read.text !== undefined) {
+            try {
+              const parsed: unknown = JSON.parse(read.text);
+              valid =
+                isRecord(parsed) &&
+                typeof parsed.id === "string" &&
+                typeof parsed.rule === "string" &&
+                typeof parsed.createdAt === "string";
+            } catch {
+              valid = false;
+            }
+          }
+          if (!valid) {
+            damaged += 1;
+            firstPath ??= path;
+          }
+        }
+        if (damaged > 0) {
+          issues.push({
+            message: `${damaged} damaged quarantine record(s)`,
+            path: firstPath ?? options.quarantine.dir,
+            next: "/dual-mem quarantine list",
+          });
+        }
+      }
+    }
+  }
+
+  if (issues.length === 0) {
+    add("sidecars", "OK", "provenance, usage and quarantine sidecars are readable");
+    return;
+  }
+  for (const issue of issues.slice(0, MAX_PER_CHECK - 1)) {
+    add("sidecars", "WARN", issue.message, { path: issue.path, next: issue.next });
+  }
+  if (issues.length > MAX_PER_CHECK - 1) {
+    add("sidecars", "WARN", `${issues.length - (MAX_PER_CHECK - 1)} more sidecar problem(s)`, {
+      next: "/dual-mem audit",
+    });
+  }
+}
+
+async function checkChangeLog(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const path = options.changeLog?.filePath ?? join(options.config.dataDir, "changes.jsonl");
+  const read = await readTextIfExists(path);
+  if (!read.exists) {
+    add("change-log", "OK", "no change log yet", { path });
+    return;
+  }
+  if (read.error !== undefined || read.text === undefined) {
+    add("change-log", "FAIL", `cannot read change log: ${oneLine(read.error ?? "unreadable")}`, {
+      path,
+      next: "/dual-mem log",
+    });
+    return;
+  }
+  let valid = 0;
+  let malformed = 0;
+  for (const line of read.text.split(/\r?\n/)) {
+    if (line.trim() === "") continue;
+    try {
+      if (isChangeRecord(JSON.parse(line))) valid += 1;
+      else malformed += 1;
+    } catch {
+      malformed += 1;
+    }
+  }
+  if (malformed > 0) {
+    add(
+      "change-log",
+      "WARN",
+      `${malformed} malformed line(s) in change log (${valid} valid record(s))`,
+      { path, next: "/dual-mem log" },
+    );
+    return;
+  }
+  add("change-log", "OK", `${valid} change-log record(s) readable`, { path });
+}
+
+async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const pendingInMemory = options.pendingWrites?.list().length ?? 0;
+  let pendingItems = 0;
+  let damaged = 0;
+  let firstDamaged: string | undefined;
+  const pendingPath = options.reviewStore?.pendingDir(options.projectKey);
+  const historyPath = options.reviewStore?.historyDir(options.projectKey);
+  for (const dir of [pendingPath, historyPath]) {
+    if (dir === undefined) continue;
+    const { names, error } = await listJsonFiles(dir);
+    if (error !== undefined) {
+      damaged += 1;
+      firstDamaged ??= dir;
+      continue;
+    }
+    for (const name of names) {
+      const path = join(dir, name);
+      const read = await readTextIfExists(path);
+      let itemValid = false;
+      let status: string | undefined;
+      if (read.exists && read.text !== undefined) {
+        try {
+          const parsed: unknown = JSON.parse(read.text);
+          itemValid = isReviewItem(parsed);
+          if (itemValid && isRecord(parsed) && typeof parsed.status === "string") {
+            status = parsed.status;
+          }
+        } catch {
+          itemValid = false;
+        }
+      }
+      if (!itemValid) {
+        damaged += 1;
+        firstDamaged ??= path;
+        continue;
+      }
+      if (dir === pendingPath && status === "pending") pendingItems += 1;
+    }
+  }
+  let provisionalPending = 0;
+  if (options.provisionalStore !== undefined) {
+    const dir = options.provisionalStore.activeDir(options.projectKey);
+    const { names, error } = await listJsonFiles(dir);
+    if (error !== undefined) {
+      damaged += 1;
+      firstDamaged ??= dir;
+    } else {
+      for (const name of names) {
+        const path = join(dir, name);
+        const read = await readTextIfExists(path);
+        if (!read.exists || read.text === undefined) {
+          damaged += 1;
+          firstDamaged ??= path;
+          continue;
+        }
+        try {
+          const parsed: unknown = JSON.parse(read.text);
+          if (!isRecord(parsed) || typeof parsed.status !== "string") {
+            damaged += 1;
+            firstDamaged ??= path;
+          } else if (parsed.status === "pending") {
+            provisionalPending += 1;
+          }
+        } catch {
+          damaged += 1;
+          firstDamaged ??= path;
+        }
+      }
+    }
+  }
+  const totalPending = pendingInMemory + pendingItems + provisionalPending;
+  if (damaged > 0) {
+    add("reviews", "WARN", `${damaged} unreadable review or provisional file(s)`, {
+      path: firstDamaged ?? pendingPath,
+      next: "/dual-mem pending",
+    });
+  }
+  if (totalPending > 0) {
+    add("reviews", "WARN", `${totalPending} pending item(s) awaiting review`, {
+      path: pendingPath,
+      next: "/dual-mem pending",
+    });
+  }
+  if (damaged === 0 && totalPending === 0) {
+    add("reviews", "OK", "no pending reviews and no unreadable review files", {
+      path: pendingPath,
+    });
+  }
+}
+
+async function checkBundles(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const store = options.bundleStore;
+  if (store === undefined) {
+    add("bundles", "OK", "proposal bundle store unavailable; nothing to check");
+    return;
+  }
+  const activeDir = store.activeDir(options.projectKey);
+  try {
+    const listing = await store.listActiveDetailed(options.projectKey);
+    if (listing.invalid.length > 0) {
+      add("bundles", "WARN", `${listing.invalid.length} invalid proposal bundle file(s)`, {
+        path: activeDir,
+        next: "/dual-mem pending",
+      });
+    }
+    const pending = listing.bundles.filter((bundle) => bundle.status === "pending").length;
+    if (pending > 0) {
+      add("bundles", "WARN", `${pending} pending proposal bundle(s) awaiting review`, {
+        path: activeDir,
+        next: "/dual-mem pending",
+      });
+    }
+    if (listing.invalid.length === 0 && pending === 0) {
+      add("bundles", "OK", "no pending proposal bundles", { path: activeDir });
+    }
+  } catch (error) {
+    add("bundles", "FAIL", `cannot read proposal bundles: ${oneLine(errorText(error))}`, {
+      path: activeDir,
+      next: "/dual-mem pending",
+    });
+  }
+}
+
+async function checkJournals(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const store = options.bundleStore;
+  if (store === undefined) {
+    add("journal", "OK", "transaction journal unavailable; nothing to check");
+    return;
+  }
+  const dir = store.journalDir(options.projectKey);
+  let paths: string[];
+  try {
+    paths = await store.listJournalPaths(options.projectKey);
+  } catch (error) {
+    add("journal", "FAIL", `cannot list transaction journals: ${oneLine(errorText(error))}`, {
+      path: dir,
+      next: "/dual-mem pending",
+    });
+    return;
+  }
+  if (paths.length === 0) {
+    add("journal", "OK", "no pending transaction journals", { path: dir });
+    return;
+  }
+  let unreadable = 0;
+  let firstUnreadable: string | undefined;
+  const states: string[] = [];
+  let firstPath: string | undefined;
+  for (const path of paths) {
+    try {
+      const journal = await store.readJournal(options.projectKey, path);
+      states.push(journal.state);
+      firstPath ??= path;
+    } catch {
+      unreadable += 1;
+      firstUnreadable ??= path;
+    }
+  }
+  if (unreadable > 0) {
+    add("journal", "FAIL", `${unreadable} unreadable transaction journal(s)`, {
+      path: firstUnreadable ?? dir,
+      next: "/dual-mem pending",
+    });
+  }
+  if (states.length > 0) {
+    const counts = new Map<string, number>();
+    for (const state of states) counts.set(state, (counts.get(state) ?? 0) + 1);
+    const breakdown = [...counts.entries()].map(([state, count]) => `${state} ${count}`).join(", ");
+    add("journal", "WARN", `${states.length} unfinished transaction journal(s) (${breakdown})`, {
+      path: firstPath ?? dir,
+      next: "/dual-mem pending",
+    });
+  }
+}
+
+async function checkCoordinator(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const store = options.coordinatorStore;
+  if (store === undefined) return;
+  const path = store.pathFor(options.projectKey);
+  const read = await readTextIfExists(path);
+  if (!read.exists) {
+    add("coordinator", "OK", "no coordinator lease recorded", { path });
+    return;
+  }
+  if (read.error !== undefined || read.text === undefined) {
+    add("coordinator", "WARN", `coordinator lease is unreadable: ${oneLine(read.error ?? "")}`, {
+      path,
+      next: "/dual-mem dream-run",
+    });
+    return;
+  }
+  let lease: Record<string, unknown> | undefined;
+  try {
+    const parsed: unknown = JSON.parse(read.text);
+    if (
+      isRecord(parsed) &&
+      parsed.version === 1 &&
+      typeof parsed.projectKey === "string" &&
+      typeof parsed.token === "string" &&
+      typeof parsed.sessionId === "string" &&
+      typeof parsed.pid === "number" &&
+      typeof parsed.hostname === "string" &&
+      typeof parsed.acquiredAt === "string" &&
+      typeof parsed.heartbeatAt === "string"
+    ) {
+      lease = parsed;
+    }
+  } catch {
+    lease = undefined;
+  }
+  if (lease === undefined) {
+    add("coordinator", "WARN", "coordinator lease is damaged", {
+      path,
+      next: "/dual-mem dream-run",
+    });
+    return;
+  }
+  const now = (options.now ?? (() => new Date()))().getTime();
+  const heartbeat = Date.parse(String(lease.heartbeatAt));
+  if (!Number.isFinite(heartbeat) || now - heartbeat > DREAM_COORDINATOR_TTL_MS) {
+    add(
+      "coordinator",
+      "WARN",
+      `coordinator lease is stale (pid ${String(lease.pid)}, heartbeat ${String(lease.heartbeatAt)})`,
+      { path, next: "/dual-mem dream-run" },
+    );
+    return;
+  }
+  add("coordinator", "OK", `coordinator lease active (pid ${String(lease.pid)})`, { path });
+}
+
+async function checkDreamState(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const store = options.projectStateStore;
+  if (store === undefined) return;
+  const path = store.pathFor(options.projectKey);
+  const read = await readTextIfExists(path);
+  if (!read.exists) {
+    add("dream-state", "OK", "no dream project state yet", { path });
+    return;
+  }
+  if (read.error !== undefined || read.text === undefined) {
+    add("dream-state", "WARN", `dream project state is unreadable: ${oneLine(read.error ?? "")}`, {
+      path,
+      next: "/dual-mem dream-view",
+    });
+    return;
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    const value: unknown = JSON.parse(read.text);
+    if (!isRecord(value) || typeof value.projectKey !== "string") throw new Error("bad shape");
+    parsed = value;
+  } catch {
+    add("dream-state", "WARN", "dream project state is damaged", {
+      path,
+      next: "/dual-mem dream-view",
+    });
+    return;
+  }
+  const last = isRecord(parsed.last) ? parsed.last : undefined;
+  if (last?.outcome === "failed") {
+    const detail = typeof last.error === "string" ? `: ${oneLine(last.error)}` : "";
+    add("dream-state", "WARN", `last dream run failed${detail}`, {
+      path,
+      next: "/dual-mem dream-retry",
+    });
+    return;
+  }
+  const active = isRecord(parsed.active) ? parsed.active : undefined;
+  if (active !== undefined && typeof active.heartbeatAt === "string") {
+    const now = (options.now ?? (() => new Date()))().getTime();
+    const heartbeat = Date.parse(active.heartbeatAt);
+    if (Number.isFinite(heartbeat) && now - heartbeat > DREAM_COORDINATOR_TTL_MS) {
+      add("dream-state", "WARN", "active dream state heartbeat is stale", {
+        path,
+        next: "/dual-mem dream-run",
+      });
+      return;
+    }
+  }
+  add("dream-state", "OK", "dream project state readable", { path });
+}
+
+async function checkDreamSchedule(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const schedule = options.scheduleStore;
+  if (schedule === undefined) return;
+  const path = schedule.pathFor(options.projectKey);
+  const read = await readTextIfExists(path);
+  if (!read.exists) {
+    if (options.config.dream?.nightly.enabled === true) {
+      add("schedule", "WARN", "nightly dreaming is enabled but no schedule state exists yet", {
+        path,
+        next: "/dual-mem dream-run",
+      });
+    } else {
+      add("schedule", "OK", "nightly dreaming is disabled and no schedule state exists", { path });
+    }
+  } else {
+    const state = await schedule.load(options.projectKey);
+    if (state === undefined) {
+      add("schedule", "WARN", "nightly schedule state is unreadable", {
+        path,
+        next: "/dual-mem dream-run",
+      });
+    } else if (
+      state.failureCount > 0 ||
+      state.nextRunKind === "retry" ||
+      state.lastError !== undefined
+    ) {
+      const error = state.lastError === undefined ? "" : `: ${oneLine(state.lastError)}`;
+      add(
+        "schedule",
+        "WARN",
+        `nightly dream retry pending (failures ${state.failureCount}, next ${state.nextRunAt})${error}`,
+        { path, next: "/dual-mem dream-retry" },
+      );
+    } else {
+      add("schedule", "OK", `next nightly dream at ${state.nextRunAt}`, { path });
+    }
+  }
+
+  if (options.sessionEndStore !== undefined) {
+    const sessionPath = options.sessionEndStore.pathFor(options.projectKey);
+    const sessionRead = await readTextIfExists(sessionPath);
+    if (sessionRead.exists) {
+      const state = await options.sessionEndStore.load(options.projectKey);
+      if (state === undefined) {
+        add("schedule", "WARN", "session-end dream state is unreadable", {
+          path: sessionPath,
+          next: "/dual-mem dream-run",
+        });
+      } else if (state.lastError !== undefined) {
+        add("schedule", "WARN", `session-end dream last failed: ${oneLine(state.lastError)}`, {
+          path: sessionPath,
+          next: "/dual-mem dream-retry",
+        });
+      }
+    }
+  }
+
+  if (options.manualRequestStore !== undefined) {
+    const requestPath = options.manualRequestStore.pathFor(options.projectKey);
+    const requestRead = await readTextIfExists(requestPath);
+    if (requestRead.exists) {
+      const request = await options.manualRequestStore.load(options.projectKey);
+      if (request === undefined) {
+        add("schedule", "WARN", "manual dream request file is unreadable", {
+          path: requestPath,
+          next: "/dual-mem dream-run",
+        });
+      } else {
+        add("schedule", "WARN", "a manual dream request is pending", {
+          path: requestPath,
+          next: "/dual-mem dream-run",
+        });
+      }
+    }
+  }
+}
+
+async function checkCheckpoint(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const encoded = encodeProjectKey(options.projectKey);
+  const directory = join(options.config.dataDir, "dream-durable", encoded);
+  const entries = await readdir(directory).catch(() => undefined);
+  if (entries === undefined) {
+    add("checkpoint", "OK", "no durable dream checkpoint yet", { path: directory });
+    return;
+  }
+  try {
+    const loaded = await loadDreamViewProject(directory, {
+      dataDir: options.config.dataDir,
+      now: (options.now ?? (() => new Date()))(),
+    });
+    if (!loaded.ok) {
+      add(
+        "checkpoint",
+        "WARN",
+        `durable dream checkpoint is unreadable: ${oneLine(loaded.message)}`,
+        {
+          path: directory,
+          next: "/dual-mem dream-view",
+        },
+      );
+      return;
+    }
+    const progress = loaded.data.progress;
+    if (progress?.outcome === "failed" || progress?.error !== undefined) {
+      const detail = progress.error === undefined ? "" : `: ${oneLine(progress.error)}`;
+      add("checkpoint", "WARN", `durable dream checkpoint reports a failed run${detail}`, {
+        path: directory,
+        next: "/dual-mem dream-retry",
+      });
+      return;
+    }
+    const failedCheckpoint = loaded.data.checkpoints.find((item) => item.error !== undefined);
+    if (failedCheckpoint !== undefined) {
+      add("checkpoint", "WARN", `checkpoint error: ${oneLine(failedCheckpoint.error ?? "")}`, {
+        path: directory,
+        next: "/dual-mem dream-retry",
+      });
+      return;
+    }
+    add(
+      "checkpoint",
+      "OK",
+      `durable dream checkpoint readable (${loaded.data.checkpoints.length} checkpoint(s))`,
+      { path: directory },
+    );
+  } catch (error) {
+    add(
+      "checkpoint",
+      "WARN",
+      `durable dream checkpoint is unreadable: ${oneLine(errorText(error))}`,
+      {
+        path: directory,
+        next: "/dual-mem dream-view",
+      },
+    );
+  }
+}
+
+async function checkCapture(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const store = options.captureStore;
+  if (store === undefined) return;
+  const recordsDir = store.recordsDir(options.projectKey);
+  const window = options.config.capture?.window ?? DEFAULT_CAPTURE_WINDOW;
+  try {
+    const history = await store.readHistory(options.projectKey);
+    if (history.unreadable > 0) {
+      add("capture", "WARN", `${history.unreadable} unreadable capture record(s)`, {
+        path: recordsDir,
+        next: "/dual-mem status",
+      });
+    }
+  } catch (error) {
+    add("capture", "WARN", `cannot read capture records: ${oneLine(errorText(error))}`, {
+      path: recordsDir,
+      next: "/dual-mem status",
+    });
+    return;
+  }
+  try {
+    const counts = await store.counts(options.projectKey, window);
+    const nearLimit = Math.floor(CAPTURE_MAX_ACTIVE_PER_PROJECT * 0.8);
+    if (counts.active >= CAPTURE_MAX_ACTIVE_PER_PROJECT) {
+      add(
+        "capture",
+        "FAIL",
+        `capture backlog is at the active limit (${counts.active}/${CAPTURE_MAX_ACTIVE_PER_PROJECT})`,
+        { path: recordsDir, next: "/dual-mem dream-run" },
+      );
+    } else if (counts.active >= nearLimit) {
+      add(
+        "capture",
+        "WARN",
+        `capture backlog is near the active limit (${counts.active}/${CAPTURE_MAX_ACTIVE_PER_PROJECT})`,
+        { path: recordsDir, next: "/dual-mem dream-run" },
+      );
+    } else if (counts.outsideWindow > 0) {
+      add(
+        "capture",
+        "WARN",
+        `${counts.outsideWindow} capture record(s) outside the ${window}-record dream window`,
+        { path: recordsDir, next: "/dual-mem dream-run" },
+      );
+    } else {
+      add(
+        "capture",
+        "OK",
+        `${counts.active} active capture record(s) within the ${window}-record window`,
+        { path: recordsDir },
+      );
+    }
+  } catch (error) {
+    add("capture", "WARN", `cannot count capture backlog: ${oneLine(errorText(error))}`, {
+      path: recordsDir,
+      next: "/dual-mem status",
+    });
+  }
+}
+
+type AddFinding = (
+  check: string,
+  status: DoctorStatus,
+  message: string,
+  extra?: { readonly path?: string; readonly next?: string },
+) => void;
+
+/** Run every read-only health check and return bounded findings. */
+export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
+  const findings: DoctorFinding[] = [];
+  const add: AddFinding = (check, status, message, extra) => {
+    findings.push({
+      check,
+      status,
+      message,
+      ...(extra?.path === undefined ? {} : { path: extra.path }),
+      ...(extra?.next === undefined ? {} : { next: extra.next }),
+    });
+  };
+  await checkConfig(options, add);
+  await checkEntries(options, add);
+  await checkSidecars(options, add);
+  await checkChangeLog(options, add);
+  await checkReviews(options, add);
+  await checkBundles(options, add);
+  await checkJournals(options, add);
+  await checkCoordinator(options, add);
+  await checkDreamState(options, add);
+  await checkDreamSchedule(options, add);
+  await checkCheckpoint(options, add);
+  await checkCapture(options, add);
+
+  const byCheck = new Map<string, DoctorFinding[]>();
+  for (const finding of findings) {
+    const list = byCheck.get(finding.check) ?? [];
+    list.push(finding);
+    byCheck.set(finding.check, list);
+  }
+  const bounded: DoctorFinding[] = [];
+  for (const [check, list] of byCheck) {
+    for (const finding of list.slice(0, MAX_PER_CHECK)) bounded.push(finding);
+    if (list.length > MAX_PER_CHECK) {
+      bounded.push({
+        check,
+        status: "WARN",
+        message: `${list.length - MAX_PER_CHECK} more finding(s) omitted`,
+      });
+    }
+  }
+  const finalFindings = bounded.slice(0, MAX_FINDINGS);
+  if (bounded.length > MAX_FINDINGS) {
+    finalFindings.push({
+      check: "output",
+      status: "WARN",
+      message: `${bounded.length - MAX_FINDINGS} more finding(s) omitted`,
+    });
+  }
+  let ok = 0;
+  let warn = 0;
+  let fail = 0;
+  for (const finding of finalFindings) {
+    if (finding.status === "OK") ok += 1;
+    else if (finding.status === "WARN") warn += 1;
+    else fail += 1;
+  }
+  return { findings: finalFindings, counts: { ok, warn, fail }, ok: fail === 0 };
+}
+
+/** Render a doctor report as a bounded, human-readable block. */
+export function formatDoctorReport(report: DoctorReport): string {
+  const lines: string[] = ["pi-dual-mem doctor (read-only, nothing was changed)", ""];
+  for (const finding of report.findings) {
+    lines.push(
+      `${finding.status.padEnd(4)} ${finding.check.padEnd(12)} ${oneLine(finding.message, 240)}`,
+    );
+    if (finding.path !== undefined) lines.push(`     path: ${finding.path}`);
+    if (finding.next !== undefined) lines.push(`     next: ${finding.next}`);
+  }
+  lines.push("");
+  lines.push(
+    `summary: ${report.counts.ok} OK, ${report.counts.warn} WARN, ${report.counts.fail} FAIL`,
+  );
+  return lines.join("\n");
+}

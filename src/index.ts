@@ -1785,6 +1785,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     bundleStore,
     reviewStore,
     provisionalStore,
+    captureStore,
+    coordinatorStore,
+    projectStateStore,
+    manualRequestStore,
+    scheduleStore: nightlyStore,
+    sessionEndStore,
     reconcilePending: async (ctx) => {
       await reconcilePending(ctx);
     },

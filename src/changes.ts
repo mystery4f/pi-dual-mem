@@ -120,7 +120,7 @@ export class ChangeLog {
   }
 }
 
-function isChangeRecord(value: unknown): value is ChangeRecord {
+export function isChangeRecord(value: unknown): value is ChangeRecord {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Partial<ChangeRecord>;
   return (

@@ -17,6 +17,7 @@ import {
   rejectBundle,
 } from "../bundle-transaction.js";
 import { indexCapacity } from "../capacity.js";
+import type { CaptureStore } from "../capture-store.js";
 import { resolveCaptureProject } from "../capture-store.js";
 import type { ChangeLog, ChangeRecord } from "../changes.js";
 import {
@@ -33,8 +34,13 @@ import {
   saveConfigDraft,
 } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
+import { formatDoctorReport, runDoctor } from "../doctor.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import type { DreamCoordinatorStore } from "../dream-coordinator.js";
+import type { NightlyScheduleStore } from "../dream-nightly.js";
+import type { SessionEndDreamStateStore } from "../dream-session-end.js";
+import type { DreamManualRequestStore, DreamProjectStateStore } from "../dream-state.js";
 import {
   type DreamViewProjectData,
   listDreamViewProjects,
@@ -127,6 +133,13 @@ export interface MemoryCommandOptions {
       }
     | undefined
   >;
+  /** Stores inspected by the read-only doctor health check. */
+  readonly captureStore?: CaptureStore;
+  readonly coordinatorStore?: DreamCoordinatorStore;
+  readonly projectStateStore?: DreamProjectStateStore;
+  readonly manualRequestStore?: DreamManualRequestStore;
+  readonly scheduleStore?: NightlyScheduleStore;
+  readonly sessionEndStore?: SessionEndDreamStateStore;
 }
 
 /** Default refresh interval of the open dream-view panel (ms). */
@@ -202,6 +215,14 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showEntries(ctx, options, target);
         return;
       }
+      if (action === "doctor" && parts.length <= 1) {
+        await runDoctorCommand(ctx, options);
+        return;
+      }
+      if (action === "doctor" && parts.length <= 1) {
+        await runDoctorCommand(ctx, options);
+        return;
+      }
       if (action === "audit" && parts.length <= 1) {
         await audit(ctx, options);
         return;
@@ -255,7 +276,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -424,6 +445,46 @@ async function fillConfigDefaultsCommand(
   ];
   if (backupPath !== undefined) lines.push(`Backup: ${backupPath}`);
   ctx.ui.notify(lines.join("\n"), "info");
+}
+
+/** Read-only doctor health check: OK/WARN/FAIL findings with paths and next steps. */
+async function runDoctorCommand(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  const config = options.ensureConfig?.();
+  if (config === undefined) {
+    ctx.ui.notify("Doctor is unavailable; no data directory is configured.", "warning");
+    return;
+  }
+  const projectKey = await resolveProjectKeyForOptions(ctx, options);
+  if (projectKey === undefined) {
+    ctx.ui.notify("Doctor is unavailable; could not resolve the project key.", "warning");
+    return;
+  }
+  const report = await runDoctor({
+    config,
+    projectKey,
+    userConfigPath: options.userConfigPath,
+    projectConfigPath: join(ctx.cwd, ".pi", "pi-dual-mem.json"),
+    now: options.now,
+    changeLog: options.changeLog,
+    usage: options.usage,
+    provenance: options.provenance,
+    quarantine: options.quarantine,
+    pendingWrites: options.pendingWrites,
+    reviewStore: options.reviewStore,
+    provisionalStore: options.provisionalStore,
+    bundleStore: options.bundleStore,
+    captureStore: options.captureStore,
+    coordinatorStore: options.coordinatorStore,
+    projectStateStore: options.projectStateStore,
+    manualRequestStore: options.manualRequestStore,
+    scheduleStore: options.scheduleStore,
+    sessionEndStore: options.sessionEndStore,
+  });
+  const level = report.counts.fail > 0 ? "error" : report.counts.warn > 0 ? "warning" : "info";
+  ctx.ui.notify(formatDoctorReport(report), level);
 }
 
 /** Read-only audit: list entries that look like docs, like history, or like duplicates. */
@@ -1402,6 +1463,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Choose active shared domains for this session",
   },
   { value: "audit", label: "audit", description: "Check stores for inconsistent files" },
+  {
+    value: "doctor",
+    label: "doctor",
+    description: "Read-only health check: OK/WARN/FAIL findings with next steps",
+  },
   { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
   { value: "log", label: "log", description: "Recent change-log records" },
   { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
