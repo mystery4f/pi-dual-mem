@@ -253,6 +253,7 @@ describe("/dual-mem argument completion", () => {
         "undo",
         "pending",
         "dream-run",
+        "dream-retry",
         "dream-view",
         "config",
         "config-fill",
@@ -267,6 +268,12 @@ describe("/dual-mem argument completion", () => {
     expect(values("config ")).toEqual([]);
     expect(values("config-f")).toEqual(["config-fill"]);
     expect(values("zz")).toEqual([]);
+  });
+
+  it("lists dream-retry in the command usage text", async () => {
+    const { fake, ctx } = await setup();
+    const message = await runCommand(fake, ctx, "unknown-subcommand");
+    expect(message).toContain("/dual-mem dream-retry");
   });
 });
 

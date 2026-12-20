@@ -123,6 +123,66 @@ describe("manual dream integration", () => {
     expect(await listFiles(dataDir)).toEqual([]);
   });
 
+  it("directs dream-retry to dream-run when the project has no failed journal", async () => {
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      loadDreamJournal: async () => undefined,
+    });
+    const result = await runCommand(fake, ctx, "dream-retry");
+    expect(result.type).toBe("info");
+    expect(result.message).toContain("No failed dream to retry");
+    expect(result.message).toContain("/dual-mem dream-run");
+  });
+
+  it("does not retry when the latest journal outcome is not failed", async () => {
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      loadDreamJournal: async () => ({
+        version: 1,
+        projectKey: "project",
+        updatedAt: "2026-12-20T01:00:00.000Z",
+        lastRun: { at: "2026-12-20T01:00:00.000Z", outcome: "completed" },
+      }),
+    });
+    const result = await runCommand(fake, ctx, "dream-retry");
+    expect(result.type).toBe("info");
+    expect(result.message).toContain("No failed dream to retry");
+    expect(result.message).toContain("/dual-mem dream-run");
+  });
+
+  it("starts a retry from the last failed dream and passes its previous error", async () => {
+    const prompts: string[] = [];
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      loadDreamJournal: async () => ({
+        version: 1,
+        projectKey: "project",
+        updatedAt: "2026-12-20T01:00:00.000Z",
+        lastRun: {
+          at: "2026-12-20T01:00:00.000Z",
+          outcome: "failed",
+          error: "provider timeout",
+        },
+      }),
+      openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+        prompts.push(prompt);
+        return JSON.stringify({ report: "retried cleanly", candidates: [] });
+      }),
+    });
+    const started = await runCommand(fake, ctx, "dream-retry");
+    expect(started.type).toBe("info");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
+    expect(result.type).toBe("info");
+    expect(result.message).toContain("Dream report:");
+    expect(prompts).toHaveLength(1);
+    const files = await listFiles(dataDir);
+    const report = files.find(
+      (file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md"),
+    );
+    expect(report).toBeDefined();
+    expect(await readFile(report ?? "", "utf8")).toContain(
+      "Previous scheduled dream failed: provider timeout",
+    );
+  });
+
   it("writes a report, queues a candidate and confirms it through the normal write path", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {

@@ -106,6 +106,8 @@ export interface MemoryCommandOptions {
   ) => Promise<void> | void;
   /** Run one manual dream cycle; undefined disables the subcommand. */
   readonly dream?: (ctx: ExtensionCommandContext) => Promise<void>;
+  /** Retry the last failed dream; undefined disables the subcommand. */
+  readonly dreamRetry?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** True while a dream run is in flight; dream-view uses it for its live label. */
   readonly isDreamRunning?: () => boolean;
   /** Clock and heartbeat TTL used when projecting shared dream state. */
@@ -236,6 +238,14 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await options.dream(ctx);
         return;
       }
+      if (action === "dream-retry" && parts.length <= 1) {
+        if (options.dreamRetry === undefined) {
+          ctx.ui.notify("Dream is not configured.", "warning");
+          return;
+        }
+        await options.dreamRetry(ctx);
+        return;
+      }
       if (action === "dream-view" && parts.length <= 1) {
         await showDreamView(ctx, options);
         return;
@@ -245,7 +255,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem audit | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -1404,6 +1414,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "dream-run",
     label: "dream-run",
     description: "Run one manual dream cycle: report and pending candidates",
+  },
+  {
+    value: "dream-retry",
+    label: "dream-retry",
+    description: "Retry the last failed dream for this project",
   },
   {
     value: "dream-view",

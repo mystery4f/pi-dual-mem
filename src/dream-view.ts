@@ -11,6 +11,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { type DreamJournalEntry, normalizeDreamJournal } from "./dream.js";
 import {
   DREAM_PROJECT_STATE_TTL_MS,
   type DreamProjectState,
@@ -101,6 +102,8 @@ export interface DreamViewProgress {
   readonly pending?: number;
   readonly pendingShared?: number;
   readonly pendingLocal?: number;
+  readonly attempt?: number;
+  readonly attempts?: number;
   readonly error?: string;
   readonly reportPath?: string;
   readonly updatedAt?: string;
@@ -191,6 +194,8 @@ const PROGRESS_NUMBER_FIELDS = [
   "pending",
   "pendingShared",
   "pendingLocal",
+  "attempt",
+  "attempts",
 ] as const;
 
 /** Parse the runtime document's `progress` record, dropping unknown fields. */
@@ -639,6 +644,60 @@ export async function loadDreamViewProject(
         ? {}
         : { partial: toProjectData(builder) }),
     };
+  } finally {
+    await storage.close(context).catch(() => undefined);
+  }
+}
+
+export interface DreamJournalLoadOptions {
+  readonly loader?: DreamViewModuleLoader;
+}
+
+/** Read the latest dream journal for a project from the durable runtime document. */
+export async function loadDurableDreamJournal(
+  dataDir: string,
+  projectKey: string,
+  options: DreamJournalLoadOptions = {},
+): Promise<DreamJournalEntry | undefined> {
+  const loader = options.loader ?? defaultLoader;
+  let jsonl: JsonlModuleLike;
+  let chord: ChordContextModuleLike;
+  try {
+    jsonl = await loadModule<JsonlModuleLike>(loader, DURABLE_JSONL_MODULE);
+    chord = await loadModule<ChordContextModuleLike>(loader, CHORD_CONTEXT_MODULE);
+  } catch {
+    return undefined;
+  }
+  const context = chord.BACKGROUND_CONTEXT;
+  const directory = join(dataDir, DREAM_DURABLE_DIR, encodeProjectKey(projectKey));
+  let storage: DreamViewStorage;
+  try {
+    storage = await jsonl.openNodeJsonlStorage(directory, context, { readOnly: true });
+  } catch {
+    return undefined;
+  }
+  try {
+    const records = await collectPages((cursor) =>
+      storage.scanDocuments(
+        { scope: { kind: "session" }, at: "current" },
+        PAGE_LIMIT,
+        cursor,
+        context,
+      ),
+    );
+    for (const record of records) {
+      if (record.kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
+      const stored = await storage.document(record.id, "current", context);
+      const value = stored?.value;
+      if (!isRecord(value) || !isRecord(value.journal)) continue;
+      const raw = value.journal[projectKey];
+      if (raw === undefined) continue;
+      const journal = normalizeDreamJournal(raw, projectKey);
+      if (journal !== undefined) return journal;
+    }
+    return undefined;
+  } catch {
+    return undefined;
   } finally {
     await storage.close(context).catch(() => undefined);
   }

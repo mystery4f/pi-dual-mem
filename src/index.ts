@@ -33,7 +33,12 @@ import { runHeuristicCuration } from "./curate.js";
 import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
-import { type DreamProgress, type DreamRunRuntime, runDream } from "./dream.js";
+import {
+  type DreamJournalEntry,
+  type DreamProgress,
+  type DreamRunRuntime,
+  runDream,
+} from "./dream.js";
 import {
   DreamProjectActivityStore,
   type DreamRerunRequest,
@@ -77,6 +82,7 @@ import {
   projectStateProgress,
 } from "./dream-state.js";
 import { createDreamToolExtension, type DreamToolState } from "./dream-tools.js";
+import { loadDurableDreamJournal } from "./dream-view.js";
 import type { EntryRecord } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
@@ -116,6 +122,11 @@ export interface ExtensionOptions {
   readonly cwd?: string;
   /** Override the durable dream runtime opener for tests. */
   readonly openDreamRuntime?: typeof openDurableDreamRuntime;
+  /** Override the read-only dream journal lookup for tests. */
+  readonly loadDreamJournal?: (
+    dataDir: string,
+    projectKey: string,
+  ) => Promise<DreamJournalEntry | undefined>;
   /** Override the wall clock for nightly scheduler tests. */
   readonly now?: () => Date;
   /** Override the nightly scheduler poll interval for tests. */
@@ -1027,6 +1038,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           projectKey,
           sessionId: manualRequest.sessionId,
           ...(manualRequest.domains === undefined ? {} : { domains: manualRequest.domains }),
+          ...(manualRequest.previousError === undefined
+            ? {}
+            : { previousError: manualRequest.previousError }),
           ...(options.now === undefined ? {} : { now: options.now }),
         })
         .catch(() => false);
@@ -1191,9 +1205,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       projectRoot: captureProject.root,
       config: active,
       ...(manualRequest?.domains === undefined ? {} : { sessionDomains: manualRequest.domains }),
-      ...(nightlyReason && nightlyState?.lastError !== undefined
-        ? { previousError: nightlyState.lastError }
-        : {}),
+      ...(manualRequest?.previousError !== undefined
+        ? { previousError: manualRequest.previousError }
+        : nightlyReason && nightlyState?.lastError !== undefined
+          ? { previousError: nightlyState.lastError }
+          : {}),
     });
     if (!started.started) {
       await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
@@ -1643,6 +1659,121 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   );
   pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
   pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig, usage, provenance }));
+  const startManualDream = async (
+    ctx: ExtensionContext,
+    runOptions: { readonly previousError?: string } = {},
+  ): Promise<void> => {
+    const active = ensureConfig();
+    const captureProject = await resolveCaptureProject(ctx.cwd, {
+      projectKey: active.projectKey,
+      aliases: active.projectAliases,
+    }).catch(() => undefined);
+    if (captureProject === undefined) {
+      ctx.ui.notify(
+        "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
+        "warning",
+      );
+      return;
+    }
+    const model = active.dream?.model ?? null;
+    if (model === null) {
+      ctx.ui.notify(
+        `[pi-dual-mem] Dream is disabled. Set "dream.model": {"provider":"...","id":"..."} in ${userConfigPath(agentDir)} to enable it.`,
+        "info",
+      );
+      return;
+    }
+    const activeCoordinator = await ensureCoordinator(ctx, captureProject.projectKey);
+    if (!activeCoordinator.isLeader()) await activeCoordinator.start();
+    const domainSnapshot = resolveActiveDomains(active, sessionDomains);
+    const sessionId = ctx.sessionManager.getSessionId();
+    const previousError = runOptions.previousError;
+    if (!activeCoordinator.isLeader()) {
+      const queued = await manualRequestStore
+        .enqueue({
+          projectKey: captureProject.projectKey,
+          sessionId,
+          domains: domainSnapshot,
+          ...(previousError === undefined ? {} : { previousError }),
+        })
+        .catch(() => false);
+      const state = await projectStateStore.load(captureProject.projectKey).catch(() => undefined);
+      const activeState = state?.active;
+      const ttl = options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS;
+      const fresh =
+        activeState !== undefined &&
+        Date.parse(activeState.heartbeatAt) + ttl >= currentDate().getTime();
+      const running =
+        fresh && activeState !== undefined
+          ? ` Dream is running in session ${activeState.sessionId}${
+              activeState.stage === undefined ? "" : ` (${activeState.stage})`
+            }.`
+          : "";
+      ctx.ui.notify(
+        `[pi-dual-mem] Dream is coordinated by another session.${running}${
+          queued ? " Manual request queued." : " Manual request already queued."
+        }`,
+        "info",
+      );
+      return;
+    }
+    if (dreamRunning) {
+      const queued = await manualRequestStore
+        .enqueue({
+          projectKey: captureProject.projectKey,
+          sessionId,
+          domains: domainSnapshot,
+          ...(previousError === undefined ? {} : { previousError }),
+        })
+        .catch(() => false);
+      ctx.ui.notify(
+        `[pi-dual-mem] Dream is already running.${
+          queued ? " Manual rerun request queued." : " Manual rerun request already queued."
+        }`,
+        "info",
+      );
+      return;
+    }
+    await manualRequestStore.take(captureProject.projectKey).catch(() => undefined);
+    const started = startDreamLocked(ctx, {
+      projectKey: captureProject.projectKey,
+      projectRoot: captureProject.root,
+      config: active,
+      sessionDomains: domainSnapshot,
+      ...(previousError === undefined ? {} : { previousError }),
+    });
+    if (!started.started) {
+      const queued = await manualRequestStore
+        .enqueue({
+          projectKey: captureProject.projectKey,
+          sessionId,
+          domains: domainSnapshot,
+          ...(previousError === undefined ? {} : { previousError }),
+        })
+        .catch(() => false);
+      ctx.ui.notify(
+        `[pi-dual-mem] ${started.result.error ?? "Dream could not start."}${
+          queued ? " Manual request queued." : ""
+        }`,
+        "info",
+      );
+      return;
+    }
+    ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
+    void started.promise
+      .then((result) => {
+        if (!result.ok && result.cancelled !== true && result.overlap !== true) {
+          ctx.ui.notify(
+            `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
+            "warning",
+          );
+        }
+      })
+      .finally(() => {
+        if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
+      });
+  };
+
   registerMemoryCommand(pi, {
     domainStores,
     usage,
@@ -1667,6 +1798,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       applyConfig(config);
     },
     dream: async (ctx) => {
+      await startManualDream(ctx);
+    },
+    dreamRetry: async (ctx) => {
       const active = ensureConfig();
       const captureProject = await resolveCaptureProject(ctx.cwd, {
         projectKey: active.projectKey,
@@ -1679,100 +1813,21 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         );
         return;
       }
-      const model = active.dream?.model ?? null;
-      if (model === null) {
+      const loadJournal = options.loadDreamJournal ?? loadDurableDreamJournal;
+      const journal = await loadJournal(active.dataDir, captureProject.projectKey).catch(
+        () => undefined,
+      );
+      const lastRun = journal?.lastRun;
+      if (lastRun?.outcome !== "failed") {
         ctx.ui.notify(
-          `[pi-dual-mem] Dream is disabled. Set "dream.model": {"provider":"...","id":"..."} in ${userConfigPath(agentDir)} to enable it.`,
+          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
           "info",
         );
         return;
       }
-      const activeCoordinator = await ensureCoordinator(ctx, captureProject.projectKey);
-      if (!activeCoordinator.isLeader()) await activeCoordinator.start();
-      const domainSnapshot = resolveActiveDomains(active, sessionDomains);
-      const sessionId = ctx.sessionManager.getSessionId();
-      if (!activeCoordinator.isLeader()) {
-        const queued = await manualRequestStore
-          .enqueue({
-            projectKey: captureProject.projectKey,
-            sessionId,
-            domains: domainSnapshot,
-          })
-          .catch(() => false);
-        const state = await projectStateStore
-          .load(captureProject.projectKey)
-          .catch(() => undefined);
-        const activeState = state?.active;
-        const ttl = options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS;
-        const fresh =
-          activeState !== undefined &&
-          Date.parse(activeState.heartbeatAt) + ttl >= currentDate().getTime();
-        const running =
-          fresh && activeState !== undefined
-            ? ` Dream is running in session ${activeState.sessionId}${
-                activeState.stage === undefined ? "" : ` (${activeState.stage})`
-              }.`
-            : "";
-        ctx.ui.notify(
-          `[pi-dual-mem] Dream is coordinated by another session.${running}${
-            queued ? " Manual request queued." : " Manual request already queued."
-          }`,
-          "info",
-        );
-        return;
-      }
-      if (dreamRunning) {
-        const queued = await manualRequestStore
-          .enqueue({
-            projectKey: captureProject.projectKey,
-            sessionId,
-            domains: domainSnapshot,
-          })
-          .catch(() => false);
-        ctx.ui.notify(
-          `[pi-dual-mem] Dream is already running.${
-            queued ? " Manual rerun request queued." : " Manual rerun request already queued."
-          }`,
-          "info",
-        );
-        return;
-      }
-      await manualRequestStore.take(captureProject.projectKey).catch(() => undefined);
-      const started = startDreamLocked(ctx, {
-        projectKey: captureProject.projectKey,
-        projectRoot: captureProject.root,
-        config: active,
-        sessionDomains: domainSnapshot,
+      await startManualDream(ctx, {
+        previousError: lastRun.error ?? "previous dream failed",
       });
-      if (!started.started) {
-        const queued = await manualRequestStore
-          .enqueue({
-            projectKey: captureProject.projectKey,
-            sessionId,
-            domains: domainSnapshot,
-          })
-          .catch(() => false);
-        ctx.ui.notify(
-          `[pi-dual-mem] ${started.result.error ?? "Dream could not start."}${
-            queued ? " Manual request queued." : ""
-          }`,
-          "info",
-        );
-        return;
-      }
-      ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
-      void started.promise
-        .then((result) => {
-          if (!result.ok && result.cancelled !== true && result.overlap !== true) {
-            ctx.ui.notify(
-              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-              "warning",
-            );
-          }
-        })
-        .finally(() => {
-          if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
-        });
     },
     isDreamRunning: () => dreamRunning,
     now: currentDate,
