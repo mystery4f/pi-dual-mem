@@ -69,6 +69,7 @@ export const DREAM_HANDOFF_MAX_CHARS = 2_000;
 export const DREAM_JOURNAL_ERROR_MAX_CHARS = 200;
 export const DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS = 1_000;
 export const DREAM_ROUND_REQUEST_MAX_CHARS = 500;
+export const DREAM_CAPTURE_PREVIEW_CHARS = 200;
 
 /** Read-only investigation tools offered to the durable dream agent (Phase 1). */
 export const DREAM_TOOL_NAMES = {
@@ -542,8 +543,14 @@ function findingsLines(findings: DreamDeterministicFindings): string[] {
   return lines;
 }
 
-function renderEntryLine(entry: DreamEntrySnapshot): string {
-  return `- [${entry.label}] ${entry.name} — ${entry.description} (category: ${entry.category}; provenance=${entry.provenance}; usage: injections=${entry.injections}, reads=${entry.reads}, lists=${entry.lists}, lastUsedAt=${entry.lastUsedAt ?? "never"})`;
+function renderEntryLine(entry: DreamEntrySnapshot, includeUsage: boolean): string {
+  const metadata = `category: ${entry.category}; provenance=${entry.provenance}${includeUsage ? `; usage: injections=${entry.injections}, reads=${entry.reads}, lists=${entry.lists}, lastUsedAt=${entry.lastUsedAt ?? "never"}` : ""}`;
+  return `- [${entry.label}] ${entry.name} — ${entry.description} (${metadata})`;
+}
+
+function renderCaptureText(record: CaptureRecord, text: string, toolMode: boolean): string {
+  if (!toolMode || text.length <= DREAM_CAPTURE_PREVIEW_CHARS) return text;
+  return `${text.slice(0, DREAM_CAPTURE_PREVIEW_CHARS)}\n...[truncated: showed ${DREAM_CAPTURE_PREVIEW_CHARS} of ${text.length} characters; call dream_read_capture with id ${record.id} for the full text]`;
 }
 
 export interface DreamInstructionOptions {
@@ -589,8 +596,8 @@ export function buildDreamInstructions(options: DreamInstructionOptions = {}): s
   );
   if (toolMode) {
     lines.push(
-      "- Read the entry body with dream_read_memory before rewriting, merging, or deleting an entry.",
-      "- Use dream_search_captures and dream_read_capture when you need capture details outside the scan window or full capture text.",
+      "- Read the entry body with dream_read_memory before rewriting, merging, or deleting an entry. The <memory-data> library index lists names, descriptions, categories and provenance only; use dream_search_memories when usage counts matter.",
+      `- Scan-window capture text and thinking are previewed at ${DREAM_CAPTURE_PREVIEW_CHARS} characters per block in <memory-data>; call dream_read_capture with the record id for the full text before relying on a truncated capture, and dream_search_captures for records outside the scan window.`,
       "- Stage proposals for evidence-backed findings. When returning report-only, state in the report what you checked and why nothing qualified.",
       "- Investigate with read-only tools, stage related changes with dream_propose_* using the same bundle name, call dream_validate_proposal once before finishing, then call dream_finish_dream with your final report.",
       "- You have a limited number of tool turns: batch calls per turn, stop reading when the evidence is sufficient, do not re-read the same data, and call dream_finish_dream promptly.",
@@ -699,7 +706,7 @@ export function buildDreamPrompt(
       if (input.windowIds.has(record.id)) tags.push("in scan window");
       historyLines.push(`#### record ${record.id} [${tags.join(", ")}]`);
       if (record.kind === "user") {
-        historyLines.push(record.text ?? "");
+        historyLines.push(renderCaptureText(record, record.text ?? "", toolMode));
       } else if (record.kind === "tool") {
         const tool = record.tool;
         historyLines.push(
@@ -707,10 +714,10 @@ export function buildDreamPrompt(
         );
       } else {
         if (record.text !== undefined) {
-          historyLines.push("text:", record.text);
+          historyLines.push("text:", renderCaptureText(record, record.text, toolMode));
         }
         if (record.thinking !== undefined) {
-          historyLines.push("thinking:", record.thinking);
+          historyLines.push("thinking:", renderCaptureText(record, record.thinking, toolMode));
         }
         if (record.text === undefined && record.thinking === undefined) {
           historyLines.push("(no enabled assistant content)");
@@ -769,7 +776,7 @@ export function buildDreamPrompt(
     libraryLines.push(
       `## library ${library.label} (${library.location}): ${library.entries.length} entries, index ${library.indexUsage}/${library.indexLimit} characters`,
     );
-    for (const entry of library.entries) libraryLines.push(renderEntryLine(entry));
+    for (const entry of library.entries) libraryLines.push(renderEntryLine(entry, !toolMode));
   }
   const runSummaryLines = [
     "## Run summary",
