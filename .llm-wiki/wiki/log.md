@@ -2,6 +2,8 @@
 
 ## 2026-12-21
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本","title":"stignore 排除 dream 运行时状态，清 36 份冲突副本"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-21-pi-dual-mem-dream-say-合入-main-pr-83-adr-0055","title":"pi-dual-mem dream-say 合入 main（PR #83，ADR-0055）"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82","title":"pi-dual-mem 四项改动合入 main（PR #79–#82）"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转","title":"pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转"}
 

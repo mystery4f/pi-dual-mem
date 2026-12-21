@@ -221,3 +221,9 @@
 ## [2026-12-21T13:00:24.205Z] observe
 - slug: "obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82", title: "pi-dual-mem 四项改动合入 main（PR #79–#82）", relevance: "medium"
 
+## [2026-12-21T14:17:51.331Z] observe
+- slug: "obs-2026-12-21-pi-dual-mem-dream-say-合入-main-pr-83-adr-0055", title: "pi-dual-mem dream-say 合入 main（PR #83，ADR-0055）", relevance: "medium"
+
+## [2026-12-21T14:29:47.730Z] observe
+- slug: "obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本", title: "stignore 排除 dream 运行时状态，清 36 份冲突副本", relevance: "medium"
+

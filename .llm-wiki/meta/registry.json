@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-21T13:00:24.225Z",
+  "last_updated": "2026-12-21T14:29:47.751Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -893,6 +893,24 @@
       "created": "2026-12-20",
       "updated": "2026-12-20"
     },
+    "sources/obs-2026-12-21-pi-dual-mem-dream-say-合入-main-pr-83-adr-0055": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem dream-say 合入 main（PR #83，ADR-0055）",
+      "tags": [
+        "pi-dual-mem",
+        "dream-say",
+        "dream",
+        "ADR-0055",
+        "PR-83"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-21-pi-dual-mem-dream-say-合入-main-pr-83-adr-0055",
+      "relevance": "medium",
+      "observed_at": "2026-12-21T14:17:51.329Z",
+      "source_context": "dream-say implementation reviewed, fixed and merged",
+      "created": "2026-12-21",
+      "updated": "2026-12-21"
+    },
     "sources/obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转": {
       "type": "source",
       "title": "Observation: pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转",
@@ -925,6 +943,24 @@
       "relevance": "medium",
       "observed_at": "2026-12-21T13:00:24.203Z",
       "source_context": "收尾：记录本轮合入结果与 ADR 索引",
+      "created": "2026-12-21",
+      "updated": "2026-12-21"
+    },
+    "sources/obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本": {
+      "type": "source",
+      "title": "Observation: stignore 排除 dream 运行时状态，清 36 份冲突副本",
+      "tags": [
+        "syncthing",
+        "stignore",
+        "pi-dual-mem",
+        "dream",
+        "冲突副本"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本",
+      "relevance": "medium",
+      "observed_at": "2026-12-21T14:29:47.728Z",
+      "source_context": "用户指示修改 ~/.pi/stignore.txt，终止两台机器 dream 状态互写",
       "created": "2026-12-21",
       "updated": "2026-12-21"
     },
