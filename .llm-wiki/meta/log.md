@@ -215,3 +215,9 @@
 ## [2026-12-20T09:52:15.524Z] observe
 - slug: "obs-2026-12-20-issue-69-review-blockers-fixed", title: "Issue #69 review blockers fixed", relevance: "medium"
 
+## [2026-12-21T12:57:05.299Z] observe
+- slug: "obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转", title: "pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转", relevance: "high"
+
+## [2026-12-21T13:00:24.205Z] observe
+- slug: "obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82", title: "pi-dual-mem 四项改动合入 main（PR #79–#82）", relevance: "medium"
+

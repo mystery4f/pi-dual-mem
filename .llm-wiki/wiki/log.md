@@ -1,5 +1,10 @@
 # Wiki Update Log
 
+## 2026-12-21
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82","title":"pi-dual-mem 四项改动合入 main（PR #79–#82）"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转","title":"pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转"}
+
 ## 2026-12-20
 
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-20-issue-69-review-blockers-fixed","title":"Issue #69 review blockers fixed"}
