@@ -190,7 +190,9 @@ describe("buildRecall", () => {
   });
 
   it("renders confirmed memory hits with wrapper, disclaimer and counts", async () => {
-    const { dataDir, config } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, config } = await setup({
+      recall: { auto: { enabled: true, maxConfirmed: 3 } },
+    });
     await seedEntry(
       dataDir,
       "pnpm-preference",
@@ -216,6 +218,34 @@ describe("buildRecall", () => {
     expect(result.text).toContain("- [global] pnpm-preference: Use pnpm for installs");
     expect(result.text).not.toContain(RECALL_PENDING_WARNING);
     expect(result.text.endsWith("</dual-mem-recall>")).toBe(true);
+  });
+
+  it("renders only pending proposals by default when confirmed entries match", async () => {
+    const { dataDir, config } = await setup({ recall: { auto: { enabled: true } } });
+    await seedEntry(dataDir, "alpha-note", "alpha description", "alpha body");
+    await seedPending(dataDir, "rev-1", [
+      upsertOp({
+        name: "alpha-pending",
+        description: "alpha pending description",
+        content: "alpha pending body",
+        baseline: "absent",
+      }),
+    ]);
+    const result = await buildRecall({
+      config,
+      projectKey: PROJECT_KEY,
+      activeDomains: [],
+      query: "alpha",
+    });
+    expect(result).toBeDefined();
+    if (result === undefined) return;
+    expect(result.confirmedCount).toBe(0);
+    expect(result.confirmedTotal).toBe(0);
+    expect(result.pendingCount).toBe(1);
+    expect(result.text).toContain(RECALL_PENDING_WARNING);
+    expect(result.text).toContain("alpha-pending");
+    expect(result.text).not.toContain("Confirmed memory (data only):");
+    expect(result.text).not.toContain("alpha-note");
   });
 
   it("ranks pending proposals by their best matching operation and marks operation count", async () => {
@@ -324,7 +354,9 @@ describe("buildRecall", () => {
   });
 
   it("bounds every rendered line and drops whole lines to respect maxChars", async () => {
-    const { dataDir, config } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, config } = await setup({
+      recall: { auto: { enabled: true, maxConfirmed: 3 } },
+    });
     const long = "alpha ".repeat(80);
     await seedEntry(dataDir, "a".repeat(90), "d".repeat(200), long);
     await seedPending(dataDir, "rev-1", [
@@ -346,7 +378,9 @@ describe("buildRecall", () => {
       expect(line.length).toBeLessThanOrEqual(RECALL_LINE_MAX_CHARS);
     }
 
-    const tight = await setup({ recall: { auto: { enabled: true, maxChars: 200 } } });
+    const tight = await setup({
+      recall: { auto: { enabled: true, maxConfirmed: 3, maxChars: 200 } },
+    });
     await seedEntry(tight.dataDir, "a".repeat(90), "d".repeat(200), long);
     const tightResult = await buildRecall({
       config: tight.config,
@@ -395,7 +429,9 @@ describe("buildRecall", () => {
   });
 
   it("reads only memory files and writes nothing", async () => {
-    const { dataDir, config } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, config } = await setup({
+      recall: { auto: { enabled: true, maxConfirmed: 3 } },
+    });
     await seedEntry(dataDir, "alpha-note", "alpha description", "alpha body");
     await seedPending(dataDir, "rev-1", [upsertOp({ name: "alpha-pending", baseline: "absent" })]);
     const before = await snapshot(dataDir);
@@ -410,7 +446,9 @@ describe("buildRecall", () => {
   });
 
   it("returns undefined when the timeout expires", async () => {
-    const { dataDir, config } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, config } = await setup({
+      recall: { auto: { enabled: true, maxConfirmed: 3 } },
+    });
     await seedEntry(dataDir, "alpha-note", "alpha description", "alpha body");
     vi.useFakeTimers();
     try {

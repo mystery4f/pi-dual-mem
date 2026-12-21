@@ -87,7 +87,7 @@ describe("fillConfigDefaults", () => {
       },
       semantic: { provider: null },
       recall: {
-        auto: { enabled: false, maxConfirmed: 3, maxPending: 2, maxChars: 1200 },
+        auto: { enabled: false, maxConfirmed: 0, maxPending: 2, maxChars: 1200 },
       },
       debug: { enabled: false },
       writePolicy: { global: "auto", domain: "auto" },
