@@ -1,0 +1,123 @@
+{
+  "sources/adr-extend-existing-decision-for-small-config-extension": [],
+  "sources/agent-shell-multiline-via-script-file": [],
+  "sources/git-push-gh-credential-helper-stale-path": [],
+  "sources/hashline-wide-replace-deletes-neighbors": [],
+  "sources/intercom-check-target-context-first": [],
+  "sources/legacy-memory-migration-curate": [],
+  "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": [],
+  "sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定": [],
+  "sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section": [
+    "sources/pi-better-helper-process-pattern"
+  ],
+  "sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败": [
+    "sources/prompt-injection-verify-on-the-wire",
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-12-v2-自动收集记忆已列为必做": [],
+  "sources/obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复": [],
+  "sources/obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n": [
+    "sources/agent-shell-multiline-via-script-file",
+    "sources/git-push-gh-credential-helper-stale-path"
+  ],
+  "sources/obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录": [],
+  "sources/obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配": [
+    "sources/pi-frozen-prompt-append-missing-sections",
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现": [],
+  "sources/obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关": [],
+  "sources/obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork": [],
+  "sources/obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013": [
+    "sources/legacy-memory-migration-curate"
+  ],
+  "sources/obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定": [],
+  "sources/obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012": [],
+  "sources/obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化": [],
+  "sources/obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆": [
+    "sources/legacy-memory-migration-curate"
+  ],
+  "sources/obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条": [],
+  "sources/obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范": [],
+  "sources/obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona": [
+    "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables",
+    "sources/prompt-injection-verify-on-the-wire",
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables": [
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法": [
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由": [
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价": [
+    "sources/intercom-check-target-context-first",
+    "sources/pi-frozen-prompt-append-missing-sections",
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收": [],
+  "sources/obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失": [
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入": [],
+  "sources/obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试": [],
+  "sources/obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位": [
+    "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段",
+    "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测"
+  ],
+  "sources/obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md": [],
+  "sources/obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败": [
+    "sources/intercom-check-target-context-first"
+  ],
+  "sources/obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动": [],
+  "sources/obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因": [],
+  "sources/obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查": [],
+  "sources/obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消": [],
+  "sources/obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效": [],
+  "sources/obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段": [
+    "sources/obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables"
+  ],
+  "sources/obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description": [],
+  "sources/obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3": [
+    "sources/pi-dual-mem-model-collector-config-and-process"
+  ],
+  "sources/obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆": [],
+  "sources/obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键": [],
+  "sources/obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3": [],
+  "sources/obs-2026-12-17-config-fill-真实命令冒烟通过": [],
+  "sources/obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped": [],
+  "sources/obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项": [],
+  "sources/obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37": [],
+  "sources/obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录": [],
+  "sources/obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时": [],
+  "sources/obs-2026-12-20-issue-69-review-blockers-fixed": [],
+  "sources/obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转": [],
+  "sources/obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82": [],
+  "sources/old-memory-plugins-background-not-daemon": [],
+  "sources/pi-better-helper-process-pattern": [
+    "sources/old-memory-plugins-background-not-daemon",
+    "sources/pi-dual-mem-model-collector-config-and-process"
+  ],
+  "sources/pi-dual-mem-budget-keys-truth": [],
+  "sources/pi-dual-mem-candidate-concurrency-lock": [],
+  "sources/pi-dual-mem-command-removal-touchpoints": [],
+  "sources/pi-dual-mem-model-collector-config-and-process": [
+    "sources/old-memory-plugins-background-not-daemon",
+    "sources/pi-better-helper-process-pattern"
+  ],
+  "sources/pi-dual-mem-multi-session-pending-design": [],
+  "sources/pi-dual-mem-pending-panel-test-driver": [],
+  "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
+  "sources/pi-frozen-prompt-append-missing-sections": [],
+  "sources/pre-commit-cannot-verify-split-commits": [],
+  "sources/prompt-injection-verify-on-the-wire": [],
+  "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口": [],
+  "syntheses/pi-dual-mem-评审-v1-处理清单共识版": [],
+  "syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测": [
+    "sources/pi-frozen-prompt-append-missing-sections",
+    "sources/prompt-injection-verify-on-the-wire"
+  ]
+}

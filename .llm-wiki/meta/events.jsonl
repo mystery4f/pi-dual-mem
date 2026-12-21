@@ -1,0 +1,73 @@
+{"topic":"pi-dual-mem 双层记忆插件","mode":"personal","timestamp":"2026-12-12T15:48:37.989Z","kind":"bootstrap"}
+{"page_type":"synthesis","title":"pi-dual-mem 勘察：现有记忆插件与宿主接口","path":"syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口","timestamp":"2026-12-12T15:57:56.405Z","kind":"ensure_page"}
+{"slug":"obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定","title":"pi-dual-mem 工具卡片与第三个读取工具已定","relevance":"medium","timestamp":"2026-12-12T16:43:46.720Z","kind":"observe"}
+{"slug":"obs-2026-12-12-v2-自动收集记忆已列为必做","title":"v2 自动收集记忆已列为必做","relevance":"medium","timestamp":"2026-12-12T17:17:29.875Z","kind":"observe"}
+{"page_type":"synthesis","title":"pi-dual-mem 评审 v1 处理清单（共识版）","path":"syntheses/pi-dual-mem-评审-v1-处理清单共识版","timestamp":"2026-12-12T18:31:23.434Z","kind":"ensure_page"}
+{"slug":"obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件","title":"pi-dual-mem v1 已安装并禁用旧记忆插件","relevance":"high","timestamp":"2026-12-12T20:23:34.840Z","kind":"observe"}
+{"slug":"obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section","title":"pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section","relevance":"medium","timestamp":"2026-12-12T21:21:41.336Z","kind":"observe"}
+{"slug":"obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败","title":"pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败","relevance":"high","timestamp":"2026-12-12T21:53:43.062Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-规则记进-transcript-但到不了模型-疑-billion-context-stables","title":"pi-dual-mem 规则记进 transcript 但到不了模型：疑 billion-context stableSystem","relevance":"high","timestamp":"2026-12-13T05:18:26.508Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-规则被冻结提示词丢掉-根因是-pi-skill-gate-和-persona","title":"pi-dual-mem 规则被冻结提示词丢掉：根因是 pi-skill-gate 和 persona","relevance":"high","timestamp":"2026-12-13T05:38:59.735Z","kind":"observe"}
+{"slug":"obs-2026-12-13-实现会话上下文触顶导致规则注入修法交接失败","title":"实现会话上下文触顶导致规则注入修法交接失败","relevance":"medium","timestamp":"2026-12-13T05:43:33.668Z","kind":"observe"}
+{"slug":"obs-2026-12-13-规则注入修复-74f133e-验收通过-冻结提示词后追加记忆三段","title":"规则注入修复 74f133e 验收通过：冻结提示词后追加记忆三段","relevance":"high","timestamp":"2026-12-13T05:54:55.719Z","kind":"observe"}
+{"slug":"obs-2026-12-13-真实会话重载后模型可见-memory-guidance-74f133e-生效","title":"真实会话重载后模型可见 memory_guidance：74f133e 生效","relevance":"medium","timestamp":"2026-12-13T05:57:54.873Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-plugin-tools-技能补上系统提示词的两套注入做法","title":"pi-plugin-tools 技能补上系统提示词的两套注入做法","relevance":"medium","timestamp":"2026-12-13T06:22:15.311Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-pretty-task-冻结提示词修法-c0c13af-已线路验收","title":"pi-pretty-task 冻结提示词修法 c0c13af 已线路验收","relevance":"medium","timestamp":"2026-12-13T06:29:14.256Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-工具卡片中文字符串排查与英文化","title":"pi-dual-mem 工具卡片中文字符串排查与英文化","relevance":"medium","timestamp":"2026-12-13T07:03:52.747Z","kind":"observe"}
+{"slug":"obs-2026-12-13-旧全局记忆精选迁移-44-条迁-30-条及未迁原因","title":"旧全局记忆精选迁移：44 条迁 30 条及未迁原因","relevance":"medium","timestamp":"2026-12-13T07:03:52.748Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-pretty-task-790fac9-线路验收通过-两种冻结提示词读法等价","title":"pi-pretty-task 790fac9 线路验收通过，两种冻结提示词读法等价","relevance":"medium","timestamp":"2026-12-13T07:22:29.492Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-pretty-task-24bb93d-线路通过-pi-dual-mem-冻结追加暂不加幂等守卫及理由","title":"pi-pretty-task 24bb93d 线路通过，pi-dual-mem 冻结追加暂不加幂等守卫及理由","relevance":"medium","timestamp":"2026-12-13T09:37:40.535Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-旧项目记忆迁移第一块-36-条旧笔记提炼为-21-条","title":"pi-dual-mem 旧项目记忆迁移第一块：36 条旧笔记提炼为 21 条","relevance":"medium","timestamp":"2026-12-13T09:54:37.700Z","kind":"observe"}
+{"slug":"obs-2026-12-13-冻结系统提示词的扩展至少-12-个-最早是-pi-extensions-第-6-位","title":"冻结系统提示词的扩展至少 12 个，最早是 pi-extensions 第 6 位","relevance":"high","timestamp":"2026-12-13T10:21:17.297Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-adr-0011-冻结提示词只补缺失段-按完整段匹配","title":"pi-dual-mem ADR-0011：冻结提示词只补缺失段，按完整段匹配","relevance":"medium","timestamp":"2026-12-13T10:44:50.671Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-英文门禁-check-english-与-agents-md-language-规范","title":"pi-dual-mem 英文门禁 check-english 与 AGENTS.md Language 规范","relevance":"medium","timestamp":"2026-12-13T10:44:50.672Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-对外名字统一带前缀-section-与-dual-mem-命令-adr-0012","title":"pi-dual-mem 对外名字统一带前缀：section 与 /dual-mem 命令（ADR-0012）","relevance":"high","timestamp":"2026-12-13T11:06:35.670Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-全局库只收绝对通用事实并清库-36-条到-21-条-adr-0013","title":"pi-dual-mem 全局库只收绝对通用事实并清库 36 条到 21 条（ADR-0013）","relevance":"high","timestamp":"2026-12-13T11:48:14.636Z","kind":"observe"}
+{"slug":"obs-2026-12-13-git-push-报-tls-unexpected-eof-根因是全局-gitconfig-的-http-proxy-n","title":"git push 报 TLS unexpected eof：根因是全局 gitconfig 的 http.proxy，NO_PROXY='*' 直连绕过","relevance":"medium","timestamp":"2026-12-13T12:20:51.256Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-skillbutler-覆盖层在冻结提示词下不生效-但本机没有偏好文件-今天无损失","title":"pi-skillbutler 覆盖层在冻结提示词下不生效，但本机没有偏好文件，今天无损失","relevance":"medium","timestamp":"2026-12-13T12:20:51.257Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-v2-自动收集范围草稿-候选复用待确认队列-规则收集零调用-模型收集默认关","title":"pi-dual-mem v2 自动收集范围草稿：候选复用待确认队列，规则收集零调用，模型收集默认关","relevance":"medium","timestamp":"2026-12-13T12:20:51.258Z","kind":"observe"}
+{"slug":"obs-2026-12-13-旧记忆残留清理-pi-memory-stores-改为路由页-规则链两个技能四行改指-dual-mem-qmd-索引取消","title":"旧记忆残留清理：pi-memory-stores 改为路由页，规则链两个技能四行改指 dual-mem，qmd 索引取消跟踪","relevance":"medium","timestamp":"2026-12-13T12:20:51.259Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-旧记忆迁移完成-265-条旧笔记提炼为-63-条项目记忆","title":"pi-dual-mem 旧记忆迁移完成：265 条旧笔记提炼为 63 条项目记忆","relevance":"high","timestamp":"2026-12-13T13:12:08.305Z","kind":"observe"}
+{"slug":"obs-2026-12-13-旧记忆库删除与-sudo-密码暴露面核查","title":"旧记忆库删除与 sudo 密码暴露面核查","relevance":"high","timestamp":"2026-12-13T13:21:11.104Z","kind":"observe"}
+{"page_type":"synthesis","title":"pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测","path":"syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测","timestamp":"2026-12-13T14:13:38.265Z","kind":"ensure_page"}
+{"slug":"prompt-injection-verify-on-the-wire","title":"提示词注入类改动只认线路证据","category":"uncategorized","timestamp":"2026-12-13T14:13:38.270Z","kind":"retro"}
+{"slug":"pi-frozen-prompt-append-missing-sections","title":"pi 冻结提示词下追加段的做法与等价读法","category":"uncategorized","timestamp":"2026-12-13T14:13:38.272Z","kind":"retro"}
+{"slug":"legacy-memory-migration-curate","title":"旧记忆迁移靠逐库提炼而不是脚本导入","category":"uncategorized","timestamp":"2026-12-13T14:13:38.275Z","kind":"retro"}
+{"slug":"agent-shell-multiline-via-script-file","title":"多行命令走脚本文件而不是套 bash -c","category":"uncategorized","timestamp":"2026-12-13T14:13:38.277Z","kind":"retro"}
+{"slug":"intercom-check-target-context-first","title":"发 intercom 前先看目标会话的上下文占用","category":"uncategorized","timestamp":"2026-12-13T14:13:38.279Z","kind":"retro"}
+{"slug":"obs-2026-12-13-retro-落地-探针转正-提交前钩子-记忆规则改由插件注入","title":"retro 落地：探针转正、提交前钩子、记忆规则改由插件注入","relevance":"medium","timestamp":"2026-12-13T14:14:27.238Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-v2-用户决定只记录问题-收尾会话不实现","title":"pi-dual-mem v2：用户决定只记录问题、收尾会话不实现","relevance":"high","timestamp":"2026-12-13T14:37:47.560Z","kind":"observe"}
+{"slug":"obs-2026-12-13-旧全局记忆库-pi-agent-memories-由用户亲自删除-agent-不动","title":"旧全局记忆库 ~/.pi/agent/memories 由用户亲自删除，agent 不动","relevance":"medium","timestamp":"2026-12-13T14:37:47.561Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-单机事实不设归属库-受害扩展不修-用户决定","title":"pi-dual-mem：单机事实不设归属库、受害扩展不修（用户决定）","relevance":"medium","timestamp":"2026-12-13T14:42:26.265Z","kind":"observe"}
+{"slug":"obs-2026-12-13-documenting-md-不加规则句-规则与记忆不重复","title":"documenting.md 不加规则句：规则与记忆不重复","relevance":"medium","timestamp":"2026-12-13T14:56:50.180Z","kind":"observe"}
+{"slug":"obs-2026-12-13-pi-dual-mem-两个-bug-undo-跨工作区串号与项目键取-fork","title":"pi-dual-mem 两个 bug：undo 跨工作区串号与项目键取 fork","relevance":"high","timestamp":"2026-12-13T15:17:06.626Z","kind":"observe"}
+{"slug":"obs-2026-12-13-issue-12-的-origin-优先修复已回退-改为待记录","title":"issue #12 的 origin 优先修复已回退，改为待记录","relevance":"high","timestamp":"2026-12-13T15:34:53.412Z","kind":"observe"}
+{"slug":"obs-2026-12-13-多仓库同项目的计划已落-docs-plan-multi-repo-projects-md","title":"多仓库同项目的计划已落 docs/plan-multi-repo-projects.md","relevance":"medium","timestamp":"2026-12-13T15:38:11.660Z","kind":"observe"}
+{"slug":"obs-2026-12-13-undo-对-move-记录跨工作区-目标库路径与逐条尝试","title":"undo 对 move 记录跨工作区：目标库路径与逐条尝试","relevance":"high","timestamp":"2026-12-13T16:35:32.624Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-v3-领域记忆签字-自身域-共享域取代项目记忆","title":"pi-dual-mem v3 领域记忆签字：自身域+共享域取代项目记忆","relevance":"high","timestamp":"2026-12-14T03:40:57.553Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-v3-实现票-issue-13-建立-验收对齐-scope-v3","title":"pi-dual-mem v3 实现票 issue #13 建立，验收对齐 scope-v3","relevance":"medium","timestamp":"2026-12-14T06:55:52.023Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-记忆提示词生成架构图已交付-现状-v3","title":"pi-dual-mem 记忆提示词生成架构图已交付（现状 v3）","relevance":"medium","timestamp":"2026-12-14T11:38:05.119Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-328-条迁移条目回填-notes-明细并补-description","title":"pi-dual-mem 328 条迁移条目回填 notes 明细并补 description","relevance":"high","timestamp":"2026-12-14T11:50:18.873Z","kind":"observe"}
+{"slug":"obs-2026-12-14-pi-dual-mem-容量预算只拦正文-索引与注入上限是死键","title":"pi-dual-mem 容量预算只拦正文，索引与注入上限是死键","relevance":"high","timestamp":"2026-12-14T12:31:05.566Z","kind":"observe"}
+{"slug":"pi-dual-mem-budget-keys-truth","title":"pi-dual-mem 四个预算键中三个从未生效","category":"architecture","timestamp":"2026-12-14T13:02:36.289Z","kind":"retro"}
+{"slug":"pre-commit-cannot-verify-split-commits","title":"pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝","category":"devops","timestamp":"2026-12-14T13:02:40.335Z","kind":"retro"}
+{"slug":"hashline-wide-replace-deletes-neighbors","title":"hashline 大范围 replace 会静默吞掉相邻块","category":"tooling","timestamp":"2026-12-14T13:02:43.685Z","kind":"retro"}
+{"slug":"pi-better-helper-process-pattern","title":"pi-better /better helper subprocess pattern","category":"architecture","timestamp":"2026-12-16T07:45:23.122Z","kind":"retro"}
+{"slug":"pi-dual-mem-model-collector-config-and-process","title":"pi-dual-mem model collector config and process constraints","category":"design","timestamp":"2026-12-16T07:45:23.128Z","kind":"retro"}
+{"slug":"old-memory-plugins-background-not-daemon","title":"Old memory plugins background tasks are in-process, not daemons","category":"architecture","timestamp":"2026-12-16T07:50:51.278Z","kind":"retro"}
+{"slug":"obs-2026-12-17-pi-dual-mem-38-replay-memory-effects-evaluation-shipped","title":"pi-dual-mem #38 replay memory-effects evaluation shipped","relevance":"medium","timestamp":"2026-12-17T13:22:20.435Z","kind":"observe"}
+{"slug":"obs-2026-12-17-pi-dual-mem-adr-0017-补充-config-fill-被否决选项","title":"pi-dual-mem ADR-0017 补充 config fill 被否决选项","relevance":"high","timestamp":"2026-12-17T14:25:10.299Z","kind":"observe"}
+{"slug":"adr-extend-existing-decision-for-small-config-extension","title":"小延伸只补原 ADR，不单开 ADR","category":"architecture","timestamp":"2026-12-17T14:25:10.301Z","kind":"retro"}
+{"slug":"obs-2026-12-17-config-fill-真实命令冒烟通过","title":"config fill 真实命令冒烟通过","relevance":"high","timestamp":"2026-12-17T14:31:25.081Z","kind":"observe"}
+{"slug":"obs-2026-12-17-session-end-dream-trigger-implemented-and-verified-37","title":"session-end dream trigger implemented and verified (#37)","relevance":"high","timestamp":"2026-12-17T14:49:24.440Z","kind":"observe"}
+{"slug":"obs-2026-12-18-pi-dual-mem-旧待确认草稿成僵尸记录","title":"pi-dual-mem 旧待确认草稿成僵尸记录","relevance":"medium","timestamp":"2026-12-18T03:45:08.722Z","kind":"observe"}
+{"slug":"pi-dual-mem-windows-datadir-drive-less-path","title":"pi-dual-mem Windows dataDir 无盘符路径落盘坑","category":"bugfix","timestamp":"2026-12-18T08:11:52.269Z","kind":"retro"}
+{"slug":"pi-dual-mem-pending-panel-test-driver","title":"pi-dual-mem pending 面板集成测试驱动要点","category":"testing","timestamp":"2026-12-18T08:11:52.275Z","kind":"retro"}
+{"slug":"pi-dual-mem-command-removal-touchpoints","title":"pi-dual-mem 移除 CLI 子命令的连带触点","category":"gotcha","timestamp":"2026-12-18T08:11:52.278Z","kind":"retro"}
+{"slug":"pi-dual-mem-candidate-concurrency-lock","title":"pi-dual-mem 候选并发锁与 Dream 快照跳过","category":"architecture","timestamp":"2026-12-18T14:37:29.945Z","kind":"retro"}
+{"slug":"pi-dual-mem-multi-session-pending-design","title":"多会话待确认项设计：共享候选与会话本地项","category":"architecture","timestamp":"2026-12-18T14:37:33.764Z","kind":"retro"}
+{"slug":"git-push-gh-credential-helper-stale-path","title":"git push 失败：gh credential helper 指向旧 mise 路径","category":"devops","timestamp":"2026-12-18T14:37:38.062Z","kind":"retro"}
+{"slug":"obs-2026-12-18-pi-dual-mem-默认启用-pi-durable-做梦运行时","title":"pi-dual-mem 默认启用 pi-durable 做梦运行时","relevance":"high","timestamp":"2026-12-18T15:45:34.420Z","kind":"observe"}
+{"slug":"obs-2026-12-20-issue-69-review-blockers-fixed","title":"Issue #69 review blockers fixed","relevance":"medium","timestamp":"2026-12-20T09:52:15.524Z","kind":"observe"}
+{"slug":"obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转","title":"pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转","relevance":"high","timestamp":"2026-12-21T12:57:05.299Z","kind":"observe"}
+{"slug":"obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82","title":"pi-dual-mem 四项改动合入 main（PR #79–#82）","relevance":"medium","timestamp":"2026-12-21T13:00:24.205Z","kind":"observe"}
