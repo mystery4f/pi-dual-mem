@@ -45,7 +45,7 @@ describe("nightly dream integration", () => {
       nightlyPollMs: 10,
       openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
         prompts += 1;
-        expect(prompt).toContain("project");
+        expect(prompt).toContain("Project: nightly-integration");
         return JSON.stringify({
           report: "Nightly report from the test provider.",
           candidates: [],

@@ -329,7 +329,7 @@ describe("capture and scan integration", () => {
     expect(captured[0]?.thinking).toBe("private reasoning");
   });
 
-  it("consumes scanned T0 records, keeps full history in the next prompt and reuses pending candidates", async () => {
+  it("consumes scanned T0 records, compacts history in the next prompt and reuses pending candidates", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(
       { dream: { model: { provider: "test", id: "dream-1" } } },
@@ -360,7 +360,9 @@ describe("capture and scan integration", () => {
     expect(started.message).toContain("Dream started");
     const report = await waitForDream(ctx);
     expect(report.message).toContain("Dream report:");
-    expect(prompts[0]).toContain("## Complete T0 history: 2 records across 1 sessions");
+    expect(prompts[0]).toContain(
+      "## T0 captures (scan window only: 2 records across 1 sessions; total history=2",
+    );
     expect(prompts[0]).toContain("We prefer pnpm everywhere");
     expect(prompts[0]).toContain("Remember pnpm for installs");
 
@@ -384,8 +386,11 @@ describe("capture and scan integration", () => {
     ctx.testUi.notifications.length = 0;
     const secondReport = await waitForDream(ctx);
     expect(secondReport.message).toContain("Dream report:");
-    expect(prompts[1]).toContain("## Complete T0 history: 2 records across 1 sessions");
-    expect(prompts[1]).toContain("#### record");
+    expect(prompts[1]).toContain(
+      "## T0 captures (scan window only: 0 records across 0 sessions; total history=2",
+    );
+    expect(prompts[1]).not.toContain("#### record");
+    expect(prompts[1]).not.toContain("We prefer pnpm everywhere");
     expect(prompts[1]).toContain(`## Provisional candidates (persistent pool)`);
     expect(prompts[1]).toContain(`${pendingId} [pending] action=upsert target=global`);
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 1 (dream 1)");

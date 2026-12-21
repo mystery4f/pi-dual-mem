@@ -19,6 +19,7 @@ import type { DreamModelConfig } from "./config.js";
 import {
   assertDreamPromptFitsContext,
   buildDreamHandoff,
+  buildDreamInstructions,
   buildDreamPrompt,
   DREAM_PROPOSAL_TOOL_NAMES,
   type DreamCheckpoint,
@@ -279,6 +280,7 @@ export async function openDurableDreamRuntime(
     options.dreamTools === undefined
       ? undefined
       : options.dreamTools.createExtension(options.dreamTools.state);
+  const instructions = buildDreamInstructions({ tools: options.dreamTools !== undefined });
   if (dreamTools !== undefined) dreamRegistry.install(dreamTools.extension);
   let storage: Awaited<ReturnType<JsonlModule["openNodeJsonlStorage"]>> | undefined;
   try {
@@ -334,7 +336,7 @@ export async function openDurableDreamRuntime(
       extensions: dreamTools === undefined ? [] : [dreamTools.extension],
       tools: dreamTools === undefined ? [] : [...dreamTools.tools],
       modelTools: dreamTools === undefined ? [] : [...dreamTools.tools],
-      instructions: null,
+      instructions,
       compaction: { enabled: false },
       maxTurns: dreamTools === undefined ? 1 : (options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS),
     };
@@ -387,19 +389,20 @@ export async function openDurableDreamRuntime(
           `Durable dream runtime opened for project ${options.projectKey}, got ${input.projectKey}`,
         );
       }
-      const prompt = buildDreamPrompt(input);
+      const prompt = buildDreamPrompt(input, { tools: options.dreamTools !== undefined });
       const contextWindow = options.contextWindow ?? input.contextWindow;
-      assertDreamPromptFitsContext(prompt, contextWindow);
+      const promptChars = instructions.length + prompt.length;
+      assertDreamPromptFitsContext(prompt, contextWindow, instructions.length);
       const journal = await journalStore.load(options.projectKey).catch(() => undefined);
       const handoff = buildDreamHandoff(journal, {
         checkpoint: input.checkpoint,
-        maxChars: dreamHandoffBudget(prompt.length, contextWindow),
+        maxChars: dreamHandoffBudget(promptChars, contextWindow),
       });
       if (options.dreamTools !== undefined) {
         beginDreamToolRun(
           options.dreamTools.state,
           input,
-          computeDreamToolResultBudget(contextWindow, prompt.length),
+          computeDreamToolResultBudget(contextWindow, promptChars),
         );
       }
       let raw = "";

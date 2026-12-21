@@ -10,6 +10,7 @@ import type {
   ProposalBundle,
 } from "../../src/bundle-store.js";
 import {
+  buildDreamInstructions,
   buildDreamPrompt,
   DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
   DREAM_HANDOFF_MAX_CHARS,
@@ -1000,6 +1001,9 @@ describe("pi-durable dream adapter", () => {
       expect(calls.length).toBeGreaterThanOrEqual(2);
       const firstMessages = calls[0]?.context.messages ?? [];
       expect(firstMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+      const toolSystem = JSON.stringify(firstMessages[0]);
+      expect(toolSystem).toContain("dream_finish_dream({ report })");
+      expect(toolSystem).not.toContain("Return ONLY one JSON object");
       expect(String(firstMessages[1]?.content)).toContain("Dream journal handoff");
       const toolResult = (calls[1]?.context.messages ?? []).find(
         (message) => message.role === "toolResult",
@@ -1042,6 +1046,9 @@ describe("pi-durable dream adapter", () => {
     for (const call of fake.calls) {
       const messages = call.context.messages ?? [];
       expect(messages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+      const systemText = JSON.stringify(messages[0]);
+      expect(systemText).toContain("Memory dream agent instructions");
+      expect(systemText).toContain("Return ONLY one JSON object");
       const handoff = messages[1]?.content;
       expect(typeof handoff).toBe("string");
       if (typeof handoff !== "string") continue;
@@ -1109,7 +1116,9 @@ describe("pi-durable dream adapter", () => {
   });
 
   it("trims or omits the handoff for a small context window while prompt alone still errors", async () => {
-    const promptLength = buildDreamPrompt(input).length;
+    const promptLength =
+      buildDreamInstructions({ tools: false }).length +
+      buildDreamPrompt(input, { tools: false }).length;
     const omittedDir = await tempDir();
     const omittedFake = fakeModels(() => validReply);
     const omittedRuntime = await openDurableDreamRuntime({
@@ -1175,6 +1184,52 @@ describe("pi-durable dream adapter", () => {
     }
   });
 
+  it("counts tool-mode instructions in the context budget", async () => {
+    const promptLength =
+      buildDreamInstructions({ tools: true }).length +
+      buildDreamPrompt(input, { tools: true }).length;
+    const promptOnlyLength =
+      buildDreamInstructions({ tools: false }).length +
+      buildDreamPrompt(input, { tools: false }).length;
+    expect(promptOnlyLength).toBeLessThan(promptLength);
+
+    const tightDir = await tempDir();
+    const tightFake = fakeModels(() => validReply);
+    const tightRuntime = await openDurableDreamRuntime({
+      directory: tightDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: tightFake.models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+      contextWindow: promptOnlyLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+    });
+    try {
+      const error = await tightRuntime.executor.run(input).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(DreamExecutorError);
+      expect((error as DreamExecutorError).stage).toBe("context");
+      expect(tightFake.calls).toHaveLength(0);
+    } finally {
+      await tightRuntime.close();
+    }
+
+    const okDir = await tempDir();
+    const okFake = fakeModels(() => validReply);
+    const okRuntime = await openDurableDreamRuntime({
+      directory: okDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: okFake.models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+      contextWindow: promptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+    });
+    try {
+      expect((await okRuntime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await okRuntime.close();
+    }
+    expect(okFake.calls).toHaveLength(1);
+  });
+
   it("reopen with model switch preserves sessionId, applies handoff and accumulates usage per model", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => validReply);
@@ -1220,7 +1275,10 @@ describe("pi-durable dream adapter", () => {
       await second.close();
     }
     expect(fake.calls).toHaveLength(2);
-    expect(fake.calls[0]?.context.messages?.map((message) => message.role)).toEqual(["user"]);
+    expect(fake.calls[0]?.context.messages?.map((message) => message.role)).toEqual([
+      "system",
+      "user",
+    ]);
     const secondMessages = fake.calls[1]?.context.messages ?? [];
     expect(secondMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
     const handoff = secondMessages[1]?.content;
