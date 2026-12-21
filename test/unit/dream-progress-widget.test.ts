@@ -70,9 +70,14 @@ describe("DreamProgressWidget", () => {
 
     widget.handleMouse?.(createMouseEvent());
     const expanded = stripAnsi(widget.render(120).join("\n"));
-    expect(expanded).toContain("consumed 5");
-    expect(expanded).toContain("remaining 0");
-    expect(expanded).toContain("skipped 0");
+    expect(expanded).toContain("records 5/5");
+    expect(expanded).toContain(
+      "candidates queued 1 · duplicates 2 · quarantined 1 · refusedCollision 1",
+    );
+    expect(expanded).not.toContain("consumed 5");
+    expect(expanded).not.toContain("remaining 0");
+    expect(expanded).not.toContain("outside");
+    expect(expanded).not.toContain("skipped 0");
   });
 
   it("maps every stage to a readable label and omits stages on final states", () => {
@@ -199,16 +204,16 @@ describe("DreamProgressWidget", () => {
     const expanded = stripAnsi(expandedLines.join("\n"));
     expect(expanded).toContain("model magpie/group/free-mini");
     expect(expanded).toContain("project github.com/mystery4f/pi-dual-mem");
-    expect(expanded).toContain("outside 0");
-    expect(expanded).toContain("unreadable 0");
-    expect(expanded).toContain("consumed 2");
-    expect(expanded).toContain("remaining 3");
+    expect(expanded).toContain("records 2/5");
+    expect(expanded).not.toContain("outside");
+    expect(expanded).not.toContain("unreadable");
+    expect(expanded).not.toContain("consumed");
+    expect(expanded).not.toContain("remaining");
     expect(expanded).toContain("pending 0");
-    expect(expanded).toContain("candidates queued 1");
-    expect(expanded).toContain("duplicates 2");
-    expect(expanded).toContain("quarantined 0");
-    expect(expanded).toContain("skipped 0");
-    expect(expanded).toContain("refusedCollision 0");
+    expect(expanded).toContain("candidates queued 1 · duplicates 2");
+    expect(expanded).not.toContain("quarantined 0");
+    expect(expanded).not.toContain("skipped 0");
+    expect(expanded).not.toContain("refusedCollision 0");
     expect(expandedLines.length).toBeGreaterThan(collapsedLines.length);
 
     expect(widget.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
@@ -248,9 +253,12 @@ describe("DreamProgressWidget", () => {
     const expanded = stripAnsi(widget.render(120).join("\n"));
     expect(expanded).toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
     expect(expanded).toContain("unreadable 2");
-    expect(expanded).toContain("quarantined 0");
-    expect(expanded).toContain("skipped 0");
-    expect(expanded).toContain("refusedCollision 0");
+    expect(expanded).toContain("records 3/3");
+    expect(expanded).toContain("pending 4");
+    expect(expanded).toContain("candidates queued 4 · duplicates 1");
+    expect(expanded).not.toContain("quarantined 0");
+    expect(expanded).not.toContain("skipped 0");
+    expect(expanded).not.toContain("refusedCollision 0");
   });
 
   it("keeps expanded details width-bounded at narrow widths", () => {

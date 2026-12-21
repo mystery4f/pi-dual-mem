@@ -63,22 +63,13 @@ function contextParts(progress: DreamProgress): string[] {
   return parts;
 }
 
-function recordParts(progress: DreamProgress, includeZeros: boolean): string[] {
+function recordParts(progress: DreamProgress): string[] {
   const parts: string[] = [];
   if (progress.scanned !== undefined || progress.total !== undefined) {
     parts.push(muted(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`));
   }
-  if (progress.outsideWindow !== undefined && (includeZeros || progress.outsideWindow > 0)) {
-    parts.push(muted(`outside ${progress.outsideWindow}`));
-  }
-  if (progress.unreadable !== undefined && (includeZeros || progress.unreadable > 0)) {
+  if (progress.unreadable !== undefined && progress.unreadable > 0) {
     parts.push(muted(`unreadable ${progress.unreadable}`));
-  }
-  if (progress.consumed !== undefined) {
-    parts.push(muted(`consumed ${progress.consumed}`));
-  }
-  if (progress.remaining !== undefined) {
-    parts.push(muted(`remaining ${progress.remaining}`));
   }
   return parts;
 }
@@ -90,6 +81,26 @@ function pendingText(progress: DreamProgress): string {
   }
   return `pending ${total} (shared ${progress.pendingShared ?? 0} · local ${progress.pendingLocal ?? 0})`;
 }
+function candidateFields(progress: DreamProgress): string[] {
+  const fields: string[] = [];
+  if (progress.queued !== undefined && progress.queued > 0) {
+    fields.push(`queued ${progress.queued}`);
+  }
+  if (progress.duplicates !== undefined && progress.duplicates > 0) {
+    fields.push(`duplicates ${progress.duplicates}`);
+  }
+  if (progress.quarantined !== undefined && progress.quarantined > 0) {
+    fields.push(`quarantined ${progress.quarantined}`);
+  }
+  if (progress.skipped !== undefined && progress.skipped > 0) {
+    fields.push(`skipped ${progress.skipped}`);
+  }
+  if (progress.refusedCollision !== undefined && progress.refusedCollision > 0) {
+    fields.push(`refusedCollision ${progress.refusedCollision}`);
+  }
+  return fields;
+}
+
 function collapsedCountParts(progress: DreamProgress): string[] {
   const parts: string[] = [];
   if (progress.scanned !== undefined || progress.total !== undefined) {
@@ -98,20 +109,7 @@ function collapsedCountParts(progress: DreamProgress): string[] {
   if (progress.pending !== undefined && progress.pending > 0) {
     parts.push(muted(pendingText(progress)));
   }
-  const fields: string[] = [];
-  if (progress.queued !== undefined && progress.queued > 0)
-    fields.push(`queued ${progress.queued}`);
-  if (progress.duplicates !== undefined && progress.duplicates > 0) {
-    fields.push(`duplicates ${progress.duplicates}`);
-  }
-  if (progress.quarantined !== undefined && progress.quarantined > 0) {
-    fields.push(`quarantined ${progress.quarantined}`);
-  }
-  if (progress.skipped !== undefined && progress.skipped > 0)
-    fields.push(`skipped ${progress.skipped}`);
-  if (progress.refusedCollision !== undefined && progress.refusedCollision > 0) {
-    fields.push(`refusedCollision ${progress.refusedCollision}`);
-  }
+  const fields = candidateFields(progress);
   if (fields.length > 0) {
     parts.push(muted(`candidates ${fields.join(" · ")}`));
   }
@@ -119,25 +117,8 @@ function collapsedCountParts(progress: DreamProgress): string[] {
 }
 
 function expandedCandidateParts(progress: DreamProgress): string[] {
-  const fields: string[] = [];
-  if (progress.queued !== undefined) {
-    fields.push(`candidates queued ${progress.queued}`);
-  }
-  if (progress.duplicates !== undefined) {
-    fields.push(`duplicates ${progress.duplicates}`);
-  }
-  if (progress.quarantined !== undefined) {
-    fields.push(`quarantined ${progress.quarantined}`);
-  }
-  if (progress.skipped !== undefined) {
-    fields.push(`skipped ${progress.skipped}`);
-  }
-  if (progress.refusedCollision !== undefined) {
-    fields.push(`refusedCollision ${progress.refusedCollision}`);
-  }
-  if (fields.length === 0) return [];
-  if (progress.queued === undefined) fields.unshift("candidates");
-  return fields.map((field) => muted(field));
+  const fields = candidateFields(progress);
+  return fields.length === 0 ? [] : [muted(`candidates ${fields.join(" · ")}`)];
 }
 
 function errorLine(progress: DreamProgress, width: number): string | undefined {
@@ -184,13 +165,10 @@ export function formatDreamProgress(
   const lines: string[] = [header];
   const context = contextParts(progress);
   if (context.length > 0) lines.push(...packParts(context, width));
-  const records = recordParts(progress, true);
-  if (records.length > 0) lines.push(...packParts(records, width));
-  if (progress.pending !== undefined) {
-    lines.push(...packParts([muted(pendingText(progress))], width));
-  }
-  const candidates = expandedCandidateParts(progress);
-  if (candidates.length > 0) lines.push(...packParts(candidates, width));
+  const summary = [...recordParts(progress)];
+  if (progress.pending !== undefined) summary.push(muted(pendingText(progress)));
+  summary.push(...expandedCandidateParts(progress));
+  if (summary.length > 0) lines.push(...packParts(summary, width));
   const report = reportLine(progress, width);
   if (report !== undefined) lines.push(report);
   const error = errorLine(progress, width);

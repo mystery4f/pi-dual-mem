@@ -471,12 +471,13 @@ describe("manual dream integration", () => {
     const expandedProgress = stripAnsi(runningProgress.render(120).join("\n"));
     expect(expandedProgress).toContain("model test/dream-1");
     expect(expandedProgress).toContain("project ");
-    expect(expandedProgress).toContain("outside 0");
-    expect(expandedProgress).toContain("unreadable 0");
+    expect(expandedProgress).toContain("records ");
+    expect(expandedProgress).not.toContain("outside");
+    expect(expandedProgress).not.toContain("consumed");
     expect(expandedProgress).toContain("pending 1");
     expect(expandedProgress).not.toContain("quarantined 0");
     expect(runningProgress.handleMouse?.(createMouseEvent({ y: 2 }))).toEqual({ handled: true });
-    expect(stripAnsi(runningProgress.render(120).join("\n"))).not.toContain("unreadable 0");
+    expect(stripAnsi(runningProgress.render(120).join("\n"))).not.toContain("model test/dream-1");
     const runningStatus = ctx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(runningStatus).toBeDefined();
     if (runningStatus === undefined) throw new Error("missing running status widget");
