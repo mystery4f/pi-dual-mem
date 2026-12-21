@@ -225,7 +225,7 @@ describe("dream instructions", () => {
     expect(instructions).toContain(
       "Read the entry body with dream_read_memory before rewriting, merging, or deleting an entry",
     );
-    expect(instructions).toContain("dream_search_captures and dream_read_capture");
+    expect(instructions).toContain("call dream_read_capture with the record id for the full text");
     expect(instructions).toContain("Proactively check the scan-window captures");
     expect(instructions).toContain(
       "When returning report-only, state in the report what you checked",
@@ -288,9 +288,7 @@ describe("dream prompt", () => {
     expect(prompt).toContain(
       'dream-abcdef12 [pending] action=upsert target=global, category=convention name="pnpm"',
     );
-    expect(prompt).toContain(
-      "- [self] pnpm — use pnpm (category: convention; provenance=manual; usage: injections=3, reads=2, lists=1, lastUsedAt=never)",
-    );
+    expect(prompt).toContain("- [self] pnpm — use pnpm (category: convention; provenance=manual)");
     expect(prompt).not.toContain("Return ONLY one JSON object");
   });
 
@@ -324,11 +322,42 @@ describe("dream prompt", () => {
       }),
     );
     expect(prompt).toContain("## library self (self): 1 entries, index 120/4000 characters");
-    expect(prompt).toContain(
-      "- [self] pnpm — use pnpm (category: convention; provenance=manual; usage: injections=3, reads=2, lists=1, lastUsedAt=never)",
-    );
+    expect(prompt).toContain("- [self] pnpm — use pnpm (category: convention; provenance=manual)");
     expect(prompt).not.toContain("SECRET_ENTRY_BODY_SENTINEL");
     expect(prompt).not.toContain("body:");
+  });
+
+  it("keeps usage metadata in prompt-only mode and omits it in tool mode", () => {
+    const input = promptInput();
+    const toolPrompt = buildDreamPrompt(input);
+    const plainPrompt = buildDreamPrompt(input, { tools: false });
+    expect(toolPrompt).not.toContain("usage: injections=3");
+    expect(plainPrompt).toContain("usage: injections=3, reads=2, lists=1, lastUsedAt=never");
+  });
+
+  it("previews capture content in tool mode with a read pointer and keeps full text in prompt-only mode", () => {
+    const longText = "x".repeat(250);
+    const longThinking = "y".repeat(250);
+    const history = [
+      record({ id: "rec-long", kind: "user", text: longText }),
+      record({ id: "rec-thinking", kind: "assistant", text: undefined, thinking: longThinking }),
+    ];
+    const windowIds = new Set(["rec-long", "rec-thinking"]);
+    const input = promptInput({ history, windowIds, total: 2 });
+    const toolPrompt = buildDreamPrompt(input);
+    expect(toolPrompt).toContain(
+      `${"x".repeat(200)}\n...[truncated: showed 200 of 250 characters; call dream_read_capture with id rec-long for the full text]`,
+    );
+    expect(toolPrompt).not.toContain(longText);
+    expect(toolPrompt).toContain(
+      `${"y".repeat(200)}\n...[truncated: showed 200 of 250 characters; call dream_read_capture with id rec-thinking for the full text]`,
+    );
+    expect(toolPrompt).not.toContain(longThinking);
+    const plainPrompt = buildDreamPrompt(input, { tools: false });
+    expect(plainPrompt).toContain(longText);
+    expect(plainPrompt).toContain(longThinking);
+    expect(plainPrompt).not.toContain("truncated");
+    expect(plainPrompt).not.toContain("call dream_read_capture with id");
   });
 
   it("formats structured path/error tool records and keeps legacy target lines", () => {
