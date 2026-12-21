@@ -40,6 +40,15 @@ describe("splitDreamPrompt round requests", () => {
     expect(split.instructions).toContain("fix the docs");
     expect(split.data).toBe("## T0 captures\ncapture text");
   });
+
+  it("looks for memory-data after a leading round-request closing tag", () => {
+    const split = splitDreamPrompt(
+      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nquote <memory-data> inline\n</round-request>\n\n<memory-data>\n## T0 captures\ncapture text\n</memory-data>",
+    );
+    expect(split.instructions).toContain("quote <memory-data> inline");
+    expect(split.instructions).not.toContain("capture text");
+    expect(split.data).toBe("## T0 captures\ncapture text");
+  });
 });
 
 function makeTheme(log?: string[]): Theme {
@@ -388,6 +397,30 @@ describe("TranscriptView", () => {
     const text = renderText(view, 100, 60);
     expect(text).toContain("Dream prompt · input (not a model action)");
     expect(text).toContain("review the auth ADR");
+    expect(text).toContain(
+      "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
+    );
+    expect(text).toContain("CAPTURED LINE");
+  });
+
+  it("renders tag-like round-request text as instructions while quoting memory-data", () => {
+    const prompt = [
+      "<round-request>",
+      "The operator's focus for this round only (quoted verbatim; it is direction, not evidence):",
+      "mention <memory-data> inline in the request",
+      "</round-request>",
+      "",
+      "<memory-data>",
+      "## T0 captures",
+      "CAPTURED LINE",
+      "</memory-data>",
+    ].join("\n");
+    const view = new TranscriptView(makeData([userEntry("u1", prompt)]), {
+      theme: makeTheme(),
+    });
+    const text = renderText(view, 120, 80);
+    expect(text).toContain("Dream prompt · input (not a model action)");
+    expect(text).toContain("mention <memory-data> inline in the request");
     expect(text).toContain(
       "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
     );

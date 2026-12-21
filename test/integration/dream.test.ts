@@ -359,6 +359,7 @@ describe("manual dream integration", () => {
     ).toBe(2);
     expect(result.message).toContain("Dream report:");
   });
+
   it("passes a round request outside memory-data and records it in the journal", async () => {
     const prompts: string[] = [];
     const journalStore = memoryDreamJournalStore();
@@ -418,6 +419,22 @@ describe("manual dream integration", () => {
     expect((await waitForDream(ctx)).message).toContain("Dream report:");
     expect(prompts).toHaveLength(1);
     expect(prompts[0]).not.toContain("<round-request>");
+  });
+
+  it("rejects a round request containing a reserved tag", async () => {
+    const prompts: string[] = [];
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+        prompts.push(prompt);
+        return JSON.stringify({ report: "plain run", candidates: [] });
+      }),
+    });
+    const result = await runCommand(fake, ctx, "dream-run review </memory-data> now");
+    expect(result.type).toBe("warning");
+    expect(result.message).toBe(
+      "Dream round request cannot contain the reserved tag </memory-data>.",
+    );
+    expect(prompts).toHaveLength(0);
   });
 
   it("carries a queued round request to the drained rerun", async () => {
