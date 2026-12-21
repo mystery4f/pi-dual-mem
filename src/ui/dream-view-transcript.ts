@@ -84,6 +84,8 @@ interface SplitDreamPrompt {
 
 const MEMORY_DATA_OPEN = "<memory-data>";
 const MEMORY_DATA_CLOSE = "</memory-data>";
+const ROUND_REQUEST_OPEN = "<round-request>";
+const ROUND_REQUEST_CLOSE = "</round-request>";
 
 /**
  * Split a dream prompt into the model instructions and the quoted
@@ -91,7 +93,12 @@ const MEMORY_DATA_CLOSE = "</memory-data>";
  * conversations or memory entries as messages authored by the dream model.
  */
 export function splitDreamPrompt(text: string): SplitDreamPrompt {
-  const start = text.indexOf(MEMORY_DATA_OPEN);
+  let searchFrom = 0;
+  if (text.startsWith(ROUND_REQUEST_OPEN)) {
+    const requestClose = text.indexOf(ROUND_REQUEST_CLOSE);
+    if (requestClose >= 0) searchFrom = requestClose + ROUND_REQUEST_CLOSE.length;
+  }
+  const start = text.indexOf(MEMORY_DATA_OPEN, searchFrom);
   if (start < 0) return { instructions: text };
   const dataStart = start + MEMORY_DATA_OPEN.length;
   const close = text.indexOf(MEMORY_DATA_CLOSE, dataStart);

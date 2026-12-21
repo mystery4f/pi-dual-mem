@@ -294,6 +294,19 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
           );
           return;
         }
+        const reservedTag = [
+          "<memory-data>",
+          "</memory-data>",
+          "<round-request>",
+          "</round-request>",
+        ].find((tag) => request.includes(tag));
+        if (reservedTag !== undefined) {
+          ctx.ui.notify(
+            `Dream round request cannot contain the reserved tag ${reservedTag}.`,
+            "warning",
+          );
+          return;
+        }
         await options.dream(ctx, request === "" ? undefined : { request });
         return;
       }

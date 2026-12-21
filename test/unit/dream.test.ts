@@ -182,6 +182,7 @@ describe("dream instructions", () => {
     expect(prompt).not.toContain(instructions);
     expect(instructions).toContain("When a <round-request> block precedes <memory-data>");
     expect(instructions).toContain("State in the report how the request was addressed");
+    expect(instructions).toContain("addressed.\n\n## Memory model and placement");
   });
 
   it("requires dream_finish_dream in tool mode and does not advertise legacy JSON", () => {

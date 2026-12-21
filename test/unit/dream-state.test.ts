@@ -277,6 +277,7 @@ describe("dream manual request store", () => {
     const request = await requestStore.take("project-a");
     expect(request?.sessionId).toBe("session-a");
   });
+
   it("round-trips a round request and accepts a legacy record without one", async () => {
     const { requestStore } = await setup();
     expect(

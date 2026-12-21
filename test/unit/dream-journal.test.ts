@@ -237,6 +237,19 @@ describe("dream handoff builder", () => {
     expect(buildDreamHandoff(base)).not.toContain("Last run request:");
   });
 
+  it("keeps the last run line when the request line alone exceeds the budget", () => {
+    const base = previousJournal();
+    const lastRun = base.lastRun;
+    if (lastRun === undefined) throw new Error("previous journal requires lastRun");
+    const handoff = buildDreamHandoff(
+      { ...base, lastRun: { ...lastRun, request: "r".repeat(500) } },
+      { maxChars: 340 },
+    );
+    expect(handoff).toBeDefined();
+    expect(handoff).toContain("Last run:");
+    expect(handoff).not.toContain("Last run request:");
+  });
+
   it("normalizes malformed and oversized journal data deterministically", () => {
     expect(normalizeDreamJournal("not json", PROJECT_KEY)).toBeUndefined();
     expect(normalizeDreamJournal({ version: 2 }, PROJECT_KEY)).toBeUndefined();
