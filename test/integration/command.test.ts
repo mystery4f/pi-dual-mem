@@ -128,7 +128,9 @@ describe("/dual-mem status", () => {
       "utf8",
     );
     const message = await runCommand(fake, ctx, "status");
-    expect(message).toContain("Domain pi-plugin (auto: package.json pi manifest)");
+    expect(message).toContain(
+      "Domain pi-plugin — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas. (auto: package.json pi manifest)",
+    );
   });
   it("shows snapshot budget hidden and over-limit counts", async () => {
     const { fake, ctx } = await setup({ limits: { injection: 20 } });
