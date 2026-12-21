@@ -381,6 +381,8 @@ Run `git --no-pager status -sb` before editing files.
 
 `/dual-mem dream-run` 可选接受尾随文本作为一次性本轮请求，上限 500 字符（`DREAM_ROUND_REQUEST_MAX_CHARS`）。纯空白视为无请求；超过上限会警告且不启动运行。请求在 follower 会话排队时保存在 `DreamManualRequest.request`（version 1），作为操作员方向以 `<round-request>` 块放在 `<memory-data>` 之前（绝不是证据，也不覆盖准入规则、数据边界或安全扫描），并存入 durable journal 的 `lastRun.request`；存在时下一次 handoff 渲染 `Last run request: <text>`。`/dual-mem dream-retry` 不复用它。
 
+`/dual-mem dream-say <text...>` 用与 `dream-run` 相同的 500 字符上限和保留标签校验来引导正在运行的 dream 轮次。路由顺序：本会话有运行中的 dream 时，文本作为运行中的 `<round-request>` steer 提交；本会话没有运行但 `DreamProjectState.active` 指向另一个心跳新鲜的会话时，只给出提示；其余情况与 `dream-run <text>` 完全一致地启动手动轮次。已注入的 steer 写入 `lastRun.steers`（`Last run steers: <n>`）；未注入的 steer 存为 `pendingRequest`（下一次 handoff 显示 `Pending request: <text>`），除非有手动请求优先，否则由下一轮消费。
+
 运行在写入任何东西之前校验模型响应。模型/校验/上下文失败时，它把 capture 留在 `records/`，不创建报告或改变 checkpoint，并报告错误；成功运行会：
 
 - 写 Markdown 报告 `<dataDir>/dreams/<timestamp>.md`，包含宿主生成的摘要/头部、确定性发现、模型报告和候选说明；文件名时间戳是 UTC，`:` 和 `.` 替换为 `-`；

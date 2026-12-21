@@ -69,6 +69,31 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export interface ActiveDreamSessionOptions {
+  readonly now?: number | Date;
+  readonly ttlMs?: number;
+  readonly excludeSessionId?: string;
+}
+
+/** Session id of another fresh active dream run, when one is running outside this session. */
+export function activeDreamSession(
+  state: DreamProjectState | undefined,
+  options: ActiveDreamSessionOptions = {},
+): string | undefined {
+  const active = state?.active;
+  if (active === undefined || active.sessionId === "") return undefined;
+  if (options.excludeSessionId !== undefined && active.sessionId === options.excludeSessionId)
+    return undefined;
+  const now = options.now instanceof Date ? options.now.getTime() : (options.now ?? Date.now());
+  const heartbeat = Date.parse(active.heartbeatAt);
+  if (
+    !Number.isFinite(heartbeat) ||
+    heartbeat + (options.ttlMs ?? DREAM_PROJECT_STATE_TTL_MS) < now
+  )
+    return undefined;
+  return active.sessionId;
+}
+
 export interface DreamProjectProgressOptions {
   readonly now?: number | Date;
   readonly ttlMs?: number;

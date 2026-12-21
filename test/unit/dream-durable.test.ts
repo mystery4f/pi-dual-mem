@@ -12,6 +12,7 @@ import type {
 import {
   buildDreamInstructions,
   buildDreamPrompt,
+  buildDreamRoundRequestBlock,
   DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
   DREAM_HANDOFF_MAX_CHARS,
   DREAM_PROPOSAL_TOOL_NAMES,
@@ -1699,6 +1700,192 @@ describe("pi-durable dream adapter", () => {
         .map((message) => JSON.stringify(message))
         .join("\n");
       expect(toolResults).toContain("not an accessible library");
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("steers a live run with whenBusy steer and reports placed true", async () => {
+    const directory = await tempDir();
+    const submitted: Array<Record<string, unknown>> = [];
+    const base = fakeModels(() => validReply);
+    let runtime: Awaited<ReturnType<typeof openDurableDreamRuntime>> | undefined;
+    let modelCalls = 0;
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        _context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        const step = modelCalls;
+        modelCalls += 1;
+        if (step === 0) {
+          const steerPromise =
+            runtime === undefined ? Promise.resolve() : runtime.steer("focus the docs");
+          const message = {
+            role: "assistant",
+            content: [
+              {
+                type: "toolCall",
+                id: "call-steer-1",
+                name: "dream_project_context",
+                arguments: {},
+              },
+            ],
+            api: "openai-completions",
+            provider: requested.provider,
+            model: requested.id,
+            usage: {
+              input: 1,
+              output: 1,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 2,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+            stopReason: "toolUse",
+            timestamp: Date.now(),
+          };
+          return {
+            async *[Symbol.asyncIterator]() {
+              await steerPromise;
+              yield { type: "start", partial: message };
+              yield { type: "done", reason: "toolUse", message };
+            },
+            async result() {
+              await steerPromise;
+              return message;
+            },
+          };
+        }
+        return assistantText(requested, '{"report":"steered","candidates":[]}');
+      },
+    };
+    const loader = async (specifier: string): Promise<unknown> => {
+      if (specifier === "@earendil-works/pi-durable") {
+        const durable = await import("@earendil-works/pi-durable");
+        return {
+          ...durable,
+          Harness: {
+            open: async (...args: Parameters<typeof durable.Harness.open>) => {
+              const harness = await durable.Harness.open(...args);
+              const wrap = <T extends object>(conversation: T): T =>
+                new Proxy(conversation, {
+                  get(target, property) {
+                    const value = Reflect.get(target, property, target);
+                    if (typeof value !== "function") return value;
+                    if (String(property) === "submit") {
+                      return (draft: Record<string, unknown>, ...rest: unknown[]) => {
+                        submitted.push(draft);
+                        return Reflect.apply(value, target, [draft, ...rest]);
+                      };
+                    }
+                    return value.bind(target);
+                  },
+                });
+              const originalConversation = harness.conversation.bind(harness);
+              harness.conversation = async (
+                ...conversationArgs: Parameters<typeof harness.conversation>
+              ) => {
+                const conversation = await originalConversation(...conversationArgs);
+                return conversation === undefined ? undefined : wrap(conversation);
+              };
+              const originalCreate = harness.createConversation.bind(harness);
+              harness.createConversation = async (
+                ...conversationArgs: Parameters<typeof harness.createConversation>
+              ) => wrap(await originalCreate(...conversationArgs));
+              return harness;
+            },
+          },
+        };
+      }
+      if (specifier === "@earendil-works/pi-durable/storage/jsonl/node") {
+        return import("@earendil-works/pi-durable/storage/jsonl/node");
+      }
+      if (specifier === "@earendil-works/chord/context") {
+        return import("@earendil-works/chord/context");
+      }
+      throw new Error(`Unexpected durable module: ${specifier}`);
+    };
+    runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+      loader,
+    });
+    try {
+      const result = await runtime.executor.run(input);
+      expect(result.report).toBe("steered");
+      expect(result.steers).toEqual([{ text: "focus the docs", placed: true }]);
+      const steerDraft = submitted.find((draft) => draft.whenBusy === "steer");
+      expect(steerDraft).toEqual({
+        type: "input",
+        content: buildDreamRoundRequestBlock("focus the docs"),
+        whenBusy: "steer",
+        whenIdle: "reject",
+      });
+      await expect(runtime.steer("too late")).rejects.toMatchObject({ name: "ConversationIdle" });
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("reports an unplaced steer as placed false and withdraws it", async () => {
+    const directory = await tempDir();
+    const base = fakeModels(() => validReply);
+    let runtime: Awaited<ReturnType<typeof openDurableDreamRuntime>> | undefined;
+    let steered = false;
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        _context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        const steerPromise =
+          !steered && runtime !== undefined ? runtime.steer("late note") : Promise.resolve();
+        steered = true;
+        const message = {
+          role: "assistant",
+          content: [{ type: "text", text: validReply }],
+          api: "openai-completions",
+          provider: requested.provider,
+          model: requested.id,
+          usage: {
+            input: 1,
+            output: 1,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 2,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+          stopReason: "stop",
+          timestamp: Date.now(),
+        };
+        return {
+          async *[Symbol.asyncIterator]() {
+            await steerPromise;
+            yield { type: "start", partial: message };
+            yield { type: "done", reason: "stop", message };
+          },
+          async result() {
+            await steerPromise;
+            return message;
+          },
+        };
+      },
+    };
+    runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+    });
+    try {
+      const result = await runtime.executor.run(input);
+      expect(result.report).toBe("hi");
+      expect(result.steers).toEqual([{ text: "late note", placed: false }]);
     } finally {
       await runtime.close();
     }
