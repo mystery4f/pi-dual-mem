@@ -1075,7 +1075,7 @@ function withDetectedDomains(
 ): DualMemConfig {
   const definitions: Record<string, DomainDefinition> = {};
   for (const domain of BUILT_IN_DOMAINS) {
-    definitions[domain.name] = { name: domain.name };
+    definitions[domain.name] = { name: domain.name, description: domain.description };
   }
   for (const domain of detected) {
     if (domain.description !== undefined) {

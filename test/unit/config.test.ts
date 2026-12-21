@@ -444,11 +444,37 @@ describe("loadConfig files", () => {
     );
     const config = loadConfig({ agentDir, cwd: join(root, "src") });
     expect(config.domainDefinitions["pi-plugin"]?.name).toBe("pi-plugin");
+    expect(config.domainDefinitions["pi-plugin"]?.description).toBe(
+      "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas.",
+    );
     expect(config.activeDomains).toEqual(["pi-plugin", "git"]);
     expect(config.detectedDomains).toEqual([
-      { name: "pi-plugin", reason: "package.json pi manifest" },
-      { name: "git", reason: "git repository" },
+      {
+        name: "pi-plugin",
+        reason: "package.json pi manifest",
+        description:
+          "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas.",
+      },
+      {
+        name: "git",
+        reason: "git repository",
+        description:
+          "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
+      },
     ]);
+  });
+
+  it("seeds every built-in definition with its description", () => {
+    const config = loadConfig({ agentDir, cwd: projectDir });
+    expect(config.domainDefinitions.git?.description).toBe(
+      "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
+    );
+    expect(config.domainDefinitions.java?.description).toBe(
+      "Java code conventions, build tools and pitfalls in Java projects.",
+    );
+    expect(config.domainDefinitions.typescript?.description).toBe(
+      "TypeScript code conventions, patterns and pitfalls in TypeScript projects.",
+    );
   });
 
   it("keeps explicit domains first and appends a detected one", async () => {

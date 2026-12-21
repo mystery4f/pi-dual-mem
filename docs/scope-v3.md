@@ -55,7 +55,11 @@
 - 激活列表重复项去重；顺序保留第一次出现的位置。
 - 删除一个域定义不会删除磁盘上的 `MEMORY.md`，只是不再注入；文件保留供恢复。
 - 域的定义与激活都不进仓库记忆库的文件系统之外：定义在设置、内容在数据目录。
-- 内置域：定义随插件发布（`pi-plugin`、`git`、`java`、`typescript` 四条，说明为英文），无需写进 `domainDefinitions`；用户写了同名定义则覆盖内置说明。
+- 内置域：定义随插件发布（四条，各带一句英文说明，显示在 Active domains 索引里），无需写进 `domainDefinitions`；用户写了同名定义则覆盖内置说明（ADR-0052）：
+  - `pi-plugin` — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas
+  - `git` — Git workflows and repository conventions: branching, commit and PR hygiene, release practices
+  - `java` — Java code conventions, build tools and pitfalls in Java projects
+  - `typescript` — TypeScript code conventions, patterns and pitfalls in TypeScript projects
 - 自动激活条件（ADR-0018；仓库根 = 从 cwd 向上第一个含 `.git` 的目录，没有 `.git` 时取 cwd）：
   - `pi-plugin`：仓库根 `package.json` 中 `pi` 清单声明了 `extensions` / `skills` / `prompts` / `themes` 任一字符串数组字段；或 cwd 位于 pi home（`<home>/.pi`，即 `agentDir` 的上一级且该级目录名为 `.pi`）。
   - `git`：cwd 向上找到含 `.git` 的目录（位于 git 仓库内）。

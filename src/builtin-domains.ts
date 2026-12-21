@@ -28,6 +28,7 @@ export interface DetectedDomain {
 
 export interface BuiltInDomain {
   readonly name: string;
+  readonly description: string;
   readonly detect: (context: DetectionContext) => string | undefined;
 }
 
@@ -49,18 +50,24 @@ const DEPENDENCY_FIELDS = ["dependencies", "devDependencies", "peerDependencies"
 export const BUILT_IN_DOMAINS: readonly BuiltInDomain[] = [
   {
     name: "pi-plugin",
+    description:
+      "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas.",
     detect: detectPiPlugin,
   },
   {
     name: "git",
+    description:
+      "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
     detect: detectGit,
   },
   {
     name: "java",
+    description: "Java code conventions, build tools and pitfalls in Java projects.",
     detect: detectJava,
   },
   {
     name: "typescript",
+    description: "TypeScript code conventions, patterns and pitfalls in TypeScript projects.",
     detect: detectTypeScript,
   },
 ];
@@ -69,7 +76,8 @@ export function detectBuiltInDomains(context: DetectionContext): DetectedDomain[
   const detected: DetectedDomain[] = [];
   for (const domain of BUILT_IN_DOMAINS) {
     const reason = domain.detect(context);
-    if (reason !== undefined) detected.push({ name: domain.name, reason });
+    if (reason !== undefined)
+      detected.push({ name: domain.name, reason, description: domain.description });
   }
   return detected;
 }
