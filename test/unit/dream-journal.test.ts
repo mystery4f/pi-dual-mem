@@ -357,7 +357,7 @@ describe("runDream journal updates", () => {
     expect(journal.lastSuccess?.reportExcerpt.endsWith("...")).toBe(true);
   });
 
-  it("records failed and skipped runs without clearing the last success", async () => {
+  it("records provider and validation failures without clearing the last success", async () => {
     const env = await setup();
     await addActive(env.captureStore, "rec-1");
     await env.journalStore.save(PROJECT_KEY, previousJournal());
@@ -384,8 +384,8 @@ describe("runDream journal updates", () => {
     });
     expect(invalid.ok).toBe(false);
     const afterInvalid = await env.journalStore.load(PROJECT_KEY);
-    expect(afterInvalid?.lastRun?.outcome).toBe("skipped");
-    expect(afterInvalid?.lastRun?.error).toContain("Dream skipped: invalid JSON");
+    expect(afterInvalid?.lastRun?.outcome).toBe("failed");
+    expect(afterInvalid?.lastRun?.error).toContain("Dream failed: invalid JSON");
     expect(afterInvalid?.lastSuccess).toEqual(previousJournal().lastSuccess);
   });
 
@@ -469,7 +469,7 @@ describe("runDream journal updates", () => {
     expect(await env.journalStore.load(PROJECT_KEY)).toBeUndefined();
     expect((await env.checkpointStore.load(PROJECT_KEY)).rounds).toBe(1);
   });
-  it("keeps a journal save failure advisory on skipped runs", async () => {
+  it("keeps a journal save failure advisory on validation-failed runs", async () => {
     const env = await setup();
     await addActive(env.captureStore, "rec-1");
     const notices: Array<{ message: string; type: string }> = [];
@@ -489,8 +489,8 @@ describe("runDream journal updates", () => {
       onNotice: (message, type) => notices.push({ message, type }),
     });
     expect(result.ok).toBe(false);
-    expect(result.error).toContain("Dream skipped: invalid JSON");
-    expect(result.warnings.join("\n")).toContain("Dream skipped: invalid JSON");
+    expect(result.error).toContain("Dream failed: invalid JSON");
+    expect(result.warnings.join("\n")).toContain("Dream failed: invalid JSON");
     expect(result.warnings.join("\n")).toContain("Dream journal could not be saved");
     expect(notices).toContainEqual(
       expect.objectContaining({

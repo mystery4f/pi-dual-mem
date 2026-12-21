@@ -1935,7 +1935,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         () => undefined,
       );
       const lastRun = journal?.lastRun;
-      if (lastRun?.outcome !== "failed") {
+      if (
+        lastRun === undefined ||
+        (lastRun.outcome !== "failed" && lastRun.outcome !== "skipped")
+      ) {
         ctx.ui.notify(
           "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
           "info",

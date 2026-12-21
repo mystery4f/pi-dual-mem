@@ -76,7 +76,7 @@ async function waitForDream(
     const notification = ctx.testUi.notifications.find(
       (item) =>
         item.message.includes("Dream report:") ||
-        item.message.includes("Dream skipped:") ||
+        item.message.includes("Dream cancelled:") ||
         item.message.includes("Dream failed:"),
     );
     if (notification !== undefined) {
@@ -146,6 +146,22 @@ describe("manual dream integration", () => {
     expect(result.type).toBe("info");
     expect(result.message).toContain("No failed dream to retry");
     expect(result.message).toContain("/dual-mem dream-run");
+  });
+
+  it("retries when the latest journal outcome is skipped by an older build", async () => {
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      loadDreamJournal: async () => ({
+        version: 1,
+        projectKey: "project",
+        updatedAt: "2026-12-20T01:00:00.000Z",
+        lastRun: { at: "2026-12-20T01:00:00.000Z", outcome: "skipped" },
+      }),
+      openDreamRuntime: fakeDreamRuntimeOpener(async () => '{"report":"Retry accepted."}'),
+    });
+    const result = await runCommand(fake, ctx, "dream-retry");
+    expect(result.message).not.toContain("No failed dream to retry");
+    const notice = await waitForDream(ctx);
+    expect(notice.message).toContain("Dream report:");
   });
 
   it("starts a retry from the last failed dream and passes its previous error", async () => {
@@ -295,7 +311,7 @@ describe("manual dream integration", () => {
     expect(files.some((file) => file.includes("quarantine"))).toBe(true);
   });
 
-  it("skips a malformed model response without writing a report", async () => {
+  it("fails a malformed model response without writing a report", async () => {
     const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
       openDreamRuntime: fakeDreamRuntimeOpener(async () => {
         return "not json";
@@ -306,7 +322,7 @@ describe("manual dream integration", () => {
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
     expect(result.type).toBe("warning");
-    expect(result.message).toContain("Dream skipped:");
+    expect(result.message).toContain("Dream failed:");
     const reports = (await listFiles(join(dataDir, "dreams"))).filter((file) =>
       file.endsWith(".md"),
     );

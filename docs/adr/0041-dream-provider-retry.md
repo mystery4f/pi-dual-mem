@@ -34,3 +34,4 @@ durable dream 运行在模型调用阶段遇到网络、超时或 provider 临�
 ## 修订
 
 - 2026-12-21：模型输出异常（旧格式 JSON 带说明文字、响应格式非法等 validation 阶段失败）与 provider 阶段失败一样自动重试（1 秒、3 秒退避，最多 3 次），不再一次失败就记为 skipped；重试耗尽后保留 validation 阶段并注明已尝试次数。
+- 2026-12-21（修复）：重试耗尽后的 journal 结果统一记为 `failed`（此前 validation 阶段仍记为 `skipped`、通知前缀为 `Dream skipped:`，导致 `/dual-mem dream-retry` 认为没有可重试的失败）；`/dual-mem dream-retry` 同时接受旧版本留下的 `skipped` 记录。

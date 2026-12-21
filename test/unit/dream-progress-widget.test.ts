@@ -104,11 +104,11 @@ describe("DreamProgressWidget", () => {
       outcome: "skipped",
       total: 1,
       scanned: 1,
-      error: "Dream skipped: invalid JSON",
+      error: "Dream cancelled.",
     });
     const skippedPlain = stripAnsi(skipped.render(120).join("\n"));
     expect(skippedPlain).toContain("dream skipped");
-    expect(skippedPlain).toContain("invalid JSON");
+    expect(skippedPlain).toContain("cancelled");
 
     const failed = new DreamProgressWidget({
       outcome: "failed",

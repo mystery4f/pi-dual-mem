@@ -621,6 +621,7 @@ export function buildDreamInstructions(options: DreamInstructionOptions = {}): s
       "- Finish by calling dream_finish_dream({ report }) with the final markdown report; it records the report and persists every staged bundle as pending.",
       `- report must be a non-empty markdown string of at most ${DREAM_MAX_REPORT_CHARS} characters.`,
       "- If nothing qualifies, still call dream_finish_dream with a report stating what you checked and why nothing qualified.",
+      "- Your final answer must be the dream_finish_dream call itself: never replace it with a prose summary or a plain-text reply, and never write prose before calling it.",
     );
   } else {
     lines.push(
@@ -1952,10 +1953,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     } catch (error) {
       if (isAbortError(error)) throw error;
       const message = errorMessage(error);
-      const isValidation = error instanceof DreamExecutorError && error.stage === "validation";
-      const warning = (isValidation ? "Dream skipped: " : "Dream failed: ") + message;
+      const warning = `Dream failed: ${message}`;
       reportProgress({
-        outcome: isValidation ? "skipped" : "failed",
+        outcome: "failed",
         total: snapshot.total,
         scanned: snapshot.records.length,
         outsideWindow: snapshot.outsideWindow,
@@ -1964,7 +1964,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       notify(`[pi-dual-mem] ${warning}`, "warning");
       const journalWarning = await writeJournal({
         at: new Date().toISOString(),
-        outcome: isValidation ? "skipped" : "failed",
+        outcome: "failed",
         model: options.modelLabel,
         rounds: checkpoint.rounds,
         scanned: snapshot.records.length,

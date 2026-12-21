@@ -81,7 +81,7 @@ async function waitForDream(ctx: ReturnType<typeof createFakeContext>) {
     const notification = ctx.testUi.notifications.find(
       (item) =>
         item.message.includes("Dream report:") ||
-        item.message.includes("Dream skipped:") ||
+        item.message.includes("Dream cancelled:") ||
         item.message.includes("Dream failed:"),
     );
     if (notification !== undefined) return notification;
