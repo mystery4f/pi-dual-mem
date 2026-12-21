@@ -30,3 +30,7 @@
 - 新增 `src/recall.ts`、`src/recall-pending.ts` 与配置解析、schema 字段、配置面板字段；`src/index.ts` 接入 `input`/`context`/`before_agent_start`/`agent_end`/`session_compact`/`session_tree` 钩子与缓存失效；`src/injection.ts` 引导模型用工具搜索已确认记忆并先读正文；`src/dream-tools.ts` 增加精简操作摘要行；`src/debug.ts` 支持召回计数日志。
 - 新增 `test/unit/recall-config.test.ts`、`test/unit/recall-pending.test.ts`、`test/unit/recall.test.ts`、`test/integration/recall.test.ts`，并更新配置填充、配置面板、域选择器与 dream-tools 测试，覆盖默认关闭/边界/schema、待审只读合并与去重、同一 move bundle 内 delete+upsert 分操作评分与动作/目标/操作数展示、截断与注入防护、零写入、超时、hidden 消息、斜杠排除、清理事件与缓存失效；`test/unit/memory-search.test.ts` 覆盖 `terms` 可选取代参数与默认行为兼容。
 - 行为边界：召回是提示而非授权，不改变写入策略、不自动确认提案、不调用模型；后续调整默认值、上限或消息格式需同步本 ADR、配置 schema 与测试。
+
+## 修订
+
+- 2026-12-21：召回成功时额外通过 `pi.appendEntry` 写入一条仅界面可见的 `pi-dual-mem:recall-card` 自定义条目，由 `pi.registerEntryRenderer` 渲染为自绘卡片（`src/ui/recall-card.ts`：顶栏标题与计数、query、条目标题/库徽标，展开显示 description/snippet 与待审 detail，不输出原始注入块）。该条目是 TUI-only，不进入 LLM 上下文；同一输入签名只追加一次，追加失败不影响隐藏召回消息。隐藏 custom 消息与系统提示词保持不变。

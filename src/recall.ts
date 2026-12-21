@@ -135,11 +135,28 @@ export interface RecallRequest {
   readonly timeoutMs?: number;
 }
 
+export interface RecallConfirmedItem {
+  readonly library: string;
+  readonly name: string;
+  readonly category?: string;
+  readonly description: string;
+  readonly snippet?: string;
+}
+
+export interface RecallPendingItem {
+  readonly operationCount: number;
+  readonly label: string;
+  readonly category?: string;
+  readonly detail: string;
+}
+
 export interface RecallBuildResult {
   readonly text: string;
   readonly confirmedCount: number;
   readonly confirmedTotal: number;
+  readonly confirmedItems: readonly RecallConfirmedItem[];
   readonly pendingCount: number;
+  readonly pendingItems: readonly RecallPendingItem[];
   readonly pendingTotal: number;
   readonly truncated: boolean;
 }
@@ -180,10 +197,12 @@ export function recallTerms(query: string): string[] {
 
 interface ConfirmedLine {
   readonly line: string;
+  readonly item: RecallConfirmedItem;
 }
 
 interface PendingLine {
   readonly line: string;
+  readonly item: RecallPendingItem;
   readonly score: number;
   readonly sourceOrder: number;
   readonly opIndex: number;
@@ -194,6 +213,7 @@ function confirmedLines(
   hits: readonly {
     library: string;
     name: string;
+    type?: string;
     description: string;
     snippet?: string;
   }[],
@@ -205,17 +225,30 @@ function confirmedLines(
     const library = sanitizeRecallField(hit.library, RECALL_CATEGORY_MAX_CHARS);
     const name = sanitizeRecallField(hit.name, RECALL_NAME_MAX_CHARS);
     const description = sanitizeRecallField(hit.description, RECALL_DESCRIPTION_MAX_CHARS);
+    const category =
+      hit.type === undefined ? undefined : sanitizeRecallField(hit.type, RECALL_CATEGORY_MAX_CHARS);
     if (library === undefined || name === undefined || description === undefined) continue;
+    let snippetText: string | undefined;
     let snippetPart = "";
     if (hit.snippet !== undefined) {
       const snippet = sanitizeRecallField(hit.snippet, RECALL_DESCRIPTION_MAX_CHARS);
       if (snippet === undefined) continue;
+      snippetText = snippet;
       snippetPart = ` — ${snippet}`;
     }
     const line = `- [${library}] ${name}: ${description}${snippetPart}`;
     const bounded = truncate(line, RECALL_LINE_MAX_CHARS);
     if (scanTextForQuarantine(bounded) !== undefined) continue;
-    lines.push({ line: bounded });
+    lines.push({
+      line: bounded,
+      item: {
+        library,
+        name,
+        description,
+        ...(category === undefined ? {} : { category }),
+        ...(snippetText === undefined ? {} : { snippet: snippetText }),
+      },
+    });
   }
   return lines;
 }
@@ -393,7 +426,10 @@ function collectSanitizedOperations(
   return operations;
 }
 
-function renderPendingLine(op: SanitizedOperation): string {
+function renderPendingLine(op: SanitizedOperation): {
+  readonly line: string;
+  readonly item: RecallPendingItem;
+} {
   const target = truncate(pendingTarget(op), RECALL_TARGET_MAX_CHARS);
   const safeTarget =
     sanitizeRecallField(target, RECALL_TARGET_MAX_CHARS) ??
@@ -404,10 +440,18 @@ function renderPendingLine(op: SanitizedOperation): string {
       : `${op.action} ${safeTarget}`;
   const meta = op.category === undefined ? "" : ` [${op.category}]`;
   const detail = op.description === undefined ? op.summary : op.description;
-  return truncate(
-    `- [pending] ${op.operationCount} ops: ${label}${meta}: ${detail}`,
-    RECALL_LINE_MAX_CHARS,
-  );
+  return {
+    line: truncate(
+      `- [pending] ${op.operationCount} ops: ${label}${meta}: ${detail}`,
+      RECALL_LINE_MAX_CHARS,
+    ),
+    item: {
+      operationCount: op.operationCount,
+      label,
+      ...(op.category === undefined ? {} : { category: op.category }),
+      detail,
+    },
+  };
 }
 
 /**
@@ -437,10 +481,11 @@ function pendingLines(
   }
   const pending: PendingLine[] = [];
   for (const { op, score } of bestByProposal.values()) {
-    const line = renderPendingLine(op);
-    if (scanTextForQuarantine(line) !== undefined) continue;
+    const rendered = renderPendingLine(op);
+    if (scanTextForQuarantine(rendered.line) !== undefined) continue;
     pending.push({
-      line,
+      line: rendered.line,
+      item: rendered.item,
       score,
       sourceOrder: op.sourceOrder,
       opIndex: op.opIndex,
@@ -516,8 +561,10 @@ async function buildUnbounded(request: RecallRequest): Promise<RecallBuildResult
     text: renderRecall(confirmed, pending),
     confirmedTotal,
     confirmedCount: confirmed.length,
+    confirmedItems: confirmed.map((entry) => entry.item),
     pendingCount: pending.length,
     pendingTotal,
+    pendingItems: pending.map((entry) => entry.item),
     truncated:
       truncatedInitially || confirmedTotal > confirmed.length || pendingTotal > pending.length,
   };

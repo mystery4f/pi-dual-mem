@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
 import { encodeProjectKey } from "../../src/project-key.js";
 import { RECALL_CUSTOM_TYPE } from "../../src/recall.js";
+import { RECALL_ENTRY_TYPE, type RecallCardData } from "../../src/ui/recall-card.js";
 import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
@@ -193,8 +194,59 @@ describe("recall hooks", () => {
     expect(message?.content).toContain("pnpm-preference");
     expect(message?.content).toContain("Pending proposals below are NOT approved memory.");
     expect(message?.content).toContain("pnpm-pending");
+    const cards = fake.entries.filter((entry) => entry.customType === RECALL_ENTRY_TYPE);
+    expect(cards).toHaveLength(1);
+    const cardData = cards[0]?.data as RecallCardData;
+    expect(cardData.query).toBe("pnpm installs");
+    expect(cardData.confirmedTotal).toBe(1);
+    expect(cardData.confirmed).toHaveLength(1);
+    expect(cardData.confirmed[0]).toMatchObject({
+      library: "global",
+      name: "pnpm-preference",
+      description: "Use pnpm for installs",
+      category: "preference",
+    });
+    expect(cardData.pendingTotal).toBe(1);
+    expect(cardData.pending).toHaveLength(1);
+    expect(cardData.pending[0]).toMatchObject({
+      operationCount: 1,
+      label: "upsert global:pnpm-pending",
+      category: "convention",
+      detail: "pnpm pending description",
+    });
+    expect(cardData.truncated).toBe(false);
   });
 
+  it("appends one visible recall card per input and renders it through the entry renderer", async () => {
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
+    const ctx = createFakeContext({ sessionId: "recall-card-once" });
+    await fake.emit("input", { text: "pnpm", source: "interactive" }, ctx);
+    await emitContext(fake, ctx);
+    await emitContext(fake, ctx);
+    const cards = fake.entries.filter((entry) => entry.customType === RECALL_ENTRY_TYPE);
+    expect(cards).toHaveLength(1);
+    const renderer = fake.entryRenderers.get(RECALL_ENTRY_TYPE);
+    expect(renderer).toBeDefined();
+    const component = renderer?.(
+      { customType: RECALL_ENTRY_TYPE, data: cards[0]?.data } as never,
+      { expanded: false } as never,
+      { fg: (_color: string, text: string) => text } as never,
+    );
+    const card = component?.render(160).join("\n") ?? "";
+    expect(card).toContain("Memory recall");
+    expect(card).toContain("1 recalled");
+    expect(card).toContain("query: pnpm");
+    expect(card).toContain("pnpm-preference");
+    expect(card).toContain("[global]");
+    expect(card).toContain("[preference]");
+    expect(card).not.toContain("dual-mem-recall");
+    expect(card).not.toContain("0/0 pending");
+    expect(card).not.toContain("<dual-mem-recall");
+    await fake.emit("input", { text: "pnpm", source: "interactive" }, ctx);
+    await emitContext(fake, ctx);
+    expect(fake.entries.filter((entry) => entry.customType === RECALL_ENTRY_TYPE)).toHaveLength(2);
+  });
   it("does not treat slash commands as recall queries", async () => {
     const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
     await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");

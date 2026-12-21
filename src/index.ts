@@ -99,7 +99,12 @@ import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
-import { buildRecall, RECALL_CUSTOM_TYPE, RECALL_QUERY_MAX_CHARS } from "./recall.js";
+import {
+  buildRecall,
+  RECALL_CUSTOM_TYPE,
+  RECALL_QUERY_MAX_CHARS,
+  type RecallBuildResult,
+} from "./recall.js";
 import { readRecallPending } from "./recall-pending.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
@@ -113,6 +118,12 @@ import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
 import { createUpsertTool } from "./tools/upsert.js";
 import { PanelWidget } from "./ui/panel-widget.js";
+import {
+  normalizeRecallCardData,
+  RECALL_ENTRY_TYPE,
+  type RecallCardData,
+  renderRecallCard,
+} from "./ui/recall-card.js";
 import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 import { type UsageEntryTarget, UsageStore } from "./usage.js";
 
@@ -280,25 +291,17 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let configSignature = "";
   let recallQuery: string | undefined;
   let recallInputGeneration = 0;
+  let recallCardKey: string | undefined;
   let recallCache:
     | {
         readonly key: string;
-        readonly promise: Promise<
-          | {
-              text: string;
-              confirmedCount: number;
-              confirmedTotal: number;
-              pendingCount: number;
-              pendingTotal: number;
-              truncated: boolean;
-            }
-          | undefined
-        >;
+        readonly promise: Promise<RecallBuildResult | undefined>;
       }
     | undefined;
   const clearRecallQuery = (): void => {
     recallQuery = undefined;
     recallCache = undefined;
+    recallCardKey = undefined;
   };
   const configureStores = (next: DualMemConfig): void => {
     changeLog.configure(next.dataDir);
@@ -1460,9 +1463,14 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     coordinatorProjectKey = undefined;
     if (current !== undefined) await current.stop();
   });
+  pi.registerEntryRenderer<RecallCardData>(RECALL_ENTRY_TYPE, (entry, { expanded }, theme) => {
+    const data = normalizeRecallCardData(entry.data);
+    return data === undefined ? undefined : renderRecallCard(data, expanded, theme);
+  });
   pi.on("input", async (event) => {
     recallInputGeneration += 1;
     recallCache = undefined;
+    recallCardKey = undefined;
     const raw = event.text.trim().slice(0, RECALL_QUERY_MAX_CHARS);
     recallQuery = raw.length === 0 || raw.startsWith("/") ? undefined : raw;
   });
@@ -1492,6 +1500,21 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const started = Date.now();
     const built = await recallCache.promise;
     if (built === undefined || built.text.length === 0) return undefined;
+    if (recallCardKey !== key) {
+      try {
+        pi.appendEntry<RecallCardData>(RECALL_ENTRY_TYPE, {
+          query,
+          confirmed: built.confirmedItems,
+          confirmedTotal: built.confirmedTotal,
+          pending: built.pendingItems,
+          pendingTotal: built.pendingTotal,
+          truncated: built.truncated,
+        });
+        recallCardKey = key;
+      } catch {
+        // A display-entry failure must not break the model's recall block.
+      }
+    }
     const message = {
       role: "custom" as const,
       customType: RECALL_CUSTOM_TYPE,
@@ -1522,6 +1545,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       recallQuery = undefined;
     }
     recallCache = undefined;
+    recallCardKey = undefined;
     if (coordinator?.isLeader() === true) {
       sessionEndScheduler.cancel();
       await sessionEndScheduler.prepare(ctx).catch(() => undefined);

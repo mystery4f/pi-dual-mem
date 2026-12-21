@@ -56,6 +56,9 @@ const CATEGORY_COLORS: Readonly<Record<string, ThemeColor>> = {
   workflow: "muted",
   "user-profile": "mdHeading",
 };
+export function categoryColor(category: string): ThemeColor {
+  return CATEGORY_COLORS[category] ?? "muted";
+}
 
 const STATUS_COLORS: Readonly<Record<MemoryCardStatus, ThemeColor>> = {
   pending: "muted",
@@ -107,7 +110,7 @@ export class MemoryCard implements Component {
       badges.push(this.theme.fg("muted", `[${this.options.matchLabel}]`));
     }
     if (this.options.category !== undefined) {
-      const color = CATEGORY_COLORS[this.options.category] ?? "muted";
+      const color = categoryColor(this.options.category);
       badges.push(this.theme.fg(color, `[${this.options.category}]`));
     }
     return [this.theme.fg("toolTitle", this.options.toolName), ...badges].join(" ");

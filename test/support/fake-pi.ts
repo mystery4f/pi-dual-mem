@@ -1,4 +1,5 @@
 import type {
+  EntryRenderer,
   ExtensionAPI,
   ExtensionContext,
   ExtensionToolContext,
@@ -15,6 +16,7 @@ export interface FakePi {
   api: ExtensionAPI;
   tools: Map<string, ToolDefinition>;
   commands: Map<string, unknown>;
+  entryRenderers: Map<string, EntryRenderer>;
   entries: CapturedEntry[];
   settings: Record<string, unknown>;
   emit(event: string, payload: unknown, ctx?: ExtensionContext): Promise<unknown[]>;
@@ -44,6 +46,7 @@ export function createFakePi(
   const tools = new Map<string, ToolDefinition>();
   const commands = new Map<string, unknown>();
   const entries: CapturedEntry[] = [];
+  const entryRenderers = new Map<string, EntryRenderer>();
   const handlers = new Map<string, Array<(event: never, ctx: never) => unknown>>();
 
   const api = {
@@ -58,6 +61,9 @@ export function createFakePi(
     },
     registerCommand(name: string, options: unknown) {
       commands.set(name, options);
+    },
+    registerEntryRenderer(customType: string, renderer: EntryRenderer) {
+      entryRenderers.set(customType, renderer);
     },
     appendEntry(customType: string, data?: unknown) {
       requireReady();
@@ -77,6 +83,7 @@ export function createFakePi(
     api,
     tools,
     commands,
+    entryRenderers,
     entries,
     settings,
     markReady() {
