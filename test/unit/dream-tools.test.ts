@@ -170,7 +170,7 @@ function input(overrides: Partial<DreamRunInput> = {}): DreamRunInput {
         ],
       }),
     ],
-    findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
+    findings: { duplicates: [], nearDuplicates: [], neverUsed: [], stale: [], overBudget: [] },
     activeDomains: ["pi-plugin"],
     definedDomains: ["pi-plugin", "java"],
     candidateSummaries: [candidate()],
@@ -266,7 +266,7 @@ describe("dream investigation tools", () => {
     expect(extension.name).toBe("pi-dual-mem-dream");
     const names = list.map((tool) => tool.name);
     expect(names).toEqual([...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]);
-    expect(names).toHaveLength(18);
+    expect(names).toHaveLength(19);
     expect(new Set(names).size).toBe(names.length);
   });
 
@@ -520,6 +520,30 @@ describe("dream investigation tools", () => {
     expect(textOf(duplicates)).toContain("duplicate clusters: total=1");
     expect(textOf(duplicates)).toContain("same normalized name");
 
+    const similar = await runTool(
+      DREAM_TOOL_NAMES.findDuplicates,
+      {},
+      input({
+        libraries: [
+          library({
+            entries: [
+              entry({
+                name: "视频合成滤镜图",
+                description: "合成视频",
+                body: "视频合成统一走 ffmpeg filter_complex 滤镜图，不要做中间文件拼接，防止重复编码。",
+              }),
+              entry({
+                name: "ffmpeg 合成",
+                description: "合成视频",
+                body: "视频合成统一走 ffmpeg filter_complex 滤镜图，不要做中间文件拼接，防止重复编码。",
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(textOf(similar)).toContain("duplicate clusters: total=1");
+    expect(textOf(similar)).toContain("token overlap");
     const stats = await runTool(DREAM_TOOL_NAMES.memoryStats, {}, input());
     expect(textOf(stats)).toContain("entries=1, index=40/12000");
     expect(textOf(stats)).toContain("domain coverage: defined=2, active=1");
@@ -819,6 +843,105 @@ describe("dream investigation tools", () => {
     });
     expect(badCategory.isError).toBe(true);
     expect(textOf(badCategory)).toContain("unknown entry category");
+  });
+
+  it("stages a merge as one bundle with the merged upsert and source deletes", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMerge, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs; yarn and npm are removed.",
+      remove: ["yarn", "npm"],
+      reason: "merge duplicate package-manager memories",
+    });
+    expect(staged.isError).toBeUndefined();
+    expect(textOf(staged)).toContain("Staged 3 operation(s)");
+    expect(fake.validated.at(-1)?.summary).toBe("Merge yarn, npm into pnpm");
+    expect(fake.validated.at(-1)?.operations).toMatchObject([
+      {
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "pnpm",
+        description: "use pnpm",
+        content: "Always use pnpm for installs; yarn and npm are removed.",
+        reason: "merge duplicate package-manager memories",
+      },
+      {
+        action: "delete",
+        scope: "global",
+        name: "yarn",
+        reason: "merge duplicate package-manager memories",
+      },
+      {
+        action: "delete",
+        scope: "global",
+        name: "npm",
+        reason: "merge duplicate package-manager memories",
+      },
+    ]);
+
+    const noRemove = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMerge, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "merged",
+    });
+    expect(noRemove.isError).toBe(true);
+    expect(textOf(noRemove)).toContain("remove must be a non-empty array");
+
+    const emptyRemove = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMerge, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "merged",
+      remove: [],
+    });
+    expect(emptyRemove.isError).toBe(true);
+    expect(textOf(emptyRemove)).toContain("remove must name at least one entry");
+
+    const selfRemove = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMerge, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "merged",
+      remove: ["pnpm", "yarn"],
+    });
+    expect(selfRemove.isError).toBe(true);
+    expect(textOf(selfRemove)).toContain('must not include the merged entry name "pnpm"');
+
+    const badCategory = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeMerge, {
+      scope: "global",
+      category: "wrong",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "merged",
+      remove: ["yarn"],
+    });
+    expect(badCategory.isError).toBe(true);
+    expect(textOf(badCategory)).toContain("unknown entry category");
+
+    const validated = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validated.isError).toBeUndefined();
+    expect(textOf(validated)).toContain("#1 upsert global:pnpm [convention]");
+    expect(textOf(validated)).toContain("#2 delete global:yarn");
+    expect(textOf(validated)).toContain("#3 delete global:npm");
+
+    const finished = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Merged duplicate memories.",
+    });
+    expect(finished.isError).toBeUndefined();
+    expect(fake.created.at(-1)?.operations).toHaveLength(3);
   });
 
   it("rolls back refused staging and refuses finish when validation fails", async () => {

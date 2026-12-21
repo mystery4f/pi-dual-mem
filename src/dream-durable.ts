@@ -165,7 +165,10 @@ function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 function isRetryableDreamFailure(error: unknown): boolean {
-  return error instanceof DreamExecutorError && error.stage === "provider";
+  return (
+    error instanceof DreamExecutorError &&
+    (error.stage === "provider" || error.stage === "validation")
+  );
 }
 
 function readCheckpoint(raw: string | undefined, projectKey: string): DreamCheckpoint {
@@ -573,7 +576,8 @@ export async function openDurableDreamRuntime(
             if (delayMs === undefined) {
               if (attempt > 1) {
                 const message = error instanceof Error ? error.message : String(error);
-                throw new DreamExecutorError("provider", `${message} (after ${attempt} attempts)`);
+                const stage = error instanceof DreamExecutorError ? error.stage : "provider";
+                throw new DreamExecutorError(stage, `${message} (after ${attempt} attempts)`);
               }
               throw error;
             }

@@ -28,6 +28,11 @@ import {
   type DreamLibrarySnapshot,
   type DreamRunInput,
 } from "./dream.js";
+import {
+  clusterDuplicates,
+  DREAM_DUPLICATE_MAX_CLUSTERS,
+  DREAM_DUPLICATE_THRESHOLD,
+} from "./dream-duplicates.js";
 import type { DreamProposalService } from "./dream-proposals.js";
 
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
@@ -42,8 +47,8 @@ const DOC_READ_DEFAULT_LINES = 200;
 const DOC_READ_MAX_LINES = 400;
 const DOC_READ_MAX_CHARS = 40_000;
 const DOC_MAX_FILE_BYTES = 512 * 1024;
-const DEFAULT_DUPLICATE_THRESHOLD = 0.6;
-const MAX_DUPLICATE_CLUSTERS = 20;
+const DEFAULT_DUPLICATE_THRESHOLD = DREAM_DUPLICATE_THRESHOLD;
+const MAX_DUPLICATE_CLUSTERS = DREAM_DUPLICATE_MAX_CLUSTERS;
 const STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
 /** Cumulative character budget for read-only tool results in one dream run. */
 export const DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS = 32_000;
@@ -545,81 +550,20 @@ export function compactOperationRow(operation: BundleOperation): string {
     : `${line.slice(0, DREAM_OPERATION_ROW_MAX_CHARS - 1)}…`;
 }
 
-function entryTokens(entry: DreamEntrySnapshot): Set<string> {
-  const text = `${entry.name} ${entry.description} ${entry.body}`.toLowerCase().normalize("NFKC");
-  const tokens = new Set<string>();
-  for (const token of text.split(/[^\p{L}\p{N}]+/u)) {
-    if (token.length >= 2) tokens.add(token);
-  }
-  return tokens;
-}
-
-function jaccard(left: Set<string>, right: Set<string>): number {
-  if (left.size === 0 && right.size === 0) return 0;
-  let intersection = 0;
-  for (const token of left) if (right.has(token)) intersection += 1;
-  const union = left.size + right.size - intersection;
-  return union === 0 ? 0 : intersection / union;
-}
-
-function normalizeNameKey(name: string): string {
-  return name.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
-}
-
 function findDuplicates(input: DreamRunInput, args: Record<string, unknown>) {
   const libraries = selectedLibraries(input, args.scope, args.domain);
   const entries = libraries.flatMap((library) =>
-    library.entries.map((entry) => ({ library, entry, tokens: entryTokens(entry) })),
+    library.entries.map((entry) => ({ library, entry })),
   );
   const threshold = parseThreshold(args.threshold);
   const limit = clampLimit(args.limit, MAX_DUPLICATE_CLUSTERS, MAX_DUPLICATE_CLUSTERS);
-  const parent = entries.map((_, index) => index);
-  const find = (index: number): number => {
-    let root = index;
-    while (parent[root] !== root) root = parent[root] as number;
-    let cursor = index;
-    while (parent[cursor] !== cursor) {
-      const next = parent[cursor] as number;
-      parent[cursor] = root;
-      cursor = next;
-    }
-    return root;
-  };
-  const union = (left: number, right: number): void => {
-    const leftRoot = find(left);
-    const rightRoot = find(right);
-    if (leftRoot !== rightRoot) parent[rightRoot] = leftRoot;
-  };
-  const edges = new Map<string, { a: number; b: number; similarity: number; reason: string }>();
-  for (let left = 0; left < entries.length; left += 1) {
-    for (let right = left + 1; right < entries.length; right += 1) {
-      const leftEntry = entries[left];
-      const rightEntry = entries[right];
-      if (leftEntry === undefined || rightEntry === undefined) continue;
-      const sameName =
-        normalizeNameKey(leftEntry.entry.name) === normalizeNameKey(rightEntry.entry.name);
-      const similarity = sameName ? 1 : jaccard(leftEntry.tokens, rightEntry.tokens);
-      if (similarity < threshold) continue;
-      union(left, right);
-      edges.set(`${left}:${right}`, {
-        a: left,
-        b: right,
-        similarity: Math.round(similarity * 100) / 100,
-        reason: sameName ? "same normalized name" : "token overlap",
-      });
-    }
-  }
-  const groups = new Map<number, number[]>();
-  for (let index = 0; index < entries.length; index += 1) {
-    const root = find(index);
-    const group = groups.get(root);
-    if (group === undefined) groups.set(root, [index]);
-    else group.push(index);
-  }
-  const clusters = [...groups.values()].filter((group) => group.length > 1);
+  const clusters = clusterDuplicates(
+    entries.map((item) => item.entry),
+    threshold,
+  );
   const formatted = clusters
-    .map((group) => {
-      const members = group
+    .map((cluster) => {
+      const members = cluster.members
         .map((index) => entries[index])
         .filter(
           (
@@ -627,53 +571,35 @@ function findDuplicates(input: DreamRunInput, args: Record<string, unknown>) {
           ): value is {
             library: DreamLibrarySnapshot;
             entry: DreamEntrySnapshot;
-            tokens: Set<string>;
           } => value !== undefined,
         );
       const memberLines = members
         .map(({ library, entry }) => `${domainLabel(library.location)}: ${entry.name}`)
         .sort();
-      const topSimilarity = Math.max(
-        ...group.flatMap((left) =>
-          group
-            .filter((right) => right > left)
-            .map((right) => {
-              const leftEntry = entries[left]?.entry;
-              const rightEntry = entries[right]?.entry;
-              if (leftEntry === undefined || rightEntry === undefined) return 0;
-              return normalizeNameKey(leftEntry.name) === normalizeNameKey(rightEntry.name)
-                ? 1
-                : jaccard(entryTokens(leftEntry), entryTokens(rightEntry));
-            }),
-        ),
-        0,
-      );
+      const edgeLines = cluster.edges.flatMap((edge) => {
+        const left = entries[edge.a];
+        const right = entries[edge.b];
+        if (left === undefined || right === undefined) return [];
+        const similarity = Math.round(edge.similarity * 100) / 100;
+        return [
+          `  - ${domainLabel(left.library.location)}: ${left.entry.name} ~ ${domainLabel(right.library.location)}: ${right.entry.name} ~ ${similarity} (${edge.reason})`,
+        ];
+      });
       return {
         sortKey: members
           .map(({ library, entry }) => `${library.location}:${entry.name}`)
           .sort()
           .join("|"),
         lines: [
-          `- cluster (size=${members.length}, max similarity=${Math.round(topSimilarity * 100) / 100}): ${memberLines.join("; ")}`,
-          ...members.flatMap(({ library, entry }) =>
-            [...edges.values()]
-              .filter(
-                (edge) =>
-                  (entries[edge.a]?.entry === entry && entries[edge.b]?.entry !== entry) ||
-                  (entries[edge.b]?.entry === entry && entries[edge.a]?.entry !== entry),
-              )
-              .map(
-                (edge) =>
-                  `  - ${domainLabel(library.location)}: ${entry.name} ~ ${edge.similarity} (${edge.reason})`,
-              ),
-          ),
+          `- cluster (size=${members.length}, max similarity=${Math.round(cluster.maxSimilarity * 100) / 100}): ${memberLines.join("; ")}`,
+          ...edgeLines,
         ],
       };
     })
     .sort((left, right) => left.sortKey.localeCompare(right.sortKey))
     .slice(0, limit);
   const lines = [
-    `duplicate clusters: total=${clusters.length} returned=${Math.min(formatted.length, limit)} threshold=${threshold}`,
+    `duplicate clusters: total=${clusters.length} returned=${formatted.length} threshold=${threshold}`,
     ...formatted.flatMap((cluster) => cluster.lines),
   ];
   if (clusters.length === 0) lines.push("(no duplicate clusters at this threshold)");
@@ -1493,6 +1419,102 @@ async function proposeDelete(
   );
 }
 
+async function proposeMerge(
+  state: DreamToolState,
+  input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult("Dream already finished in this run; no more proposals can be staged.", true);
+  }
+  const scope = readEntryScope(args, "scope", "domain");
+  if (isErrorBox(scope)) return textResult(scope.error, true);
+  const category = requireTrimmedArg(args.category, "category");
+  if (isErrorBox(category)) return textResult(category.error, true);
+  if (!isMemoryCategory(category)) {
+    return textResult(
+      `Proposal refused [E_INVALID]: unknown entry category "${category}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
+      true,
+    );
+  }
+  const name = requireTrimmedArg(args.name, "name");
+  if (isErrorBox(name)) return textResult(name.error, true);
+  const description = requireTrimmedArg(args.description, "description");
+  if (isErrorBox(description)) return textResult(description.error, true);
+  const content = requireRawArg(args.content, "content");
+  if (isErrorBox(content)) return textResult(content.error, true);
+  const removeArg = args.remove;
+  if (!Array.isArray(removeArg)) {
+    return textResult(
+      "Proposal refused [E_INVALID]: remove must be a non-empty array of entry names to delete after the merge.",
+      true,
+    );
+  }
+  const remove: string[] = [];
+  for (const raw of removeArg) {
+    if (typeof raw !== "string") {
+      return textResult(
+        "Proposal refused [E_INVALID]: remove must be a non-empty array of entry names to delete after the merge.",
+        true,
+      );
+    }
+    const trimmed = raw.trim();
+    if (trimmed === "") continue;
+    if (trimmed === name) {
+      return textResult(
+        `Proposal refused [E_INVALID]: remove must not include the merged entry name "${name}".`,
+        true,
+      );
+    }
+    if (!remove.includes(trimmed)) remove.push(trimmed);
+  }
+  if (remove.length === 0) {
+    return textResult(
+      "Proposal refused [E_INVALID]: remove must name at least one entry to delete after the merge.",
+      true,
+    );
+  }
+  const reason = optionalReasonArg(args.reason, "operation");
+  if (isErrorBox(reason)) return textResult(reason.error, true);
+  const typedCategory = category as MemoryCategory;
+  const scopeFields =
+    scope.scope === "global"
+      ? { scope: "global" as const }
+      : {
+          scope: "domain" as const,
+          ...(scope.domain === undefined ? {} : { domain: scope.domain }),
+        };
+  const operations: BundleOperationInput[] = [
+    {
+      action: "upsert",
+      ...scopeFields,
+      category: typedCategory,
+      name,
+      description,
+      content,
+      ...(reason === undefined ? {} : { reason }),
+    },
+    ...remove.map(
+      (removed): BundleOperationInput => ({
+        action: "delete",
+        ...scopeFields,
+        name: removed,
+        ...(reason === undefined ? {} : { reason }),
+      }),
+    ),
+  ];
+  return stageProposal(
+    state,
+    input,
+    run,
+    args,
+    operations,
+    `Merge ${remove.join(", ")} into ${name}`,
+    reason,
+  );
+}
+
 async function proposeMove(
   state: DreamToolState,
   input: DreamRunInput,
@@ -1733,7 +1755,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.findDuplicates,
-      "Find deterministic duplicate or near-duplicate memory clusters across accessible libraries by normalized name and token overlap, with a similarity threshold. Read-only.",
+      "Find deterministic duplicate or near-duplicate memory clusters across accessible libraries by normalized name and CJK-bigram token overlap (Jaccard or containment, default threshold 0.5). Read-only.",
       Type.Object({
         scope: Type.Optional(Type.String()),
         domain: Type.Optional(Type.String()),
@@ -1770,7 +1792,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,
-      "Stage a pending upsert proposal in a transactional bundle. Only stages a pending candidate and preflight-validates it; never applies memory or config changes. Related operations share the same bundle name and summary.",
+      "Stage a pending upsert proposal in a transactional bundle: create a new entry or rewrite an existing entry with the same scope, domain and name. Only stages a pending candidate and preflight-validates it; never applies memory or config changes. Related operations share the same bundle name and summary.",
       Type.Object({
         scope: Type.String(),
         domain: Type.Optional(Type.String()),
@@ -1790,7 +1812,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeDelete,
-      "Stage a pending delete proposal in a transactional bundle. Only stages a pending candidate and preflight-validates it; never applies changes. Related operations share the same bundle name.",
+      "Stage a pending delete proposal in a transactional bundle, such as for a duplicate or obsolete entry. Only stages a pending candidate and preflight-validates it; never applies changes. Related operations share the same bundle name.",
       Type.Object({
         scope: Type.String(),
         domain: Type.Optional(Type.String()),
@@ -1802,6 +1824,27 @@ export function createDreamToolExtension(state: DreamToolState): {
       withInput(
         state,
         (input, args, run) => proposeDelete(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.proposeMerge,
+      "Stage a merge as one pending bundle: write the merged entry at scope/domain/name and delete the existing entries named in remove. Use for duplicate or overlapping entries in the same library. Never applies changes.",
+      Type.Object({
+        scope: Type.String(),
+        domain: Type.Optional(Type.String()),
+        category: Type.String(),
+        name: Type.String(),
+        description: Type.String(),
+        content: Type.String(),
+        remove: Type.Array(Type.String()),
+        reason: Type.Optional(Type.String()),
+        bundle: Type.Optional(Type.String()),
+        summary: Type.Optional(Type.String()),
+      }),
+      withInput(
+        state,
+        (input, args, run) => proposeMerge(state, input, args, run),
         PROPOSAL_TOOL_OPTIONS,
       ),
     ),

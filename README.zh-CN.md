@@ -39,7 +39,7 @@
 - **只注入索引**：进入提示词的只有条目名、描述、分类和使用信息；正文按需读取。
 - **写入安全**：可配置 `writePolicy`（`auto`、`confirm`、`off`）、带可选拒绝原因的待确认写入、配置备份、变更日志和撤销。
 - **信任与审计**：来源标签、注入/读取/列表计数，以及被隔离的不安全候选。
-- **可选检索与 dreaming**：通过外部命令实现本地语义检索；dream 周期由配置模型用只读 `dream_*` 工具调查，并通过 `dream_propose_*`、`dream_validate_proposal`、`dream_finish_dream` 只暂存待确认的提案 bundle，不直接写入记忆或配置；同时兼容旧的严格候选 JSON。可选的夜间调度和会话结束调度会在会话打开时由项目协调者 leader 运行同一周期。最近的用户/策略拒绝仅以脱敏摘要（不含被拒全文）注入 dream 提示词和 `dream_list_candidates`，提醒后续提案不要重复。
+- **可选检索与 dreaming**：通过外部命令实现本地语义检索；dream 周期由配置模型用只读 `dream_*` 工具调查并整理已有记忆（合并重复、重写、删除），通过 `dream_propose_*`、`dream_validate_proposal`、`dream_finish_dream` 只暂存待确认的提案 bundle，不直接写入记忆或配置；同时兼容旧的严格候选 JSON。可选的夜间调度和会话结束调度会在会话打开时由项目协调者 leader 运行同一周期。最近的用户/策略拒绝仅以脱敏摘要（不含被拒全文）注入 dream 提示词和 `dream_list_candidates`，提醒后续提案不要重复。
 
 ## 安装
 
@@ -57,9 +57,9 @@ pi install git:github.com/mystery4f/pi-dual-mem
 
 扩展注册 `dual_mem_*` 工具（`dual_mem_upsert`、`dual_mem_read`、`dual_mem_list_memories`、`dual_mem_move`、`dual_mem_delete`、`dual_mem_create_domain`、`dual_mem_list_domains`）和 `/dual-mem` 命令。常用子命令包括 `status`、`show`、`audit`、`doctor`、`search`、`log`、`undo`、`domains`、`pending`、`domain new`、`config-fill`、`dream-run`、`dream-retry`、`dream-view`、`quarantine` 和 `refresh`。`/dual-mem doctor` 运行只读健康检查，覆盖配置/schema/model 警告、条目与旁车完整性、变更日志、待审复核/事务日志/bundle、dream 协调器/计划/检查点状态，以及 capture 可读性与积压，输出有界的 OK/WARN/FAIL 发现，附受影响路径与下一步命令；不修改任何文件，也不调用模型/provider。`/dual-mem search <查询...>` 与 `dual_mem_list_memories` 共用同一套只读词法搜索，范围覆盖 global 库、当前会话激活的共享域和当前项目的 self 域，输出最多 5 条按相关度排序的命中，附命中字段与有界片段；不写任何文件（不建目录、不改配置、不写用量/调试日志、不迁移、不建锁），不调用模型或语义 provider，数据目录缺失或不可读时 fail closed 返回可操作错误。`/dual-mem captures` 只读展示当前项目有界的 capture 摘要：active/archive 条数、当前窗口、窗口外积压与最近 20 条 active 记录，附脱敏摘要；即使启用 debug 也不写任何文件，不调用模型/provider，数据缺失、损坏或不可读时 fail closed 返回可操作错误。`/dual-mem captures clear [archive]` 在交互确认后只删除经过验证的 active capture JSON 记录（显式传入 `archive` 时也删除归档记录）；非交互、取消、锁忙或路径非法时不删除任何内容，清理期间持有项目 dream 锁，跳过并报告非 JSON/无效/其他项目/符号链接文件，保留其他文件与记忆库。`/dual-mem pending` 打开纵向卡片复核工作台（ReviewItem v2）：每个事务 bundle 一张卡片，旧单条待确认写入渲染为单操作卡片；首屏显示领域、目标库、动作、diff、证据与风险，可展开查看完整详情，确认/拒绝始终以整个 bundle 为单位，支持可选拒绝原因码与说明、stale/invalid/quarantine/conflict/rollback 状态徽章、实时刷新、60/80/120 列宽度降级、pi 主题语义色与文字+颜色双编码，以及键盘/鼠标滚动。
 
-dream 运行使用内部 `dream_*` 工具扩展：只读调查工具（`dream_list_domains`、`dream_project_context`、`dream_search_memories`、`dream_read_memory`、`dream_search_captures`、`dream_read_capture`、`dream_list_candidates`、`dream_find_duplicates`、`dream_memory_stats`、`dream_search_docs`、`dream_read_doc`）以及只写待确认提案的工具（`dream_propose_upsert`、`dream_propose_delete`、`dream_propose_move`、`dream_propose_create_domain`、`dream_propose_update_domain`、`dream_validate_proposal`、`dream_finish_dream`）。相关操作合并为一个事务 bundle；`dream_finish_dream` 记录报告并且只写入待确认 bundle，用户确认始终是唯一的应用路径。
+dream 运行使用内部 `dream_*` 工具扩展：只读调查工具（`dream_list_domains`、`dream_project_context`、`dream_search_memories`、`dream_read_memory`、`dream_search_captures`、`dream_read_capture`、`dream_list_candidates`、`dream_find_duplicates`、`dream_memory_stats`、`dream_search_docs`、`dream_read_doc`）以及只写待确认提案的工具（`dream_propose_upsert`、`dream_propose_delete`、`dream_propose_merge`、`dream_propose_move`、`dream_propose_create_domain`、`dream_propose_update_domain`、`dream_validate_proposal`、`dream_finish_dream`）。dream 提示词包含确定性近似重复发现，以及合并、重写、删除已有条目的整理规则（与新增条目的准入规则并列）。相关操作合并为一个事务 bundle；`dream_finish_dream` 记录报告并且只写入待确认 bundle，用户确认始终是唯一的应用路径。
 
-durable dream 运行时会对模型调用（provider）阶段失败自动重试，总共最多 3 次尝试，中间退避 1 秒和 3 秒且可被取消；每次重试前会重置会话和本次 dream 工具状态，只有最终失败才写失败日志、报告和失败进度。验证错误、上下文窗口错误、取消、锁和所有权错误不重试。`/dual-mem dream-retry` 复用 `/dual-mem dream-run` 的排队和协调器路径，仅当当前项目 journal 最近一次运行结果为失败时启动并传入上次错误，否则提示改用 `/dual-mem dream-run`。
+durable dream 运行时会对模型调用（provider）阶段失败以及模型输出校验失败（旧格式 JSON 无效或响应格式错误）自动重试，总共最多 3 次尝试，中间退避 1 秒和 3 秒且可被取消；每次重试前会重置会话和本次 dream 工具状态，只有最终失败才写失败日志、报告和失败进度。上下文窗口错误、取消、锁和所有权错误不重试。`/dual-mem dream-retry` 复用 `/dual-mem dream-run` 的排队和协调器路径，仅当当前项目 journal 最近一次运行结果为失败时启动并传入上次错误，否则提示改用 `/dual-mem dream-run`。
 
 `dual_mem_*` 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；`dream_*` 工具以及每个命令和工具实际触碰的文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
 

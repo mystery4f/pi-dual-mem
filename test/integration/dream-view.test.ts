@@ -174,7 +174,7 @@ const runInput: DreamRunInput = {
   outsideWindow: 0,
   unreadable: 0,
   libraries: [],
-  findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
+  findings: { duplicates: [], nearDuplicates: [], neverUsed: [], stale: [], overBudget: [] },
   activeDomains: [],
   definedDomains: [],
   candidateSummaries: [],

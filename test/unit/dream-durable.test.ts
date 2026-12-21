@@ -53,7 +53,7 @@ const input: DreamRunInput = {
   outsideWindow: 0,
   unreadable: 0,
   libraries: [],
-  findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
+  findings: { duplicates: [], nearDuplicates: [], neverUsed: [], stale: [], overBudget: [] },
   activeDomains: [],
   definedDomains: [],
   candidateSummaries: [],
@@ -559,7 +559,7 @@ describe("pi-durable dream adapter", () => {
       updatedAt: expect.any(String),
     });
   });
-  it("maps invalid model output to a validation-stage DreamExecutorError", async () => {
+  it("retries invalid model output and maps exhaustion to a validation-stage error", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => "not json");
     const runtime = await openDurableDreamRuntime({
@@ -567,12 +567,34 @@ describe("pi-durable dream adapter", () => {
       projectKey: "project",
       model: { provider: "fake", id: "m" },
       models: fake.models as never,
+      retryDelaysMs: [1, 1],
     });
     try {
       const error = await runtime.executor.run(input).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(DreamExecutorError);
       expect((error as DreamExecutorError).stage).toBe("validation");
-      expect(fake.calls).toHaveLength(1);
+      expect((error as DreamExecutorError).message).toContain("after 3 attempts");
+      expect(fake.calls).toHaveLength(3);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("recovers when an invalid model response is followed by valid JSON", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels((index) =>
+      index < 2 ? 'All evidence gathered.\n{"report":"not parsed"}' : validReply,
+    );
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      retryDelaysMs: [1, 1],
+    });
+    try {
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+      expect(fake.calls).toHaveLength(3);
     } finally {
       await runtime.close();
     }
@@ -1408,7 +1430,6 @@ describe("pi-durable dream adapter", () => {
 
   it("rejects legacy JSON when staged proposal bundles were never finished", async () => {
     const directory = await tempDir();
-    let calls = 0;
     const service: DreamProposalService = {
       validate: async (proposal) => ({
         ok: true,
@@ -1427,10 +1448,10 @@ describe("pi-durable dream adapter", () => {
       ...(base.models as Record<string, unknown>),
       streamSimple: (
         requested: { provider: string; id: string },
-        _context: { messages?: Array<{ role: string; content: unknown }> },
+        context: { messages?: Array<{ role: string; content: unknown }> },
       ) => {
-        calls += 1;
-        if (calls === 1) {
+        const staged = (context.messages ?? []).some((message) => message.role === "toolResult");
+        if (!staged) {
           return assistantToolCall(requested, {
             id: "call-staged-1",
             name: DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,
@@ -1456,6 +1477,7 @@ describe("pi-durable dream adapter", () => {
         state: { proposals: service },
         createExtension: createDreamToolExtension,
       },
+      retryDelaysMs: [1, 1],
     });
     try {
       let caught: unknown;

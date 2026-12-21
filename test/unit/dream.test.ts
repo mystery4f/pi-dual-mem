@@ -106,6 +106,33 @@ describe("dream deterministic findings", () => {
     const findings = computeDeterministicFindings(libraries, new Date("2026-12-17T00:00:00.000Z"));
     expect(findings.neverUsed).toEqual(["self: unused (injections=0, reads=0, lists=0)"]);
   });
+
+  it("reports similar entries by token overlap without repeating same-name duplicates", () => {
+    const libraries: DreamLibrarySnapshot[] = [
+      library({
+        entries: [
+          entry({
+            name: "视频合成滤镜图",
+            description: "合成视频",
+            body: "视频合成统一走 ffmpeg filter_complex 滤镜图，不要做中间文件拼接，防止重复编码。",
+          }),
+          entry({
+            name: "ffmpeg 合成",
+            description: "合成视频",
+            body: "视频合成统一走 ffmpeg filter_complex 滤镜图，不要做中间文件拼接，防止重复编码。",
+          }),
+          entry({ name: "pnpm", description: "pnpm", body: "pnpm" }),
+          entry({ name: "pnpm", description: "other", body: "unrelated" }),
+        ],
+      }),
+    ];
+    const findings = computeDeterministicFindings(libraries, new Date("2026-12-17T00:00:00.000Z"));
+    expect(findings.duplicates).toEqual(['duplicate name "pnpm" in self: pnpm, self: pnpm']);
+    expect(findings.nearDuplicates).toHaveLength(1);
+    expect(findings.nearDuplicates[0]).toContain("similar entries (similarity ");
+    expect(findings.nearDuplicates[0]).toContain("self: 视频合成滤镜图");
+    expect(findings.nearDuplicates[0]).toContain("self: ffmpeg 合成");
+  });
 });
 
 function record(overrides: Partial<CaptureRecord> = {}): CaptureRecord {
@@ -132,7 +159,7 @@ function promptInput(overrides: Partial<Parameters<typeof buildDreamPrompt>[0]> 
     total: 0,
     outsideWindow: 0,
     libraries: [library()],
-    findings: { duplicates: [], neverUsed: [], stale: [], overBudget: [] },
+    findings: { duplicates: [], nearDuplicates: [], neverUsed: [], stale: [], overBudget: [] },
     candidateSummaries: [],
     ...overrides,
   };
@@ -303,15 +330,23 @@ describe("dream prompt", () => {
     const many = Array.from({ length: 9 }, (_, index) => `item-${index}`);
     const prompt = buildDreamPrompt(
       promptInput({
-        findings: { duplicates: many, neverUsed: many, stale: many, overBudget: many },
+        findings: {
+          duplicates: many,
+          nearDuplicates: many,
+          neverUsed: many,
+          stale: many,
+          overBudget: many,
+        },
       }),
     );
     expect(prompt).toContain("- duplicate: item-0");
     expect(prompt).toContain("- never used: item-0");
+    expect(prompt).toContain("- similar: item-0");
     expect(prompt).toContain("- stale: item-0");
     expect(prompt).toContain("- index near or over budget: item-0");
     expect(prompt).not.toContain("item-8");
     expect(prompt).toContain("- duplicate: ... and 1 more (9 total, omitted)");
+    expect(prompt).toContain("- similar: ... and 1 more (9 total, omitted)");
     expect(prompt).toContain("- never used: ... and 1 more (9 total, omitted)");
     expect(prompt).toContain("- stale: ... and 1 more (9 total, omitted)");
     expect(prompt).toContain("- index near or over budget: ... and 1 more (9 total, omitted)");
@@ -342,6 +377,16 @@ describe("dream prompt", () => {
     expect(prompt).toContain("commit hashes");
     expect(prompt).toContain("Refused candidates are negative examples");
     expect(prompt).toContain("[refused] action=upsert target=self");
+  });
+
+  it("explains memory curation and the merge proposal tool", () => {
+    const prompt = buildDreamPrompt(promptInput());
+    expect(prompt).toContain("curate the existing memory");
+    expect(prompt).toContain("Curate existing memory:");
+    expect(prompt).toContain("dream_propose_merge");
+    expect(prompt).toContain("Merge and rewrite proposals are grounded in the existing entries");
+    expect(prompt).toContain("Every new-entry upsert");
+    expect(prompt).toContain("Do not delete an entry only because it is unused or stale");
   });
 });
 
