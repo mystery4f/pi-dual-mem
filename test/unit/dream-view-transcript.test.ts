@@ -1,0 +1,400 @@
+/**
+ * Unit tests for the Pi-style dream-view transcript renderer: model
+ * projection, thinking/tool blocks, text collapse, tool output previews,
+ * toggles, scrolling bounds, width safety, error styling and cache reuse.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { describe, expect, it } from "vitest";
+import type { DreamViewEntry, DreamViewProjectData } from "../../src/dream-view.js";
+import {
+  buildTranscriptModel,
+  DEFAULT_TRANSCRIPT_STYLE,
+  TRANSCRIPT_PREVIEW_LINES,
+  TranscriptView,
+} from "../../src/ui/dream-view-transcript.js";
+
+function makeTheme(log?: string[]): Theme {
+  const pass = (text: string): string => text;
+  const record = (color: string, text: string): string => {
+    log?.push(color);
+    return text;
+  };
+  return {
+    fg: record,
+    bg: record,
+    bold: pass,
+    italic: pass,
+    underline: pass,
+    strikethrough: pass,
+  } as unknown as Theme;
+}
+
+function makeData(entries: readonly DreamViewEntry[]): DreamViewProjectData {
+  return {
+    name: "github.com__org__alpha",
+    directory: "/data/dream-durable/github.com__org__alpha",
+    projectKeys: ["github.com/org/alpha"],
+    conversations: [{ id: "1", entryCount: entries.length }],
+    documents: [],
+    checkpoints: [],
+    entries: [...entries],
+  };
+}
+
+function userEntry(id: string, text: string, date = "2026-12-19 10:30"): DreamViewEntry {
+  return {
+    id,
+    kind: "pi.user",
+    date,
+    text,
+    messages: [{ role: "user", blocks: [{ type: "text", text }] }],
+  };
+}
+
+function toolResultEntry(
+  id: string,
+  toolCallId: string,
+  toolName: string,
+  text: string,
+  options: { isError?: boolean; date?: string } = {},
+): DreamViewEntry {
+  return {
+    id,
+    kind: "pi.tool-result",
+    date: options.date ?? "2026-12-19 10:31",
+    text,
+    messages: [
+      {
+        role: "toolResult",
+        toolCallId,
+        toolName,
+        isError: options.isError === true,
+        blocks: [{ type: "text", text }],
+      },
+    ],
+  };
+}
+
+function assistantEntry(
+  id: string,
+  blocks: DreamViewEntry["messages"][number]["blocks"],
+  extra: Partial<DreamViewEntry["messages"][number]> = {},
+  date = "2026-12-19 10:31",
+): DreamViewEntry {
+  return {
+    id,
+    kind: "pi.assistant",
+    date,
+    text: "assistant",
+    messages: [{ role: "assistant", blocks, ...extra }],
+  };
+}
+
+function renderText(view: TranscriptView, width = 80, height = 50): string {
+  return view.render(width, height).join("\n");
+}
+
+describe("buildTranscriptModel", () => {
+  it("orders units, attaches tool results to their calls and keeps resets/data", () => {
+    const data = makeData([
+      userEntry("u1", "Hello"),
+      assistantEntry(
+        "a1",
+        [
+          { type: "thinking", thinking: "ponder" },
+          { type: "text", text: "Checking" },
+          { type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } },
+        ],
+        { stopReason: "toolUse" },
+      ),
+      toolResultEntry("t1", "c1", "read", "line 1\nline 2"),
+      toolResultEntry("t2", "orphan", "bash", "orphan output"),
+      {
+        id: "s1",
+        kind: "pi.system",
+        text: "",
+        messages: [{ role: "system", blocks: [{ type: "text", text: "" }] }],
+      },
+      { id: "r1", kind: "pi.reset", text: "Conversation reset (head #42)", messages: [], head: 42 },
+      { id: "d1", kind: "pi.note", text: 'Data:\n{"a":1}', data: '{\n  "a": 1\n}', messages: [] },
+    ]);
+
+    const model = buildTranscriptModel(data, ["Session header"]);
+    expect(model.entryCount).toBe(7);
+    expect(model.units.map((unit) => unit.kind)).toEqual([
+      "header",
+      "user",
+      "assistant",
+      "toolResult",
+      "reset",
+      "data",
+    ]);
+    const assistant = model.units.find((unit) => unit.kind === "assistant");
+    expect(assistant?.toolResults?.get("c1")?.blocks[0]).toEqual({
+      type: "text",
+      text: "line 1\nline 2",
+    });
+    const orphan = model.units.find((unit) => unit.kind === "toolResult");
+    expect(orphan?.message?.toolCallId).toBe("orphan");
+    const reset = model.units.find((unit) => unit.kind === "reset");
+    expect(reset?.head).toBe(42);
+    const note = model.units.find((unit) => unit.kind === "data");
+    expect(note?.text).toContain('"a": 1');
+  });
+});
+
+describe("TranscriptView", () => {
+  it("renders user and assistant messages with hidden thinking and collapsed tool output", () => {
+    const log: string[] = [];
+    const calls = Array.from({ length: 15 }, (_, index) => `output line ${index}`);
+    const data = makeData([
+      userEntry("u1", "Hello world"),
+      assistantEntry(
+        "a1",
+        [
+          { type: "thinking", thinking: "ponder deeply" },
+          { type: "text", text: "First paragraph" },
+          { type: "toolCall", id: "c1", name: "read", arguments: { path: "src/a.ts", count: 2 } },
+        ],
+        { stopReason: "toolUse" },
+      ),
+      toolResultEntry("t1", "c1", "read", calls.join("\n")),
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme(log) });
+    const text = renderText(view);
+
+    expect(text).toContain("Hello world");
+    expect(text).not.toContain("ponder deeply");
+    expect(text).toContain("Thinking...");
+    expect(text).toContain("First paragraph");
+    expect(text).toContain("read");
+    expect(text).toContain('path="src/a.ts"');
+    expect(text).toContain("count=2");
+    expect(text).toContain("output line 0");
+    expect(text).toContain(`output line ${TRANSCRIPT_PREVIEW_LINES - 1}`);
+    expect(text).not.toContain(`output line ${TRANSCRIPT_PREVIEW_LINES}`);
+    expect(text).toContain("... (5 more lines, o to expand)");
+    expect(log).toContain("toolSuccessBg");
+    expect(log).toContain("userMessageBg");
+
+    expect(view.setStyle({ showThinking: true })).toBe(true);
+    expect(renderText(view)).toContain("ponder deeply");
+
+    expect(view.setStyle({ expanded: true })).toBe(true);
+    const expanded = renderText(view);
+    expect(expanded).toContain("path: src/a.ts");
+    expect(expanded).toContain("count: 2");
+    expect(expanded).toContain("output line 14");
+    expect(expanded).not.toContain("more lines, o to expand");
+
+    expect(view.setStyle({ showInfo: true })).toBe(true);
+    expect(renderText(view)).toContain("#u1 pi.user · 2026-12-19 10:30");
+    expect(view.setStyle(view.styleOptions)).toBe(false);
+  });
+
+  it("truncates collapsed tool arguments at the pi budget and expands them", () => {
+    const log: string[] = [];
+    const longValue = "x".repeat(220);
+    const data = makeData([
+      assistantEntry(
+        "a1",
+        [{ type: "toolCall", id: "c1", name: "big", arguments: { prompt: longValue } }],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme(log) });
+    const collapsed = renderText(view, 80, 20);
+    expect(collapsed).toContain("big");
+    expect(collapsed).toContain('prompt="');
+    expect(collapsed).toContain("...");
+    expect(collapsed).not.toContain("x".repeat(220));
+    expect(collapsed).toContain("(no result recorded)");
+    expect(log).toContain("toolPendingBg");
+
+    view.setStyle({ expanded: true });
+    const expanded = renderText(view, 80, 40);
+    expect((expanded.match(/x/g) ?? []).length).toBeGreaterThanOrEqual(220);
+    expect(expanded).toContain("(no result recorded)");
+  });
+
+  it("collapses long message text and expands it with the expanded toggle", () => {
+    const manyLines = Array.from({ length: 30 }, (_, index) => `row ${index + 1}`).join("\n");
+    const singleLong = `${"a".repeat(3100)}TAILMARK`;
+    const view = new TranscriptView(
+      makeData([userEntry("u1", manyLines), userEntry("u2", singleLong)]),
+      {
+        theme: makeTheme(),
+      },
+    );
+    const collapsed = renderText(view, 60, 60);
+    expect(collapsed).toContain("row 1");
+    expect(collapsed).not.toContain("row 30");
+    expect(collapsed).toContain("22 more lines (o to expand)");
+    expect(collapsed).not.toContain("TAILMARK");
+    expect(collapsed).toContain("1 more line (o to expand)");
+
+    view.setStyle({ expanded: true });
+    const expanded = renderText(view, 60, 120);
+    expect(expanded).toContain("row 30");
+    expect(expanded).toContain("TAILMARK");
+    expect(expanded).not.toContain("more lines (o to expand)");
+  });
+
+  it("shows standalone tool results with success/error backgrounds and assistant error lines", () => {
+    const log: string[] = [];
+    const data = makeData([
+      toolResultEntry("t1", "orphan-1", "bash", "standalone output"),
+      toolResultEntry("t2", "orphan-2", "dream_finish_dream", "failed output", { isError: true }),
+      assistantEntry("a1", [{ type: "text", text: "cut off" }], { stopReason: "length" }),
+      assistantEntry("a2", [{ type: "text", text: "stopped" }], {
+        stopReason: "aborted",
+        errorMessage: "Request was aborted",
+      }),
+      assistantEntry("a3", [{ type: "text", text: "broken" }], {
+        stopReason: "error",
+        errorMessage: "boom",
+      }),
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme(log) });
+    const text = renderText(view, 80, 80);
+    expect(text).toContain("bash");
+    expect(text).toContain("standalone output");
+    expect(text).toContain("dream_finish_dream");
+    expect(text).toContain("failed output");
+    expect(text).toContain("Response was truncated before completion.");
+    expect(text).toContain("Operation aborted");
+    expect(text).toContain("Error: boom");
+    expect(log).toContain("toolSuccessBg");
+    expect(log).toContain("toolErrorBg");
+    expect(log).toContain("error");
+  });
+
+  it("renders reset markers and collapsed raw data entries", () => {
+    const data = makeData([
+      { id: "r1", kind: "pi.reset", text: "Conversation reset (head #42)", messages: [], head: 42 },
+      {
+        id: "d1",
+        kind: "pi.note",
+        date: "2026-12-19 10:30",
+        text: "Data:",
+        data: [
+          "{",
+          ...Array.from({ length: 20 }, (_, index) => `  "key${index}": ${index},`),
+          "}",
+        ].join("\n"),
+        messages: [],
+      },
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme() });
+    const text = renderText(view, 80, 60);
+    expect(text).toContain("reset #r1 · head #42");
+    expect(text).toContain("#d1 pi.note · 2026-12-19 10:30");
+    expect(text).toContain('"key0": 0');
+    expect(text).not.toContain('"key15": 15');
+    expect(text).toContain("more lines, o to expand");
+
+    view.setStyle({ expanded: true });
+    expect(renderText(view, 80, 80)).toContain('"key15": 15');
+  });
+
+  it("scrolls a virtualized transcript without passing its bounds", () => {
+    const entries = Array.from({ length: 20 }, (_, index) =>
+      userEntry(String(index + 1), `Line ${index + 1}`),
+    );
+    const view = new TranscriptView(makeData(entries), { theme: makeTheme() });
+    const rows = view.render(40, 6);
+    expect(rows.join("\n")).toContain("Line 1");
+    expect(view.position).toMatchObject({ unit: 0, message: 1, messageCount: 20, entryId: "1" });
+    for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(40);
+
+    expect(view.scrollBy(1)).toBe(true);
+    expect(view.position.entryId).toBe("1");
+    view.render(40, 6);
+    expect(view.scrollBy(10000)).toBe(true);
+    const bottom = view.render(40, 6).join("\n");
+    expect(bottom).toContain("Line 20");
+    expect(view.scrollBy(1)).toBe(false);
+    expect(view.scrollBy(10)).toBe(false);
+
+    expect(view.scrollBy(-1)).toBe(true);
+    expect(view.scrollBy(-10000)).toBe(true);
+    expect(view.scrollBy(-1)).toBe(false);
+    expect(view.render(40, 6).join("\n")).toContain("Line 1");
+
+    expect(view.scrollToEnd()).toBe(true);
+    const atEnd = view.render(40, 6);
+    expect(atEnd.join("\n")).toContain("Line 20");
+    expect(view.scrollToEnd()).toBe(false);
+    expect(view.scrollToStart()).toBe(true);
+    expect(view.render(40, 6).join("\n")).toContain("Line 1");
+    expect(view.scrollToStart()).toBe(false);
+  });
+
+  it("reuses cached unit rendering across renders and live updates", () => {
+    const log: string[] = [];
+    const entries = Array.from({ length: 12 }, (_, index) =>
+      userEntry(String(index + 1), `Cached ${index + 1}`),
+    );
+    const view = new TranscriptView(makeData(entries), { theme: makeTheme(log) });
+    view.render(60, 30);
+    const firstCalls = log.length;
+    expect(firstCalls).toBeGreaterThan(0);
+    expect(view.setStyle({ ...DEFAULT_TRANSCRIPT_STYLE })).toBe(false);
+
+    view.render(60, 30);
+    expect(log.length).toBe(firstCalls);
+
+    view.update(makeData([...entries, userEntry("13", "Last new entry")]));
+    view.render(60, 30);
+    expect(log.length).toBe(firstCalls);
+    expect(view.render(60, 30).join("\n")).not.toContain("Last new entry");
+
+    expect(view.scrollToEnd()).toBe(true);
+    expect(view.render(60, 30).join("\n")).toContain("Last new entry");
+    expect(log.length).toBeGreaterThan(firstCalls);
+  });
+
+  it("keeps every rendered line within the width for complex transcripts", () => {
+    const longBody = "long text ".repeat(80);
+    const entries = [
+      userEntry("u1", longBody),
+      assistantEntry(
+        "a1",
+        [
+          { type: "thinking", thinking: "deep ".repeat(100) },
+          { type: "text", text: `${longBody}\nsecond line` },
+          {
+            type: "toolCall",
+            id: "c1",
+            name: "read",
+            arguments: { path: "some/very/long/path.ts", n: 9 },
+          },
+        ],
+        { stopReason: "toolUse" },
+      ),
+      toolResultEntry(
+        "t1",
+        "c1",
+        "read",
+        Array.from({ length: 20 }, (_, i) => `out ${i} ${longBody}`).join("\n"),
+      ),
+      { id: "r1", kind: "pi.reset", text: "Conversation reset (head #42)", messages: [], head: 42 },
+      { id: "d1", kind: "pi.note", text: "Data:", data: longBody, messages: [] },
+    ];
+    for (const width of [24, 40, 80, 120]) {
+      const view = new TranscriptView(makeData(entries), {
+        theme: makeTheme(),
+        headerLines: ["Project: github.com/org/alpha", longBody],
+      });
+      const rows = view.render(width, 60);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+      view.setStyle({ showThinking: true, expanded: true, showInfo: true });
+      for (const row of view.render(width, 80))
+        expect(visibleWidth(row)).toBeLessThanOrEqual(width);
+    }
+  });
+});

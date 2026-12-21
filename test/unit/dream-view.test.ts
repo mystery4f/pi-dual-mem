@@ -214,11 +214,22 @@ describe("dream viewer accessors", () => {
       kind: "pi.user",
       date: "2026-12-19 10:30",
       text: "Summarize my memory",
+      messages: [{ role: "user", blocks: [{ type: "text", text: "Summarize my memory" }] }],
     });
     expect(result.data.entries[1]?.text).toContain("[thinking]\nweigh the evidence");
     expect(result.data.entries[1]?.text).toContain("Final answer");
+    expect(result.data.entries[1]?.messages[0]).toMatchObject({
+      role: "assistant",
+      blocks: [
+        { type: "thinking", thinking: "weigh the evidence" },
+        { type: "text", text: "Final answer" },
+      ],
+    });
     expect(result.data.entries[2]?.text).toContain("Conversation reset (head #42)");
+    expect(result.data.entries[2]).toMatchObject({ head: 42, messages: [] });
     expect(result.data.entries[3]?.text).toContain("Data:");
+    expect(result.data.entries[3]?.data).toContain("compaction");
+    expect(result.data.entries[3]?.messages).toEqual([]);
     expect(result.data.entries[3]?.date).toBe("2026-12-19 10:30");
     expect(result.data.checkpoints).toEqual([
       {
@@ -244,6 +255,91 @@ describe("dream viewer accessors", () => {
     });
   });
 
+  it("keeps tool calls, tool results and message metadata structured", async () => {
+    const directory = await tempDir();
+    const timestamp = Date.UTC(2026, 11, 19, 10, 30, 0);
+    const { loader } = fakeLoader({
+      entries: [
+        {
+          id: 1,
+          conversationId: 1,
+          kind: "pi.assistant",
+          model: [
+            {
+              role: "assistant",
+              content: [
+                {
+                  type: "toolCall",
+                  id: "call_1",
+                  name: "dream_upsert",
+                  arguments: { name: "x", content: "y" },
+                },
+                { type: "text", text: "checking" },
+              ],
+              stopReason: "toolUse",
+              provider: "fake",
+              model: "fake/m",
+              timestamp,
+            },
+          ],
+        },
+        {
+          id: 2,
+          conversationId: 1,
+          kind: "pi.tool-result",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: "call_1",
+              toolName: "dream_upsert",
+              content: [{ type: "text", text: "ok" }],
+              isError: false,
+              timestamp: timestamp + 1000,
+            },
+          ],
+          data: { diagnostics: [] },
+        },
+        {
+          id: 3,
+          conversationId: 1,
+          kind: "pi.note",
+          data: "plain",
+        },
+      ],
+    });
+
+    const result = await loadDreamViewProject(directory, { loader });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const entries = result.data.entries;
+    expect(entries[0]?.messages[0]).toMatchObject({
+      role: "assistant",
+      stopReason: "toolUse",
+      provider: "fake",
+      model: "fake/m",
+      timestamp,
+      blocks: [
+        {
+          type: "toolCall",
+          id: "call_1",
+          name: "dream_upsert",
+          arguments: { name: "x", content: "y" },
+        },
+        { type: "text", text: "checking" },
+      ],
+    });
+    expect(entries[1]?.messages[0]).toMatchObject({
+      role: "toolResult",
+      toolCallId: "call_1",
+      toolName: "dream_upsert",
+      isError: false,
+      blocks: [{ type: "text", text: "ok" }],
+    });
+    expect(entries[1]?.text).toContain("ok");
+    expect(entries[1]?.text).toContain("Data:");
+    expect(entries[2]?.messages).toEqual([]);
+    expect(entries[2]?.text).toBe("Data:\nplain");
+  });
   it("returns a friendly message when the optional durable package is missing", async () => {
     const loader = async () => {
       throw Object.assign(new Error("Cannot find package '@earendil-works/pi-durable'"), {

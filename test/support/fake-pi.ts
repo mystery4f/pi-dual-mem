@@ -114,7 +114,11 @@ function applyFrozenPrompt(payload: unknown, result: unknown): void {
 }
 export interface FakeTheme {
   fg(color: string, text: string): string;
+  bg(color: string, text: string): string;
   bold(text: string): string;
+  italic(text: string): string;
+  underline(text: string): string;
+  strikethrough(text: string): string;
 }
 
 export interface FakeWidgetComponent {
@@ -205,7 +209,11 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   };
   const fakeTheme: FakeTheme = {
     fg: (_color, text) => text,
+    bg: (_color, text) => text,
     bold: (text) => text,
+    italic: (text) => text,
+    underline: (text) => text,
+    strikethrough: (text) => text,
   };
   const keybindings: Record<string, readonly string[]> = {
     "tui.select.up": ["up", "\x1b[A"],

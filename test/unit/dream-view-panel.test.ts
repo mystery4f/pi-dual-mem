@@ -1,7 +1,7 @@
 /**
  * Unit tests for the read-only dream transcript panel: project selection,
- * async detail loading, scrolling/paging, back navigation, empty/error states,
- * Escape closing and width-safe rendering.
+ * async detail loading, Pi-style transcript toggles, scrolling/paging, back
+ * navigation, empty/error states, Escape closing and width-safe rendering.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -21,7 +21,11 @@ import {
 
 const fakeTheme = {
   fg: (_color: string, text: string) => text,
+  bg: (_color: string, text: string) => text,
   bold: (text: string) => text,
+  italic: (text: string) => text,
+  underline: (text: string) => text,
+  strikethrough: (text: string) => text,
 } as unknown as Theme;
 
 const keybindings: DreamViewPanelKeybindings = {
@@ -65,12 +69,22 @@ const sampleData: DreamViewProjectData = {
       kind: "pi.user",
       date: "2026-12-19 10:30",
       text: "Summarize my memory",
+      messages: [{ role: "user", blocks: [{ type: "text", text: "Summarize my memory" }] }],
     },
     {
       id: "2",
       kind: "pi.assistant",
       date: "2026-12-19 10:31",
       text: "[thinking]\nweigh the evidence\n\nFinal answer",
+      messages: [
+        {
+          role: "assistant",
+          blocks: [
+            { type: "thinking", thinking: "weigh the evidence" },
+            { type: "text", text: "Final answer" },
+          ],
+        },
+      ],
     },
   ],
 };
@@ -101,6 +115,17 @@ function makePanel(overrides: Partial<DreamViewPanelOptions> = {}) {
   return { panel, done, requestRender, loadProject };
 }
 
+function userEntry(id: number, text?: string): DreamViewProjectData["entries"][number] {
+  const body = text ?? `Entry line ${id}`;
+  return {
+    id: String(id),
+    kind: "pi.user",
+    date: "2026-12-19 10:30",
+    text: body,
+    messages: [{ role: "user", blocks: [{ type: "text", text: body }] }],
+  };
+}
+
 describe("DreamViewPanel", () => {
   it("renders the project list within the width and moves the cursor", () => {
     const { panel } = makePanel();
@@ -121,7 +146,7 @@ describe("DreamViewPanel", () => {
     expect(panel.cursor).toBe(1);
   });
 
-  it("loads the selected project on Enter and renders entries and checkpoints", async () => {
+  it("loads the selected project on Enter and renders entries, checkpoints and pi transcript blocks", async () => {
     const { panel, loadProject } = makePanel({ visibleRows: 100 });
     panel.handleInput("\r");
     expect(loadProject).toHaveBeenCalledWith(projects[0]);
@@ -136,23 +161,31 @@ describe("DreamViewPanel", () => {
     expect(text).toContain("last success 2026-12-17 00:00");
     expect(text).toContain("- broken: unreadable checkpoint JSON");
     expect(text).toContain("Entries (2)");
-    expect(text).toContain("#1 pi.user · 2026-12-19 10:30");
     expect(text).toContain("Summarize my memory");
-    expect(text).toContain("#2 pi.assistant · 2026-12-19 10:31");
     expect(text).toContain("Final answer");
-    expect(text).toContain("Lines 1-");
+    // Thinking is collapsed by default and revealed with t.
+    expect(text).not.toContain("weigh the evidence");
+    expect(text).toContain("Thinking...");
     expect(text).toContain("↑↓ scroll");
     expect(text).toContain("←/b projects");
+    expect(text).toContain("Esc close");
+
+    panel.handleInput("t");
+    const thinking = panel.render(80).join("\n");
+    expect(thinking).toContain("weigh the evidence");
+    expect(thinking).toContain("thinking:on");
+
+    panel.handleInput("i");
+    const info = panel.render(80).join("\n");
+    expect(info).toContain("#1 pi.user · 2026-12-19 10:30");
+    expect(info).toContain("#2 pi.assistant · 2026-12-19 10:31");
+    expect(info).toContain("info:on");
   });
 
-  it("scrolls and pages through the detail view without passing the bounds", async () => {
+  it("scrolls and pages through the transcript without passing the bounds", async () => {
     const longEntries: DreamViewProjectData = {
       ...sampleData,
-      entries: Array.from({ length: 12 }, (_, index) => ({
-        id: String(index + 1),
-        kind: "pi.user",
-        text: `Entry line ${index + 1}`,
-      })),
+      entries: Array.from({ length: 12 }, (_, index) => userEntry(index + 1)),
     };
     const { panel } = makePanel({
       visibleRows: 4,
@@ -161,26 +194,75 @@ describe("DreamViewPanel", () => {
     panel.handleInput("\r");
     await flush();
 
-    expect(panel.scroll).toBe(0);
-    expect(panel.render(80).join("\n")).toContain("Project:");
+    const top = panel.render(80).join("\n");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 0, message: 0, messageCount: 12 });
+    expect(top).toContain("Project:");
 
     panel.handleInput("j");
-    expect(panel.scroll).toBe(1);
-    panel.handleInput("\x1b[6~");
-    expect(panel.scroll).toBe(5);
+    expect(panel.transcriptPosition?.unit).toBe(0);
+
     panel.handleInput("d");
-    expect(panel.scroll).toBe(9);
+    const paged = panel.render(80).join("\n");
+    expect(paged).not.toBe(top);
+
     for (let step = 0; step < 60; step += 1) panel.handleInput("d");
-    const bottom = panel.scroll;
-    expect(bottom).toBeGreaterThan(9);
-    const later = panel.render(80).join("\n");
-    expect(later).toContain("lines above");
-    expect(later).toContain("Entry line 12");
+    const bottom = panel.render(80).join("\n");
+    expect(bottom).toContain("Entry line 12");
+    expect(panel.transcriptPosition).toMatchObject({ messageCount: 12 });
+    const bottomPosition = panel.transcriptPosition;
     panel.handleInput("d");
-    expect(panel.scroll).toBe(bottom);
+    expect(panel.render(80).join("\n")).toBe(bottom);
+    expect(panel.transcriptPosition).toEqual(bottomPosition);
+
     for (let step = 0; step < 60; step += 1) panel.handleInput("u");
-    expect(panel.scroll).toBe(0);
-    expect(panel.render(80).join("\n")).toContain("Lines 1-4 of");
+    const backAtTop = panel.render(80).join("\n");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 0, message: 0 });
+    expect(backAtTop).toContain("Project:");
+    expect(backAtTop).toBe(top);
+
+    panel.handleInput("G");
+    expect(panel.render(80).join("\n")).toBe(bottom);
+    panel.handleInput("g");
+    expect(panel.render(80).join("\n")).toBe(top);
+  });
+
+  it("keeps the cursor while live updates append entries and can reach the new end", async () => {
+    const first: DreamViewProjectData = {
+      ...sampleData,
+      entries: Array.from({ length: 10 }, (_, index) => userEntry(index + 1)),
+    };
+    const { panel, requestRender } = makePanel({
+      visibleRows: 4,
+      loadProject: async () => ({ ok: true, data: first }),
+    });
+    panel.handleInput("\r");
+    await flush();
+    panel.render(80);
+    for (let step = 0; step < 40; step += 1) panel.handleInput("d");
+    panel.render(80);
+    const before = panel.transcriptPosition;
+    expect(before?.messageCount).toBe(10);
+    const beforeUnit = before?.unit ?? -1;
+
+    requestRender.mockClear();
+    panel.updateDetail(projects[0] as DreamViewProjectSummary, {
+      ok: true,
+      data: { ...first, entries: [...first.entries, userEntry(11)] },
+    });
+    expect(requestRender).toHaveBeenCalled();
+    const afterUpdate = panel.render(80).join("\n");
+    expect(panel.transcriptPosition).toMatchObject({
+      unit: before?.unit,
+      message: before?.message,
+    });
+    expect(afterUpdate).toContain("Entry line 10");
+    expect(afterUpdate).not.toContain("Entry line 11");
+
+    panel.handleInput("G");
+    const end = panel.render(80).join("\n");
+    expect(end).toContain("Entry line 11");
+    expect(panel.transcriptPosition?.unit ?? -1).toBeGreaterThan(beforeUnit);
+    expect(panel.transcriptPosition?.messageCount).toBe(11);
   });
 
   it("returns to the project list on b or left and closes on Esc", async () => {
@@ -252,6 +334,7 @@ describe("DreamViewPanel", () => {
   });
 
   it("keeps long lines and narrow widths width-safe", async () => {
+    const body = `${"long text ".repeat(40)}\nsecond line`;
     const longData: DreamViewProjectData = {
       ...sampleData,
       entries: [
@@ -259,7 +342,16 @@ describe("DreamViewPanel", () => {
           id: "1",
           kind: "pi.assistant",
           date: "2026-12-19 10:30",
-          text: `${"long text ".repeat(40)}\nsecond line`,
+          text: body,
+          messages: [
+            {
+              role: "assistant",
+              blocks: [
+                { type: "thinking", thinking: "secret ".repeat(30) },
+                { type: "text", text: body },
+              ],
+            },
+          ],
         },
       ],
     };
@@ -269,6 +361,13 @@ describe("DreamViewPanel", () => {
     });
     panel.handleInput("\r");
     await flush();
+    for (const width of [24, 40, 80]) {
+      for (const line of panel.render(width)) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+    panel.handleInput("t");
+    panel.handleInput("o");
     for (const width of [24, 40, 80]) {
       for (const line of panel.render(width)) {
         expect(visibleWidth(line)).toBeLessThanOrEqual(width);

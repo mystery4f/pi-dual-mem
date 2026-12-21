@@ -1,9 +1,9 @@
 /**
  * Read-only TUI panel for durable dream transcripts: pick a project, then
- * scroll its checkpoint metadata, live dream progress and conversation
- * entries (kind, date and full text). Escape closes the panel; no durable
- * files are written. The host feeds new loads while the panel stays open, so
- * a running dream becomes visible without closing the overlay.
+ * browse its checkpoint header, live dream progress and raw pi conversation
+ * entries rendered in the native pi transcript style. Escape closes the panel;
+ * no durable files are written. The host feeds new loads while the panel stays
+ * open, so a running dream stays visible without closing the overlay.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -17,7 +17,13 @@ import type {
 } from "../dream-view.js";
 import { formatDate } from "../format-date.js";
 import { STAGE_LABELS } from "./dream-progress-widget.js";
-import { createWrappedLinesCache, type WrappedLines, wrapLine } from "./wrapped-lines.js";
+import {
+  DEFAULT_TRANSCRIPT_STYLE,
+  type TranscriptPosition,
+  type TranscriptStyleOptions,
+  TranscriptView,
+} from "./dream-view-transcript.js";
+import { wrapLine } from "./wrapped-lines.js";
 
 export interface DreamViewPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -30,14 +36,14 @@ export interface DreamViewPanelOptions {
   readonly root?: string;
   readonly error?: string;
   readonly loadProject: (project: DreamViewProjectSummary) => Promise<DreamViewProjectLoad>;
+  /** Whether the selected project's dream is still running (drives the live label). */
+  readonly isDreamRunning?: () => boolean;
   readonly requestRender?: () => void;
   readonly done: () => void;
   /** Maximum transcript lines shown in the detail viewport (default 16). */
   readonly visibleRows?: number;
   /** Maximum project rows shown before the project list scrolls (default 10). */
   readonly projectRows?: number;
-  /** Whether the selected project's dream is still running (drives the live label). */
-  readonly isDreamRunning?: () => boolean;
 }
 
 type ViewMode = "projects" | "detail";
@@ -58,12 +64,9 @@ export class DreamViewPanel implements Component {
   private cursorIndex = 0;
   private finished = false;
   private detail: DetailState | undefined;
-  private scrollOffset = 0;
   private detailLoadToken = 0;
-  private detailTotalLines = 0;
-  private cachedDetailRawLines: readonly string[] | undefined;
-  private cachedDetailData: DreamViewProjectData | undefined;
-  private readonly wrappedCache: WrappedLines = createWrappedLinesCache();
+  private transcript: TranscriptView | undefined;
+  private stylePrefs: TranscriptStyleOptions = { ...DEFAULT_TRANSCRIPT_STYLE };
   private readonly visibleRows: number;
   private readonly projectRows: number;
 
@@ -84,19 +87,20 @@ export class DreamViewPanel implements Component {
     return this.mode;
   }
 
-  get scroll(): number {
-    return this.scrollOffset;
+  /** Current transcript cursor for tests and host diagnostics. */
+  get transcriptPosition(): TranscriptPosition | undefined {
+    return this.transcript?.position;
   }
 
   invalidate(): void {
-    this.cachedDetailData = undefined;
-    this.cachedDetailRawLines = undefined;
+    this.transcript?.invalidate();
   }
 
   /**
    * Apply a newer load of the selected project (from the host's refresh poll or
    * a streamed partial load) without leaving the detail view or moving the
-   * scroll position beyond the new bounds.
+   * transcript cursor. The transcript line cache survives unchanged entries,
+   * so live polls stay cheap on a multi-megabyte durable store.
    */
   updateDetail(project: DreamViewProjectSummary, load: DreamViewProjectLoad): void {
     if (this.finished || this.mode !== "detail") return;
@@ -111,8 +115,7 @@ export class DreamViewPanel implements Component {
         ...(load.partial === undefined ? {} : { data: load.partial }),
       };
     }
-    this.cachedDetailData = undefined;
-    this.cachedDetailRawLines = undefined;
+    this.syncTranscript(this.detail.data);
     this.requestRender();
   }
 
@@ -188,12 +191,26 @@ export class DreamViewPanel implements Component {
       this.backToProjects();
       return;
     }
+    if (data === "t") {
+      this.toggleStyle("showThinking");
+      return;
+    }
+    if (data === "o") {
+      this.toggleStyle("expanded");
+      return;
+    }
+    if (data === "i") {
+      this.toggleStyle("showInfo");
+      return;
+    }
+    const view = this.transcript;
+    if (view === undefined) return;
     if (
       this.options.keybindings.matches(data, "tui.select.up") ||
       data === "k" ||
       data === "\x1b[A"
     ) {
-      this.scrollBy(-1);
+      this.scrollTranscript(view, -1);
       return;
     }
     if (
@@ -201,16 +218,34 @@ export class DreamViewPanel implements Component {
       data === "j" ||
       data === "\x1b[B"
     ) {
-      this.scrollBy(1);
+      this.scrollTranscript(view, 1);
       return;
     }
     if (data === "\x1b[5~" || data === "pageup" || data === "u") {
-      this.scrollBy(-this.visibleRows);
+      this.scrollTranscript(view, -this.visibleRows);
       return;
     }
     if (data === "\x1b[6~" || data === "pagedown" || data === "d") {
-      this.scrollBy(this.visibleRows);
+      this.scrollTranscript(view, this.visibleRows);
+      return;
     }
+    if (data === "g" || data === "home" || data === "\x1b[H" || data === "\x1b[1~") {
+      if (view.scrollToStart()) this.requestRender();
+      return;
+    }
+    if (data === "G" || data === "end" || data === "\x1b[F" || data === "\x1b[4~") {
+      if (view.scrollToEnd()) this.requestRender();
+    }
+  }
+
+  private toggleStyle(key: keyof TranscriptStyleOptions): void {
+    this.stylePrefs = { ...this.stylePrefs, [key]: !this.stylePrefs[key] };
+    this.transcript?.setStyle(this.stylePrefs);
+    this.requestRender();
+  }
+
+  private scrollTranscript(view: TranscriptView, delta: number): void {
+    if (view.scrollBy(delta)) this.requestRender();
   }
 
   private openSelectedProject(): void {
@@ -218,9 +253,7 @@ export class DreamViewPanel implements Component {
     if (project === undefined) return;
     this.mode = "detail";
     this.detail = { project, status: "loading" };
-    this.scrollOffset = 0;
-    this.detailTotalLines = 0;
-    this.invalidate();
+    this.transcript = undefined;
     const token = ++this.detailLoadToken;
     this.requestRender();
     void this.options
@@ -235,8 +268,7 @@ export class DreamViewPanel implements Component {
               message: result.message,
               ...(result.partial === undefined ? {} : { data: result.partial }),
             };
-        this.invalidate();
-        this.scrollOffset = 0;
+        this.syncTranscript(this.detail.data);
         this.requestRender();
       })
       .catch((error: unknown) => {
@@ -248,8 +280,7 @@ export class DreamViewPanel implements Component {
             error instanceof Error ? error.message : String(error)
           }`,
         };
-        this.invalidate();
-        this.scrollOffset = 0;
+        this.transcript = undefined;
         this.requestRender();
       });
   }
@@ -258,21 +289,25 @@ export class DreamViewPanel implements Component {
     this.mode = "projects";
     this.detail = undefined;
     this.detailLoadToken += 1;
-    this.detailTotalLines = 0;
-    this.invalidate();
-    this.scrollOffset = 0;
+    this.transcript = undefined;
     this.requestRender();
   }
 
-  private scrollBy(delta: number): void {
-    const maxOffset =
-      this.detailTotalLines > 0
-        ? Math.max(0, this.detailTotalLines - this.visibleRows)
-        : this.scrollOffset + Math.max(0, delta);
-    const next = Math.max(0, Math.min(maxOffset, this.scrollOffset + delta));
-    if (next === this.scrollOffset) return;
-    this.scrollOffset = next;
-    this.requestRender();
+  private syncTranscript(data: DreamViewProjectData | undefined): void {
+    if (data === undefined) {
+      this.transcript = undefined;
+      return;
+    }
+    const header = this.buildHeaderLines(data);
+    if (this.transcript === undefined) {
+      this.transcript = new TranscriptView(data, {
+        theme: this.options.theme,
+        style: this.stylePrefs,
+        headerLines: header,
+      });
+      return;
+    }
+    this.transcript.update(data, header);
   }
 
   private buildBody(contentWidth: number): string[] {
@@ -327,36 +362,52 @@ export class DreamViewPanel implements Component {
         muted("←/b projects · Esc close"),
       ];
     }
-    // Raw lines are rebuilt only when the loaded data changes; wrapping is
-    // cached per content width, so scrolling and keypresses never re-wrap the
-    // whole transcript.
-    if (this.cachedDetailData !== data || this.cachedDetailRawLines === undefined) {
-      this.cachedDetailData = data;
-      this.cachedDetailRawLines = this.buildDetailRawLines(data);
-    }
-    const wrapped = this.wrappedCache.get(this.cachedDetailRawLines, contentWidth);
-    const total = wrapped.length;
-    this.detailTotalLines = total;
-    const maxOffset = Math.max(0, total - this.visibleRows);
-    if (this.scrollOffset > maxOffset) this.scrollOffset = maxOffset;
-    const start = Math.min(this.scrollOffset, maxOffset);
-    const end = Math.min(total, start + this.visibleRows);
     const body: string[] = [];
     if (detail.status === "error" && detail.message !== undefined) {
       body.push(theme.fg("warning", detail.message));
     }
     const progressLines = this.progressLines(data);
     if (progressLines.length > 0) body.push(...progressLines, "");
-    if (start > 0) body.push(muted(`… ${start} lines above`));
-    for (let index = start; index < end; index += 1) {
-      const line = wrapped[index];
-      if (line !== undefined) body.push(line);
+    let view = this.transcript;
+    if (view === undefined) {
+      this.syncTranscript(data);
+      view = this.transcript;
     }
-    const below = total - end;
-    if (below > 0) body.push(muted(`… ${below} lines below`));
-    const range = total === 0 ? "0-0 of 0" : `${start + 1}-${end} of ${total}`;
-    body.push(muted(`Lines ${range} · ↑↓ scroll · PgUp/PgDn page · ←/b projects · Esc close`));
+    if (view === undefined) return body;
+    const viewport = view.render(contentWidth, this.visibleRows);
+    body.push(...viewport);
+    if (view.position.messageCount === 0) {
+      body.push(muted("No conversation entries."));
+    }
+    body.push(...this.footerLines(view, contentWidth));
     return body;
+  }
+
+  private footerLines(view: TranscriptView, contentWidth: number): string[] {
+    const theme = this.options.theme;
+    const muted = (text: string): string => theme.fg("muted", text);
+    const pos = view.position;
+    const where =
+      pos.entryId === undefined
+        ? "Session info"
+        : `#${pos.entryId} ${pos.entryKind ?? ""} · message ${pos.message}/${pos.messageCount}`;
+    const style = view.styleOptions;
+    const onOff = (value: boolean): string => (value ? "on" : "off");
+    const first = truncateToWidth(
+      muted(`${where} · ↑↓ scroll · PgUp/PgDn page · g/G top/end`),
+      contentWidth,
+      "…",
+      false,
+    );
+    const second = truncateToWidth(
+      muted(
+        `t thinking:${onOff(style.showThinking)} · o expand:${onOff(style.expanded)} · i info:${onOff(style.showInfo)} · ←/b projects · Esc close`,
+      ),
+      contentWidth,
+      "…",
+      false,
+    );
+    return [first, second];
   }
 
   /** Live dream progress card: stage, model, counts, error and report path. */
@@ -387,7 +438,8 @@ export class DreamViewPanel implements Component {
     return lines;
   }
 
-  private buildDetailRawLines(data: DreamViewProjectData): string[] {
+  /** Scrollable transcript header: project, conversations, documents and checkpoints. */
+  private buildHeaderLines(data: DreamViewProjectData): string[] {
     const theme = this.options.theme;
     const muted = (text: string): string => theme.fg("muted", text);
     const lines: string[] = [];
@@ -433,13 +485,6 @@ export class DreamViewPanel implements Component {
     }
     lines.push("");
     lines.push(theme.fg("toolTitle", `Entries (${data.entries.length})`));
-    if (data.entries.length === 0) lines.push(muted("No conversation entries."));
-    for (const entry of data.entries) {
-      const date = entry.date === undefined ? "" : ` · ${entry.date}`;
-      lines.push(theme.fg("toolTitle", `#${entry.id} ${entry.kind}${date}`));
-      for (const textLine of entry.text.split("\n")) lines.push(textLine);
-      lines.push("");
-    }
     return lines;
   }
 
