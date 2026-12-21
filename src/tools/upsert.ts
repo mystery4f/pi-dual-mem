@@ -26,6 +26,7 @@ export interface UpsertToolDetails {
   readonly location: MemoryLocation;
   readonly category: string;
   readonly name?: string;
+  readonly description?: string;
   readonly action?: "added" | "replaced" | "unchanged";
   readonly message: string;
   readonly content?: string;
@@ -113,13 +114,19 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         category?: string;
         name?: string;
         content?: string;
+        description?: string;
       };
       return new MemoryCard(
         {
           toolName: "dual_mem_upsert",
           scope: cardScope(params),
           category: params.category,
-          summary: [params.name ?? firstLine(params.content ?? "")],
+          summary: [
+            `Name: ${params.name ?? firstLine(params.content ?? "")}`,
+            ...(params.description?.trim()
+              ? [`Description: ${firstLine(params.description)}`]
+              : []),
+          ],
           expandedDetails: [
             `Content: ${params.content ?? "(empty)"}`,
             ...(params.domain && params.domain !== "self" ? [`Domain: ${params.domain}`] : []),
@@ -157,7 +164,12 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         ? [details.message]
         : details.pendingId !== undefined
           ? [details.message]
-          : [details.name ?? ""];
+          : [
+              `Name: ${details.name ?? ""}`,
+              ...(details.description === undefined
+                ? []
+                : [`Description: ${firstLine(details.description)}`]),
+            ];
       const expandedDetails: string[] = [];
       if (failed) {
         expandedDetails.push(`Reason: ${details.message}`);
@@ -338,6 +350,7 @@ async function performUpsert(
         location,
         category: params.category,
         name: result.value.entry.name,
+        description: result.value.entry.description,
         action: result.value.action,
         message,
         content: result.value.entry.body,
