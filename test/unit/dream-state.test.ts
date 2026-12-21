@@ -3,7 +3,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -128,6 +128,7 @@ describe("dream project state", () => {
     );
     expect(progress).toMatchObject({
       outcome: "interrupted",
+      finishedAt: "2026-01-02T03:04:10.000Z",
       stage: "scanning",
       model: "test/dream-1",
       project: "project-a",
@@ -150,6 +151,7 @@ describe("dream project state", () => {
       }),
     ).toEqual({
       outcome: "failed",
+      finishedAt: "2026-01-02T03:04:07.000Z",
       project: "project-a",
       error: "provider down",
       queued: 1,
@@ -214,6 +216,110 @@ describe("dream project state", () => {
       outcome: "cancelled",
       project: "project-a",
     });
+  });
+
+  it("settles a stale active run into a persisted interrupted last record", async () => {
+    const { projectStore } = await setup();
+    await projectStore.updateActive("project-a", {
+      runId: "run-1",
+      sessionId: "session-a",
+      pid: 7,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:05.000Z",
+      heartbeatAt: "2026-01-02T03:04:10.000Z",
+      stage: "scanning",
+      model: "test/dream-1",
+      project: "project-a",
+      domains: ["git"],
+      queued: 2,
+      scanned: 4,
+      total: 5,
+    });
+    const settled = await projectStore.settleStale("project-a", {
+      now: Date.parse("2026-01-02T03:05:11.000Z"),
+      ttlMs: 60_000,
+    });
+    expect(settled?.active).toBeUndefined();
+    expect(settled?.last).toEqual({
+      outcome: "interrupted",
+      finishedAt: "2026-01-02T03:05:11.000Z",
+      model: "test/dream-1",
+      project: "project-a",
+      domains: ["git"],
+      scanned: 4,
+      total: 5,
+      queued: 2,
+      error: "Dream heartbeat expired; the outcome is unknown.",
+    });
+    expect(await projectStore.load("project-a")).toEqual(settled);
+
+    const again = await projectStore.settleStale("project-a", {
+      now: Date.parse("2026-01-02T04:00:00.000Z"),
+      ttlMs: 60_000,
+    });
+    expect(again).toEqual(settled);
+  });
+
+  it("keeps a fresh active run untouched and writes nothing", async () => {
+    const { projectStore } = await setup();
+    await projectStore.updateActive("project-a", {
+      runId: "run-1",
+      sessionId: "session-a",
+      pid: 7,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:05.000Z",
+      heartbeatAt: "2026-01-02T03:04:10.000Z",
+    });
+    const path = projectStore.pathFor("project-a");
+    const before = await readFile(path, "utf8");
+    const settled = await projectStore.settleStale("project-a", {
+      now: Date.parse("2026-01-02T03:04:20.000Z"),
+      ttlMs: 60_000,
+    });
+    expect(settled?.active?.runId).toBe("run-1");
+    expect(await readFile(path, "utf8")).toBe(before);
+  });
+
+  it("returns an absent or active-less state untouched without writing", async () => {
+    const { projectStore } = await setup();
+    expect(await projectStore.settleStale("missing", { now: 0 })).toBeUndefined();
+    await projectStore.finish("project-a", {
+      outcome: "completed",
+      finishedAt: "2026-01-02T03:04:07.000Z",
+    });
+    const path = projectStore.pathFor("project-a");
+    const before = await readFile(path, "utf8");
+    const state = await projectStore.settleStale("project-a", {
+      now: Date.parse("2026-01-03T00:00:00.000Z"),
+    });
+    expect(state?.last?.outcome).toBe("completed");
+    expect(await readFile(path, "utf8")).toBe(before);
+  });
+
+  it("honors the ttl override when deciding staleness and preserves a recorded error", async () => {
+    const { projectStore } = await setup();
+    await projectStore.updateActive("project-a", {
+      runId: "run-1",
+      sessionId: "session-a",
+      pid: 7,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:05.000Z",
+      heartbeatAt: "2026-01-02T03:04:10.000Z",
+      error: "provider reset",
+      reportPath: "/tmp/report.md",
+    });
+    const fresh = await projectStore.settleStale("project-a", {
+      now: Date.parse("2026-01-02T03:06:30.000Z"),
+      ttlMs: 300_000,
+    });
+    expect(fresh?.active?.runId).toBe("run-1");
+    const settled = await projectStore.settleStale("project-a", {
+      now: Date.parse("2026-01-02T03:06:30.000Z"),
+      ttlMs: 60_000,
+    });
+    expect(settled?.last?.outcome).toBe("interrupted");
+    expect(settled?.last?.error).toBe("provider reset");
+    expect(settled?.last?.reportPath).toBe("/tmp/report.md");
   });
 });
 

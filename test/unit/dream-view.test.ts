@@ -522,8 +522,43 @@ describe("dream viewer accessors", () => {
     if (shared.ok) {
       expect(shared.data.progress).toMatchObject({
         outcome: "completed",
+        finishedAt: "2026-12-19T23:59:58.000Z",
         updatedAt: "2026-12-19T23:59:58.000Z",
       });
     }
+  });
+
+  it("projects a stale shared active run as interrupted with its heartbeat time", async () => {
+    const dataDir = await tempDir();
+    const projectKey = "github.com/org/stale";
+    const encoded = encodeProjectKey(projectKey);
+    const stateStore = new DreamProjectStateStore(dataDir);
+    await stateStore.updateActive(projectKey, {
+      runId: "run-a",
+      sessionId: "session-a",
+      pid: 1,
+      hostname: "host",
+      startedAt: "2026-12-19T23:00:00.000Z",
+      heartbeatAt: "2026-12-19T23:00:10.000Z",
+      stage: "scanning",
+      queued: 1,
+    });
+    const loader = async () => {
+      throw new Error("durable package unavailable");
+    };
+    const loaded = await loadDreamViewProject(join(dreamDurableRoot(dataDir), encoded), {
+      dataDir,
+      now: new Date("2026-12-19T23:05:00.000Z"),
+      loader,
+    });
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.progress).toMatchObject({
+      outcome: "interrupted",
+      finishedAt: "2026-12-19T23:00:10.000Z",
+      updatedAt: "2026-12-19T23:00:10.000Z",
+      project: projectKey,
+      queued: 1,
+    });
   });
 });

@@ -21,7 +21,7 @@ A screenshot showed the status bar reading `pending 2` while the dream progress 
 - Status widget:
   - Folded: `pending <total>` when non-zero.
   - Expanded: one `pending: N (shared X · local Y)` segment (or `pending: 0`); remove the separate `shared N` / `local N` segments and the per-source breakdown.
-  - Keep the legacy provisional refused count as a separate `legacy refused N` segment.
+  - Superseded: the status widget no longer shows a `legacy refused N` action; refused provisional candidates stay in `/dual-mem status` and the pending panel meta line.
 - `/dual-mem status`:
   - Use the same `PendingSummary` line; remove the old `session pending ... · shared ... · local ...` line.
   - Capture line shows only `active` and `outside window`; print `legacy refused: N` separately when the provisional pool has refused candidates.

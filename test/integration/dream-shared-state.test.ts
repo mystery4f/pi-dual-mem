@@ -270,6 +270,19 @@ describe("shared project dream state across sessions", () => {
     const text = statusText(session);
     expect(text).toContain("heartbeat expired");
     expect(text).not.toContain("dream running");
+    expect(text).toContain("dream interrupted · just now");
+    await waitUntil(async () => {
+      const raw = await readFile(stateStore.pathFor(PROJECT_KEY), "utf8").catch(() => "");
+      return raw.includes('"last"') && !raw.includes('"active"');
+    }, "settled shared state");
+    const persisted = JSON.parse(await readFile(stateStore.pathFor(PROJECT_KEY), "utf8"));
+    expect(persisted.active).toBeUndefined();
+    expect(persisted.last).toMatchObject({
+      outcome: "interrupted",
+      model: "test/dream-1",
+      error: "Dream heartbeat expired; the outcome is unknown.",
+    });
+    expect(persisted.last.finishedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
   it("clears stale shared running state when its file disappears during polling", async () => {

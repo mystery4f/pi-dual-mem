@@ -148,6 +148,7 @@ export interface DreamViewProgress {
   readonly error?: string;
   readonly reportPath?: string;
   readonly updatedAt?: string;
+  readonly finishedAt?: string;
 }
 
 export interface DreamViewProjectData {
@@ -219,6 +220,7 @@ const PROGRESS_TEXT_FIELDS = [
   "error",
   "reportPath",
   "updatedAt",
+  "finishedAt",
 ] as const;
 const PROGRESS_NUMBER_FIELDS = [
   "total",

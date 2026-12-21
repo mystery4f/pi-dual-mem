@@ -517,9 +517,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (projectKey === undefined) return;
     if (sharedStateProjectKey !== projectKey) selectSharedProject(projectKey);
     const loaded = await projectStateStore.load(projectKey).catch(() => undefined);
+    const settled = await settleLoadedSharedState(projectKey, loaded);
     if (sharedStateProjectKey !== projectKey) return;
     sharedStateCacheKey = projectKey;
-    sharedStateCache = loaded;
+    sharedStateCache = settled;
   };
   const reconcilePending = async (
     ctx: ExtensionContext,
@@ -583,9 +584,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const before = JSON.stringify(sharedProgressForPanel());
     const loaded = await projectStateStore.load(projectKey).catch(() => undefined);
     if ((coordinatorProjectKey ?? sharedStateProjectKey) !== projectKey) return;
+    const settled = await settleLoadedSharedState(projectKey, loaded);
+    if ((coordinatorProjectKey ?? sharedStateProjectKey) !== projectKey) return;
     sharedStateProjectKey = projectKey;
     sharedStateCacheKey = projectKey;
-    sharedStateCache = loaded;
+    sharedStateCache = settled;
     if (JSON.stringify(sharedProgressForPanel()) !== before) renderPanel(ctx);
   };
   const stopSharedStatePoll = (): void => {
@@ -679,8 +682,27 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ? {}
       : { refusedCollision: progress.refusedCollision }),
   });
-  const enqueueStateWrite = (task: () => Promise<void>): void => {
-    stateWriteQueue = stateWriteQueue.then(task, task).catch(() => undefined);
+  const enqueueStateWrite = (task: () => Promise<void>): Promise<void> => {
+    const next = stateWriteQueue.then(task, task).catch(() => undefined);
+    stateWriteQueue = next;
+    return next;
+  };
+  /** Settle a stale active record into last, leader only, serialized with state writes. */
+  const settleLoadedSharedState = async (
+    projectKey: string,
+    loaded: DreamProjectState | undefined,
+  ): Promise<DreamProjectState | undefined> => {
+    if (loaded?.active === undefined) return loaded;
+    if (coordinator === undefined || !coordinator.isLeader()) return loaded;
+    const now = options.now?.() ?? new Date();
+    const ttlMs = options.coordinatorTtlMs ?? DREAM_PROJECT_STATE_TTL_MS;
+    if (projectStateProgress(loaded, { now, ttlMs })?.outcome !== "interrupted") return loaded;
+    let settled: DreamProjectState | undefined;
+    await enqueueStateWrite(async () => {
+      if (coordinator === undefined || !coordinator.isLeader()) return;
+      settled = await projectStateStore.settleStale(projectKey, { now, ttlMs });
+    });
+    return settled ?? loaded;
   };
   const enqueueActiveState = (run: ActiveDreamRun, progress: DreamProgress): void => {
     if (
@@ -718,7 +740,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       active,
       ...(previousLast === undefined ? {} : { last: previousLast }),
     };
-    enqueueStateWrite(async () => {
+    void enqueueStateWrite(async () => {
       if (coordinator === undefined || !coordinator.isLeader()) return;
       await projectStateStore.updateActive(run.projectKey, active);
     });
@@ -752,11 +774,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       projectKey: run.projectKey,
       last,
     };
-    enqueueStateWrite(async () => {
+    await enqueueStateWrite(async () => {
       if (coordinator !== owningCoordinator || !owningCoordinator.isLeader()) return;
       await projectStateStore.finish(run.projectKey, last);
     });
-    await stateWriteQueue;
   };
   const openDreamRuntime = async (
     ctx: ExtensionContext,
@@ -1334,6 +1355,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       onBecomeLeader: async () => {
         nightlyContext = ctx;
         nightlyScheduler.start(ctx);
+        void loadSharedDreamState(projectKey).catch(() => undefined);
         await sessionEndScheduler.prepare(ctx).catch(() => undefined);
         void processPendingTriggers(ctx).catch(() => undefined);
       },
@@ -2054,9 +2076,6 @@ async function buildStatus(
     const badges = renderDomainBadges(libraries.map((library) => library.location));
     const actions: string[] = [];
     actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pendingSummary)}\x1b[0m`);
-    if (capture !== undefined && capture.refused > 0) {
-      actions.push(`\x1b[${MUTED_COLOR}mlegacy refused ${capture.refused}\x1b[0m`);
-    }
     const captureDetail = formatCaptureDetail(capture);
     const expanded: ExpandedStatus = {
       usage,

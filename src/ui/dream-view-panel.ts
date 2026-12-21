@@ -16,7 +16,7 @@ import type {
   DreamViewProjectSummary,
 } from "../dream-view.js";
 import { formatDate } from "../format-date.js";
-import { STAGE_LABELS } from "./dream-progress-widget.js";
+import { formatRelativeAge, STAGE_LABELS } from "./dream-progress-widget.js";
 import {
   DEFAULT_TRANSCRIPT_STYLE,
   type TranscriptPosition,
@@ -40,6 +40,7 @@ export interface DreamViewPanelOptions {
   readonly isDreamRunning?: () => boolean;
   readonly requestRender?: () => void;
   readonly done: () => void;
+  readonly now?: () => Date;
   /** Maximum transcript lines shown in the detail viewport (default 16). */
   readonly visibleRows?: number;
   /** Maximum project rows shown before the project list scrolls (default 10). */
@@ -426,6 +427,11 @@ export class DreamViewPanel implements Component {
     const header = [`dream ${outcome}`];
     if (stageLabel !== undefined) header.push(stageLabel);
     if (running && outcome !== "running") header.push("running");
+    const age =
+      outcome === "running"
+        ? undefined
+        : formatRelativeAge(progress?.finishedAt, this.options.now?.() ?? Date.now());
+    if (age !== undefined) header.push(age);
     lines.push(theme.fg(outcome === "running" ? "accent" : "toolTitle", header.join(" · ")));
     const parts = progressParts(progress);
     if (parts.length > 0) lines.push(muted(parts.join(" · ")));

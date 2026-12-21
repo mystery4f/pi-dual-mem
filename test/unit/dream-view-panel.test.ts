@@ -419,4 +419,26 @@ describe("DreamViewPanel", () => {
     await flush();
     expect(panel.render(80).join("\n")).toContain("dream running");
   });
+  it("shows relative age for a finished dream progress header", async () => {
+    const { panel } = makePanel({
+      now: () => new Date("2026-12-19T10:33:00.000Z"),
+      loadProject: async () => ({
+        ok: true,
+        data: {
+          ...sampleData,
+          progress: {
+            outcome: "completed",
+            model: "fake/m",
+            finishedAt: "2026-12-19T10:30:00.000Z",
+            updatedAt: "2026-12-19T10:30:00.000Z",
+          },
+        },
+      }),
+    });
+    panel.handleInput("\r");
+    await flush();
+    const text = panel.render(80).join("\n");
+    expect(text).toContain("dream completed · 3m ago");
+    expect(text).toContain("updated 2026-12-19 10:30");
+  });
 });

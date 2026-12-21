@@ -425,7 +425,7 @@ describe("capture and scan integration", () => {
     expect(expanded).not.toContain("0 provisional");
     expect(expanded).not.toContain("0 refused");
   });
-  it("moves refused candidates into actions and omits provisional pending from capture stats", async () => {
+  it("omits provisional pending and legacy refused from status actions", async () => {
     const { root, fake, ctx } = await setup(
       { dream: { model: { provider: "test", id: "dream-1" } } },
       {
@@ -459,7 +459,7 @@ describe("capture and scan integration", () => {
     if (component === undefined) throw new Error("missing status widget component");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const expanded = stripAnsi(component.render(120).join("\n"));
-    expect(expanded).toContain("legacy refused 1");
+    expect(expanded).not.toContain("legacy refused");
     expect(expanded).not.toContain("provisional pending");
     expect(expanded).not.toContain("capture");
   });
