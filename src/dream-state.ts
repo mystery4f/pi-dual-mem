@@ -29,9 +29,6 @@ export interface DreamProjectCounts {
   readonly quarantined?: number;
   readonly skipped?: number;
   readonly refusedCollision?: number;
-  readonly pending?: number;
-  readonly pendingShared?: number;
-  readonly pendingLocal?: number;
   readonly attempt?: number;
   readonly attempts?: number;
 }
@@ -97,9 +94,6 @@ const DREAM_PROGRESS_COUNT_FIELDS = [
   "quarantined",
   "skipped",
   "refusedCollision",
-  "pending",
-  "pendingShared",
-  "pendingLocal",
   "attempt",
   "attempts",
 ] as const;

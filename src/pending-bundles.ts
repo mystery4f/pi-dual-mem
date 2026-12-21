@@ -35,7 +35,6 @@ export interface PendingBundleEntry {
 }
 
 export interface PendingMeta {
-  readonly provisionalPending?: number;
   readonly provisionalRefused?: number;
   readonly quarantine?: number;
   readonly loadError?: string;
@@ -115,7 +114,6 @@ export async function loadPendingBundleReview(
   input: PendingBundleReviewInput,
 ): Promise<PendingBundleListing> {
   const entries: PendingBundleEntry[] = [];
-  let provisionalPending: number | undefined;
   let provisionalRefused: number | undefined;
   let quarantine: number | undefined;
   const errors: string[] = [];
@@ -164,7 +162,6 @@ export async function loadPendingBundleReview(
   if (input.provisionalStore !== undefined) {
     try {
       const counts = await input.provisionalStore.counts(input.projectKey);
-      provisionalPending = counts.pending;
       provisionalRefused = counts.refused;
     } catch (error) {
       errors.push(
@@ -188,7 +185,6 @@ export async function loadPendingBundleReview(
   return {
     entries,
     meta: {
-      ...(provisionalPending === undefined ? {} : { provisionalPending }),
       ...(provisionalRefused === undefined ? {} : { provisionalRefused }),
       ...(quarantine === undefined ? {} : { quarantine }),
       ...(errors.length === 0 ? {} : { loadError: errors.join(" ") }),

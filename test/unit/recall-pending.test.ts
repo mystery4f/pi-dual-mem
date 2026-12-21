@@ -12,8 +12,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { bundleSignature, type ProposalBundle } from "../../src/bundle-store.js";
 import { loadConfig } from "../../src/config.js";
+import { PendingWrites } from "../../src/pending.js";
 import { encodeProjectKey } from "../../src/project-key.js";
-import { RECALL_PENDING_DIR_CAP, readRecallPending } from "../../src/recall-pending.js";
+import {
+  RECALL_PENDING_DIR_CAP,
+  readPendingSummary,
+  readRecallPending,
+} from "../../src/recall-pending.js";
 import { type ReviewItem, reviewOperationFromBundle } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
 
@@ -289,5 +294,69 @@ describe("recall pending collection", () => {
     expect(source).not.toContain("new ReviewStore");
     expect(source).not.toContain("withLock");
     expect(source).not.toContain("withProjectLock");
+  });
+
+  it("summarizes canonical, legacy bundle, legacy provisional and deduped local pending", async () => {
+    const { dataDir, projectDir } = await setup();
+    const encoded = encodeProjectKey(PROJECT_KEY);
+    await writeJson(join(projectDir, "pending", "rev-1.json"), makeReviewItem("rev-1"));
+    await writeJson(
+      join(dataDir, "provisional", encoded, "bundles", "active", "bundle-1.json"),
+      makeBundle("bundle-1"),
+    );
+    await writeJson(
+      join(dataDir, "provisional", encoded, "active", "candidate-1.json"),
+      legacyCandidate("candidate-1"),
+    );
+    const queue = new PendingWrites();
+    const addPending = (id: string, origin: "shared" | "local") =>
+      queue.add({
+        id,
+        origin,
+        scope: "global",
+        operation: "upsert",
+        description: id,
+        execute: async () => ({ content: [], details: undefined }),
+      });
+    addPending("local-1", "local");
+    addPending("rev-1", "local");
+    addPending("local-1", "local");
+    addPending("shared-only", "shared");
+
+    expect(await readPendingSummary(await configFor(dataDir), PROJECT_KEY, queue)).toEqual({
+      total: 4,
+      shared: 3,
+      local: 1,
+    });
+  });
+
+  it("falls back to queue counts when config or project key is missing", async () => {
+    const queue = new PendingWrites();
+    const addPending = (id: string, origin: "shared" | "local") =>
+      queue.add({
+        id,
+        origin,
+        scope: "global",
+        operation: "upsert",
+        description: id,
+        execute: async () => ({ content: [], details: undefined }),
+      });
+    addPending("shared-1", "shared");
+    addPending("local-1", "local");
+    expect(await readPendingSummary(undefined, PROJECT_KEY, queue)).toEqual({
+      total: 2,
+      shared: 1,
+      local: 1,
+    });
+    expect(await readPendingSummary(await configFor("/missing"), undefined, queue)).toEqual({
+      total: 2,
+      shared: 1,
+      local: 1,
+    });
+    expect(await readPendingSummary(undefined, undefined, undefined)).toEqual({
+      total: 0,
+      shared: 0,
+      local: 0,
+    });
   });
 });

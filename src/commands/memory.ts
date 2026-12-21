@@ -53,12 +53,11 @@ import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { formatMemorySearchReport, searchMemories } from "../memory-search.js";
 import {
-  formatPendingBacklogWarning,
+  formatPendingBacklogWarningForCount,
   formatPendingDetails,
   formatPendingSummary,
   PendingWriteStaleError,
   type PendingWrites,
-  pendingCounts,
 } from "../pending.js";
 import {
   bundleFailureState,
@@ -75,6 +74,7 @@ import {
 } from "../provenance.js";
 import type { ProvisionalStore } from "../provisional-store.js";
 import type { QuarantineStore } from "../quarantine.js";
+import { readPendingSummary } from "../recall-pending.js";
 import type { RejectionInput, ReviewItem, ReviewStore } from "../review-store.js";
 import {
   persistSessionDomains,
@@ -134,7 +134,6 @@ export interface MemoryCommandOptions {
     | {
         readonly active: number;
         readonly outsideWindow: number;
-        readonly pending: number;
         readonly refused: number;
       }
     | undefined
@@ -782,20 +781,19 @@ async function showStatus(
     }
   }
   const pendingList = options.pendingWrites?.list() ?? [];
+  const projectKey = await resolveProjectKeyForOptions(ctx, options);
+  const pendingSummary = await readPendingSummary(config, projectKey, options.pendingWrites);
   if (options.captureStatus !== undefined) {
     const stats = await options.captureStatus(ctx).catch(() => undefined);
-    if (stats !== undefined)
-      lines.push(
-        `  capture: active ${stats.active} · outside window ${stats.outsideWindow} · provisional pending ${stats.pending} · refused ${stats.refused}`,
-      );
+    if (stats !== undefined) {
+      lines.push(`  capture: active ${stats.active} · outside window ${stats.outsideWindow}`);
+      if (stats.refused > 0) lines.push(`  legacy refused: ${stats.refused}`);
+    }
   }
-  const sessionPendingCounts = pendingCounts(pendingList);
-  lines.push(
-    `session ${formatPendingSummary(pendingList)} · shared ${sessionPendingCounts.shared} · local ${sessionPendingCounts.local}`,
-  );
+  lines.push(formatPendingSummary(pendingSummary));
   lines.push(...formatPendingDetails(pendingList));
-  const pendingBacklogWarning = formatPendingBacklogWarning(
-    pendingList,
+  const pendingBacklogWarning = formatPendingBacklogWarningForCount(
+    pendingSummary.total,
     config?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING,
   );
   if (pendingBacklogWarning !== undefined) lines.push(pendingBacklogWarning);

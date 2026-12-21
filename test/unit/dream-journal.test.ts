@@ -154,9 +154,6 @@ describe("dream handoff builder", () => {
         refusedCollision: 0,
         quarantined: 1,
         skipped: 1,
-        pending: 4,
-        pendingShared: 3,
-        pendingLocal: 1,
         error: "E".repeat(400),
       },
       lastSuccess: {

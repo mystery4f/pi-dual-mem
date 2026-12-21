@@ -16,7 +16,11 @@ import {
 } from "@earendil-works/pi-tui";
 import type { BundleOperation } from "../bundle-store.js";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT, DEFAULT_ENTRY_BODY_CHAR_LIMIT } from "../config.js";
-import { formatPendingBacklogWarning, type PendingWrite } from "../pending.js";
+import {
+  formatPendingBacklogWarningForCount,
+  type PendingSummary,
+  type PendingWrite,
+} from "../pending.js";
 import type { PendingBundleEntry, PendingBundleState, PendingMeta } from "../pending-bundles.js";
 import {
   REJECTION_CODES,
@@ -68,6 +72,8 @@ export interface PendingPanelOptions {
   readonly getBundles?: () => readonly PendingBundleEntry[];
   readonly getReviewItems?: () => readonly ReviewItem[];
   readonly getMeta?: () => PendingMeta | undefined;
+  /** Optional live pending summary; falls back to the panel's pending card count. */
+  readonly getPendingSummary?: () => PendingSummary | undefined;
   readonly confirm: (item: PendingWrite) => Promise<PendingActionResult>;
   readonly reject: (
     item: PendingWrite,
@@ -687,7 +693,10 @@ export class PendingPanel implements Component {
       }
     };
     if (this.options.maxPending !== undefined) {
-      const warning = formatPendingBacklogWarning(this.itemsState, this.options.maxPending);
+      const pendingCount =
+        this.options.getPendingSummary?.()?.total ??
+        this.cards().filter((card) => this.displayCard(card).state === "pending").length;
+      const warning = formatPendingBacklogWarningForCount(pendingCount, this.options.maxPending);
       if (warning !== undefined) pushWrapped(warning, "warning");
     }
     if (this.meta?.loadError !== undefined && this.meta.loadError !== "") {

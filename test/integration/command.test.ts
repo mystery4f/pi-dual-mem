@@ -741,7 +741,7 @@ describe("/dual-mem pending queue", () => {
     expect(await runCommand(fake, ctx, "reject pending-1")).toContain("Usage: /dual-mem");
   });
 
-  it("shows the pending count and per-source breakdown in status", async () => {
+  it("shows the unified pending summary in status", async () => {
     const { fake, ctx } = await setup({ writePolicy: { global: "confirm" } });
     expect(await runCommand(fake, ctx, "status")).toContain("pending: 0");
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -749,7 +749,7 @@ describe("/dual-mem pending queue", () => {
     await upsert?.execute("pending-1", params, undefined, undefined, ctx);
     await upsert?.execute("pending-2", params, undefined, undefined, ctx);
     const message = await runCommand(fake, ctx, "status");
-    expect(message).toContain("session pending: 2 (unspecified 2) · shared 0 · local 2");
+    expect(message).toContain("pending: 2 (shared 0 · local 2)");
   });
 });
 
@@ -811,8 +811,44 @@ describe("/dual-mem pending panel", () => {
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const expanded = stripAnsi(component.render(120).join("\n"));
-    expect(expanded).toContain("pending: 1");
+    expect(expanded).toContain("pending: 1 (shared 0 · local 1)");
     expect(expanded).not.toContain("/dual-mem pending");
+  });
+
+  it("shows the same pending summary in the status widget and status command", async () => {
+    const { root, dataDir, fake, ctx } = await setup({
+      project: { key: "consistency-project" },
+      writePolicy: { global: "confirm" },
+    });
+    const provisionalStore = new ProvisionalStore(dataDir);
+    await provisionalStore.save("consistency-project", {
+      action: "upsert",
+      scope: "global",
+      category: "convention",
+      name: "shared-consistency",
+      description: "shared candidate",
+      content: "Use pnpm in this repository.",
+      reason: "test",
+    });
+    await upsertEntry(fake, ctx, "local-pending", {
+      scope: "global",
+      category: "preference",
+      name: "local-note",
+      description: "local pending note",
+      content: "use pnpm for installs",
+    });
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "consistency-session" });
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, sessionCtx);
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+    const collapsed = stripAnsi(component.render(120).join("\n"));
+    expect(collapsed).toContain("pending 2");
+    expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
+    const expanded = stripAnsi(component.render(120).join("\n"));
+    expect(expanded).toContain("pending: 2 (shared 1 · local 1)");
+    const status = await runCommand(fake, ctx, "status");
+    expect(status).toContain("pending: 2 (shared 1 · local 1)");
   });
 
   it("reconciles shared candidates and shows stale notices when another session handles them", async () => {
@@ -828,8 +864,8 @@ describe("/dual-mem pending panel", () => {
       reason: "test",
     });
     const status = await runCommand(fake, ctx, "status");
-    expect(status).toContain("session pending: 1 (dream 1) · shared 1 · local 0");
-    expect(status).toContain("provisional pending 1");
+    expect(status).toContain("pending: 1 (shared 1 · local 0)");
+    expect(status).not.toContain("provisional pending");
 
     const start = ctx.testUi.customComponents.length;
     const running = runCommand(fake, ctx, "pending");
@@ -857,9 +893,7 @@ describe("/dual-mem pending panel", () => {
     expect(staleView).toContain("Pending review");
     panel.handleInput("\x1b");
     expect(await running).toContain("No pending writes.");
-    expect(await runCommand(fake, ctx, "status")).toContain(
-      "session pending: 0 · shared 0 · local 0",
-    );
+    expect(await runCommand(fake, ctx, "status")).toContain("pending: 0");
 
     const second = await provisionalStore.save("shared-panel-project", {
       action: "upsert",
@@ -870,9 +904,7 @@ describe("/dual-mem pending panel", () => {
       content: "Run tests before committing.",
       reason: "test",
     });
-    expect(await runCommand(fake, ctx, "status")).toContain(
-      "session pending: 1 (dream 1) · shared 1 · local 0",
-    );
+    expect(await runCommand(fake, ctx, "status")).toContain("pending: 1 (shared 1 · local 0)");
     const start2 = ctx.testUi.customComponents.length;
     const running2 = runCommand(fake, ctx, "pending");
     await vi.waitFor(() => expect(ctx.testUi.customComponents.length).toBeGreaterThan(start2), {
@@ -892,7 +924,7 @@ describe("/dual-mem pending panel", () => {
     panel2.handleInput("\x1b");
     expect(await running2).toContain("No pending writes.");
     const finalStatus = await runCommand(fake, ctx, "status");
-    expect(finalStatus).toContain("session pending: 0 · shared 0 · local 0");
-    expect(finalStatus).toContain("provisional pending 0 · refused 1");
+    expect(finalStatus).toContain("pending: 0");
+    expect(finalStatus).toContain("legacy refused: 1");
   });
 });

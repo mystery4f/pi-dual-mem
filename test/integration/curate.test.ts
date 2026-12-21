@@ -85,7 +85,7 @@ describe("heuristic curation integration", () => {
     expect(ctx.testUi.notifications.at(-1)?.message).toContain("pending-1");
 
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 1 (heuristic 1)");
+    expect(status.message).toContain("pending: 1 (shared 0 · local 1)");
     expect((await listFiles(dataDir)).filter((file) => !file.includes("captures"))).toEqual([]);
   });
 
@@ -116,14 +116,14 @@ describe("heuristic curation integration", () => {
     const third = await emitPrompt(fake, ctx, "记住要跑测试");
     expect((third[0] as { message?: unknown } | undefined)?.message).toBeUndefined();
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 1 (heuristic 1)");
+    expect(status.message).toContain("pending: 1 (shared 0 · local 1)");
   });
 
   it("uses at most one candidate per turn", async () => {
     const { fake, ctx } = await setup();
     await emitPrompt(fake, ctx, "以后都别用 pnpm。记住要跑测试。");
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 1 (heuristic 1)");
+    expect(status.message).toContain("pending: 1 (shared 0 · local 1)");
   });
 
   it("lists a replaceable entry instead of queuing a duplicate", async () => {

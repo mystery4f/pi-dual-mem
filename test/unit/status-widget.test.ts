@@ -35,12 +35,7 @@ const FOLDED: FoldedStatus = {
 };
 const EXPANDED: ExpandedStatus = {
   usage: USAGE,
-  actions: [
-    `${MUTED}pending: 1 (dream 1)${RESET}`,
-    `${MUTED}shared 1${RESET}`,
-    `${MUTED}local 0${RESET}`,
-    `${MUTED}refused 2${RESET}`,
-  ],
+  actions: [`${MUTED}pending: 1 (shared 1 · local 0)${RESET}`, `${MUTED}legacy refused 2${RESET}`],
   domainsLabel: DOMAINS_HEADER,
   domains: [
     `${GREEN}● self${RESET}`,
@@ -90,9 +85,8 @@ describe("StatusWidget", () => {
     const expanded = widget.render(120);
     expect(expanded.length).toBeGreaterThan(1);
     const expandedPlain = stripAnsi(expanded.join("\n"));
-    expect(expandedPlain).toContain("pending: 1 (dream 1)");
-    expect(expandedPlain).toContain("shared 1 · local 0");
-    expect(expandedPlain).toContain("refused 2");
+    expect(expandedPlain).toContain("pending: 1 (shared 1 · local 0)");
+    expect(expandedPlain).toContain("legacy refused 2");
     expect(expandedPlain).toContain("domains  ● self  ● pi-plugin  ● code-style");
     expect(expandedPlain).toContain("capture 2 active · 6 outside");
     expect(expanded.join("\n")).toContain(`${PURPLE}● pi-plugin${RESET}`);
@@ -130,7 +124,7 @@ describe("StatusWidget", () => {
     }
     const plain = stripAnsi(lines.join("\n"));
     expect(plain).toContain("mem G 12% · S 4%");
-    expect(plain).toContain("pending: 1 (dream 1) · shared 1 · local 0 · refused 2");
+    expect(plain).toContain("pending: 1 (shared 1 · local 0) · legacy refused 2");
     expect(plain).toContain("domains  ● self  ● pi-plugin  ● code-style");
     expect(plain).toContain("capture 2 active · 6 outside");
     expect(plain).not.toContain("provisional pending");
@@ -174,10 +168,8 @@ describe("StatusWidget", () => {
       }
       const plain = stripAnsi(lines.join("\n"));
       expect(plain).toContain("mem G 12% · S 4%");
-      expect(plain).toContain("pending: 1 (dream 1)");
-      expect(plain).toContain("shared 1");
-      expect(plain).toContain("local 0");
-      expect(plain).toContain("refused 2");
+      expect(plain).toContain("pending: 1 (shared 1 · local 0)");
+      expect(plain).toContain("legacy refused 2");
       expect(plain).not.toContain("…");
     }
   });

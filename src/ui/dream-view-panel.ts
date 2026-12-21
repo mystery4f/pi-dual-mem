@@ -514,13 +514,6 @@ export class DreamViewPanel implements Component {
   }
 }
 
-function pendingText(progress: DreamViewProgress): string {
-  const total = progress.pending ?? 0;
-  if (progress.pendingShared === undefined && progress.pendingLocal === undefined) {
-    return `pending ${total}`;
-  }
-  return `pending ${total} (shared ${progress.pendingShared ?? 0} · local ${progress.pendingLocal ?? 0})`;
-}
 /** Compact one-line summary of the runtime progress counts. */
 function progressParts(progress: DreamViewProgress | undefined): string[] {
   if (progress === undefined) return [];
@@ -529,7 +522,6 @@ function progressParts(progress: DreamViewProgress | undefined): string[] {
   if (progress.scanned !== undefined || progress.total !== undefined) {
     parts.push(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`);
   }
-  if (progress.pending !== undefined) parts.push(pendingText(progress));
   const candidates: string[] = [];
   if (progress.queued !== undefined) candidates.push(`queued ${progress.queued}`);
   if (progress.duplicates !== undefined) candidates.push(`duplicates ${progress.duplicates}`);

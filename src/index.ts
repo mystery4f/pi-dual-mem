@@ -89,7 +89,7 @@ import { applyInjectionBudgetWithKept, collectSections } from "./injection-budge
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import {
   formatPendingSummary,
-  type PendingWrite,
+  type PendingSummary,
   PendingWrites,
   pendingCounts,
   reconcileSharedPending,
@@ -105,7 +105,7 @@ import {
   RECALL_QUERY_MAX_CHARS,
   type RecallBuildResult,
 } from "./recall.js";
-import { readRecallPending } from "./recall-pending.js";
+import { readPendingSummary } from "./recall-pending.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
@@ -401,7 +401,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     return {
       active: captures.active,
       outsideWindow: captures.outsideWindow,
-      pending: provisional.pending,
       refused: provisional.refused,
     };
   };
@@ -494,9 +493,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       consumed: progress.consumed,
       remaining: progress.remaining,
       queued: progress.queued,
-      pending: progress.pending,
-      pendingShared: progress.pendingShared,
-      pendingLocal: progress.pendingLocal,
       errorChars: progress.error === undefined ? undefined : progress.error.length,
       reportPath: progress.reportPath,
     });
@@ -524,16 +520,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
   const reconcilePending = async (
     ctx: ExtensionContext,
-  ): Promise<{ ok: boolean; shared: number; local: number }> => {
+  ): Promise<{ ok: boolean; projectKey?: string }> => {
     const activeConfig = ensureConfig();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: activeConfig.projectKey,
       aliases: activeConfig.projectAliases,
     }).catch(() => undefined);
-    if (captureProject === undefined) {
-      const counts = pendingCounts(pendingWrites.list());
-      return { ok: false, shared: counts.shared, local: counts.local };
-    }
+    if (captureProject === undefined) return { ok: false };
     selectSharedProject(captureProject.projectKey);
     const ok = await reconcileSharedPending(
       provisionalStore,
@@ -557,30 +550,27 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       shared: counts.shared,
       local: counts.local,
     });
-    return { ok, shared: counts.shared, local: counts.local };
+    return { ok, projectKey: captureProject.projectKey };
   };
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
-    await reconcilePending(ctx).catch(() => undefined);
+    const reconciled = await reconcilePending(ctx).catch(() => undefined);
     await loadSharedDreamState();
     const capture = await readCaptureStatus(ctx).catch(() => undefined);
-    const pending = pendingWrites.list();
-    const counts = pendingCounts(pending);
-    const pendingExtra = await countPendingReviewExtras(ctx, activeConfig, pending).catch(() => 0);
+    const summary = await readPendingSummary(activeConfig, reconciled?.projectKey, pendingWrites);
     const status = await buildStatus(
       domainStores,
       ctx,
       activeConfig.indexCharLimit,
-      pending,
+      summary,
       capture,
-      pendingExtra,
     );
     currentStatus = status;
     renderPanel(ctx);
     await debugLog("session", "status", ctx, {
-      pending: counts.total,
-      shared: counts.shared,
-      local: counts.local,
+      pending: summary.total,
+      shared: summary.shared,
+      local: summary.local,
       capture,
     });
   };
@@ -685,9 +675,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     ...(progress?.refusedCollision === undefined
       ? {}
       : { refusedCollision: progress.refusedCollision }),
-    ...(progress?.pending === undefined ? {} : { pending: progress.pending }),
-    ...(progress?.pendingShared === undefined ? {} : { pendingShared: progress.pendingShared }),
-    ...(progress?.pendingLocal === undefined ? {} : { pendingLocal: progress.pendingLocal }),
   });
   const enqueueStateWrite = (task: () => Promise<void>): void => {
     stateWriteQueue = stateWriteQueue.then(task, task).catch(() => undefined);
@@ -1968,7 +1955,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
 interface CaptureCounts {
   readonly active: number;
   readonly outsideWindow: number;
-  readonly pending: number;
   readonly refused: number;
 }
 
@@ -1998,28 +1984,12 @@ function configSnapshot(config: DualMemConfig): Record<string, unknown> {
   };
 }
 
-async function countPendingReviewExtras(
-  ctx: ExtensionContext,
-  config: DualMemConfig,
-  pending: readonly PendingWrite[],
-): Promise<number> {
-  const project = await resolveCaptureProject(ctx.cwd, {
-    projectKey: config.projectKey,
-    aliases: config.projectAliases,
-  });
-  if (project === undefined) return 0;
-  const known = new Set(pending.map((item) => item.id));
-  const listing = await readRecallPending(config, project.projectKey);
-  return listing.proposals.filter((proposal) => !known.has(proposal.id)).length;
-}
-
 async function buildStatus(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   indexLimit: number,
-  pending: readonly PendingWrite[] = [],
+  pendingSummary: PendingSummary,
   capture?: CaptureCounts,
-  pendingExtra = 0,
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -2045,15 +2015,9 @@ async function buildStatus(
     const domainsLabel = `\x1b[${MUTED_COLOR}mdomains\x1b[0m`;
     const badges = renderDomainBadges(libraries.map((library) => library.location));
     const actions: string[] = [];
-    const pendingCountsValue = pendingCounts(pending);
-    const pendingTotal = pendingCountsValue.total + pendingExtra;
-    if (pendingTotal > 0) {
-      actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pending, pendingExtra)}\x1b[0m`);
-      actions.push(`\x1b[${MUTED_COLOR}mshared ${pendingCountsValue.shared}\x1b[0m`);
-      actions.push(`\x1b[${MUTED_COLOR}mlocal ${pendingCountsValue.local}\x1b[0m`);
-    }
+    actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pendingSummary)}\x1b[0m`);
     if (capture !== undefined && capture.refused > 0) {
-      actions.push(`\x1b[${MUTED_COLOR}mrefused ${capture.refused}\x1b[0m`);
+      actions.push(`\x1b[${MUTED_COLOR}mlegacy refused ${capture.refused}\x1b[0m`);
     }
     const captureDetail = formatCaptureDetail(capture);
     const expanded: ExpandedStatus = {
@@ -2067,7 +2031,9 @@ async function buildStatus(
     const folded: FoldedStatus = {
       usage,
       domains: domainCountStyled,
-      ...(pendingTotal === 0 ? {} : { pending: stylePending("pending", pendingTotal) }),
+      ...(pendingSummary.total === 0
+        ? {}
+        : { pending: stylePending("pending", pendingSummary.total) }),
     };
     return { folded, expanded };
   } catch {

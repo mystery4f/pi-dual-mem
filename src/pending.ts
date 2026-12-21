@@ -121,31 +121,20 @@ export class PendingWrites {
   }
 }
 
-/** One status line: total pending count and a per-source breakdown. */
-export function formatPendingSummary(pending: readonly PendingWrite[], extra = 0): string {
-  if (pending.length === 0 && extra === 0) return "pending: 0";
-  const counts = new Map<string, number>();
-  for (const item of pending) {
-    const key = item.source ?? "unspecified";
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  const parts: string[] = [];
-  for (const key of ["heuristic", "model", "dream", "unspecified"]) {
-    const count = counts.get(key);
-    if (count !== undefined) parts.push(`${key} ${count}`);
-  }
-  if (extra > 0) parts.push(`review ${extra}`);
-  return `pending: ${pending.length + extra} (${parts.join(", ")})`;
+/** One status line: total pending count and its shared/local split. */
+export function formatPendingSummary(summary: PendingSummary): string {
+  if (summary.total === 0) return "pending: 0";
+  return `pending: ${summary.total} (shared ${summary.shared} · local ${summary.local})`;
 }
 
-export interface PendingCounts {
+export interface PendingSummary {
   readonly total: number;
   readonly shared: number;
   readonly local: number;
 }
 
 /** Dedupe by id and split the merged pending view by origin category. */
-export function pendingCounts(pending: readonly PendingWrite[]): PendingCounts {
+export function pendingCounts(pending: readonly PendingWrite[]): PendingSummary {
   let shared = 0;
   let local = 0;
   const seen = new Set<string>();
@@ -158,23 +147,7 @@ export function pendingCounts(pending: readonly PendingWrite[]): PendingCounts {
   return { total: shared + local, shared, local };
 }
 
-/** Count pending dream candidates eligible for the backlog warning threshold. */
-export function countDreamPending(pending: readonly PendingWrite[]): number {
-  return pending.filter((item) => item.source === "dream").length;
-}
-
-/**
- * Backlog warning for dream candidates. `curate.maxPending` is advisory:
- * dream runs keep calling the model and queueing new proposals above it.
- */
-export function formatPendingBacklogWarning(
-  pending: readonly PendingWrite[],
-  maxPending: number,
-): string | undefined {
-  return formatPendingBacklogWarningForCount(countDreamPending(pending), maxPending);
-}
-
-/** Backlog warning from a reconciled dream-candidate count. */
+/** Backlog warning from a reconciled pending count. `curate.maxPending` is advisory: dream runs keep calling the model and queueing new proposals above it. */
 export function formatPendingBacklogWarningForCount(
   count: number,
   maxPending: number,
@@ -192,47 +165,6 @@ export function formatPendingDetails(pending: readonly PendingWrite[]): string[]
     const tag = tags.length === 0 ? "" : ` [${tags.join(", ")}]`;
     return `- ${item.id}${tag} · ${item.description}`;
   });
-}
-
-export interface PendingTally {
-  readonly ok: boolean;
-  /** Authoritative pending shared candidates (or the retained view when the read failed). */
-  readonly shared: number;
-  /** Session-local pending items. */
-  readonly local: number;
-  /** Actionable merged total: shared + local. */
-  readonly total: number;
-  /** Refused shared candidates, excluded from pending. */
-  readonly refused: number;
-}
-
-/** Merge the authoritative provisional pool with this session's local pending items. */
-export async function readPendingTally(
-  provisionalStore: ProvisionalStore,
-  projectKey: string,
-  pendingWrites: PendingWrites,
-): Promise<PendingTally> {
-  const localCount = pendingCounts(
-    pendingWrites.list().filter((item) => item.origin === "local"),
-  ).total;
-  const read = await provisionalStore.readActive(projectKey);
-  if (read.ok) {
-    let shared = 0;
-    let refused = 0;
-    for (const candidate of read.candidates) {
-      if (candidate.status === "pending") shared += 1;
-      else refused += 1;
-    }
-    return { ok: true, refused, shared, local: localCount, total: shared + localCount };
-  }
-  const view = pendingCounts(pendingWrites.list());
-  return {
-    ok: false,
-    refused: 0,
-    shared: view.shared,
-    local: localCount,
-    total: view.shared + localCount,
-  };
 }
 
 /**

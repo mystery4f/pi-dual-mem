@@ -247,7 +247,7 @@ describe("manual dream integration", () => {
     expect(report).toBeDefined();
     expect(await readFile(report ?? "", "utf8")).toContain("One pnpm preference");
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 1 (dream 1)");
+    expect(status.message).toContain("pending: 1 (shared 1 · local 0)");
     expect(status.message).toContain("dream upsert global (convention): pnpm-preference");
 
     const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
@@ -413,7 +413,9 @@ describe("manual dream integration", () => {
     const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("error");
     expect(confirmed.message).toContain("Not saved in global");
-    expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 1 (dream 1)");
+    expect((await runCommand(fake, ctx, "status")).message).toContain(
+      "pending: 1 (shared 1 · local 0)",
+    );
     const rejected = await resolvePendingViaPanel(fake, ctx, "reject");
     expect(rejected.message).toContain(`Rejected pending write ${pendingId}`);
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
@@ -513,9 +515,7 @@ describe("manual dream integration", () => {
     expect(folded).toContain("pending 2");
     expect(finalStatus.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const expanded = stripAnsi(finalStatus.render(120).join("\n"));
-    expect(expanded).toContain("pending: 2 (dream 1, unspecified 1)");
-    expect(expanded).toContain("shared 1");
-    expect(expanded).toContain("local 1");
+    expect(expanded).toContain("pending: 2 (shared 1 · local 1)");
   });
 
   describe("durable dream integration", () => {

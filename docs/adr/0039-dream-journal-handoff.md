@@ -24,6 +24,8 @@ pi-durable 的 `reset(handoff)` 行为已用最小 spike 验证：
   - `lastRun { at, outcome: "completed" | "failed" | "skipped", model?, rounds?, scanned?, outsideWindow?, queued?, duplicates?, refusedCollision?, quarantined?, skipped?, pending?, pendingShared?, pendingLocal?, error? }`；
   - `lastSuccess { at, rounds, reportExcerpt, scanned, queued }`。
   - `error` 截断到 200 字符，`reportExcerpt` 截断到 1,000 字符；不保存 pending 列表和任何记忆库/capture 快照。
+
+> 注：`lastRun` 的 `pending` / `pendingShared` / `pendingLocal` 字段已由 ADR-0051 移除，旧 journal 中的这些字段在归一化时被忽略。
 - 只在终态更新 journal：
   - `completed` 在候选入队、归档、checkpoint 第二次保存和报告写入完成后写入；同时更新 `lastSuccess`。
   - 例外：恢复归档后没有新 capture 可扫描的 `completed` 分支没有模型调用和报告，只写 `lastRun`（`outcome: "completed"`、`scanned: 0`），保留已有的 `lastSuccess` 不更新。

@@ -10,6 +10,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { BundleStore } from "./bundle-store.js";
 import type { DualMemConfig } from "./config.js";
+import { type PendingSummary, type PendingWrites, pendingCounts } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import { type ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
 import {
@@ -225,4 +226,36 @@ export async function readRecallPending(
     proposals.push(proposal);
   }
   return { proposals, invalidFiles, skippedFiles };
+}
+
+function queuePendingSummary(pendingWrites: PendingWrites | undefined): PendingSummary {
+  return pendingCounts(pendingWrites?.list() ?? []);
+}
+
+/**
+ * Live pending summary for every status surface: deduplicated project
+ * proposals from readRecallPending plus session-local pending writes whose ids
+ * are not already in those proposals. Falls back to the in-memory queue counts
+ * when the project key or config is unavailable or the read fails.
+ */
+export async function readPendingSummary(
+  config: DualMemConfig | undefined,
+  projectKey: string | undefined,
+  pendingWrites: PendingWrites | undefined,
+): Promise<PendingSummary> {
+  if (config === undefined || projectKey === undefined) return queuePendingSummary(pendingWrites);
+  try {
+    const listing = await readRecallPending(config, projectKey);
+    const proposalIds = new Set(listing.proposals.map((proposal) => proposal.id));
+    const localIds = new Set<string>();
+    for (const item of pendingWrites?.list() ?? []) {
+      if (item.origin !== "local" || proposalIds.has(item.id)) continue;
+      localIds.add(item.id);
+    }
+    const shared = listing.proposals.length;
+    const local = localIds.size;
+    return { total: shared + local, shared, local };
+  } catch {
+    return queuePendingSummary(pendingWrites);
+  }
 }

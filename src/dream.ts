@@ -37,10 +37,10 @@ import { EntryStore } from "./entry-store.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import {
   formatPendingBacklogWarningForCount,
+  type PendingSummary,
   type PendingToolResult,
   PendingWriteStaleError,
   type PendingWrites,
-  readPendingTally,
 } from "./pending.js";
 import {
   effectiveProvenance,
@@ -55,6 +55,7 @@ import {
   ProvisionalStore,
 } from "./provisional-store.js";
 import { type QuarantineRecord, QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
+import { readPendingSummary } from "./recall-pending.js";
 import { type RejectionFeedback, ReviewMigrationError, ReviewStore } from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import { type UsageEntry, type UsageStore, usageKey } from "./usage.js";
@@ -220,9 +221,6 @@ export interface DreamJournalRun {
   readonly refusedCollision?: number;
   readonly quarantined?: number;
   readonly skipped?: number;
-  readonly pending?: number;
-  readonly pendingShared?: number;
-  readonly pendingLocal?: number;
   readonly error?: string;
 }
 
@@ -327,9 +325,6 @@ export interface DreamProgress {
   readonly quarantined?: number;
   readonly skipped?: number;
   readonly refusedCollision?: number;
-  readonly pending?: number;
-  readonly pendingShared?: number;
-  readonly pendingLocal?: number;
   readonly attempt?: number;
   readonly attempts?: number;
   readonly error?: string;
@@ -1255,9 +1250,7 @@ function buildReportFile(input: {
   projectKey: string;
   t0Summary: string;
   candidateSummary: string;
-  pendingDreamCount: number;
-  pendingShared: number;
-  pendingLocal: number;
+  pendingSummary: PendingSummary;
   maxPending: number;
   backlogWarning?: string;
   libraries: readonly DreamLibrarySnapshot[];
@@ -1274,7 +1267,7 @@ function buildReportFile(input: {
   lines.push(`- t0: ${input.t0Summary}`);
   lines.push(`- candidates: ${input.candidateSummary}`);
   lines.push(
-    `- pending dream: ${input.pendingDreamCount} / ${input.maxPending} (shared ${input.pendingShared} · local ${input.pendingLocal})`,
+    `- pending: ${input.pendingSummary.total} / ${input.maxPending} (shared ${input.pendingSummary.shared} · local ${input.pendingSummary.local})`,
   );
   if (input.backlogWarning !== undefined) lines.push(`- warning: ${input.backlogWarning}`);
   lines.push(
@@ -1360,9 +1353,6 @@ function normalizeJournalRun(raw: unknown): DreamJournalRun | undefined {
   const refusedCollision = journalNumber(raw.refusedCollision);
   const quarantined = journalNumber(raw.quarantined);
   const skipped = journalNumber(raw.skipped);
-  const pending = journalNumber(raw.pending);
-  const pendingShared = journalNumber(raw.pendingShared);
-  const pendingLocal = journalNumber(raw.pendingLocal);
   return {
     at: raw.at,
     outcome,
@@ -1375,9 +1365,6 @@ function normalizeJournalRun(raw: unknown): DreamJournalRun | undefined {
     ...(refusedCollision === undefined ? {} : { refusedCollision }),
     ...(quarantined === undefined ? {} : { quarantined }),
     ...(skipped === undefined ? {} : { skipped }),
-    ...(pending === undefined ? {} : { pending }),
-    ...(pendingShared === undefined ? {} : { pendingShared }),
-    ...(pendingLocal === undefined ? {} : { pendingLocal }),
     ...(typeof raw.error === "string" && raw.error !== ""
       ? { error: truncateJournalText(raw.error, DREAM_JOURNAL_ERROR_MAX_CHARS) }
       : {}),
@@ -1454,9 +1441,6 @@ function renderJournalRunLine(run: DreamJournalRun, extras: boolean, minimal: bo
     if (run.refusedCollision !== undefined) parts.push(`refusedCollision=${run.refusedCollision}`);
     if (run.quarantined !== undefined) parts.push(`quarantined=${run.quarantined}`);
     if (run.skipped !== undefined) parts.push(`skipped=${run.skipped}`);
-    if (run.pending !== undefined) parts.push(`pending=${run.pending}`);
-    if (run.pendingShared !== undefined) parts.push(`pendingShared=${run.pendingShared}`);
-    if (run.pendingLocal !== undefined) parts.push(`pendingLocal=${run.pendingLocal}`);
   }
   return `Last run: ${parts.join("; ")}`;
 }
@@ -1719,36 +1703,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const candidateSummaryWindow =
     config.dream?.candidateSummaryWindow ?? DEFAULT_CANDIDATE_SUMMARY_WINDOW;
   const provisionalStore = options.provisionalStore ?? new ProvisionalStore(config.dataDir);
-  const initialLocalPending = options.pendingWrites
-    .list()
-    .filter((item) => item.origin === "local").length;
-  let pendingTally: { shared: number; local: number; total: number; refused: number } = {
-    shared: 0,
-    local: initialLocalPending,
-    total: initialLocalPending,
-    refused: 0,
-  };
-  const refreshPendingTally = async (): Promise<void> => {
-    pendingTally = await readPendingTally(
-      provisionalStore,
-      options.projectKey,
-      options.pendingWrites,
-    ).catch(() => {
-      const list = options.pendingWrites.list();
-      const shared = list.filter((item) => item.origin === "shared").length;
-      const local = list.filter((item) => item.origin === "local").length;
-      return { ok: false, shared, local, total: shared + local, refused: 0 };
-    });
-  };
-  const pendingFields = (): {
-    pending: number;
-    pendingShared: number;
-    pendingLocal: number;
-  } => ({
-    pending: pendingTally.total,
-    pendingShared: pendingTally.shared,
-    pendingLocal: pendingTally.local,
-  });
   let checkpointStore = options.checkpointStore;
   let journalStore = options.journalStore;
   let sessionId = "unknown-session";
@@ -1865,7 +1819,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     throwIfDreamAborted(signal);
     if (recoveredArchive && snapshot.records.length === 0) {
       const message = "Dream recovery archived pending captures; no new captures to scan.";
-      await refreshPendingTally();
       reportProgress({
         outcome: "completed",
         total: snapshot.total,
@@ -1878,7 +1831,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         refusedCollision: 0,
         quarantined: 0,
         skipped: 0,
-        ...pendingFields(),
       });
       notify(`[pi-dual-mem] ${message}`, "info");
       const journalWarning = await writeJournal({
@@ -1893,7 +1845,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         refusedCollision: 0,
         quarantined: 0,
         skipped: 0,
-        ...pendingFields(),
       });
       return {
         ok: true,
@@ -1977,14 +1928,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       );
     }
     throwIfDreamAborted(signal);
-    await refreshPendingTally();
     reportProgress({
       outcome: "running",
       stage: "asking-model",
       total: snapshot.total,
       scanned: snapshot.records.length,
       outsideWindow: snapshot.outsideWindow,
-      ...pendingFields(),
     });
     let result: DreamExecutorResult;
     const onStage = (stage: DreamExecutorStage): void => {
@@ -1995,7 +1944,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         total: snapshot.total,
         scanned: snapshot.records.length,
         outsideWindow: snapshot.outsideWindow,
-        ...pendingFields(),
       });
     };
     try {
@@ -2006,13 +1954,11 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       const message = errorMessage(error);
       const isValidation = error instanceof DreamExecutorError && error.stage === "validation";
       const warning = (isValidation ? "Dream skipped: " : "Dream failed: ") + message;
-      await refreshPendingTally();
       reportProgress({
         outcome: isValidation ? "skipped" : "failed",
         total: snapshot.total,
         scanned: snapshot.records.length,
         outsideWindow: snapshot.outsideWindow,
-        ...pendingFields(),
         error: warning,
       });
       notify(`[pi-dual-mem] ${warning}`, "warning");
@@ -2028,7 +1974,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         refusedCollision: 0,
         quarantined: 0,
         skipped: 0,
-        ...pendingFields(),
         error: warning,
       });
       return {
@@ -2069,7 +2014,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     let duplicates = 0;
     let refusedCollision = 0;
     const maxPending = config.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
-    await refreshPendingTally();
     reportProgress({
       outcome: "running",
       stage: "queuing",
@@ -2081,7 +2025,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       refusedCollision,
       quarantined,
       skipped,
-      ...pendingFields(),
     });
     await assertWritable();
     const activeCandidates = await provisionalStore.listActive(options.projectKey);
@@ -2250,7 +2193,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     const scanIds = snapshot.records.map((record) => record.id);
     const expectedConsumed = scanIds.length;
     const expectedRemaining = Math.max(0, snapshot.total - expectedConsumed);
-    await refreshPendingTally();
     reportProgress({
       outcome: "running",
       stage: "saving",
@@ -2264,7 +2206,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       refusedCollision,
       quarantined,
       skipped,
-      ...pendingFields(),
     });
     const t0Summary =
       "total=" +
@@ -2290,9 +2231,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       quarantined +
       " · skipped=" +
       skipped;
-    await refreshPendingTally();
-    const pendingDreamCount = pendingTally.total;
-    const backlogWarning = formatPendingBacklogWarningForCount(pendingDreamCount, maxPending);
+    const pendingSummary = await readPendingSummary(
+      config,
+      options.projectKey,
+      options.pendingWrites,
+    );
+    const backlogWarning = formatPendingBacklogWarningForCount(pendingSummary.total, maxPending);
     if (backlogWarning !== undefined) warnings.push(backlogWarning);
     const reportText = buildReportFile({
       timestamp,
@@ -2300,9 +2244,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       projectKey: options.projectKey,
       t0Summary,
       candidateSummary,
-      pendingDreamCount,
-      pendingShared: pendingTally.shared,
-      pendingLocal: pendingTally.local,
+      pendingSummary,
       maxPending,
       ...(backlogWarning === undefined ? {} : { backlogWarning }),
       libraries,
@@ -2328,7 +2270,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     } catch (error) {
       if (isAbortError(error)) throw error;
       const warning = `Dream report could not be written: ${errorMessage(error)}`;
-      await refreshPendingTally();
       reportProgress({
         outcome: "failed",
         total: snapshot.total,
@@ -2339,7 +2280,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         refusedCollision,
         quarantined,
         skipped,
-        ...pendingFields(),
         error: warning,
       });
       warnings.push(warning);
@@ -2356,7 +2296,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         refusedCollision,
         quarantined,
         skipped,
-        ...pendingFields(),
         error: warning,
       });
       if (journalWarning !== undefined) warnings.push(journalWarning);
@@ -2431,7 +2370,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped +
       ")." +
       (summary === "" ? "" : ` ${summary}`);
-    await refreshPendingTally();
     const journalWarning = await writeJournal(
       {
         at: timestamp,
@@ -2445,7 +2383,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         refusedCollision,
         quarantined,
         skipped,
-        ...pendingFields(),
       },
       {
         at: timestamp,
@@ -2472,7 +2409,6 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       refusedCollision,
       quarantined,
       skipped,
-      ...pendingFields(),
     });
     notify(message, quarantined > 0 ? "warning" : "info");
     return {

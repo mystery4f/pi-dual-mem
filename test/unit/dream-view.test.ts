@@ -247,9 +247,6 @@ describe("dream viewer accessors", () => {
       stage: "asking-model",
       scanned: 2,
       total: 5,
-      pending: 1,
-      pendingShared: 1,
-      pendingLocal: 0,
       queued: 2,
       updatedAt: "2026-12-19T10:31:00.000Z",
     });
@@ -457,9 +454,6 @@ describe("dream viewer accessors", () => {
       startedAt: "2026-12-19T23:59:50.000Z",
       heartbeatAt: "2026-12-19T23:59:59.000Z",
       stage: "scanning",
-      pending: 3,
-      pendingShared: 2,
-      pendingLocal: 1,
     });
     await mkdir(join(dataDir, "dreams", "state"), { recursive: true });
     await writeFile(join(dataDir, "dreams", "state", "broken.json"), "{not json", "utf8");
@@ -486,9 +480,6 @@ describe("dream viewer accessors", () => {
       outcome: "running",
       stage: "scanning",
       project: projectKey,
-      pending: 3,
-      pendingShared: 2,
-      pendingLocal: 1,
       updatedAt: "2026-12-19T23:59:59.000Z",
     });
   });
@@ -513,8 +504,6 @@ describe("dream viewer accessors", () => {
       expect(corrupt.data.progress).toMatchObject({
         outcome: "running",
         queued: 2,
-        pendingShared: 1,
-        pendingLocal: 0,
       });
     }
 
@@ -527,18 +516,12 @@ describe("dream viewer accessors", () => {
     await stateStore.finish(projectKey, {
       outcome: "completed",
       finishedAt: "2026-12-19T23:59:58.000Z",
-      pending: 6,
-      pendingShared: 4,
-      pendingLocal: 2,
     });
     const shared = await loadDreamViewProject(directory, { dataDir, now, loader });
     expect(shared.ok).toBe(true);
     if (shared.ok) {
       expect(shared.data.progress).toMatchObject({
         outcome: "completed",
-        pending: 6,
-        pendingShared: 4,
-        pendingLocal: 2,
         updatedAt: "2026-12-19T23:59:58.000Z",
       });
     }

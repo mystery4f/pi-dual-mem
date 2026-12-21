@@ -31,7 +31,6 @@ const PROGRESS: DreamProgress = {
   project: "demo",
   scanned: 1,
   total: 2,
-  pending: 1,
 };
 
 function stripAnsi(text: string): string {

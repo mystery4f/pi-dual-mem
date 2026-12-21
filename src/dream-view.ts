@@ -143,9 +143,6 @@ export interface DreamViewProgress {
   readonly quarantined?: number;
   readonly skipped?: number;
   readonly refusedCollision?: number;
-  readonly pending?: number;
-  readonly pendingShared?: number;
-  readonly pendingLocal?: number;
   readonly attempt?: number;
   readonly attempts?: number;
   readonly error?: string;
@@ -235,9 +232,6 @@ const PROGRESS_NUMBER_FIELDS = [
   "quarantined",
   "skipped",
   "refusedCollision",
-  "pending",
-  "pendingShared",
-  "pendingLocal",
   "attempt",
   "attempts",
 ] as const;

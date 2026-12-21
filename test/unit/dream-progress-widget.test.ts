@@ -1,7 +1,7 @@
 /**
  * Unit tests for the transient dream progress widget: shows running/completed/
- * skipped/failed status, current stage, record and candidate counts, pending
- * count, and stays within every width.
+ * skipped/failed status, current stage, record and candidate counts, and stays
+ * within every width.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -16,23 +16,20 @@ function stripAnsi(text: string): string {
 }
 
 describe("DreamProgressWidget", () => {
-  it("renders running status, current stage, record counts, pending and candidates", () => {
+  it("renders running status, current stage, record counts and candidates", () => {
     const widget = new DreamProgressWidget({
       outcome: "running",
       stage: "asking-model",
       total: 5,
       scanned: 2,
       outsideWindow: 1,
-      pending: 2,
-      pendingShared: 2,
-      pendingLocal: 0,
     });
     const lines = widget.render(120);
     const plain = stripAnsi(lines.join("\n"));
     expect(plain).toContain("dream running");
     expect(plain).toContain("asking model");
     expect(plain).toContain("records 2/5");
-    expect(plain).toContain("pending 2 (shared 2 · local 0)");
+    expect(plain).not.toContain("pending");
     expect(plain).not.toContain("outside 1");
     for (const line of lines) {
       expect(line).not.toContain("\n");
@@ -54,12 +51,11 @@ describe("DreamProgressWidget", () => {
       quarantined: 1,
       skipped: 0,
       refusedCollision: 1,
-      pending: 3,
     });
     const collapsed = stripAnsi(widget.render(120).join("\n"));
     expect(collapsed).toContain("dream completed");
     expect(collapsed).toContain("records 5/5");
-    expect(collapsed).toContain("pending 3");
+    expect(collapsed).not.toContain("pending");
     expect(collapsed).toContain(
       "candidates queued 1 · duplicates 2 · quarantined 1 · refusedCollision 1",
     );
@@ -171,7 +167,6 @@ describe("DreamProgressWidget", () => {
       unreadable: 0,
       consumed: 2,
       remaining: 3,
-      pending: 0,
       queued: 1,
       duplicates: 2,
       quarantined: 0,
@@ -193,7 +188,7 @@ describe("DreamProgressWidget", () => {
     expect(collapsed).not.toContain("project github.com/mystery4f/pi-dual-mem");
     expect(collapsed).not.toContain("outside 0");
     expect(collapsed).not.toContain("unreadable 0");
-    expect(collapsed).not.toContain("pending 0");
+    expect(collapsed).not.toContain("pending");
     expect(collapsed).not.toContain("quarantined 0");
 
     expect(widget.handleMouse?.(createMouseEvent({ button: "right" }))).toBeUndefined();
@@ -209,7 +204,7 @@ describe("DreamProgressWidget", () => {
     expect(expanded).not.toContain("unreadable");
     expect(expanded).not.toContain("consumed");
     expect(expanded).not.toContain("remaining");
-    expect(expanded).toContain("pending 0");
+    expect(expanded).not.toContain("pending");
     expect(expanded).toContain("candidates queued 1 · duplicates 2");
     expect(expanded).not.toContain("quarantined 0");
     expect(expanded).not.toContain("skipped 0");
@@ -238,12 +233,11 @@ describe("DreamProgressWidget", () => {
       quarantined: 0,
       skipped: 0,
       refusedCollision: 0,
-      pending: 4,
     });
     const collapsed = stripAnsi(widget.render(120).join("\n"));
     expect(collapsed).toContain("dream completed");
     expect(collapsed).toContain("records 3/3");
-    expect(collapsed).toContain("pending 4");
+    expect(collapsed).not.toContain("pending");
     expect(collapsed).toContain("candidates queued 4 · duplicates 1");
     expect(collapsed).not.toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
     expect(collapsed).not.toContain("unreadable 2");
@@ -254,7 +248,7 @@ describe("DreamProgressWidget", () => {
     expect(expanded).toContain("report /tmp/pi-dual-mem/dreams/2026-12-19T00-00-00-000Z.md");
     expect(expanded).toContain("unreadable 2");
     expect(expanded).toContain("records 3/3");
-    expect(expanded).toContain("pending 4");
+    expect(expanded).not.toContain("pending");
     expect(expanded).toContain("candidates queued 4 · duplicates 1");
     expect(expanded).not.toContain("quarantined 0");
     expect(expanded).not.toContain("skipped 0");
@@ -272,7 +266,6 @@ describe("DreamProgressWidget", () => {
       unreadable: 2,
       consumed: 3,
       remaining: 0,
-      pending: 4,
       queued: 2,
       duplicates: 1,
       quarantined: 1,

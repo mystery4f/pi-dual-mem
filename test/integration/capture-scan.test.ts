@@ -376,8 +376,8 @@ describe("capture and scan integration", () => {
     expect(archived).toHaveLength(2);
 
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 1 (dream 1)");
-    expect(status.message).toContain("provisional pending 1");
+    expect(status.message).toContain("pending: 1 (shared 1 · local 0)");
+    expect(status.message).not.toContain("provisional pending");
     const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
     expect(pendingId).toBeDefined();
 
@@ -393,7 +393,9 @@ describe("capture and scan integration", () => {
     expect(prompts[1]).not.toContain("We prefer pnpm everywhere");
     expect(prompts[1]).toContain(`## Provisional candidates (persistent pool)`);
     expect(prompts[1]).toContain(`${pendingId} [pending] action=upsert target=global`);
-    expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 1 (dream 1)");
+    expect((await runCommand(fake, ctx, "status")).message).toContain(
+      "pending: 1 (shared 1 · local 0)",
+    );
 
     const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("info");
@@ -457,7 +459,7 @@ describe("capture and scan integration", () => {
     if (component === undefined) throw new Error("missing status widget component");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const expanded = stripAnsi(component.render(120).join("\n"));
-    expect(expanded).toContain("refused 1");
+    expect(expanded).toContain("legacy refused 1");
     expect(expanded).not.toContain("provisional pending");
     expect(expanded).not.toContain("capture");
   });
@@ -504,7 +506,7 @@ describe("capture and scan integration", () => {
     expect(calls).toBe(2);
 
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 2 (dream 2)");
+    expect(status.message).toContain("pending: 2 (shared 2 · local 0)");
     expect(status.message).toContain(
       "pending dream backlog: 2 candidates at or above curate.maxPending (1); dream runs still queue new proposals",
     );
@@ -525,7 +527,7 @@ describe("capture and scan integration", () => {
     expect(
       reportTexts.some(
         (text) =>
-          text.includes("- pending dream: 2 / 1") &&
+          text.includes("- pending: 2 / 1 (shared 2 · local 0)") &&
           text.includes(
             "warning: pending dream backlog: 2 candidates at or above curate.maxPending (1); dream runs still queue new proposals",
           ),

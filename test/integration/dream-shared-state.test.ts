@@ -181,15 +181,11 @@ describe("shared project dream state across sessions", () => {
       const stateStore = new DreamProjectStateStore(dataDir);
       await waitUntil(async () => {
         const state = await stateStore.load(PROJECT_KEY);
-        return (
-          state?.active?.sessionId === "session-a" &&
-          state.active.stage === "asking-model" &&
-          state.active.pendingLocal === 1
-        );
+        return state?.active?.sessionId === "session-a" && state?.active?.stage === "asking-model";
       }, "coordinator active shared state");
       const rawBefore = await readFile(stateStore.pathFor(PROJECT_KEY), "utf8");
       expect(rawBefore).not.toContain("pending local content");
-      expect(JSON.parse(rawBefore).active.pendingLocal).toBe(1);
+      expect(JSON.parse(rawBefore).active).not.toHaveProperty("pendingLocal");
 
       await sessionB.fake.emit(
         "before_agent_start",
@@ -200,13 +196,19 @@ describe("shared project dream state across sessions", () => {
         const text = statusText(sessionB);
         return text.includes("dream running") && text.includes("asking model");
       }, "non-coordinator running widget");
+      const stripHeartbeat = (raw: string): string => {
+        const parsed = JSON.parse(raw) as { active?: Record<string, unknown> };
+        if (parsed.active === undefined) return JSON.stringify(parsed);
+        const active = { ...parsed.active };
+        delete active.heartbeatAt;
+        return JSON.stringify({ ...parsed, active });
+      };
       await waitUntil(async () => {
         const raw = await readFile(stateStore.pathFor(PROJECT_KEY), "utf8");
-        return raw === rawBefore;
+        return stripHeartbeat(raw) === stripHeartbeat(rawBefore);
       }, "shared state unchanged by reader");
       const runningText = statusText(sessionB);
-      expect(runningText).toContain("pending 1");
-      expect(runningText).toContain("local 1");
+      expect(runningText).not.toContain("pending");
       expect(promptsA).toBe(1);
       expect(promptsB).toBe(0);
 
@@ -252,9 +254,6 @@ describe("shared project dream state across sessions", () => {
       heartbeatAt: stale,
       stage: "asking-model",
       model: "test/dream-1",
-      pending: 5,
-      pendingShared: 3,
-      pendingLocal: 2,
     });
     const session = createSession(
       root,

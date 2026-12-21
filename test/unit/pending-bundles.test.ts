@@ -223,7 +223,6 @@ describe("pending bundle helpers", () => {
     expect(listing.entries[3]?.detail).toContain("bundle-broken.json");
     expect(listing.entries[4]?.detail).toContain("different project");
     expect(listing.meta).toEqual({
-      provisionalPending: 4,
       provisionalRefused: 2,
       quarantine: 3,
     });

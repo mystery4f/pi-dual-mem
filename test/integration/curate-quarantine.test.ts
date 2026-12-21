@@ -84,7 +84,7 @@ describe("curation provenance and quarantine integration", () => {
     expect(results[0]?.message?.details?.proposalOnly).toBe(true);
     expect(ctx.testUi.notifications.at(-1)?.message).toContain("Proposal only");
     const status = await runCommand(fake, ctx, "status");
-    expect(status.message).toContain("pending: 1 (heuristic 1)");
+    expect(status.message).toContain("pending: 1 (shared 0 · local 1)");
 
     const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.message).toContain("Saved in domain self");

@@ -203,9 +203,6 @@ const sampleJournal: DreamJournalEntry = {
     refusedCollision: 0,
     quarantined: 0,
     skipped: 0,
-    pending: 2,
-    pendingShared: 1,
-    pendingLocal: 1,
     error: "previous failure detail",
   },
   lastSuccess: {

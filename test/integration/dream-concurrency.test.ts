@@ -17,7 +17,6 @@ import {
   PendingWriteStaleError,
   PendingWrites,
   pendingCounts,
-  readPendingTally,
   reconcileSharedPending,
 } from "../../src/pending.js";
 import { createSharedPendingWrite } from "../../src/pending-reconcile.js";
@@ -26,6 +25,7 @@ import {
   type ProvisionalCandidateProposal,
   ProvisionalStore,
 } from "../../src/provisional-store.js";
+import { readPendingSummary } from "../../src/recall-pending.js";
 import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
@@ -354,12 +354,10 @@ describe("multi-session pending reconciliation", () => {
     expect(await confirmed?.execute()).toMatchObject({ details: { ok: true } });
     expect(await sessionB.reconcile()).toBe(true);
     expect(pendingB.list().map((item) => item.id)).toEqual([second.id, "local-note"]);
-    expect(await readPendingTally(provisionalStore, PROJECT_KEY, pendingB)).toEqual({
-      ok: true,
+    expect(await readPendingSummary(config, PROJECT_KEY, pendingB)).toEqual({
+      total: 2,
       shared: 1,
       local: 1,
-      total: 2,
-      refused: 0,
     });
 
     const rejected = pendingA.take(second.id);
@@ -367,12 +365,10 @@ describe("multi-session pending reconciliation", () => {
     await rejected?.onReject?.();
     expect(await sessionB.reconcile()).toBe(true);
     expect(pendingB.list().map((item) => item.id)).toEqual(["local-note"]);
-    expect(await readPendingTally(provisionalStore, PROJECT_KEY, pendingB)).toEqual({
-      ok: true,
+    expect(await readPendingSummary(config, PROJECT_KEY, pendingB)).toEqual({
+      total: 1,
       shared: 0,
       local: 1,
-      total: 1,
-      refused: 1,
     });
     expect(
       (await provisionalStore.listActive(PROJECT_KEY)).map((candidate) => candidate.status),
@@ -473,10 +469,10 @@ describe("multi-session pending reconciliation", () => {
     expect(await sessionB.reconcile()).toBe(true);
     expect(pendingA.list()).toEqual([]);
     expect(pendingB.list()).toEqual([]);
-    expect(await readPendingTally(provisionalStore, PROJECT_KEY, pendingA)).toMatchObject({
-      ok: true,
+    expect(await readPendingSummary(config, PROJECT_KEY, pendingA)).toEqual({
+      total: 0,
       shared: 0,
-      refused: rejectWon ? 1 : 0,
+      local: 0,
     });
   });
 
@@ -508,12 +504,10 @@ describe("multi-session pending reconciliation", () => {
 
     expect(await session.reconcile()).toBe(false);
     expect(pendingCounts(pendingWrites.list())).toEqual({ total: 2, shared: 1, local: 1 });
-    expect(await readPendingTally(provisionalStore, PROJECT_KEY, pendingWrites)).toEqual({
-      ok: false,
-      shared: 1,
+    expect(await readPendingSummary(config, PROJECT_KEY, pendingWrites)).toEqual({
+      total: 1,
+      shared: 0,
       local: 1,
-      total: 2,
-      refused: 0,
     });
   });
 });

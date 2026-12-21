@@ -27,6 +27,8 @@
 
 ### 面板与状态栏计数
 
+> 注：本节的 pending 计数、状态栏展开片段与下一节的 `/dual-mem status` capture 行显示已由 ADR-0051 取代：所有界面统一使用 `PendingSummary`（`pending: N (shared X · local Y)`），status 不再显示 provisional pending，拒绝数标为 `legacy refused`。
+
 - 状态栏折叠行 `pending N` 的 N 是本会话可见的唯一可操作 pending 项数：权威池中该项目的 pending 共享候选数 + 本会话本地 pending 项数，按 id 去重。`refused` 不计入 pending，继续在展开卡中单独显示。
 - 状态栏展开行的 `pending` 明细与 `shared X` / `local Y` 片段使用对账后的同一份合并视图：`shared` 是项目共享的 pending 候选数（权威池），`local` 是会话本地 pending 项数；不得把已载入的共享候选再算成本地项。
 - `/dual-mem pending` 面板展示合并后的待确认项：共享项带 `shared` 与原有来源/`proposal-only` 标签，本地项带 `local` 标签；顶部计数显示 `total N · shared X · local Y` 并保留按来源的计数。

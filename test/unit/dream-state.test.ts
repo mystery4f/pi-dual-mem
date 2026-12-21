@@ -94,9 +94,6 @@ describe("dream project state", () => {
           stage: "asking-model",
           model: "test/dream-1",
           project: "project-a",
-          pending: 4,
-          pendingShared: 3,
-          pendingLocal: 1,
           queued: 2,
         },
       },
@@ -107,9 +104,6 @@ describe("dream project state", () => {
       stage: "asking-model",
       model: "test/dream-1",
       project: "project-a",
-      pending: 4,
-      pendingShared: 3,
-      pendingLocal: 1,
       queued: 2,
     });
   });
@@ -128,8 +122,6 @@ describe("dream project state", () => {
           heartbeatAt: "2026-01-02T03:04:10.000Z",
           stage: "scanning",
           model: "test/dream-1",
-          pendingShared: 2,
-          pendingLocal: 1,
         },
       },
       { now: Date.parse("2026-01-02T03:05:11.000Z"), ttlMs: 60_000 },
@@ -140,8 +132,6 @@ describe("dream project state", () => {
       model: "test/dream-1",
       project: "project-a",
       error: "Dream heartbeat expired; the outcome is unknown.",
-      pendingShared: 2,
-      pendingLocal: 1,
     });
   });
 
@@ -156,9 +146,6 @@ describe("dream project state", () => {
           project: "project-a",
           error: "provider down",
           queued: 1,
-          pending: 2,
-          pendingShared: 1,
-          pendingLocal: 1,
         },
       }),
     ).toEqual({
@@ -166,9 +153,44 @@ describe("dream project state", () => {
       project: "project-a",
       error: "provider down",
       queued: 1,
-      pending: 2,
-      pendingShared: 1,
-      pendingLocal: 1,
+    });
+  });
+
+  it("ignores removed pending snapshot fields in old stored state", async () => {
+    const { projectStore } = await setup();
+    const path = projectStore.pathFor("project-a");
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        projectKey: "project-a",
+        active: {
+          runId: "run-1",
+          sessionId: "session-a",
+          pid: 7,
+          hostname: "host",
+          startedAt: "2026-01-02T03:04:05.000Z",
+          heartbeatAt: "2026-01-02T03:04:10.000Z",
+          stage: "asking-model",
+          queued: 2,
+          pending: 4,
+          pendingShared: 3,
+          pendingLocal: 1,
+        },
+      }),
+      "utf8",
+    );
+    const state = await projectStore.load("project-a");
+    const progress = projectStateProgress(state, {
+      now: Date.parse("2026-01-02T03:04:20.000Z"),
+      ttlMs: 60_000,
+    });
+    expect(progress).toEqual({
+      outcome: "running",
+      stage: "asking-model",
+      project: "project-a",
+      queued: 2,
     });
   });
 

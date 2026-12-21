@@ -227,18 +227,26 @@ describe("PendingPanel", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
-  it("shows a backlog warning only when dream candidates reach maxPending", () => {
+  it("shows a backlog warning when pending cards reach maxPending", () => {
     const below = makePanel(
       [makeItem("pending-1"), makeItem("pending-2", { source: "heuristic" })],
-      { maxPending: 2 },
+      { maxPending: 3 },
     );
     expect(below.panel.render(140).join("\n")).not.toContain("pending dream backlog");
 
     const at = makePanel([makeItem("pending-1"), makeItem("pending-2", { source: "heuristic" })], {
-      maxPending: 1,
+      maxPending: 2,
     });
     expect(at.panel.render(140).join("\n")).toContain(
-      "pending dream backlog: 1 candidate at or above curate.maxPending (1); dream runs still queue new proposals",
+      "pending dream backlog: 2 candidates at or above curate.maxPending (2); dream runs still queue new proposals",
+    );
+
+    const summary = makePanel([makeItem("pending-1")], {
+      maxPending: 4,
+      getPendingSummary: () => ({ total: 4, shared: 2, local: 2 }),
+    });
+    expect(summary.panel.render(140).join("\n")).toContain(
+      "pending dream backlog: 4 candidates at or above curate.maxPending (4); dream runs still queue new proposals",
     );
   });
 });
@@ -374,7 +382,7 @@ describe("PendingPanel proposal bundles", () => {
       ],
       {
         visibleRows: 100,
-        getMeta: () => ({ provisionalPending: 2, provisionalRefused: 1, quarantine: 3 }),
+        getMeta: () => ({ provisionalRefused: 1, quarantine: 3 }),
       },
     );
     const lines = panel.render(120);
@@ -382,7 +390,7 @@ describe("PendingPanel proposal bundles", () => {
     expect(text).toContain(
       "Pending review · 1 pending · 1 quarantine · 1 invalid · 1 refused · 4 bundles",
     );
-    expect(text).toContain("provisional 2 pending/1 refused");
+    expect(text).toContain("legacy refused 1");
     expect(text).toContain("❯ [pending] Consolidate auth notes");
     expect(text).toContain("3 ops: upsert global:rule-1 +2 · gotcha · [self]");
     expect(text).toContain("[quarantine] summary bundle-b");

@@ -24,6 +24,7 @@ import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { ProvisionalStore } from "./provisional-store.js";
 import { type QuarantineStore, redactSecrets } from "./quarantine.js";
+import { readPendingSummary } from "./recall-pending.js";
 import { isReviewItem, type ReviewStore } from "./review-store.js";
 import type { UsageStore } from "./usage.js";
 
@@ -393,8 +394,6 @@ async function checkChangeLog(options: DoctorOptions, add: AddFinding): Promise<
 }
 
 async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<void> {
-  const pendingInMemory = options.pendingWrites?.list().length ?? 0;
-  let pendingItems = 0;
   let damaged = 0;
   let firstDamaged: string | undefined;
   const pendingPath = options.reviewStore?.pendingDir(options.projectKey);
@@ -411,14 +410,10 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
       const path = join(dir, name);
       const read = await readTextIfExists(path);
       let itemValid = false;
-      let status: string | undefined;
       if (read.exists && read.text !== undefined) {
         try {
           const parsed: unknown = JSON.parse(read.text);
           itemValid = isReviewItem(parsed);
-          if (itemValid && isRecord(parsed) && typeof parsed.status === "string") {
-            status = parsed.status;
-          }
         } catch {
           itemValid = false;
         }
@@ -426,12 +421,9 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
       if (!itemValid) {
         damaged += 1;
         firstDamaged ??= path;
-        continue;
       }
-      if (dir === pendingPath && status === "pending") pendingItems += 1;
     }
   }
-  let provisionalPending = 0;
   if (options.provisionalStore !== undefined) {
     const dir = options.provisionalStore.activeDir(options.projectKey);
     const { names, error } = await listJsonFiles(dir);
@@ -452,8 +444,6 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
           if (!isRecord(parsed) || typeof parsed.status !== "string") {
             damaged += 1;
             firstDamaged ??= path;
-          } else if (parsed.status === "pending") {
-            provisionalPending += 1;
           }
         } catch {
           damaged += 1;
@@ -462,7 +452,9 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
       }
     }
   }
-  const totalPending = pendingInMemory + pendingItems + provisionalPending;
+  const totalPending = (
+    await readPendingSummary(options.config, options.projectKey, options.pendingWrites)
+  ).total;
   if (damaged > 0) {
     add("reviews", "WARN", `${damaged} unreadable review or provisional file(s)`, {
       path: firstDamaged ?? pendingPath,

@@ -2,6 +2,8 @@
 
 状态：已实现（issue #48，2026-12-18；2026-12-19 补充 open dream progress；2026-12-19 合并为单框面板；2026-12-20 issue #59 移除本地 dream 路径）
 
+> 注：展开态 pending 片段、dream progress 的 pending 计数与 `/dual-mem status` 计数已由 ADR-0051 取代：统一使用 `pending: N (shared X · local Y)`，refused 标为 `legacy refused`，dream 进度与历史不再显示 pending 快照。
+
 ## 背景
 
 旧 status widget 折叠态只显示各库条目数与域数量，不显示用量百分比、pending 写入和 dream 运行状态；展开态把用量、域徽标、capture 与 pending 拼成一条超长行，终端变窄时靠优先级整段丢弃。dream 运行期间也没有任何可见进度，用户不知道当前在扫描、请求模型还是保存产物。

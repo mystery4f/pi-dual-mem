@@ -283,7 +283,7 @@ describe("ADR-0024 provenance acceptance", () => {
     expect(heuristicResults[0]?.message?.details?.provenance).toBe("capture");
     expect(heuristicResults[0]?.message?.details?.proposalOnly).toBe(true);
     const heuristicStatus = await runCommand(heuristic.fake, heuristic.ctx, "status");
-    expect(heuristicStatus.message).toContain("pending: 1 (heuristic 1)");
+    expect(heuristicStatus.message).toContain("pending: 1 (shared 0 · local 1)");
     expect(heuristicStatus.message).toMatch(/- pending-1 \[capture, proposal-only\] · /);
     await resolvePendingViaPanel(heuristic.fake, heuristic.ctx, "confirm");
     expect(Object.values((await heuristic.provenance.read()).records)).toContainEqual(

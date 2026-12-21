@@ -326,10 +326,8 @@ export function fitHeaderSegments(
 export function buildMetaLine(meta: PendingMeta | undefined): string | undefined {
   if (meta === undefined) return undefined;
   const parts: string[] = [];
-  if (meta.provisionalPending !== undefined || meta.provisionalRefused !== undefined) {
-    parts.push(
-      `provisional ${meta.provisionalPending ?? 0} pending/${meta.provisionalRefused ?? 0} refused`,
-    );
+  if (meta.provisionalRefused !== undefined) {
+    parts.push(`legacy refused ${meta.provisionalRefused}`);
   }
   if (meta.quarantine !== undefined) parts.push(`quarantine store ${meta.quarantine}`);
   return parts.length === 0 ? undefined : parts.join(" · ");

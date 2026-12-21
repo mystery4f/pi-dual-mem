@@ -74,13 +74,6 @@ function recordParts(progress: DreamProgress): string[] {
   return parts;
 }
 
-function pendingText(progress: DreamProgress): string {
-  const total = progress.pending ?? 0;
-  if (progress.pendingShared === undefined && progress.pendingLocal === undefined) {
-    return `pending ${total}`;
-  }
-  return `pending ${total} (shared ${progress.pendingShared ?? 0} · local ${progress.pendingLocal ?? 0})`;
-}
 function candidateFields(progress: DreamProgress): string[] {
   const fields: string[] = [];
   if (progress.queued !== undefined && progress.queued > 0) {
@@ -105,9 +98,6 @@ function collapsedCountParts(progress: DreamProgress): string[] {
   const parts: string[] = [];
   if (progress.scanned !== undefined || progress.total !== undefined) {
     parts.push(muted(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`));
-  }
-  if (progress.pending !== undefined && progress.pending > 0) {
-    parts.push(muted(pendingText(progress)));
   }
   const fields = candidateFields(progress);
   if (fields.length > 0) {
@@ -166,7 +156,6 @@ export function formatDreamProgress(
   const context = contextParts(progress);
   if (context.length > 0) lines.push(...packParts(context, width));
   const summary = [...recordParts(progress)];
-  if (progress.pending !== undefined) summary.push(muted(pendingText(progress)));
   summary.push(...expandedCandidateParts(progress));
   if (summary.length > 0) lines.push(...packParts(summary, width));
   const report = reportLine(progress, width);
