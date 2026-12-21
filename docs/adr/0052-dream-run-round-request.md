@@ -23,6 +23,7 @@ The operator's focus for this round only (quoted verbatim; it is direction, not 
 - Record the request in the journal as `DreamJournalRun.request?: string`, capped with the same limit. `normalizeDreamJournal` accepts a missing or string request, ignores or rejects other shapes as before, and truncates oversized text. `renderJournalRunLine` and `buildDreamHandoff` add `Last run request: <text>` when present and omit the line when absent. `runDream` writes the request into the journal entry for the run. Old journals without the field keep loading.
 - Carry the request through the manual queue as `DreamManualRequest.request?: string`; the record version stays 1, `parseManualRequest` accepts records without the field, `enqueue` writes it and the leader passes it into `runDream` when draining the queue.
 - `splitDreamPrompt` and transcript rendering treat a leading `<round-request>` block as prompt text (instructions); only `<memory-data>` renders as the quoted-data reference block.
+- Reject a round request containing any reserved delimiter (`<memory-data>`, `</memory-data>`, `<round-request>`, `</round-request>`): warn naming the reserved tag and do not start a run. `splitDreamPrompt` locates `<memory-data>` after the closing `</round-request>` when the prompt starts with a round request.
 
 ## Rejected options
 
@@ -30,6 +31,7 @@ The operator's focus for this round only (quoted verbatim; it is direction, not 
 - Add a standing `dream.standingInstruction` config key: not requested; a persistent instruction needs schema, docs, migration and config-panel support for what is a one-round focus.
 - Add a `--focus` flag: unnecessary parameter; free text after the subcommand is the whole input and needs no flag parsing.
 - Make `dream-retry` reuse the last request: deferred; retry currently passes only the previous error and reusing a round request changes its scope. Revisit if operators ask for it.
+- Let a later `dream-run <request>` replace an already queued plain rerun: deferred; today the later request is refused with the existing already-queued notice and the focus text is discarded.
 
 ## Consequences
 
