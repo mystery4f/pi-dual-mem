@@ -32,6 +32,7 @@ export interface RecallPendingOperation {
   readonly name: string;
   readonly description?: string;
   readonly content?: string;
+  readonly reason?: string;
 }
 
 export interface RecallPendingProposal {
@@ -41,6 +42,9 @@ export interface RecallPendingProposal {
   readonly sourceOrder: number;
   readonly title: string;
   readonly summary: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly reason?: string;
   readonly operations: readonly RecallPendingOperation[];
 }
 
@@ -65,6 +69,7 @@ function operationsFromReviewItem(item: ReviewItem): readonly RecallPendingOpera
     name: operation.name,
     ...(operation.description === undefined ? {} : { description: operation.description }),
     ...(operation.content === undefined ? {} : { content: operation.content }),
+    ...(operation.reason === undefined ? {} : { reason: operation.reason }),
   }));
 }
 
@@ -80,6 +85,9 @@ function proposalFromReviewItem(
     sourceOrder,
     title: item.title,
     summary: item.summary,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+    ...(item.reason === undefined ? {} : { reason: item.reason }),
     operations: operationsFromReviewItem(item),
   };
 }
