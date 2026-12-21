@@ -1227,6 +1227,69 @@ describe("pi-durable dream adapter", () => {
     expect(okFake.calls).toHaveLength(1);
   });
 
+  it("counts a round request in the context fit and handoff budget", async () => {
+    const request = "focus on auth docs";
+    const requestInput: DreamRunInput = { ...input, request };
+    const basePromptLength =
+      buildDreamInstructions({ tools: false }).length +
+      buildDreamPrompt(input, { tools: false }).length;
+    const requestPromptLength =
+      buildDreamInstructions({ tools: false }).length +
+      buildDreamPrompt(requestInput, { tools: false }).length;
+    expect(requestPromptLength).toBeGreaterThan(basePromptLength);
+
+    const tightDir = await tempDir();
+    const tightFake = fakeModels(() => validReply);
+    const tightRuntime = await openDurableDreamRuntime({
+      directory: tightDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: tightFake.models as never,
+      contextWindow: basePromptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+    });
+    try {
+      const error = await tightRuntime.executor
+        .run(requestInput)
+        .catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(DreamExecutorError);
+      expect((error as DreamExecutorError).stage).toBe("context");
+      expect(tightFake.calls).toHaveLength(0);
+    } finally {
+      await tightRuntime.close();
+    }
+
+    const lastRun = sampleJournal.lastRun;
+    if (lastRun === undefined) throw new Error("sample journal requires lastRun");
+    const journalWithRequest: DreamJournalEntry = {
+      ...sampleJournal,
+      lastRun: { ...lastRun, request: "prior focus" },
+    };
+    const okDir = await tempDir();
+    const okFake = fakeModels(() => validReply);
+    const okRuntime = await openDurableDreamRuntime({
+      directory: okDir,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: okFake.models as never,
+      contextWindow: requestPromptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS + 400,
+    });
+    try {
+      await okRuntime.journalStore.save("project", journalWithRequest);
+      expect((await okRuntime.executor.run(requestInput)).report).toBe("hi");
+    } finally {
+      await okRuntime.close();
+    }
+    const messages = okFake.calls[0]?.context.messages ?? [];
+    expect(messages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    const handoff = messages[1]?.content;
+    expect(typeof handoff).toBe("string");
+    if (typeof handoff === "string") {
+      expect(handoff.length).toBeLessThanOrEqual(400);
+      expect(handoff).toContain("Last run request: prior focus");
+    }
+    expect(String(messages[2]?.content)).toContain("<round-request>");
+    expect(String(messages[2]?.content)).toContain(request);
+  });
   it("reopen with model switch preserves sessionId, applies handoff and accumulates usage per model", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => validReply);

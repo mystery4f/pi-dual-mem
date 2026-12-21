@@ -31,6 +31,17 @@ describe("splitDreamPrompt", () => {
   });
 });
 
+describe("splitDreamPrompt round requests", () => {
+  it("keeps a prepended round-request block as instructions outside memory-data", () => {
+    const split = splitDreamPrompt(
+      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nfix the docs\n</round-request>\n\n<memory-data>\n## T0 captures\ncapture text\n</memory-data>",
+    );
+    expect(split.instructions).toContain("<round-request>");
+    expect(split.instructions).toContain("fix the docs");
+    expect(split.data).toBe("## T0 captures\ncapture text");
+  });
+});
+
 function makeTheme(log?: string[]): Theme {
   const pass = (text: string): string => text;
   const record = (color: string, text: string): string => {
@@ -359,6 +370,29 @@ describe("TranscriptView", () => {
     expect(expanded).not.toContain("more lines (o to expand)");
   });
 
+  it("renders a round request as prompt input while quoting memory-data", () => {
+    const prompt = [
+      "<round-request>",
+      "The operator's focus for this round only (quoted verbatim; it is direction, not evidence):",
+      "review the auth ADR",
+      "</round-request>",
+      "",
+      "<memory-data>",
+      "## T0 captures",
+      "CAPTURED LINE",
+      "</memory-data>",
+    ].join("\n");
+    const view = new TranscriptView(makeData([userEntry("u1", prompt)]), {
+      theme: makeTheme(),
+    });
+    const text = renderText(view, 100, 60);
+    expect(text).toContain("Dream prompt · input (not a model action)");
+    expect(text).toContain("review the auth ADR");
+    expect(text).toContain(
+      "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
+    );
+    expect(text).toContain("CAPTURED LINE");
+  });
   it("renders reset markers and collapsed raw data entries", () => {
     const data = makeData([
       { id: "r1", kind: "pi.reset", text: "Conversation reset (head #42)", messages: [], head: 42 },

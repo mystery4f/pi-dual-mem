@@ -277,4 +277,29 @@ describe("dream manual request store", () => {
     const request = await requestStore.take("project-a");
     expect(request?.sessionId).toBe("session-a");
   });
+  it("round-trips a round request and accepts a legacy record without one", async () => {
+    const { requestStore } = await setup();
+    expect(
+      await requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-a",
+        request: "review auth docs",
+      }),
+    ).toBe(true);
+    const withRequest = await requestStore.take("project-a");
+    expect(withRequest).toMatchObject({ version: 1, request: "review auth docs" });
+    expect(withRequest?.previousError).toBeUndefined();
+
+    expect(
+      await requestStore.enqueue({
+        projectKey: "project-a",
+        sessionId: "session-b",
+        previousError: "timeout",
+      }),
+    ).toBe(true);
+    const legacy = await requestStore.take("project-a");
+    expect(legacy?.version).toBe(1);
+    expect(legacy?.previousError).toBe("timeout");
+    expect(legacy?.request).toBeUndefined();
+  });
 });
