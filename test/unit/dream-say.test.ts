@@ -389,7 +389,7 @@ describe("runDream steers and carried requests", () => {
       expect(journal?.pendingRequest).toBeUndefined();
       expect(journal?.lastRun?.steers).toEqual(["mid-run note"]);
       const notices = env.notify.mock.calls.map((call) => String(call[0]));
-      expect(notices.some((message) => message.includes("Steers carried: 1"))).toBe(true);
+      expect(notices.some((message) => message.includes("Steers: 1 placed."))).toBe(true);
     } finally {
       await rm(env.root, { recursive: true, force: true });
     }
@@ -422,6 +422,74 @@ describe("runDream steers and carried requests", () => {
       const journal = await env.journalStore.load(PROJECT_KEY);
       expect(journal?.pendingRequest).toBe("carried focus\nlate note");
       expect(journal?.lastRun?.steers).toBeUndefined();
+    } finally {
+      await rm(env.root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports placed and carried steers separately", async () => {
+    const env = await setup();
+    try {
+      await env.run({
+        executor: {
+          async run() {
+            return {
+              report: "done",
+              proposals: [],
+              steers: [
+                { text: "placed note", placed: true },
+                { text: "late note", placed: false },
+              ],
+            };
+          },
+        },
+      });
+      const notices = env.notify.mock.calls.map((call) => String(call[0]));
+      expect(
+        notices.some((message) =>
+          message.includes("Steers: 1 placed, 1 carried to the next round."),
+        ),
+      ).toBe(true);
+    } finally {
+      await rm(env.root, { recursive: true, force: true });
+    }
+  });
+
+  it("omits the steers notice when no steer arrived", async () => {
+    const env = await setup();
+    try {
+      await env.run({
+        executor: {
+          async run() {
+            return { report: "done", proposals: [] };
+          },
+        },
+      });
+      const notices = env.notify.mock.calls.map((call) => String(call[0]));
+      expect(notices.some((message) => message.includes("Steers"))).toBe(false);
+    } finally {
+      await rm(env.root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the carried pending request when the round fails", async () => {
+    const env = await setup();
+    try {
+      await env.journalStore.save(PROJECT_KEY, {
+        version: 1,
+        projectKey: PROJECT_KEY,
+        updatedAt: "2026-12-20T00:00:00.000Z",
+        pendingRequest: "carried focus",
+      });
+      await env.run({
+        executor: {
+          async run() {
+            throw new Error("provider down");
+          },
+        },
+      });
+      const journal = await env.journalStore.load(PROJECT_KEY);
+      expect(journal?.pendingRequest).toBe("carried focus");
     } finally {
       await rm(env.root, { recursive: true, force: true });
     }
