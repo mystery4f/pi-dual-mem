@@ -106,6 +106,11 @@ export function fakeDreamRuntimeOpener(
       executor: scriptedDreamExecutor(complete),
       checkpointStore,
       journalStore,
+      steer: async () => {
+        const error = new Error("Conversation idle");
+        error.name = "ConversationIdle";
+        throw error;
+      },
       close: async () => {
         options.onClose?.();
       },

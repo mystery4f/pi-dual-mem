@@ -43,7 +43,11 @@ import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../dream.js";
 import type { DreamCoordinatorStore } from "../dream-coordinator.js";
 import type { NightlyScheduleStore } from "../dream-nightly.js";
 import type { SessionEndDreamStateStore } from "../dream-session-end.js";
-import type { DreamManualRequestStore, DreamProjectStateStore } from "../dream-state.js";
+import {
+  activeDreamSession,
+  type DreamManualRequestStore,
+  type DreamProjectStateStore,
+} from "../dream-state.js";
 import {
   type DreamViewProjectData,
   listDreamViewProjects,
@@ -122,6 +126,11 @@ export interface MemoryCommandOptions {
     ctx: ExtensionCommandContext,
     runOptions?: { readonly request?: string },
   ) => Promise<void>;
+  /** Steer a live dream run; "steered" admitted, "idle" the run ended, undefined no live run here. */
+  readonly dreamSay?: (
+    ctx: ExtensionCommandContext,
+    text: string,
+  ) => Promise<"steered" | "idle" | undefined>;
   /** Retry the last failed dream; undefined disables the subcommand. */
   readonly dreamRetry?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** True while a dream run is in flight; dream-view uses it for its live label. */
@@ -166,6 +175,20 @@ interface LibraryReport {
   readonly invalid: number;
   readonly provenance?: Readonly<Record<string, ProvenanceLevel>>;
   readonly error?: string;
+}
+
+function dreamRoundRequestError(request: string): string | undefined {
+  if (request.length > DREAM_ROUND_REQUEST_MAX_CHARS)
+    return `Dream round request must be at most ${DREAM_ROUND_REQUEST_MAX_CHARS} characters.`;
+  const reservedTag = [
+    "<memory-data>",
+    "</memory-data>",
+    "<round-request>",
+    "</round-request>",
+  ].find((tag) => request.includes(tag));
+  if (reservedTag !== undefined)
+    return `Dream round request cannot contain the reserved tag ${reservedTag}.`;
+  return undefined;
 }
 
 export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOptions): void {
@@ -281,30 +304,58 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showPendingPanel(ctx, options);
         return;
       }
+      if (action === "dream-say") {
+        const request = parts.slice(1).join(" ").trim();
+        if (request === "") {
+          ctx.ui.notify("Usage: /dual-mem dream-say <text...>", "info");
+          return;
+        }
+        const requestError = dreamRoundRequestError(request);
+        if (requestError !== undefined) {
+          ctx.ui.notify(requestError, "warning");
+          return;
+        }
+        const steerOutcome =
+          options.dreamSay === undefined ? undefined : await options.dreamSay(ctx, request);
+        if (steerOutcome === "steered") {
+          ctx.ui.notify("[pi-dual-mem] Message appended to the running dream round.", "info");
+          return;
+        }
+        if (steerOutcome === undefined && options.projectStateStore !== undefined) {
+          const projectKey = await resolveProjectKeyForOptions(ctx, options);
+          const state =
+            projectKey === undefined
+              ? undefined
+              : await options.projectStateStore.load(projectKey).catch(() => undefined);
+          const otherSession = activeDreamSession(state, {
+            excludeSessionId: ctx.sessionManager.getSessionId(),
+            ...(options.now === undefined ? {} : { now: options.now() }),
+            ...(options.dreamStateTtlMs === undefined ? {} : { ttlMs: options.dreamStateTtlMs }),
+          });
+          if (otherSession !== undefined) {
+            ctx.ui.notify(
+              `[pi-dual-mem] Dream is running in session ${otherSession}. Run /dual-mem dream-say there, or /dual-mem dream-run to queue a round.`,
+              "info",
+            );
+            return;
+          }
+        }
+        if (options.dream === undefined) {
+          ctx.ui.notify("Dream is not configured.", "warning");
+          return;
+        }
+        await options.dream(ctx, { request });
+        return;
+      }
       if (action === "dream-run") {
         if (options.dream === undefined) {
           ctx.ui.notify("Dream is not configured.", "warning");
           return;
         }
         const request = parts.slice(1).join(" ").trim();
-        if (request.length > DREAM_ROUND_REQUEST_MAX_CHARS) {
-          ctx.ui.notify(
-            `Dream round request must be at most ${DREAM_ROUND_REQUEST_MAX_CHARS} characters.`,
-            "warning",
-          );
-          return;
-        }
-        const reservedTag = [
-          "<memory-data>",
-          "</memory-data>",
-          "<round-request>",
-          "</round-request>",
-        ].find((tag) => request.includes(tag));
-        if (reservedTag !== undefined) {
-          ctx.ui.notify(
-            `Dream round request cannot contain the reserved tag ${reservedTag}.`,
-            "warning",
-          );
+        const requestError = dreamRoundRequestError(request);
+        if (requestError !== undefined) {
+          ctx.ui.notify(requestError, "warning");
           return;
         }
         await options.dream(ctx, request === "" ? undefined : { request });
@@ -327,7 +378,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -1671,6 +1722,12 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "dream-run",
     label: "dream-run",
     description: "Run one manual dream cycle [request...]: report and pending candidates",
+  },
+  {
+    value: "dream-say",
+    label: "dream-say",
+    description:
+      "Append a message to the running dream; start a round with it when none is running",
   },
   {
     value: "dream-retry",

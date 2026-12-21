@@ -554,3 +554,15 @@ describe("TranscriptView", () => {
     }
   });
 });
+
+describe("mid-run round-request entries", () => {
+  it("renders a later <round-request> only user entry as prompt text", () => {
+    const request =
+      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nfocus docs\n</round-request>";
+    const data = makeData([userEntry("u1", "earlier prompt"), userEntry("u2", request)]);
+    const text = renderText(new TranscriptView(data, { theme: makeTheme() }), 100, 80);
+    expect(text).toContain("Dream prompt · input (not a model action)");
+    expect(text).toContain("focus docs");
+    expect(text).not.toContain("Quoted data from <memory-data>");
+  });
+});

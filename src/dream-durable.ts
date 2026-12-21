@@ -13,6 +13,7 @@ import type {
   EntryRecord,
   Harness,
   HarnessOptions,
+  Submission,
   Tx,
 } from "@earendil-works/pi-durable";
 import type { DreamModelConfig } from "./config.js";
@@ -21,6 +22,7 @@ import {
   buildDreamHandoff,
   buildDreamInstructions,
   buildDreamPrompt,
+  buildDreamRoundRequestBlock,
   DREAM_PROPOSAL_TOOL_NAMES,
   type DreamCheckpoint,
   type DreamCheckpointStore,
@@ -33,6 +35,7 @@ import {
   type DreamProgress,
   type DreamProgressRecord,
   type DreamRunInput,
+  type DreamSteerOutcome,
   dreamHandoffBudget,
   normalizeCheckpoint,
   normalizeDreamJournal,
@@ -114,6 +117,8 @@ export interface DurableDreamRuntime {
   readonly checkpointStore: DreamCheckpointStore;
   readonly journalStore: DreamJournalStore;
   readonly progressRecord?: DreamProgressRecord;
+  /** Append operator input to the live run; throws ConversationIdle when idle. */
+  steer(text: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -377,6 +382,7 @@ export async function openDurableDreamRuntime(
       return conversation;
     };
 
+    let liveSteer: ((text: string) => Promise<void>) | undefined;
     const runExecution = async (
       input: DreamRunInput,
       onStage?: (stage: DreamExecutorStage) => void,
@@ -434,10 +440,67 @@ export async function openDurableDreamRuntime(
           if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
         }
       };
+      const admittedSteers: { readonly text: string; readonly submission: Submission }[] = [];
+      let steerChain: Promise<void> = Promise.resolve();
+      const settleSteers = async (
+        conversation: Conversation,
+        admitted: readonly { readonly text: string; readonly submission: Submission }[],
+        answerId: EntryRecord["id"] | undefined,
+      ): Promise<readonly DreamSteerOutcome[]> => {
+        if (admitted.length === 0) return [];
+        const outcomes: DreamSteerOutcome[] = [];
+        let abortConversation = false;
+        for (const steer of admitted) {
+          const record = await steer.submission.status(context).catch(() => undefined);
+          const entry = record !== undefined && "entry" in record ? record.entry : undefined;
+          const placed =
+            answerId !== undefined &&
+            entry !== undefined &&
+            (record?.status === "placed" || record?.status === "done") &&
+            Number(entry) < Number(answerId);
+          if (!placed) {
+            if (record?.status === "queued") {
+              await steer.submission.abort(context).catch(() => undefined);
+            } else if (entry !== undefined) {
+              abortConversation = true;
+            }
+          }
+          outcomes.push({ text: steer.text, placed });
+        }
+        if (abortConversation) {
+          await conversation.abort(context).catch(() => undefined);
+          await conversation.waitForIdle(context).catch(() => undefined);
+        }
+        return outcomes;
+      };
+      let steers: readonly DreamSteerOutcome[] = [];
       try {
         const conversation = await prepareConversation(handoff);
         throwIfDreamAborted(signal);
+        liveSteer = (text: string): Promise<void> => {
+          const task = steerChain.then(async () => {
+            const submission = await conversation.submit(
+              {
+                type: "input",
+                content: buildDreamRoundRequestBlock(text),
+                whenBusy: "steer",
+                whenIdle: "reject",
+              },
+              context,
+            );
+            admittedSteers.push({ text, submission });
+          });
+          steerChain = task.catch(() => undefined);
+          return task;
+        };
         const settled = await waitForAnswer(conversation);
+        liveSteer = undefined;
+        await steerChain;
+        steers = await settleSteers(
+          conversation,
+          admittedSteers,
+          settled.status === "done" ? settled.answer : undefined,
+        );
         throwIfDreamAborted(signal);
         const finished = () =>
           options.dreamTools === undefined
@@ -465,6 +528,7 @@ export async function openDurableDreamRuntime(
           }
         }
       } catch (error) {
+        liveSteer = undefined;
         if (signal?.aborted) throw abortError();
         if (error instanceof Error && error.name === "AbortError") throw error;
         if (error instanceof DreamExecutorError) throw error;
@@ -481,6 +545,7 @@ export async function openDurableDreamRuntime(
           report: finishedResult.report,
           proposals: [],
           proposalBundles: finishedResult.proposalBundles,
+          ...(steers.length === 0 ? {} : { steers }),
         };
       }
       const stagedKeys =
@@ -493,12 +558,13 @@ export async function openDurableDreamRuntime(
           `dream model returned legacy JSON without calling ${DREAM_PROPOSAL_TOOL_NAMES.finishDream}; staged proposal bundle(s) ${stagedKeys.join(", ")} were not saved. Call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} to validate and persist staged proposals.`,
         );
       }
-      return validateDreamResult(raw, input, {
+      const validated = validateDreamResult(raw, input, {
         ...(options.descriptionLimit === undefined
           ? {}
           : { descriptionLimit: options.descriptionLimit }),
         ...(options.bodyLimit === undefined ? {} : { bodyLimit: options.bodyLimit }),
       });
+      return steers.length === 0 ? validated : { ...validated, steers };
     };
 
     const checkpointStore: DreamCheckpointStore = {
@@ -603,6 +669,14 @@ export async function openDurableDreamRuntime(
       progressRecord: { record: recordProgress },
       checkpointStore,
       journalStore,
+      steer: async (text: string): Promise<void> => {
+        if (liveSteer === undefined) {
+          const error = new Error("Dream conversation is not running.");
+          error.name = "ConversationIdle";
+          throw error;
+        }
+        await liveSteer(text);
+      },
       close: async () => {
         await commitTail;
         await harness.close(context);

@@ -213,6 +213,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const pendingWrites = new PendingWrites();
   let dreamRunning = false;
   let activeDreamRun: ActiveDreamRun | undefined;
+  let liveDreamSteer:
+    | { readonly projectKey: string; readonly steer: (text: string) => Promise<void> }
+    | undefined;
   let processPendingTriggers: (ctx: ExtensionContext) => Promise<void> = async () => undefined;
   let processTriggersInFlight: Promise<void> | undefined;
   let processTriggersAgain = false;
@@ -802,7 +805,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         `Durable dream runtime unavailable: ${detail}. Install or repair @earendil-works/pi-durable, verify dream.model, and check that the dream data directory is writable. The local dream fallback was removed.`,
       );
     }
+    const steer = (text: string): Promise<void> => runtime.steer(text);
+    liveDreamSteer = { projectKey: input.projectKey, steer };
     return {
+      steer,
       executor: runtime.executor,
       checkpointStore: runtime.checkpointStore,
       journalStore: runtime.journalStore,
@@ -816,6 +822,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
             "warning",
           );
         }
+        if (liveDreamSteer?.steer === steer) liveDreamSteer = undefined;
       },
     };
   };
@@ -1927,6 +1934,23 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     },
     dream: async (ctx, runOptions) => {
       await startManualDream(ctx, runOptions);
+    },
+    dreamSay: async (ctx, text) => {
+      const active = ensureConfig();
+      const captureProject = await resolveCaptureProject(ctx.cwd, {
+        projectKey: active.projectKey,
+        aliases: active.projectAliases,
+      }).catch(() => undefined);
+      if (captureProject === undefined) return undefined;
+      if (liveDreamSteer === undefined || liveDreamSteer.projectKey !== captureProject.projectKey)
+        return undefined;
+      try {
+        await liveDreamSteer.steer(text);
+        return "steered";
+      } catch (error) {
+        if (error instanceof Error && error.name === "ConversationIdle") return "idle";
+        throw error;
+      }
     },
     dreamRetry: async (ctx) => {
       const active = ensureConfig();

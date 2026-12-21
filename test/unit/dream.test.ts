@@ -180,8 +180,13 @@ describe("dream instructions", () => {
     expect(prompt).not.toContain("## Data boundary");
     expect(prompt).not.toContain("Return ONLY one JSON object");
     expect(prompt).not.toContain(instructions);
-    expect(instructions).toContain("When a <round-request> block precedes <memory-data>");
-    expect(instructions).toContain("State in the report how the request was addressed");
+    expect(instructions).toContain(
+      "When a <round-request> block precedes <memory-data> or arrives as a later user message mid-run",
+    );
+    expect(instructions).toContain(
+      "continue the cycle and still finish with the single JSON object",
+    );
+    expect(instructions).toContain("State in the report how each request was addressed");
     expect(instructions).toContain("addressed.\n\n## Memory model and placement");
   });
 
@@ -191,7 +196,7 @@ describe("dream instructions", () => {
     expect(instructions).toContain("## Output contract");
     expect(instructions).toContain("dream_finish_dream({ report })");
     expect(instructions).not.toContain("Return ONLY one JSON object");
-    expect(instructions).not.toContain("JSON");
+    expect(instructions).not.toContain("legacy JSON");
     expect(instructions).not.toContain('"candidates"');
   });
 
@@ -209,8 +214,10 @@ describe("dream instructions", () => {
     expect(instructions).toContain("Memory admission:");
     expect(instructions).toContain("Curate existing memory:");
     expect(instructions).toContain("Refused candidates are negative examples");
-    expect(instructions).toContain("When a <round-request> block precedes <memory-data>");
-    expect(instructions).toContain("State in the report how the request was addressed");
+    expect(instructions).toContain(
+      "When a <round-request> block precedes <memory-data> or arrives as a later user message mid-run",
+    );
+    expect(instructions).toContain("State in the report how each request was addressed");
   });
 
   it("requires reading entry bodies before rewrites, merges or deletes and lists a proactive workflow", () => {

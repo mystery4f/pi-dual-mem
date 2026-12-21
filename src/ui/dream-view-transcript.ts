@@ -816,7 +816,7 @@ export class TranscriptView {
     if (texts.length > 0) {
       const text = texts.join("\n\n");
       const prompt = splitDreamPrompt(text);
-      if (prompt.data !== undefined) {
+      if (prompt.data !== undefined || text.trimStart().startsWith(ROUND_REQUEST_OPEN)) {
         out.push("");
         out.push(...this.renderPromptBanner("Dream prompt · input (not a model action)", width));
         if (prompt.instructions.trim() !== "") {
@@ -834,14 +834,16 @@ export class TranscriptView {
             ),
           );
         }
-        out.push("");
-        out.push(
-          ...this.renderQuoted(
-            "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
-            prompt.data,
-            width,
-          ),
-        );
+        if (prompt.data !== undefined) {
+          out.push("");
+          out.push(
+            ...this.renderQuoted(
+              "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
+              prompt.data,
+              width,
+            ),
+          );
+        }
       } else {
         out.push(
           ...this.renderMarkdown(
