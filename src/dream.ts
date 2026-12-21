@@ -2121,10 +2121,10 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       });
     };
     try {
-      if (options.request === undefined && carriedRequest !== undefined)
-        consumedCarriedRequest = true;
       result = await executor.run(input, onStage, signal);
       runSteers = result.steers ?? [];
+      if (options.request === undefined && carriedRequest !== undefined)
+        consumedCarriedRequest = true;
       throwIfDreamAborted(signal);
     } catch (error) {
       if (isAbortError(error)) throw error;
@@ -2546,7 +2546,13 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped +
       ")." +
       (summary === "" ? "" : ` ${summary}`) +
-      ` Steers carried: ${runSteers.filter((steer) => steer.placed).length}.`;
+      (runSteers.length === 0
+        ? ""
+        : ` Steers: ${runSteers.filter((steer) => steer.placed).length} placed${
+            runSteers.some((steer) => !steer.placed)
+              ? `, ${runSteers.filter((steer) => !steer.placed).length} carried to the next round`
+              : ""
+          }.`);
     const journalWarning = await writeJournal(
       {
         at: timestamp,
