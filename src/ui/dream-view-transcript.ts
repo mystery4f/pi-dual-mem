@@ -1,9 +1,11 @@
 /**
  * Pi-style read-only transcript renderer for dream-view. Renders structured
- * durable model messages (user, assistant, thinking, tool calls and results,
- * system notices) with pi-tui's Markdown and the active theme. Only the
- * messages touched by the viewport are laid out, and their rendered lines are
- * cached, so a large durable transcript stays fast to open and scroll.
+ * durable model messages (prompt input, dream-model turns, thinking, tool
+ * actions and separate tool results, runtime records) with pi-tui's Markdown
+ * and the active theme, and splits <memory-data> payloads out of prompts as
+ * dimmed quoted data. Only messages touched by the viewport are laid out, and
+ * their rendered lines are cached, so a large durable transcript stays fast
+ * to open and scroll.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -74,6 +76,31 @@ export const DEFAULT_TRANSCRIPT_STYLE: TranscriptStyleOptions = {
   expanded: false,
   showInfo: false,
 };
+
+interface SplitDreamPrompt {
+  readonly instructions: string;
+  readonly data?: string;
+}
+
+const MEMORY_DATA_OPEN = "<memory-data>";
+const MEMORY_DATA_CLOSE = "</memory-data>";
+
+/**
+ * Split a dream prompt into the model instructions and the quoted
+ * <memory-data> payload, so the transcript never presents captured project
+ * conversations or memory entries as messages authored by the dream model.
+ */
+export function splitDreamPrompt(text: string): SplitDreamPrompt {
+  const start = text.indexOf(MEMORY_DATA_OPEN);
+  if (start < 0) return { instructions: text };
+  const dataStart = start + MEMORY_DATA_OPEN.length;
+  const close = text.indexOf(MEMORY_DATA_CLOSE, dataStart);
+  const dataEnd = close < 0 ? text.length : close;
+  const before = text.slice(0, start).trimEnd();
+  const after = close < 0 ? "" : text.slice(close + MEMORY_DATA_CLOSE.length).trim();
+  const instructions = before === "" ? after : after === "" ? before : `${before}\n\n${after}`;
+  return { instructions, data: text.slice(dataStart, dataEnd).trim() };
+}
 
 export interface TranscriptPosition {
   /** Raw unit index inside the model (0-based). */
@@ -729,15 +756,45 @@ export class TranscriptView {
   private renderHeader(unit: TranscriptUnit, width: number): string[] {
     const text = unit.text ?? "";
     if (text === "") return [];
-    const out: string[] = [""];
+    const out: string[] = [];
     for (const line of text.split("\n")) out.push(...this.wrap(line, width));
-    out.push("");
+    return out;
+  }
+
+  private renderPromptBanner(label: string, width: number): string[] {
+    const theme = this.options.theme;
+    const safeWidth = Math.max(1, Math.floor(width));
+    const styled = theme.fg("customMessageLabel", label);
+    const clipped = truncateToWidth(` ${theme.bold(styled)}`, safeWidth, "…", false);
+    const padded = clipped + " ".repeat(Math.max(0, safeWidth - visibleWidth(clipped)));
+    return [theme.bg("customMessageBg", padded)];
+  }
+
+  private renderQuoted(label: string, text: string, width: number): string[] {
+    const theme = this.options.theme;
+    const safeWidth = Math.max(1, Math.floor(width));
+    const out: string[] = [...this.wrap(` ${theme.bold(theme.fg("mdQuote", label))}`, safeWidth)];
+    const preview = this.style.expanded ? { text, omitted: 0 } : collapseText(text);
+    const prefix = safeWidth >= 4 ? ` ${theme.fg("mdQuoteBorder", "│")} ` : "";
+    const prefixWidth = safeWidth >= 4 ? 3 : 0;
+    const bodyWidth = Math.max(1, safeWidth - prefixWidth);
+    const pushRow = (content: string): void => {
+      for (const row of this.wrap(content, bodyWidth)) out.push(prefix + row);
+    };
+    if (preview.text !== "") {
+      for (const line of preview.text.split("\n")) pushRow(theme.fg("dim", line));
+    }
+    if (preview.omitted > 0) {
+      const noun = preview.omitted === 1 ? "line" : "lines";
+      pushRow(this.muted(`… ${preview.omitted} more ${noun} (o to expand)`));
+    }
     return out;
   }
 
   private renderUser(unit: TranscriptUnit, width: number): string[] {
     const message = unit.message;
     if (message === undefined) return [];
+    const theme = this.options.theme;
     const out: string[] = [];
     if (this.style.showInfo) out.push("", this.infoLine(unit, width));
     const texts: string[] = [];
@@ -750,19 +807,49 @@ export class TranscriptView {
       }
     }
     if (texts.length > 0) {
-      out.push(
-        ...this.renderMarkdown(
-          texts.join("\n\n"),
-          width,
-          1,
-          1,
-          {
-            color: (text) => this.options.theme.fg("userMessageText", text),
-            bgColor: (text) => this.options.theme.bg("userMessageBg", text),
-          },
-          true,
-        ),
-      );
+      const text = texts.join("\n\n");
+      const prompt = splitDreamPrompt(text);
+      if (prompt.data !== undefined) {
+        out.push("");
+        out.push(...this.renderPromptBanner("Dream prompt · input (not a model action)", width));
+        if (prompt.instructions.trim() !== "") {
+          out.push(
+            ...this.renderMarkdown(
+              prompt.instructions.trim(),
+              width,
+              1,
+              1,
+              {
+                color: (part) => theme.fg("customMessageText", part),
+                bgColor: (part) => theme.bg("customMessageBg", part),
+              },
+              true,
+            ),
+          );
+        }
+        out.push("");
+        out.push(
+          ...this.renderQuoted(
+            "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
+            prompt.data,
+            width,
+          ),
+        );
+      } else {
+        out.push(
+          ...this.renderMarkdown(
+            text,
+            width,
+            1,
+            1,
+            {
+              color: (part) => theme.fg("userMessageText", part),
+              bgColor: (part) => theme.bg("userMessageBg", part),
+            },
+            true,
+          ),
+        );
+      }
     }
     for (const extra of extras) {
       out.push(...this.wrap(` ${this.dim(extra)}`, width));
@@ -777,6 +864,11 @@ export class TranscriptView {
     const out: string[] = [];
     if (this.style.showInfo) out.push("", this.infoLine(unit, width));
     let needsSpacer = !this.style.showInfo;
+    if (unit.kind === "assistant") {
+      out.push("");
+      out.push(...this.wrap(` ${theme.bold(theme.fg("accent", "Dream model"))}`, width));
+      needsSpacer = false;
+    }
     const addVisible = (lines: string[]): void => {
       if (lines.length === 0) return;
       if (needsSpacer) {
@@ -875,8 +967,15 @@ export class TranscriptView {
       .filter((part) => part.trim() !== "")
       .join("\n\n");
     if (text === "") return out;
+    const theme = this.options.theme;
     out.push("");
-    for (const line of text.split("\n")) out.push(...this.wrap(` ${this.dim(line)}`, width));
+    out.push(
+      ...this.wrap(
+        ` ${theme.bold(theme.fg("muted", "Runtime record · system (not dream model action)"))}`,
+        width,
+      ),
+    );
+    for (const line of text.split("\n")) out.push(...this.wrap(`  ${this.dim(line)}`, width));
     return out;
   }
 
@@ -887,8 +986,16 @@ export class TranscriptView {
     if (this.style.showInfo) out.push("", this.infoLine(unit, width));
     out.push("");
     const name = message.toolName ?? "toolResult";
-    const header = [this.options.theme.fg("toolTitle", this.options.theme.bold(name))];
-    out.push(...this.renderToolBox(header, message, width, false));
+    const output = this.toolResultText(message);
+    out.push(
+      ...this.renderToolBox(
+        [this.toolResultHeader(name, message.isError === true)],
+        output === "" ? [] : output.split("\n"),
+        width,
+        message.isError === true ? "toolErrorBg" : "toolSuccessBg",
+        { preview: true },
+      ),
+    );
     return out;
   }
 
@@ -906,18 +1013,53 @@ export class TranscriptView {
     return parts.join("\n");
   }
 
+  private toolResultHeader(name: string, isError: boolean): string {
+    const theme = this.options.theme;
+    const toolName = name === "" ? "tool" : name;
+    const status = isError ? "error" : "success";
+    return theme.bold(
+      theme.fg(isError ? "error" : "success", `Tool result · ${toolName} · ${status}`),
+    );
+  }
+
   private renderToolCall(
     name: string,
     args: unknown,
     result: DreamViewMessage | undefined,
     width: number,
   ): string[] {
-    return this.renderToolBox(this.formatToolCallHeader(name, args), result, width, true);
+    const out: string[] = [];
+    out.push(
+      ...this.renderToolBox(
+        this.formatToolActionHeader(name, args),
+        [],
+        width,
+        "toolPendingBg",
+        result === undefined ? { note: "(no result recorded)" } : {},
+      ),
+    );
+    if (result !== undefined) {
+      const output = this.toolResultText(result);
+      out.push("");
+      out.push(
+        ...this.renderToolBox(
+          [this.toolResultHeader(result.toolName ?? name, result.isError === true)],
+          output === "" ? [] : output.split("\n"),
+          width,
+          result.isError === true ? "toolErrorBg" : "toolSuccessBg",
+          { preview: true },
+        ),
+      );
+    }
+    return out;
   }
 
-  private formatToolCallHeader(name: string, args: unknown): string[] {
+  private formatToolActionHeader(name: string, args: unknown): string[] {
     const theme = this.options.theme;
-    const title = theme.fg("toolTitle", theme.bold(name === "" ? "tool" : name));
+    const title = theme.fg(
+      "toolTitle",
+      theme.bold(`Dream model action · ${name === "" ? "tool" : name}`),
+    );
     if (args === null || args === undefined) return [title];
     const entries: [string, unknown][] =
       typeof args === "object" && !Array.isArray(args)
@@ -950,35 +1092,29 @@ export class TranscriptView {
 
   private renderToolBox(
     headerLines: readonly string[],
-    result: DreamViewMessage | undefined,
+    lines: readonly string[],
     width: number,
-    showPendingNote: boolean,
+    bgToken: "toolPendingBg" | "toolSuccessBg" | "toolErrorBg",
+    options: { preview?: boolean; note?: string } = {},
   ): string[] {
     const theme = this.options.theme;
-    const bgToken =
-      result === undefined
-        ? "toolPendingBg"
-        : result.isError === true
-          ? "toolErrorBg"
-          : "toolSuccessBg";
     const bg = (text: string): string => theme.bg(bgToken, text);
     const safeWidth = Math.max(1, Math.floor(width));
     const contentWidth = Math.max(1, safeWidth - 2);
     const body: string[] = [];
     for (const line of headerLines) body.push(...this.wrap(line, contentWidth));
-    if (result === undefined) {
-      if (showPendingNote)
-        body.push(...this.wrap(this.muted("(no result recorded)"), contentWidth));
-    } else {
-      const output = this.toolResultText(result);
-      const outputLines = output === "" ? [] : output.split("\n");
-      const shown = this.style.expanded
-        ? outputLines
-        : outputLines.slice(0, TRANSCRIPT_PREVIEW_LINES);
+    if (options.note !== undefined && options.note !== "") {
+      body.push(...this.wrap(this.muted(options.note), contentWidth));
+    }
+    if (lines.length > 0) {
+      const shown =
+        options.preview === true && !this.style.expanded
+          ? lines.slice(0, TRANSCRIPT_PREVIEW_LINES)
+          : lines;
       for (const line of shown) {
         body.push(...this.wrap(theme.fg("toolOutput", line), contentWidth));
       }
-      const remaining = outputLines.length - shown.length;
+      const remaining = lines.length - shown.length;
       if (remaining > 0) {
         body.push(
           ...this.wrap(this.muted(`... (${remaining} more lines, o to expand)`), contentWidth),
@@ -995,15 +1131,15 @@ export class TranscriptView {
     const safeWidth = Math.max(1, width);
     const contentWidth = Math.max(1, safeWidth - 2);
     const clipped = truncateToWidth(content, contentWidth, "…", false);
-    const padded = ` ${clipped}${" ".repeat(Math.max(0, safeWidth - 1 - visibleWidth(clipped)))}`;
+    const padding = " ".repeat(Math.max(0, safeWidth - 1 - visibleWidth(clipped)));
+    const padded = ` ${clipped}${padding}`;
     return bg(this.padLine(padded, safeWidth));
   }
-
   private renderReset(unit: TranscriptUnit, width: number): string[] {
     const safeWidth = Math.max(1, width);
     const head = unit.head === undefined ? "" : ` · head #${unit.head}`;
     const date = unit.date === undefined ? "" : ` · ${unit.date}`;
-    const label = ` reset #${unit.entryId}${head}${date} `;
+    const label = ` Runtime reset #${unit.entryId}${head}${date} `;
     const labelWidth = visibleWidth(label);
     if (labelWidth >= safeWidth) {
       return ["", this.fitLine(this.muted(label.trim()), safeWidth)];
@@ -1024,7 +1160,10 @@ export class TranscriptView {
       out.push(
         "",
         this.fitLine(
-          this.options.theme.fg("toolTitle", `#${unit.entryId} ${unit.entryKind}${date}`),
+          this.options.theme.fg(
+            "toolTitle",
+            `Runtime data · #${unit.entryId} ${unit.entryKind}${date}`,
+          ),
           width,
         ),
       );

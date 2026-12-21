@@ -223,6 +223,7 @@ describe("/dual-mem dream-view", () => {
     expect(detail).toContain("rounds 2");
     expect(detail).toContain("Entries (");
     expect(detail).not.toContain("No conversation entries.");
+    expect(detail).toContain("Dream prompt · input (not a model action)");
     expect(detail).toContain("You are running a memory dream cycle");
     panel.handleInput("i");
     expect(stripAnsi(panel.render(100).join("\n"))).toContain("pi.");
