@@ -312,6 +312,7 @@ export interface DreamManualRequest {
   readonly sessionId: string;
   readonly domains?: readonly string[];
   readonly previousError?: string;
+  readonly request?: string;
 }
 
 function parseManualRequest(raw: string, projectKey: string): DreamManualRequest | undefined {
@@ -338,6 +339,8 @@ function parseManualRequest(raw: string, projectKey: string): DreamManualRequest
   if (parsed.domains !== undefined && domains === undefined) return undefined;
   const previousError = typeof parsed.previousError === "string" ? parsed.previousError : undefined;
   if (parsed.previousError !== undefined && previousError === undefined) return undefined;
+  const request = typeof parsed.request === "string" ? parsed.request : undefined;
+  if (parsed.request !== undefined && request === undefined) return undefined;
   return {
     version: DREAM_MANUAL_REQUEST_VERSION,
     projectKey,
@@ -346,6 +349,7 @@ function parseManualRequest(raw: string, projectKey: string): DreamManualRequest
     sessionId: parsed.sessionId,
     ...(domains === undefined ? {} : { domains }),
     ...(previousError === undefined ? {} : { previousError }),
+    ...(request === undefined ? {} : { request }),
   };
 }
 
@@ -378,6 +382,7 @@ export class DreamManualRequestStore {
     readonly sessionId: string;
     readonly domains?: readonly string[];
     readonly previousError?: string;
+    readonly request?: string;
     readonly now?: () => Date;
   }): Promise<boolean> {
     const path = this.pathFor(options.projectKey);
@@ -390,6 +395,7 @@ export class DreamManualRequestStore {
       sessionId: options.sessionId,
       ...(options.domains === undefined ? {} : { domains: options.domains }),
       ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
+      ...(options.request === undefined ? {} : { request: options.request }),
     };
     const payload = `${JSON.stringify(request, null, 2)}\n`;
     for (let attempt = 0; attempt < 2; attempt += 1) {

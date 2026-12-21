@@ -13,7 +13,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
-import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
+import { fakeDreamRuntimeOpener, memoryDreamJournalStore } from "../support/dream-runtime.js";
 import { createFakeContext, createFakePi, createMouseEvent } from "../support/fake-pi.js";
 import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
@@ -359,6 +359,114 @@ describe("manual dream integration", () => {
     ).toBe(2);
     expect(result.message).toContain("Dream report:");
   });
+  it("passes a round request outside memory-data and records it in the journal", async () => {
+    const prompts: string[] = [];
+    const journalStore = memoryDreamJournalStore();
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(
+        async (prompt) => {
+          prompts.push(prompt);
+          return JSON.stringify({ report: "request addressed", candidates: [] });
+        },
+        { journalStore },
+      ),
+    });
+    const started = await runCommand(fake, ctx, "dream-run   review   auth ADR  ");
+    expect(started.type).toBe("info");
+    expect(started.message).toContain("Dream started");
+    expect((await waitForDream(ctx)).message).toContain("Dream report:");
+    expect(prompts[0]).toContain(
+      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nreview auth ADR\n</round-request>\n\n<memory-data>",
+    );
+
+    const projectKey = /Project: (\S+)/.exec(prompts[0] ?? "")?.[1];
+    expect(projectKey).toBeDefined();
+    expect((await journalStore.load(projectKey ?? ""))?.lastRun?.request).toBe("review auth ADR");
+
+    const beforeSecond = ctx.testUi.notifications.length;
+    await runCommand(fake, ctx, "dream-run");
+    const deadline = Date.now() + 15_000;
+    let second: { message: string } | undefined;
+    while (Date.now() < deadline) {
+      second = ctx.testUi.notifications
+        .slice(beforeSecond)
+        .find((item) => item.message.includes("Dream report:"));
+      if (second !== undefined) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(second?.message).toContain("Dream report:");
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).not.toContain("<round-request>");
+    expect((await journalStore.load(projectKey ?? ""))?.lastRun?.request).toBeUndefined();
+  });
+
+  it("rejects an over-cap round request and treats whitespace as no request", async () => {
+    const prompts: string[] = [];
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+        prompts.push(prompt);
+        return JSON.stringify({ report: "plain run", candidates: [] });
+      }),
+    });
+    const over = await runCommand(fake, ctx, `dream-run ${"x".repeat(501)}`);
+    expect(over.type).toBe("warning");
+    expect(over.message).toBe("Dream round request must be at most 500 characters.");
+    expect(prompts).toHaveLength(0);
+
+    const started = await runCommand(fake, ctx, "dream-run    ");
+    expect(started.message).toContain("Dream started");
+    expect((await waitForDream(ctx)).message).toContain("Dream report:");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).not.toContain("<round-request>");
+  });
+
+  it("carries a queued round request to the drained rerun", async () => {
+    let release!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const prompts: string[] = [];
+    const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+        prompts.push(prompt);
+        if (prompts.length === 1) return pending;
+        return JSON.stringify({ report: "drained run", candidates: [] });
+      }),
+    });
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const queued = await runCommand(fake, ctx, "dream-run focus queued pass");
+    expect(queued.message).toContain("Manual rerun request queued.");
+    const requestFiles = (await listFiles(dataDir)).filter((file) =>
+      file.includes(join("dreams", "requests")),
+    );
+    expect(requestFiles).toHaveLength(1);
+    expect(JSON.parse(await readFile(requestFiles[0] ?? "", "utf8"))).toMatchObject({
+      version: 1,
+      request: "focus queued pass",
+    });
+
+    const reportsBefore = ctx.testUi.notifications.filter((item) =>
+      item.message.includes("Dream report:"),
+    ).length;
+    release(JSON.stringify({ report: "first run", candidates: [] }));
+    const deadline = Date.now() + 15_000;
+    while (
+      Date.now() < deadline &&
+      ctx.testUi.notifications.filter((item) => item.message.includes("Dream report:")).length <
+        reportsBefore + 2
+    ) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    expect(
+      ctx.testUi.notifications.filter((item) => item.message.includes("Dream report:")).length,
+    ).toBe(reportsBefore + 2);
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain(
+      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nfocus queued pass\n</round-request>",
+    );
+  });
+
   it("skips an unsafe upsert candidate before queueing it", async () => {
     const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
       openDreamRuntime: fakeDreamRuntimeOpener(async () => {

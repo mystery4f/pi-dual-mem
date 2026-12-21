@@ -827,6 +827,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly config: DualMemConfig;
       readonly sessionDomains?: readonly string[];
       readonly previousError?: string;
+      readonly request?: string;
       readonly extraNotes?: readonly string[];
       readonly onProgress?: (progress: DreamProgress) => void;
       readonly signal?: AbortSignal;
@@ -856,6 +857,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         usage,
         modelLabel: `${model.provider}/${model.id}`,
         ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
+        ...(input.request === undefined ? {} : { request: input.request }),
         ...(lastDreamState?.last === undefined ? {} : { lastDream: lastDreamState.last }),
         ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
         onChanged: refreshStatus,
@@ -889,6 +891,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly config: DualMemConfig;
       readonly sessionDomains?: readonly string[];
       readonly previousError?: string;
+      readonly request?: string;
       readonly extraNotes?: readonly string[];
       readonly onProgress?: (progress: DreamProgress) => void;
     },
@@ -1040,6 +1043,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly projectRoot: string;
       readonly config: DualMemConfig;
       readonly previousError?: string;
+      readonly request?: string;
       readonly extraNotes?: readonly string[];
       readonly onProgress?: (progress: DreamProgress) => void;
     },
@@ -1062,6 +1066,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           ...(manualRequest.previousError === undefined
             ? {}
             : { previousError: manualRequest.previousError }),
+          ...(manualRequest.request === undefined ? {} : { request: manualRequest.request }),
           ...(options.now === undefined ? {} : { now: options.now }),
         })
         .catch(() => false);
@@ -1231,6 +1236,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         : nightlyReason && nightlyState?.lastError !== undefined
           ? { previousError: nightlyState.lastError }
           : {}),
+      ...(manualRequest?.request === undefined ? {} : { request: manualRequest.request }),
     });
     if (!started.started) {
       await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
@@ -1767,7 +1773,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(createListPendingTool({ ensureConfig }));
   const startManualDream = async (
     ctx: ExtensionContext,
-    runOptions: { readonly previousError?: string } = {},
+    runOptions: { readonly previousError?: string; readonly request?: string } = {},
   ): Promise<void> => {
     const active = ensureConfig();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
@@ -1794,6 +1800,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const domainSnapshot = resolveActiveDomains(active, sessionDomains);
     const sessionId = ctx.sessionManager.getSessionId();
     const previousError = runOptions.previousError;
+    const request = runOptions.request;
     if (!activeCoordinator.isLeader()) {
       const queued = await manualRequestStore
         .enqueue({
@@ -1801,6 +1808,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           sessionId,
           domains: domainSnapshot,
           ...(previousError === undefined ? {} : { previousError }),
+          ...(request === undefined ? {} : { request }),
         })
         .catch(() => false);
       const state = await projectStateStore.load(captureProject.projectKey).catch(() => undefined);
@@ -1830,6 +1838,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           sessionId,
           domains: domainSnapshot,
           ...(previousError === undefined ? {} : { previousError }),
+          ...(request === undefined ? {} : { request }),
         })
         .catch(() => false);
       ctx.ui.notify(
@@ -1847,6 +1856,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       config: active,
       sessionDomains: domainSnapshot,
       ...(previousError === undefined ? {} : { previousError }),
+      ...(request === undefined ? {} : { request }),
     });
     if (!started.started) {
       const queued = await manualRequestStore
@@ -1855,6 +1865,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           sessionId,
           domains: domainSnapshot,
           ...(previousError === undefined ? {} : { previousError }),
+          ...(request === undefined ? {} : { request }),
         })
         .catch(() => false);
       ctx.ui.notify(
@@ -1914,8 +1925,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       sessionDomains = domains;
       applyConfig(config);
     },
-    dream: async (ctx) => {
-      await startManualDream(ctx);
+    dream: async (ctx, runOptions) => {
+      await startManualDream(ctx, runOptions);
     },
     dreamRetry: async (ctx) => {
       const active = ensureConfig();

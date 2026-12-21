@@ -180,6 +180,8 @@ describe("dream instructions", () => {
     expect(prompt).not.toContain("## Data boundary");
     expect(prompt).not.toContain("Return ONLY one JSON object");
     expect(prompt).not.toContain(instructions);
+    expect(instructions).toContain("When a <round-request> block precedes <memory-data>");
+    expect(instructions).toContain("State in the report how the request was addressed");
   });
 
   it("requires dream_finish_dream in tool mode and does not advertise legacy JSON", () => {
@@ -206,6 +208,8 @@ describe("dream instructions", () => {
     expect(instructions).toContain("Memory admission:");
     expect(instructions).toContain("Curate existing memory:");
     expect(instructions).toContain("Refused candidates are negative examples");
+    expect(instructions).toContain("When a <round-request> block precedes <memory-data>");
+    expect(instructions).toContain("State in the report how the request was addressed");
   });
 
   it("requires reading entry bodies before rewrites, merges or deletes and lists a proactive workflow", () => {
@@ -282,6 +286,16 @@ describe("dream prompt", () => {
     expect(prompt).not.toContain("Return ONLY one JSON object");
   });
 
+  it("prepends a round request outside memory-data and stays byte-identical without one", () => {
+    const baseline = buildDreamPrompt(promptInput());
+    const request = "review the auth ADR";
+    const requested = buildDreamPrompt(promptInput({ request }));
+    expect(baseline.startsWith("<memory-data>")).toBe(true);
+    expect(requested).toBe(
+      `<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\n${request}\n</round-request>\n\n${baseline}`,
+    );
+    expect(requested.indexOf("</round-request>")).toBeLessThan(requested.indexOf("<memory-data>"));
+  });
   it("omits dream capture tool hints from the payload in prompt-only mode", () => {
     const prompt = buildDreamPrompt(promptInput(), { tools: false });
     expect(prompt.startsWith("<memory-data>")).toBe(true);

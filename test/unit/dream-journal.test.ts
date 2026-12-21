@@ -224,6 +224,19 @@ describe("dream handoff builder", () => {
     expect(buildDreamHandoff(undefined)).toBeUndefined();
   });
 
+  it("includes the last run request and omits it when absent", () => {
+    const base = previousJournal();
+    const lastRun = base.lastRun;
+    if (lastRun === undefined) throw new Error("previous journal requires lastRun");
+    const handoff = buildDreamHandoff({
+      ...base,
+      lastRun: { ...lastRun, request: "focus on auth" },
+    });
+    expect(handoff).toContain("Last run request: focus on auth");
+    expect(handoff?.indexOf("Last run:")).toBeLessThan(handoff?.indexOf("Last run request:") ?? -1);
+    expect(buildDreamHandoff(base)).not.toContain("Last run request:");
+  });
+
   it("normalizes malformed and oversized journal data deterministically", () => {
     expect(normalizeDreamJournal("not json", PROJECT_KEY)).toBeUndefined();
     expect(normalizeDreamJournal({ version: 2 }, PROJECT_KEY)).toBeUndefined();
@@ -288,6 +301,21 @@ describe("dream handoff builder", () => {
     expect(truncateJournalText("abcdef", 4)).toBe("a...");
     expect(truncateJournalText("abc", 3)).toBe("abc");
     expect(truncateJournalText("abc", 0)).toBe("");
+  });
+
+  it("normalizes a stored round request and caps oversized text", () => {
+    const base = previousJournal();
+    const lastRun = base.lastRun;
+    if (lastRun === undefined) throw new Error("previous journal requires lastRun");
+    const normalized = normalizeDreamJournal(
+      { ...base, lastRun: { ...lastRun, request: "x".repeat(600) } },
+      PROJECT_KEY,
+    );
+    expect(normalized?.lastRun?.request).toBe(`${"x".repeat(497)}...`);
+    expect(
+      normalizeDreamJournal({ ...base, lastRun: { ...lastRun, request: 42 } }, PROJECT_KEY)?.lastRun
+        ?.request,
+    ).toBeUndefined();
   });
 
   it("computes the handoff budget from prompt length and context window", () => {
@@ -355,6 +383,44 @@ describe("runDream journal updates", () => {
     );
     expect(journal.lastSuccess?.reportExcerpt.startsWith("ZZZ")).toBe(true);
     expect(journal.lastSuccess?.reportExcerpt.endsWith("...")).toBe(true);
+  });
+
+  it("records the round request on completed and failed runs and omits it when absent", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const failed = await env.run({
+      request: "focus on auth",
+      executor: {
+        async run() {
+          throw new Error("boom");
+        },
+      },
+    });
+    expect(failed.ok).toBe(false);
+    const afterFailed = await env.journalStore.load(PROJECT_KEY);
+    expect(afterFailed?.lastRun?.request).toBe("focus on auth");
+
+    const completed = await env.run({
+      request: "summarize captures",
+      executor: {
+        async run() {
+          return { report: "done", proposals: [] };
+        },
+      },
+    });
+    expect(completed.ok).toBe(true);
+    const afterCompleted = await env.journalStore.load(PROJECT_KEY);
+    expect(afterCompleted?.lastRun?.request).toBe("summarize captures");
+
+    await env.run({
+      executor: {
+        async run() {
+          return { report: "done", proposals: [] };
+        },
+      },
+    });
+    const afterPlain = await env.journalStore.load(PROJECT_KEY);
+    expect(afterPlain?.lastRun?.request).toBeUndefined();
   });
 
   it("records provider and validation failures without clearing the last success", async () => {

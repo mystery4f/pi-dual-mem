@@ -39,6 +39,7 @@ import { displayMemoryPath } from "../display-path.js";
 import { formatDoctorReport, runDoctor } from "../doctor.js";
 import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../dream.js";
 import type { DreamCoordinatorStore } from "../dream-coordinator.js";
 import type { NightlyScheduleStore } from "../dream-nightly.js";
 import type { SessionEndDreamStateStore } from "../dream-session-end.js";
@@ -117,7 +118,10 @@ export interface MemoryCommandOptions {
     ctx: ExtensionCommandContext,
   ) => Promise<void> | void;
   /** Run one manual dream cycle; undefined disables the subcommand. */
-  readonly dream?: (ctx: ExtensionCommandContext) => Promise<void>;
+  readonly dream?: (
+    ctx: ExtensionCommandContext,
+    runOptions?: { readonly request?: string },
+  ) => Promise<void>;
   /** Retry the last failed dream; undefined disables the subcommand. */
   readonly dreamRetry?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** True while a dream run is in flight; dream-view uses it for its live label. */
@@ -277,12 +281,20 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await showPendingPanel(ctx, options);
         return;
       }
-      if (action === "dream-run" && parts.length <= 1) {
+      if (action === "dream-run") {
         if (options.dream === undefined) {
           ctx.ui.notify("Dream is not configured.", "warning");
           return;
         }
-        await options.dream(ctx);
+        const request = parts.slice(1).join(" ").trim();
+        if (request.length > DREAM_ROUND_REQUEST_MAX_CHARS) {
+          ctx.ui.notify(
+            `Dream round request must be at most ${DREAM_ROUND_REQUEST_MAX_CHARS} characters.`,
+            "warning",
+          );
+          return;
+        }
+        await options.dream(ctx, request === "" ? undefined : { request });
         return;
       }
       if (action === "dream-retry" && parts.length <= 1) {
@@ -302,7 +314,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -1645,7 +1657,7 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
     value: "dream-run",
     label: "dream-run",
-    description: "Run one manual dream cycle: report and pending candidates",
+    description: "Run one manual dream cycle [request...]: report and pending candidates",
   },
   {
     value: "dream-retry",
