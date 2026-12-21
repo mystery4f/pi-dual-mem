@@ -324,6 +324,7 @@ export type DreamProgressOutcome =
 
 export interface DreamProgress {
   readonly outcome: DreamProgressOutcome;
+  readonly finishedAt?: string;
   readonly stage?: DreamProgressStage;
   readonly model?: string;
   readonly project?: string;

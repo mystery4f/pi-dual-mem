@@ -121,7 +121,7 @@ function reportLine(progress: DreamProgress, width: number): string | undefined 
   return truncateToWidth(`${muted("report")} ${progress.reportPath}`, width, "…", false);
 }
 
-function headerLine(progress: DreamProgress): string {
+function headerLine(progress: DreamProgress, now: number | Date): string {
   let header = `${muted("dream")} ${styled(progress.outcome, outcomeColor(progress.outcome))}`;
   if (progress.outcome === "running" && progress.stage !== undefined) {
     header = `${header} ${muted("·")} ${muted(STAGE_LABELS[progress.stage])}`;
@@ -134,7 +134,29 @@ function headerLine(progress: DreamProgress): string {
   ) {
     header = `${header} ${muted("·")} ${muted(`attempt ${progress.attempt}/${progress.attempts}`)}`;
   }
+  if (progress.outcome !== "running") {
+    const age = formatRelativeAge(progress.finishedAt, now);
+    if (age !== undefined) header = `${header} ${muted("·")} ${muted(age)}`;
+  }
   return header;
+}
+
+/** Relative age of an ISO timestamp: "just now", "Nm ago", "Nh ago", or "Nd ago". */
+export function formatRelativeAge(
+  timestamp: string | undefined,
+  now: number | Date = Date.now(),
+): string | undefined {
+  if (timestamp === undefined || timestamp === "") return undefined;
+  const parsed = Date.parse(timestamp);
+  if (!Number.isFinite(parsed)) return undefined;
+  const nowMs = now instanceof Date ? now.getTime() : now;
+  const elapsed = Math.max(0, nowMs - parsed);
+  if (elapsed < 60_000) return "just now";
+  const minutes = Math.floor(elapsed / 60_000);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
 }
 
 /** Build the progress card rows for the available content width. */
@@ -142,9 +164,10 @@ export function formatDreamProgress(
   progress: DreamProgress,
   width: number,
   expanded = false,
+  now: number | Date = Date.now(),
 ): string[] {
   if (width < 1) return [];
-  const header = headerLine(progress);
+  const header = headerLine(progress, now);
   if (!expanded) {
     const parts = [header, ...collapsedCountParts(progress)];
     if (progress.error !== undefined && progress.error !== "") {

@@ -174,6 +174,7 @@ export function projectStateProgress(
     }
     return {
       outcome: "interrupted",
+      finishedAt: active.heartbeatAt,
       ...(stage === undefined ? {} : { stage }),
       ...(model === undefined ? {} : { model }),
       project,
@@ -190,6 +191,7 @@ export function projectStateProgress(
   const reportPath = stringField(last.reportPath);
   return {
     outcome: last.outcome,
+    finishedAt: last.finishedAt,
     ...(model === undefined ? {} : { model }),
     project,
     ...(error === undefined ? {} : { error }),
@@ -313,7 +315,47 @@ export class DreamProjectStateStore {
     await this.save(state);
     return state;
   }
-
+  /**
+   * Persist a stale active run as an interrupted last record. Fresh or absent
+   * active state is returned untouched without a write.
+   */
+  async settleStale(
+    projectKey: string,
+    options: DreamProjectProgressOptions = {},
+  ): Promise<DreamProjectState | undefined> {
+    const current = await this.load(projectKey);
+    const active = current?.active;
+    if (current === undefined || active === undefined) return current;
+    const nowMs = options.now instanceof Date ? options.now.getTime() : (options.now ?? Date.now());
+    const ttlMs = options.ttlMs ?? DREAM_PROJECT_STATE_TTL_MS;
+    const heartbeat = Date.parse(active.heartbeatAt);
+    if (Number.isFinite(heartbeat) && heartbeat + ttlMs >= nowMs) return current;
+    const model = stringField(active.model);
+    const project = stringField(active.project);
+    const domains =
+      Array.isArray(active.domains) && active.domains.every((entry) => typeof entry === "string")
+        ? active.domains
+        : undefined;
+    const error = stringField(active.error);
+    const reportPath = stringField(active.reportPath);
+    const last: DreamProjectLastState = {
+      outcome: "interrupted",
+      finishedAt: new Date(nowMs).toISOString(),
+      ...(model === undefined ? {} : { model }),
+      ...(project === undefined ? {} : { project }),
+      ...(domains === undefined ? {} : { domains }),
+      ...progressCountFields(active),
+      error: error ?? "Dream heartbeat expired; the outcome is unknown.",
+      ...(reportPath === undefined ? {} : { reportPath }),
+    };
+    const state: DreamProjectState = {
+      version: DREAM_PROJECT_STATE_VERSION,
+      projectKey,
+      last,
+    };
+    await this.save(state);
+    return state;
+  }
   private async save(state: DreamProjectState): Promise<void> {
     const path = this.pathFor(state.projectKey);
     await mkdir(dirname(path), { recursive: true });

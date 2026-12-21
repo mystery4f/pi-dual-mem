@@ -8,7 +8,11 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import type { DreamProgress } from "../../src/dream.js";
-import { DreamProgressWidget, formatDreamProgress } from "../../src/ui/dream-progress-widget.js";
+import {
+  DreamProgressWidget,
+  formatDreamProgress,
+  formatRelativeAge,
+} from "../../src/ui/dream-progress-widget.js";
 import { createMouseEvent } from "../support/fake-pi.js";
 
 function stripAnsi(text: string): string {
@@ -284,5 +288,46 @@ describe("DreamProgressWidget", () => {
     }
     expect(widget.render(0)).toEqual([""]);
     expect(stripAnsi(widget.render(40).join("\n"))).toContain("dream failed");
+  });
+  it("shows relative age for finished outcomes in collapsed and expanded views", () => {
+    const finishedAt = "2026-12-19T10:00:00.000Z";
+    const base = Date.parse(finishedAt);
+    const cases: Array<[number, string]> = [
+      [base + 59_000, "just now"],
+      [base + 5 * 60_000, "5m ago"],
+      [base + 3 * 3_600_000, "3h ago"],
+      [base + 2 * 86_400_000, "2d ago"],
+    ];
+    for (const [now, age] of cases) {
+      const progress: DreamProgress = { outcome: "completed", finishedAt };
+      const collapsed = stripAnsi(formatDreamProgress(progress, 120, false, now).join("\n"));
+      const expanded = stripAnsi(formatDreamProgress(progress, 120, true, now).join("\n"));
+      expect(collapsed).toContain(`dream completed · ${age}`);
+      expect(expanded).toContain(`dream completed · ${age}`);
+      expect(formatRelativeAge(finishedAt, now)).toBe(age);
+    }
+  });
+
+  it("shows age for failed outcomes and no age while running", () => {
+    const now = Date.parse("2026-12-19T12:00:00.000Z");
+    const failed = stripAnsi(
+      formatDreamProgress(
+        { outcome: "failed", finishedAt: "2026-12-19T11:58:00.000Z" },
+        120,
+        false,
+        now,
+      ).join("\n"),
+    );
+    expect(failed).toContain("dream failed · 2m ago");
+    const running = stripAnsi(
+      formatDreamProgress(
+        { outcome: "running", finishedAt: "2026-12-19T11:58:00.000Z" },
+        120,
+        true,
+        now,
+      ).join("\n"),
+    );
+    expect(running).toContain("dream running");
+    expect(running).not.toContain("ago");
   });
 });
