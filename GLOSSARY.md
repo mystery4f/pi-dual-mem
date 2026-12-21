@@ -51,7 +51,7 @@ _避免_: 领域声明、domain config、域注册。
 
 ## 内置域（built-in domain）
 
-定义随插件发布的共享域，不写进 `domains.definitions`，由识别规则自动激活；每个内置域自带一句英文说明，并显示在 Active domains 索引里，用户同名 `domains.definitions` 或检测器说明可覆盖它。现有四个：`pi-plugin` — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git` — Git workflows and repository conventions: branching, commit and PR hygiene, release practices（cwd 位于带 `.git` 的仓库内）、`java` — Java code conventions, build tools and pitfalls in Java projects（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript` — TypeScript code conventions, patterns and pitfalls in TypeScript projects（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置定义（ADR-0018、ADR-0052）。
+定义随插件发布的共享域，不写进 `domains.definitions`，由识别规则自动激活；每个内置域自带一句英文说明，并显示在 Active domains 索引里，用户同名 `domains.definitions` 或检测器说明可覆盖它。现有四个：`pi-plugin` — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas（仓库根 `package.json` 的 `pi` 清单声明资源字段，或 cwd 位于 pi home `<home>/.pi`）、`git` — Git workflows and repository conventions: branching, commit and PR hygiene, release practices（cwd 位于带 `.git` 的仓库内）、`java` — Java code conventions, build tools and pitfalls in Java projects（仓库根有 `pom.xml` 或 Gradle 构建文件）、`typescript` — TypeScript code conventions, patterns and pitfalls in TypeScript projects（仓库根有 `tsconfig.json` 或依赖 `typescript`）；同名用户定义覆盖内置定义（ADR-0018、ADR-0053）。
 
 _避免_: 默认域、系统域、内置库。
 

@@ -1,4 +1,4 @@
-# ADR-0052 — Built-in domain descriptions
+# ADR-0053 — Built-in domain descriptions
 
 ## Background
 
