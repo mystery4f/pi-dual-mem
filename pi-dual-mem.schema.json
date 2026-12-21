@@ -256,14 +256,14 @@
             "enabled": {
               "type": "boolean",
               "default": false,
-              "description": "Append a temporary recall block with confirmed memory hits and pending review proposals for the current user input. Default false."
+              "description": "Append a temporary recall block with pending review proposals (and confirmed memory hits when maxConfirmed is above 0) for the current user input. Default false."
             },
             "maxConfirmed": {
               "type": "integer",
               "minimum": 0,
               "maximum": 10,
-              "default": 3,
-              "description": "Maximum confirmed memory entries recalled per request; 0 disables the confirmed bucket."
+              "default": 0,
+              "description": "Maximum confirmed memory entries recalled per request; default 0 surfaces pending proposals only because the resident index already carries confirmed entries. Set above 0 to opt into confirmed recall."
             },
             "maxPending": {
               "type": "integer",

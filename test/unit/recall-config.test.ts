@@ -31,7 +31,7 @@ describe("recall configuration", () => {
     const defaults = defaultUserConfig("/tmp/agent");
     expect((defaults.recall as { auto: unknown }).auto).toEqual({
       enabled: false,
-      maxConfirmed: 3,
+      maxConfirmed: 0,
       maxPending: 2,
       maxChars: 1200,
     });
@@ -60,9 +60,9 @@ describe("recall configuration", () => {
         Partial<{ maxConfirmed: number; maxPending: number; maxChars: number }>,
       ]
     > = [
-      [{ maxConfirmed: 11 }, { maxConfirmed: 3 }],
-      [{ maxConfirmed: -1 }, { maxConfirmed: 3 }],
-      [{ maxConfirmed: 1.5 }, { maxConfirmed: 3 }],
+      [{ maxConfirmed: 11 }, { maxConfirmed: 0 }],
+      [{ maxConfirmed: -1 }, { maxConfirmed: 0 }],
+      [{ maxConfirmed: 1.5 }, { maxConfirmed: 0 }],
       [{ maxPending: 11 }, { maxPending: 2 }],
       [{ maxChars: 199 }, { maxChars: 1200 }],
       [{ maxChars: 4001 }, { maxChars: 1200 }],
@@ -104,7 +104,7 @@ describe("recall configuration", () => {
     const config = loadConfig({ agentDir, cwd: root, readOnly: true });
     expect(config.recall.auto).toEqual({
       enabled: false,
-      maxConfirmed: 3,
+      maxConfirmed: 0,
       maxPending: 2,
       maxChars: 1200,
     });
@@ -138,7 +138,7 @@ describe("recall configuration", () => {
       type: "integer",
       minimum: 0,
       maximum: 10,
-      default: 3,
+      default: 0,
     });
     expect(schema.properties.recall.properties.auto.properties.maxPending).toMatchObject({
       type: "integer",
@@ -162,7 +162,7 @@ describe("recall configuration", () => {
       recall: typeof filled.value;
     };
     expect(written.recall).toEqual({
-      auto: { enabled: false, maxConfirmed: 3, maxPending: 2, maxChars: 1200 },
+      auto: { enabled: false, maxConfirmed: 0, maxPending: 2, maxChars: 1200 },
     });
   });
 });

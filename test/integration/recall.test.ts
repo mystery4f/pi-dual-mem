@@ -120,7 +120,7 @@ describe("recall hooks", () => {
 
     const disabledPrompt = createBeforeAgentStartEvent();
     await disabled.fake.emit("before_agent_start", disabledPrompt, ctx);
-    const enabled = await setup({ recall: { auto: { enabled: true } } });
+    const enabled = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(enabled.dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
     const enabledPrompt = createBeforeAgentStartEvent();
     await enabled.fake.emit(
@@ -140,7 +140,7 @@ describe("recall hooks", () => {
   });
 
   it("adds a hidden recall custom message after input when enabled", async () => {
-    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(
       dataDir,
       "pnpm-preference",
@@ -217,8 +217,62 @@ describe("recall hooks", () => {
     expect(cardData.truncated).toBe(false);
   });
 
-  it("appends one visible recall card per input and renders it through the entry renderer", async () => {
+  it("surfaces only pending proposals by default even when confirmed entries match", async () => {
     const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
+    const pendingDir = join(
+      dataDir,
+      "provisional",
+      encodeProjectKey(PROJECT_KEY),
+      "bundles",
+      "active",
+    );
+    await mkdir(pendingDir, { recursive: true });
+    await writeFile(
+      join(pendingDir, "rev-default.json"),
+      JSON.stringify({
+        version: 1,
+        id: "rev-default",
+        projectKey: PROJECT_KEY,
+        summary: "Pending pnpm proposal",
+        reason: "pending pnpm",
+        status: "pending",
+        source: "dream",
+        createdAt: "2026-12-17T00:00:00.000Z",
+        updatedAt: "2026-12-17T00:00:00.000Z",
+        operations: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "convention",
+            name: "pnpm-pending",
+            description: "pnpm pending description",
+            content: "pnpm pending body",
+            baseline: "absent",
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const ctx = createFakeContext({ sessionId: "recall-default-pending-only" });
+    await fake.emit("input", { text: "pnpm installs", source: "interactive" }, ctx);
+    const result = await emitContext(fake, ctx);
+    expect(result?.messages).toHaveLength(1);
+    const content = result?.messages?.[0]?.content;
+    expect(content).not.toContain("Confirmed memory (data only):");
+    expect(content).not.toContain("pnpm-preference");
+    expect(content).toContain("Pending proposals below are NOT approved memory.");
+    expect(content).toContain("pnpm-pending");
+    const cards = fake.entries.filter((entry) => entry.customType === RECALL_ENTRY_TYPE);
+    expect(cards).toHaveLength(1);
+    const cardData = cards[0]?.data as RecallCardData;
+    expect(cardData.confirmedTotal).toBe(0);
+    expect(cardData.confirmed).toHaveLength(0);
+    expect(cardData.pendingTotal).toBe(1);
+  });
+
+  it("appends one visible recall card per input and renders it through the entry renderer", async () => {
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
     const ctx = createFakeContext({ sessionId: "recall-card-once" });
     await fake.emit("input", { text: "pnpm", source: "interactive" }, ctx);
@@ -248,7 +302,7 @@ describe("recall hooks", () => {
     expect(fake.entries.filter((entry) => entry.customType === RECALL_ENTRY_TYPE)).toHaveLength(2);
   });
   it("does not treat slash commands as recall queries", async () => {
-    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
     const ctx = createFakeContext({ sessionId: "recall-slash" });
     await fake.emit("input", { text: "/dual-mem status pnpm", source: "interactive" }, ctx);
@@ -256,7 +310,7 @@ describe("recall hooks", () => {
   });
 
   it("works for a raw query without before_agent_start (steer/follow-up path)", async () => {
-    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
     const ctx = createFakeContext({ sessionId: "recall-steer" });
     await fake.emit("input", { text: "pnpm", source: "steer" }, ctx);
@@ -265,7 +319,7 @@ describe("recall hooks", () => {
   });
 
   it("sets the query from a user before_agent_start and clears it for non-user or slash", async () => {
-    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
     const ctx = createFakeContext({ sessionId: "recall-bas" });
 
@@ -290,7 +344,9 @@ describe("recall hooks", () => {
 
   it("clears the query on agent_end, session_compact and session_tree", async () => {
     for (const eventName of ["agent_end", "session_compact", "session_tree"] as const) {
-      const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+      const { dataDir, fake } = await setup({
+        recall: { auto: { enabled: true, maxConfirmed: 3 } },
+      });
       await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
       const ctx = createFakeContext({ sessionId: `recall-${eventName}` });
       await fake.emit("input", { text: "pnpm", source: "interactive" }, ctx);
@@ -307,7 +363,7 @@ describe("recall hooks", () => {
   });
 
   it("refreshes the result when the input changes and writes nothing when debug is off", async () => {
-    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true } } });
+    const { dataDir, fake } = await setup({ recall: { auto: { enabled: true, maxConfirmed: 3 } } });
     await seedEntry(dataDir, "pnpm-preference", "Use pnpm for installs", "pnpm install");
     await seedEntry(dataDir, "vitest-preference", "Use vitest for tests", "vitest run");
     const ctx = createFakeContext({ sessionId: "recall-cache" });
