@@ -91,6 +91,89 @@ describe("dual_mem tool cards", () => {
     expect(output).not.toContain('"scope"');
   });
 
+  it("labels the entry name and description on the upsert card", () => {
+    const call = text(
+      renderCall(
+        upsertTool,
+        {
+          scope: "global",
+          category: "preference",
+          name: "use pnpm",
+          description: "Package manager hint",
+          content: "Use pnpm for all package operations.",
+        },
+        80,
+      ),
+    );
+    expect(call).toContain("Name: use pnpm");
+    expect(call).toContain("Description: Package manager hint");
+    expect(call).not.toContain("Content:");
+
+    const details = {
+      ok: true,
+      location: "global",
+      category: "preference",
+      name: "use pnpm",
+      description: "Package manager hint",
+      action: "replaced",
+      message: "Updated",
+      content: "Use pnpm for all package operations.",
+      usage: 184,
+    };
+    const compact = text(renderResult(upsertTool, details, 80, false));
+    expect(compact).toContain("Updated");
+    expect(compact).toContain("Name: use pnpm");
+    expect(compact).toContain("Description: Package manager hint");
+    expect(compact).not.toContain("Content:");
+    expect(compact).not.toContain("Index usage:");
+
+    const expanded = text(renderResult(upsertTool, details, 80, true));
+    expect(expanded).toContain("Content: Use pnpm for all package operations.");
+    expect(expanded).toContain("Index usage: 184 characters");
+  });
+
+  it("omits the description line when the written entry has none and keeps the failure shape", () => {
+    const withoutDescription = text(
+      renderResult(
+        upsertTool,
+        {
+          ok: true,
+          location: "global",
+          category: "preference",
+          name: "use pnpm",
+          action: "added",
+          message: "Saved",
+          content: "Use pnpm for all package operations.",
+          usage: 184,
+        },
+        80,
+        false,
+      ),
+    );
+    expect(withoutDescription).toContain("Name: use pnpm");
+    expect(withoutDescription).not.toContain("Description:");
+
+    const failure = text(
+      renderResult(
+        upsertTool,
+        {
+          ok: false,
+          location: "global",
+          category: "preference",
+          name: "too long",
+          message: "The body is too long.",
+        },
+        80,
+        true,
+      ),
+    );
+    expect(failure).toContain("Not saved");
+    expect(failure).toContain("The body is too long.");
+    expect(failure).toContain("Reason: The body is too long.");
+    expect(failure).not.toContain("Name:");
+    expect(failure).not.toContain("Description:");
+  });
+
   it("shows domain:self when the domain is omitted or self, and the shared name when given", () => {
     const omitted = text(
       renderCall(
