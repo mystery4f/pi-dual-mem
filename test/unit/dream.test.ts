@@ -210,6 +210,21 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("Do not delete an entry only because it is unused or stale");
   });
 
+  it("states the new-session admission rule, destination sweep and llm-wiki boundary", () => {
+    const instructions = buildDreamInstructions();
+    expect(instructions).toContain("new-session test");
+    expect(instructions).toContain("llm-wiki");
+    expect(instructions).toContain("reason argument");
+    expect(instructions).toContain("Scope sweep every round");
+    expect(instructions).toContain("Never fabricate or pad a proposal");
+    expect(instructions).toContain("Never invent a proposal to fill a scope");
+    expect(instructions).toContain(
+      "never project-, product-, vendor- or business-line-specific subject knowledge",
+    );
+    expect(instructions).toContain("Work-mode feedback");
+    expect(instructions).toContain("workModeComplaints");
+  });
+
   it("prepends a round request outside the run header and is stable without one", () => {
     const base = buildDreamPrompt(promptInput());
     const requested = buildDreamPrompt(promptInput({ request: "focus on auth docs" }));

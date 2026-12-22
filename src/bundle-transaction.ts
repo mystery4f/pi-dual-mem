@@ -52,6 +52,11 @@ import {
   sortEntryRecords,
 } from "./entry-store.js";
 import { isMemoryCategory } from "./memory.js";
+import {
+  describeMemoryAdmissionViolation,
+  findMemoryAdmissionViolation,
+  MEMORY_ADMISSION_GUIDANCE,
+} from "./memory-admission.js";
 import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import { isRejectionCode, type RejectionInput, ReviewStore } from "./review-store.js";
 import {
@@ -348,6 +353,15 @@ async function simulateBundle(
   const touchedStores = new Map<string, SimulatedStore>();
   const normalizedOperations: BundleOperation[] = [];
 
+  const moveSourceLocations = new Map<string, Set<string>>();
+  for (const operation of operations) {
+    if (operation.action !== "delete") continue;
+    const name = normalizeBundleEntryName(operation.name);
+    const locations = moveSourceLocations.get(name) ?? new Set<string>();
+    locations.add(entryLocation(operation));
+    moveSourceLocations.set(name, locations);
+  }
+
   for (let index = 0; index < operations.length; index += 1) {
     const operation = operations[index] as BundleOperation | BundleOperationInput;
     const label = operationLabel(operation, index);
@@ -444,6 +458,19 @@ async function simulateBundle(
         return failure(valid.code, `Operation ${label}: ${valid.message}`);
       }
       const normalizedName = normalizeBundleEntryName(operation.name);
+      const sourceLocations = moveSourceLocations.get(normalizedName);
+      const location = entryLocation(operation);
+      const isMoveTarget =
+        sourceLocations !== undefined && [...sourceLocations].some((source) => source !== location);
+      if (mode === "propose" && !isMoveTarget) {
+        const admission = findMemoryAdmissionViolation(operation);
+        if (admission !== undefined) {
+          return failure(
+            "E_INVALID",
+            `Operation ${label}: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_GUIDANCE} Nothing was applied or staged.`,
+          );
+        }
+      }
       const normalized = normalizeEntryFields({
         name: operation.name,
         ...(operation.description === undefined ? {} : { description: operation.description }),

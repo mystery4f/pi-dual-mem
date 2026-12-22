@@ -1005,6 +1005,53 @@ describe("dream investigation tools", () => {
       getFinishedDreamResult(reportOnlyState, reportOnlyState.current as DreamRunInput),
     ).toEqual({ report: "Nothing to propose.", proposalBundles: [] });
   });
+  it("records bounded work-mode complaints without storing them as proposals", async () => {
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fakeProposalService().service,
+    };
+    const finished = await toolRunner(state)(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Nothing to propose.",
+      workModeComplaints: [
+        "Tool results truncated early.\nRaise the budget.",
+        "Too many mandatory checks.",
+        "Tool results truncated early.\nRaise the budget.",
+      ],
+    });
+    expect(finished.isError).toBeUndefined();
+    expect(textOf(finished)).toContain("Work-mode complaints recorded (2).");
+    expect(getFinishedDreamResult(state, state.current as DreamRunInput)).toEqual({
+      report: "Nothing to propose.",
+      proposalBundles: [],
+      workModeComplaints: [
+        "Tool results truncated early. Raise the budget.",
+        "Too many mandatory checks.",
+      ],
+    });
+
+    for (const bad of [
+      "not an array",
+      ["", "  "],
+      Array.from({ length: 6 }, (_, index) => `complaint ${index}`),
+      ["x".repeat(301)],
+      [42],
+      ["Use <dream_hint> style tags"],
+    ]) {
+      const invalidState: DreamToolState = {
+        current: input(),
+        proposals: fakeProposalService().service,
+      };
+      const refused = await toolRunner(invalidState)(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+        report: "Report.",
+        workModeComplaints: bad,
+      });
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toContain("workModeComplaints");
+      expect(
+        getFinishedDreamResult(invalidState, invalidState.current as DreamRunInput),
+      ).toBeUndefined();
+    }
+  });
   it("refuses staged proposals and finish when they match pending or refused bundles", async () => {
     for (const status of ["pending", "refused"] as const) {
       const fake = fakeProposalService();

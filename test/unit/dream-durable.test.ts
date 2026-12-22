@@ -1556,7 +1556,10 @@ describe("pi-durable dream adapter", () => {
       },
       {
         name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
-        args: { report: "Finished with one pending bundle." },
+        args: {
+          report: "Finished with one pending bundle.",
+          workModeComplaints: ["The finish tool lacks a schema hint."],
+        },
       },
     ];
     const base = fakeModels(() => validReply);
@@ -1591,6 +1594,7 @@ describe("pi-durable dream adapter", () => {
       expect(result.proposals).toEqual([]);
       expect(result.proposalBundles).toHaveLength(1);
       expect(result.proposalBundles?.[0]?.id).toBe("pending-bundle-1");
+      expect(result.workModeComplaints).toEqual(["The finish tool lacks a schema hint."]);
       expect(created).toHaveLength(1);
       expect(created[0]).toMatchObject({
         summary: "Runtime preferences",

@@ -437,6 +437,46 @@ describe("dual_mem_upsert", () => {
     expect(records.at(-1)).toMatchObject({ scope: "global", operation: "upsert" });
     expect(records.at(-1)?.domain).toBeUndefined();
   });
+  it("refuses session logs and dated notes before writing memory", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    for (const params of [
+      {
+        category: "gotcha",
+        name: "Record: gh TLS timeout",
+        content: "Retry gh once through the proxy when TLS hangs.",
+      },
+      {
+        category: "decision",
+        name: "TLS retry rule",
+        content: "2026-12-22 user confirmed: retry gh once through the proxy.",
+      },
+      {
+        category: "gotcha",
+        name: "TLS retry rule",
+        content: "证据：gh 请求超时后重试一次即可恢复。",
+      },
+      {
+        category: "workflow",
+        name: "TLS retry rule",
+        description: "This round confirmed the retry behavior",
+        content: "Retry gh once through the proxy when TLS hangs.",
+      },
+    ]) {
+      const result = await upsert?.execute("admission-1", params, undefined, undefined, ctx);
+      expect(result?.isError).toBe(true);
+      const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+      expect(text).toContain("E_ADMISSION");
+      expect(text).toContain("new-session test");
+      expect(text).toContain("llm-wiki");
+    }
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir).catch(() => []);
+    const entries =
+      keys[0] === undefined ? [] : await readdir(join(selfDir, keys[0], "entries")).catch(() => []);
+    expect(entries.filter((file) => file.endsWith(".md"))).toEqual([]);
+  });
 });
 
 describe("dual_mem_delete", () => {

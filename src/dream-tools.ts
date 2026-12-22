@@ -17,10 +17,13 @@ import {
 } from "./bundle-store.js";
 import type { CaptureRecord } from "./capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
+import { findUnsafeContent } from "./content-safety.js";
 import {
   DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
   DREAM_MAX_REASON_CHARS,
   DREAM_MAX_REPORT_CHARS,
+  DREAM_MAX_WORK_MODE_COMPLAINT_CHARS,
+  DREAM_MAX_WORK_MODE_COMPLAINTS,
   DREAM_PROPOSAL_TOOL_NAMES,
   DREAM_STALE_DAYS,
   DREAM_TOOL_NAMES,
@@ -92,6 +95,7 @@ interface StagedProposalGroup {
 interface FinishedDreamRun {
   readonly report: string;
   readonly bundles: readonly ProposalBundle[];
+  readonly workModeComplaints: readonly string[];
 }
 
 /** Per-run mutable tool state: staged proposal bundles, result budget and finish result. */
@@ -127,10 +131,22 @@ export function beginDreamToolRun(
 export function getFinishedDreamResult(
   state: DreamToolState,
   input: DreamRunInput,
-): { readonly report: string; readonly proposalBundles: readonly ProposalBundle[] } | undefined {
+):
+  | {
+      readonly report: string;
+      readonly proposalBundles: readonly ProposalBundle[];
+      readonly workModeComplaints?: readonly string[];
+    }
+  | undefined {
   const run = state.run;
   if (run === undefined || run.input !== input || run.finished === undefined) return undefined;
-  return { report: run.finished.report, proposalBundles: run.finished.bundles };
+  return {
+    report: run.finished.report,
+    proposalBundles: run.finished.bundles,
+    ...(run.finished.workModeComplaints.length === 0
+      ? {}
+      : { workModeComplaints: run.finished.workModeComplaints }),
+  };
 }
 
 /** Return staged proposal bundle keys when the run is still open with unpersisted groups. */
@@ -1013,6 +1029,31 @@ function optionalSummaryArg(value: unknown): string | undefined | { error: strin
   if (summary.length > 500) return { error: "summary must be <=500 characters." };
   return summary;
 }
+function parseWorkModeComplaints(value: unknown): readonly string[] | { error: string } {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value))
+    return { error: "workModeComplaints must be an array of strings when present." };
+  if (value.length > DREAM_MAX_WORK_MODE_COMPLAINTS) {
+    return {
+      error: `workModeComplaints must contain at most ${DREAM_MAX_WORK_MODE_COMPLAINTS} items.`,
+    };
+  }
+  const complaints: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") return { error: "workModeComplaints must contain only strings." };
+    const text = item.replace(/\s+/g, " ").trim();
+    if (text === "") return { error: "workModeComplaints items must be non-empty." };
+    if (text.length > DREAM_MAX_WORK_MODE_COMPLAINT_CHARS) {
+      return {
+        error: `workModeComplaints items must be <=${DREAM_MAX_WORK_MODE_COMPLAINT_CHARS} characters.`,
+      };
+    }
+    const unsafe = findUnsafeContent("workModeComplaints", text);
+    if (unsafe !== undefined) return { error: unsafe };
+    if (!complaints.includes(text)) complaints.push(text);
+  }
+  return complaints;
+}
 
 interface EntryScopeArgs {
   readonly scope: "global" | "domain";
@@ -1303,6 +1344,9 @@ async function finishDream(
   if (report.length > DREAM_MAX_REPORT_CHARS) {
     return textResult(`report must be <=${DREAM_MAX_REPORT_CHARS} characters.`, true);
   }
+  const complaintsArg = parseWorkModeComplaints(args.workModeComplaints);
+  if (isErrorBox(complaintsArg)) return textResult(complaintsArg.error, true);
+  const workModeComplaints = complaintsArg;
   const failures: string[] = [];
   for (const key of run.groupOrder) {
     const group = run.groups.get(key);
@@ -1350,7 +1394,7 @@ async function finishDream(
   }
   run.groups.clear();
   run.groupOrder.splice(0, run.groupOrder.length);
-  run.finished = { report, bundles };
+  run.finished = { report, bundles, workModeComplaints };
   const bundleLines =
     bundles.length === 0
       ? ["No proposal bundles were staged."]
@@ -1361,6 +1405,9 @@ async function finishDream(
   return textResult(
     [
       `Dream finished. Final report recorded (${report.length} characters).`,
+      ...(workModeComplaints.length === 0
+        ? []
+        : [`Work-mode complaints recorded (${workModeComplaints.length}).`]),
       `Pending proposal bundles (${bundles.length}):`,
       ...bundleLines,
       "These bundles stay pending until the user confirms them; nothing was applied.",
@@ -1826,7 +1873,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,
-      "Stage a pending upsert proposal in a transactional bundle: create a new entry or rewrite an existing entry with the same scope, domain and name. Only stages a pending candidate and preflight-validates it; never applies memory or config changes. Related operations share the same bundle name and summary.",
+      "Stage a pending upsert proposal in a transactional bundle: create a new entry or rewrite an existing entry with the same scope, domain and name. Only stages a pending candidate and preflight-validates it; never applies memory or config changes. Related operations share the same bundle name and summary. New entries must pass the new-session test and stay timeless: put the reusable rule or fact in name, description and content, keep dates, capture evidence, session narration and provenance out of those fields (provenance belongs only in reason), and skip logs, notes or timelines (those belong in llm-wiki).",
       Type.Object({
         scope: Type.String(),
         domain: Type.Optional(Type.String()),
@@ -1948,8 +1995,11 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.finishDream,
-      "Finish the dream run: validate all staged bundles, persist them as pending transactional bundles, record the final report, and return the bundle ids. Nothing is applied until the user confirms.",
-      Type.Object({ report: Type.String() }),
+      "Finish the dream run: validate all staged bundles, persist them as pending transactional bundles, record the final report (and optional workModeComplaints about workflow friction for the user's plugin maintenance; never stored as memory), and return the bundle ids. Nothing is applied until the user confirms.",
+      Type.Object({
+        report: Type.String(),
+        workModeComplaints: Type.Optional(Type.Array(Type.String())),
+      }),
       withInput(
         state,
         (input, args, run) => finishDream(state, input, args, run),

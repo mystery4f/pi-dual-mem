@@ -1374,4 +1374,86 @@ describe("bundle transactions", () => {
       expect(third.value.operations[0]).toMatchObject({ content: "third body" });
     }
   });
+  it("refuses new dated or log-shaped upsert proposals and leaves nothing pending", async () => {
+    const env = await setup();
+    const refused = await createBundleProposal(env.options, {
+      summary: "Dated note",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "Record gh retry workflow",
+          description: "工作流记录",
+          content: "Recorded on 2026-12-22: retry gh through the proxy once.",
+        },
+      ],
+    });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.code).toBe("E_INVALID");
+      expect(refused.message).toContain("new-session test");
+      expect(refused.message).toContain("reason argument");
+      expect(refused.message).toContain("llm-wiki");
+    }
+    expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
+  });
+
+  it("lets a relocation upsert carry an existing entry with old dated content", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({
+      name: "legacy-note",
+      type: "decision",
+      body: "2026-12-20 legacy decision body",
+    });
+    const moved = await createBundleProposal(env.options, {
+      summary: "Move legacy note to global",
+      operations: [
+        { action: "delete", scope: "domain", name: "legacy-note" },
+        {
+          action: "upsert",
+          scope: "global",
+          category: "decision",
+          name: "legacy-note",
+          content: "2026-12-20 legacy decision body",
+        },
+      ],
+    });
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    const confirmed = await confirmBundle(env.options, moved.value.id);
+    expect(confirmed.ok).toBe(true);
+    expect((await env.globalStore.read()).entries.map((entry) => entry.name)).toEqual([
+      "legacy-note",
+    ]);
+  });
+
+  it("keeps previously staged pending bundles confirmable after the admission gate", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Legacy pending bundle",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "Legacy dated entry",
+          content: "Always keep this convention.",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const path = env.bundleStore.activePath(env.projectKey, created.value.id);
+    const raw = JSON.parse(await readFile(path, "utf8")) as {
+      operations: { content?: string }[];
+    };
+    raw.operations[0] = {
+      ...raw.operations[0],
+      content: "2026-12-22 legacy pending content with a date.",
+    };
+    await writeFile(path, JSON.stringify(raw), "utf8");
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(true);
+  });
 });

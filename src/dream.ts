@@ -60,6 +60,8 @@ import { type RejectionFeedback, ReviewMigrationError, ReviewStore } from "./rev
 import { resolveActiveDomains } from "./session-domains.js";
 import { type UsageEntry, type UsageStore, usageKey } from "./usage.js";
 export const DREAM_MAX_REPORT_CHARS = 8_000;
+export const DREAM_MAX_WORK_MODE_COMPLAINTS = 5;
+export const DREAM_MAX_WORK_MODE_COMPLAINT_CHARS = 300;
 export const DREAM_MAX_CANDIDATES = 10;
 export const DREAM_MAX_REASON_CHARS = 200;
 export const DREAM_MAX_FINDINGS_PER_SECTION = 8;
@@ -309,6 +311,8 @@ export interface DreamExecutorResult {
   readonly proposals: readonly DreamProposal[];
   /** Pending bundles already persisted by the dream proposal tools. */
   readonly proposalBundles?: readonly ProposalBundle[];
+  /** Optional workflow friction complaints surfaced to the user in the report, never stored as memory. */
+  readonly workModeComplaints?: readonly string[];
   /** Operator steers admitted during the run, with whether each landed before the answer. */
   readonly steers?: readonly DreamSteerOutcome[];
 }
@@ -428,6 +432,7 @@ export interface DreamRunReport {
   readonly unreadable?: number;
   readonly warnings: readonly string[];
   readonly error?: string;
+  readonly workModeComplaints?: readonly string[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -576,7 +581,7 @@ export function buildDreamInstructions(): string {
     "",
     "## Memory model and placement",
     "Memory model: the global library holds cross-project facts and preferences that hold in every project on every machine; the self library holds facts about this specific project; shared domains are subject-area libraries shared across repositories.",
-    'Placement rules: propose global for universal durable preferences and conventions; self (scope "domain" without a domain) for project-specific architecture, gotchas, workflows or decisions; an active shared domain for cross-project subject-area knowledge. Defined shared domains that are inactive in this project are listed for awareness only: they are not readable or writable proposal targets and can only be proposed as pending later, never written directly. New shared domains cannot be targeted directly: stage dream_propose_create_domain in the same bundle as any entries for that new domain.',
+    'Placement rules: propose global only for universal durable preferences and conventions that hold in every project on every machine (never project-, product-, vendor- or business-line-specific subject knowledge); self (scope "domain" without a domain) for project-specific architecture, gotchas, workflows or decisions; an active shared domain for cross-project subject-area knowledge that matches its description. Defined shared domains that are inactive in this project are listed for awareness only: they are not readable or writable proposal targets and can only be proposed as pending later, never written directly. New shared domains cannot be targeted directly: stage dream_propose_create_domain in the same bundle as any entries for that new domain.',
     "Repository docs (README, AGENTS.md, docs, ADRs) exist to enforce the rule against memorizing documented facts.",
     "",
     "## Tool contract",
@@ -602,20 +607,27 @@ export function buildDreamInstructions(): string {
     "- For a merge, use dream_propose_merge to stage the merged upsert and the deletes for the redundant entries in one bundle, or stage one dream_propose_upsert plus a dream_propose_delete for each source in the same bundle; each bundle is confirmed as a whole by the user.",
     "- dream_propose_move stages a delete of the existing source plus an upsert at the target in one bundle. dream_propose_create_domain and dream_propose_update_domain stage shared-domain definition changes only; they never modify config directly.",
     "- Do not propose secrets, passwords, tokens, API keys, or ephemeral task details.",
-    "- Memory admission: only propose new entries that capture durable, reusable, non-obvious knowledge (a stable preference or convention, a gotcha, a decision with its reason, or an architecture fact). Do not propose new entries already stated in repository docs, ADRs, code, README, or AGENTS.md; memory is not a documentation index.",
-    "- Never propose repository changelog or status content: commit hashes or commit messages, issue or PR status/numbers, config migration logs, release or version notes, pure documentation/ADR pointers, recent-work summaries, or temporary task state.",
-    "- Every new-entry upsert must be grounded in concrete T0 capture evidence and include a concise reason explaining why it is durable and not already covered by repository docs; if nothing qualifies, do not propose new entries.",
+    "- Memory admission (new-session test): imagine a fresh session that never saw this conversation, captures or repository history. Propose a new entry only when reading it would make that session act correctly or avoid a known pitfall; if the content mainly records what happened, what the user said, what was verified or what changed in this session, skip it. Session logs, work notes, timelines, changelogs and evidence narratives belong in llm-wiki or another note store, never in memory.",
+    '- Every new-entry upsert must pass the new-session test and be timeless: write the reusable rule or fact itself in name, description and content, in the language the next session reads. Keep calendar dates, capture record ids, commit or issue numbers, session narration (for example "User confirmed...", "This round...", "Evidence:") and provenance out of entry fields; put provenance and capture evidence only in the reason argument. Never label a name with note-taking verbs such as "Record...", "Note:" or "Log:", and never paste an evidence section into content.',
+    "- Scope sweep every round: explicitly consider all three destinations — global, each active shared domain, and self — and propose every admissible candidate you find in the right one. Do not put project-, product-, vendor- or business-line-specific subject knowledge in global: it belongs in self or a matching shared domain. Never fabricate or pad a proposal to fill a destination; when a destination has no qualifying entry, state that in the report and why.",
     "- Rewrite or update an existing entry when its durable behavior, rule, or decision changed, or when its content is unclear, duplicated, or too long; never for a doc path, commit, or status change alone.",
     "- Curate existing memory: merge duplicate or overlapping entries into one entry with dream_propose_merge; rewrite an existing entry in place with dream_propose_upsert using its exact scope, domain and name; delete obsolete entries with dream_propose_delete.",
-    "- Merge and rewrite proposals are grounded in the existing entries they replace, not in T0 captures; carry every durable fact from the merged entries into the merged content and name the merged entries in reason.",
+    "- Merge and rewrite proposals are grounded in the existing entries they replace, not in T0 captures; carry every durable fact from the merged entries into the merged content and name the merged entries in reason. Merged and rewritten entry fields must also pass the new-session test: strip session dates and evidence narratives while keeping every durable fact.",
     "- Do not delete an entry only because it is unused or stale; delete only duplicates, obsolete facts, or content already stated in repository docs.",
     "- Provisional candidates already in the pool (pending or refused) are visible through dream_list_candidates; do not propose the same signature again. Refused candidates are negative examples: do not propose the same or a near-identical update again, especially status or changelog updates.",
     "- Recent user rejections and policy refusals are visible through dream_list_candidates as negative examples: user-rejected means the user declined the proposal; policy-refused means validation or safety blocked it. Do not repeat their signatures or near-identical proposals; only adjust when the rejection note names a specific fix.",
     "",
+    "## Work-mode feedback",
+    "- You have a channel to complain about your own working mode: pass workModeComplaints (an optional array of up to 5 short strings) to dream_finish_dream alongside report.",
+    "- Use it for concrete obstacles you hit during this run: misleading or missing instructions, tool schemas or limits, truncated results or budgets, context or turn constraints, confusing data layout, or steps that made good proposals harder. Name the obstacle and what would make the job easier.",
+    "- Work-mode complaints are written only to the run report and shown to the user for plugin maintenance; they are never stored as memory and never replace proposals. Do not include memory text, user content, captures or secrets; omit the field when the run went smoothly.",
+    "",
     "## Output contract",
     "- Finish by calling dream_finish_dream({ report }) with the final markdown report; it records the report and persists every staged bundle as pending.",
     `- report must be a non-empty markdown string of at most ${DREAM_MAX_REPORT_CHARS} characters.`,
+    "- Pass optional workModeComplaints alongside report when you hit workflow friction; it does not change the proposal path.",
     "- If nothing qualifies, still call dream_finish_dream with a report stating what you checked and why nothing qualified.",
+    "- In the report, account for every destination separately (global, each active shared domain, self): say what you proposed there or why nothing qualified. Never invent a proposal to fill a scope.",
     "- Your final answer must be the dream_finish_dream call itself: never replace it with a prose summary or a plain-text reply, and never write prose before calling it.",
   ].join("\n");
 }
@@ -1130,6 +1142,7 @@ function buildReportFile(input: {
   findings: DreamDeterministicFindings;
   report: string;
   notes: readonly string[];
+  workModeComplaints?: readonly string[];
 }): string {
   const lines: string[] = [];
   lines.push(`# Dream report — ${input.timestamp}`);
@@ -1156,6 +1169,12 @@ function buildReportFile(input: {
   lines.push("");
   lines.push(input.report);
   lines.push("");
+  if (input.workModeComplaints !== undefined && input.workModeComplaints.length > 0) {
+    lines.push("## Work mode complaints");
+    lines.push("");
+    for (const complaint of input.workModeComplaints) lines.push(`- ${complaint}`);
+    lines.push("");
+  }
   lines.push("## Candidates");
   lines.push("");
   lines.push(...(input.notes.length > 0 ? input.notes.map((note) => `- ${note}`) : ["- (none)"]));
@@ -2259,6 +2278,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     );
     const backlogWarning = formatPendingBacklogWarningForCount(pendingSummary.total, maxPending);
     if (backlogWarning !== undefined) warnings.push(backlogWarning);
+    const workModeComplaints = result.workModeComplaints ?? [];
     const reportText = buildReportFile({
       timestamp,
       modelLabel: options.modelLabel,
@@ -2271,6 +2291,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       libraries,
       findings,
       report: result.report,
+      workModeComplaints,
       notes,
     });
     const reportDir = join(config.dataDir, "dreams");
@@ -2397,7 +2418,10 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
             runSteers.some((steer) => !steer.placed)
               ? `, ${runSteers.filter((steer) => !steer.placed).length} carried to the next round`
               : ""
-          }.`);
+          }.`) +
+      (workModeComplaints.length === 0
+        ? ""
+        : ` Work mode complaints (${workModeComplaints.length}): ${truncateJournalText(workModeComplaints[0] ?? "", 160)}${workModeComplaints.length > 1 ? " ..." : ""}`);
     const journalWarning = await writeJournal(
       {
         at: timestamp,
@@ -2454,6 +2478,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       remaining,
       unreadable: snapshot.unreadable,
       warnings,
+      ...(workModeComplaints.length === 0 ? {} : { workModeComplaints }),
     };
   } catch (error) {
     if (!isAbortError(error)) throw error;

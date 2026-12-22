@@ -103,6 +103,8 @@ describe("global memory injection", () => {
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
       "never save a log entry",
     );
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain("new-session test");
+    expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain("llm-wiki");
     expect(event.systemPromptOptions.sections["dual-mem-guidance"]).toContain(
       "Subject knowledge never goes to global",
     );

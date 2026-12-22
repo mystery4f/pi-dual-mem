@@ -16,6 +16,11 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import type { EntryStore } from "../entry-store.js";
 import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
+import {
+  describeMemoryAdmissionViolation,
+  findMemoryAdmissionViolation,
+  MEMORY_ADMISSION_GUIDANCE,
+} from "../memory-admission.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
 import type { ProvenanceStore } from "../provenance.js";
@@ -83,18 +88,18 @@ const UpsertParameters = Type.Object({
   name: Type.String({
     maxLength: 120,
     description:
-      'A short, unique name for the entry; it locates the entry file and appears in the injected index line, e.g. "rtk lint runs in two steps".',
+      'A short, unique name for the entry; it locates the entry file and appears in the injected index line, e.g. "rtk lint runs in two steps". State the fact, not a note-taking label such as Record, Note or Log.',
   }),
   content: Type.String({
     maxLength: 4000,
     description:
-      "The entry body: a distilled, atomic fact worth carrying across sessions, up to 4,000 characters. No transient conversation filler.",
+      "The entry body: a timeless, atomic, distilled fact worth carrying across sessions, up to 4,000 characters. State the reusable rule or fact itself; no calendar dates, session narration, evidence sections, provenance, transient filler or note-taking labels (logs, notes and timelines belong in llm-wiki).",
   }),
   description: Type.Optional(
     Type.String({
       maxLength: 200,
       description:
-        "Optional one-line description shown in the injected index after the name; defaults to the first sentence of the body.",
+        "Optional one-line description shown in the injected index after the name; defaults to the first sentence of the body. It must also pass the new-session test and stay timeless, with no dates or session narration.",
     }),
   ),
 });
@@ -104,7 +109,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     name: "dual_mem_upsert",
     label: "Save memory",
     description:
-      "Save or update a long-term memory entry. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring.",
+      "Save or update a long-term memory entry. Before writing, apply the new-session test: a fresh session that never saw this conversation or repository history must benefit by acting correctly or avoiding a known pitfall. Memory is not a log, note or timeline (those belong in llm-wiki or another note store), and name, description and content must state the timeless fact without calendar dates, capture, commit or issue ids, session narration, provenance or note-taking labels. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring.",
     parameters: UpsertParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -229,6 +234,17 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           location,
           params.category,
           `Memory writes are disabled for this library (writePolicy=off). The memory was unchanged.`,
+          undefined,
+          params.name,
+          params.content,
+        );
+      }
+      const admission = findMemoryAdmissionViolation(params);
+      if (admission !== undefined) {
+        return failureResult(
+          location,
+          params.category,
+          `Memory refused [E_ADMISSION]: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_GUIDANCE}`,
           undefined,
           params.name,
           params.content,

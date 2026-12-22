@@ -474,4 +474,50 @@ describe("dream proposal tools with bundle backend", () => {
     expect(pending[0]?.operations[0]).toMatchObject({ content: "Modified content." });
     expect((await env.bundleStore.get("project-a", target.id))?.status).toBe("refused");
   });
+  it("refuses dated log proposals but stages a timeless rewrite whose provenance stays in reason", async () => {
+    const env = await setup();
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+
+    const refused = await proposeUpsert({
+      scope: "domain",
+      category: "preference",
+      name: "记录 pending 面板配色偏好",
+      description: "2026-12-22 用户逐轮确认的面板配色口径",
+      content: "证据：2026-12-22 用户逐轮确认 pending 面板只用一种强调色。",
+      reason: "Captured during this round.",
+      bundle: "panel-preference",
+    });
+    expect(refused.isError).toBe(true);
+    const refusedText = textOf(refused);
+    expect(refusedText).toContain("E_INVALID");
+    expect(refusedText).toContain("new-session test");
+    expect(refusedText).toContain("reason argument");
+    expect(refusedText).toContain("llm-wiki");
+    expect(refusedText).toContain("Nothing was applied or staged");
+    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+
+    const accepted = await proposeUpsert({
+      scope: "domain",
+      category: "preference",
+      name: "Pending panel uses a single accent color",
+      description: "Pending review panel color constraint",
+      content:
+        "The pending review panel uses one accent color plus default text colors; it does not color-code scopes or actions.",
+      reason: "2026-12-22 用户逐轮确认；证据见本会话。",
+      bundle: "panel-preference",
+    });
+    expect(accepted.isError).toBeUndefined();
+    const finished = await finish({
+      report: "Proposed the timeless panel preference; logs stayed out of memory.",
+    });
+    expect(finished.isError).toBeUndefined();
+    const pending = await env.bundleStore.listPending("project-a");
+    expect(pending).toHaveLength(1);
+    expect(pending[0]?.operations[0]).toMatchObject({
+      name: "Pending panel uses a single accent color",
+      reason: "2026-12-22 用户逐轮确认；证据见本会话。",
+    });
+  });
 });

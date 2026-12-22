@@ -507,6 +507,9 @@ export async function openDurableDreamRuntime(
           report: finishedResult.report,
           proposals: [],
           proposalBundles: finishedResult.proposalBundles,
+          ...(finishedResult.workModeComplaints === undefined
+            ? {}
+            : { workModeComplaints: finishedResult.workModeComplaints }),
           ...(steers.length === 0 ? {} : { steers }),
         };
       }
