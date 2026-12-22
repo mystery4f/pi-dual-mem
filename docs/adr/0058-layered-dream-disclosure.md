@@ -1,5 +1,7 @@
 # ADR-0058 — Layered dream disclosure: run header, tool-only output and per-round reset
 
+Status: implemented; the per-round reset part is superseded by ADR-0060 (continuous dream conversation with automatic compaction and manual reset). Layered disclosure and tool-only output remain in force.
+
 ## Background
 
 ADR-0050 and ADR-0056 reduced the dream prompt by previewing captures and trimming the library index in `<memory-data>`, but every round still embedded the whole scan-window payload and the full memory index. That payload grows with the number of captures, entries and candidates, and stale session context could carry data from a previous round into the next. The dream model could also finish with legacy JSON or plain text instead of the tool contract, and the two prompt modes (`tools: false` / `tools: true`) kept a second output path that no real round uses.

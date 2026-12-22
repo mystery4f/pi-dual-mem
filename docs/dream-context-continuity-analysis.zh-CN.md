@@ -1,7 +1,7 @@
 # 做梦上下文连续性分析（#63）
 
 日期：2026-12-20
-状态：已按方案 2 实现（issue #65，2026-12-20）；见 ADR-0039。
+状态：已按方案 2 实现（issue #65，2026-12-20）；后被 ADR-0060 取代（方案 1 的连续会话 + 自动 compaction + 手动 `/dual-mem dream-reset` 成为默认行为）。本文保留为历史分析，方案 2 的 per-round reset 行为不再生效。
 关联 issue：<https://github.com/mystery4f/pi-dual-mem/issues/63>
 
 ## 结论

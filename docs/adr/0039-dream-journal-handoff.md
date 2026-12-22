@@ -1,6 +1,6 @@
 # ADR-0039 — 做梦轮次之间的确定性 journal handoff
 
-状态：已实现（issue #65，2026-12-20）
+状态：已实现（issue #65，2026-12-20）；每轮重置与每轮注入 handoff 的行为已被 ADR-0060 取代（连续会话 + 自动 compaction + 手动 `/dual-mem dream-reset`），本文其余决定仍有效。
 
 ## 背景
 
