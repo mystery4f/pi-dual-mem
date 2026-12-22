@@ -26,8 +26,8 @@ root="$(git rev-parse --show-toplevel)"
 cd "$root"
 
 if [ ! -x "node_modules/.bin/vitest" ]; then
-  echo "pre-commit: node_modules is missing; run npm ci first. Skipping the gates." >&2
-  exit 0
+  echo "pre-commit: node_modules is missing or incomplete; run npm ci first. The gates did not run, so the commit was not created." >&2
+  exit 1
 fi
 
 tree="$(git write-tree)"
