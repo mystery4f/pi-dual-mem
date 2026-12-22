@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-22T13:44:43.954Z",
+  "last_updated": "2026-12-22T13:55:23.913Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -25,6 +25,15 @@
       "category": "gotcha",
       "status": "insight",
       "slug": "aihead-hc-worker-must-report-to-parent",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
+    },
+    "sources/context-mode-folds-codemode-large-output": {
+      "type": "source",
+      "title": "context-mode folds bash and codemode output over ~4KB",
+      "category": "tooling",
+      "status": "insight",
+      "slug": "context-mode-folds-codemode-large-output",
       "created": "2026-12-22",
       "updated": "2026-12-22"
     },
@@ -990,6 +999,22 @@
       "created": "2026-12-22",
       "updated": "2026-12-22"
     },
+    "sources/obs-2026-12-22-expanded-panel-cards-draw-an-inner-border": {
+      "type": "source",
+      "title": "Observation: Expanded panel cards draw an inner border",
+      "tags": [
+        "pi-dual-mem",
+        "widget",
+        "panel"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-22-expanded-panel-cards-draw-an-inner-border",
+      "relevance": "medium",
+      "observed_at": "2026-12-22T13:53:55.862Z",
+      "source_context": "pi-dual-mem panel widget inner border",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
+    },
     "sources/obs-2026-12-22-pending-面板单色样式定案": {
       "type": "source",
       "title": "Observation: pending 面板单色样式定案",
@@ -1111,6 +1136,15 @@
       "slug": "pi-dual-mem-pending-panel-test-driver",
       "created": "2026-12-18",
       "updated": "2026-12-18"
+    },
+    "sources/pi-dual-mem-widget-layout-capture-folded-inner-border": {
+      "type": "source",
+      "title": "pi-dual-mem widget layout: capture on folded line, inner border on expanded cards",
+      "category": "ui",
+      "status": "insight",
+      "slug": "pi-dual-mem-widget-layout-capture-folded-inner-border",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
     },
     "sources/pi-dual-mem-windows-ci-flaky-c395eef": {
       "type": "source",

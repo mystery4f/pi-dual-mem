@@ -7,6 +7,7 @@
 - [[sources/adr-extend-existing-decision-for-small-config-extension]] — 小延伸只补原 ADR，不单开 ADR *(created: 2026-12-17)*
 - [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
 - [[sources/aihead-hc-worker-must-report-to-parent]] — aihead hc worker must be told to hc send parent *(created: 2026-12-22)*
+- [[sources/context-mode-folds-codemode-large-output]] — context-mode folds bash and codemode output over ~4KB *(created: 2026-12-22)*
 - [[sources/git-push-gh-credential-helper-stale-path]] — git push 失败：gh credential helper 指向旧 mise 路径 *(created: 2026-12-18)*
 - [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
@@ -65,6 +66,7 @@
 - [[sources/obs-2026-12-21-pi-dual-mem-dream-say-合入-main-pr-83-adr-0055]] — Observation: pi-dual-mem dream-say 合入 main（PR #83，ADR-0055） *(created: 2026-12-21)*
 - [[sources/obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本]] — Observation: stignore 排除 dream 运行时状态，清 36 份冲突副本 *(created: 2026-12-21)*
 - [[sources/obs-2026-12-22-added-dual-mem-memory-interactive-panel]] — Observation: Added /dual-mem memory interactive panel *(created: 2026-12-22)*
+- [[sources/obs-2026-12-22-expanded-panel-cards-draw-an-inner-border]] — Observation: Expanded panel cards draw an inner border *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-pending-面板单色样式定案]] — Observation: pending 面板单色样式定案 *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi]] — Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line]] — Observation: Status widget capture stats moved to folded line *(created: 2026-12-22)*
@@ -76,6 +78,7 @@
 - [[sources/pi-dual-mem-model-collector-config-and-process]] — pi-dual-mem model collector config and process constraints *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-multi-session-pending-design]] — 多会话待确认项设计：共享候选与会话本地项 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-pending-panel-test-driver]] — pi-dual-mem pending 面板集成测试驱动要点 *(created: 2026-12-18)*
+- [[sources/pi-dual-mem-widget-layout-capture-folded-inner-border]] — pi-dual-mem widget layout: capture on folded line, inner border on expanded cards *(created: 2026-12-22)*
 - [[sources/pi-dual-mem-windows-ci-flaky-c395eef]] — pi-dual-mem Windows CI remains flaky across adjacent commits *(created: 2026-12-22)*
 - [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
@@ -89,4 +92,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-22T13:44:43.954Z* | *Total pages: 80*
+*Last updated: 2026-12-22T13:55:23.913Z* | *Total pages: 83*

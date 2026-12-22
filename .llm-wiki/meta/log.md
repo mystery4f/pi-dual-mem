@@ -245,3 +245,12 @@
 ## [2026-12-22T13:44:43.930Z] observe
 - slug: "obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line", title: "Status widget capture stats moved to folded line", relevance: "medium"
 
+## [2026-12-22T13:53:55.864Z] observe
+- slug: "obs-2026-12-22-expanded-panel-cards-draw-an-inner-border", title: "Expanded panel cards draw an inner border", relevance: "medium"
+
+## [2026-12-22T13:55:18.563Z] retro
+- slug: "context-mode-folds-codemode-large-output", title: "context-mode folds bash and codemode output over ~4KB", category: "tooling"
+
+## [2026-12-22T13:55:23.897Z] retro
+- slug: "pi-dual-mem-widget-layout-capture-folded-inner-border", title: "pi-dual-mem widget layout: capture on folded line, inner border on expanded cards", category: "ui"
+

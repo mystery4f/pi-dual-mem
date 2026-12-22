@@ -79,3 +79,6 @@
 {"slug":"aihead-hc-worker-must-report-to-parent","title":"aihead hc worker must be told to hc send parent","category":"gotcha","timestamp":"2026-12-22T13:27:54.022Z","kind":"retro"}
 {"slug":"pi-dual-mem-windows-ci-flaky-c395eef","title":"pi-dual-mem Windows CI remains flaky across adjacent commits","category":"bugfix","timestamp":"2026-12-22T13:28:01.286Z","kind":"retro"}
 {"slug":"obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line","title":"Status widget capture stats moved to folded line","relevance":"medium","timestamp":"2026-12-22T13:44:43.930Z","kind":"observe"}
+{"slug":"obs-2026-12-22-expanded-panel-cards-draw-an-inner-border","title":"Expanded panel cards draw an inner border","relevance":"medium","timestamp":"2026-12-22T13:53:55.864Z","kind":"observe"}
+{"slug":"context-mode-folds-codemode-large-output","title":"context-mode folds bash and codemode output over ~4KB","category":"tooling","timestamp":"2026-12-22T13:55:18.563Z","kind":"retro"}
+{"slug":"pi-dual-mem-widget-layout-capture-folded-inner-border","title":"pi-dual-mem widget layout: capture on folded line, inner border on expanded cards","category":"ui","timestamp":"2026-12-22T13:55:23.897Z","kind":"retro"}
