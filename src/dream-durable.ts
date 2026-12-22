@@ -394,7 +394,6 @@ export async function openDurableDreamRuntime(
         computeDreamToolResultBudget(contextWindow, promptChars),
       );
       onStage?.("provider");
-      onStage?.("provider");
       const waitForAnswer = async (conversation: Conversation) => {
         throwIfDreamAborted(signal);
         const submission = await conversation.submit({ type: "input", content: prompt }, context);
