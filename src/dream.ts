@@ -365,6 +365,8 @@ export interface DreamRunRuntime {
   readonly journalStore?: DreamJournalStore;
   /** Append operator input to the live run; rejects with ConversationIdle when idle. */
   steer?(text: string): Promise<void>;
+  /** Start a clean conversation without a handoff; false when the project has none yet. */
+  resetConversation?(): Promise<boolean>;
   close?(): Promise<void>;
 }
 

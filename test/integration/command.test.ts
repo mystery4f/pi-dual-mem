@@ -260,6 +260,7 @@ describe("/dual-mem argument completion", () => {
         "pending",
         "dream-run",
         "dream-retry",
+        "dream-reset",
         "dream-view",
         "config",
         "config-fill",
@@ -276,10 +277,20 @@ describe("/dual-mem argument completion", () => {
     expect(values("zz")).toEqual([]);
   });
 
-  it("lists dream-retry in the command usage text", async () => {
+  it("lists dream-retry and dream-reset in the command usage text", async () => {
     const { fake, ctx } = await setup();
     const message = await runCommand(fake, ctx, "unknown-subcommand");
     expect(message).toContain("/dual-mem dream-retry");
+    expect(message).toContain("/dual-mem dream-reset");
+  });
+
+  it("rejects dream-reset arguments with usage and no reset notification", async () => {
+    const { fake, ctx } = await setup();
+    const message = await runCommand(fake, ctx, "dream-reset extra");
+    expect(message).toContain("Usage: /dual-mem dream-reset (no arguments)");
+    expect(ctx.testUi.notifications.filter((item) => item.message.includes("reset"))).toHaveLength(
+      1,
+    );
   });
 });
 

@@ -96,6 +96,7 @@ export function fakeDreamRuntimeOpener(
     readonly journalStore?: DreamJournalStore;
     readonly onOpen?: () => void;
     readonly onClose?: () => void;
+    readonly resetConversation?: () => boolean | Promise<boolean>;
   } = {},
 ): (options: DurableDreamRuntimeOptions) => Promise<DurableDreamRuntime> {
   const checkpointStore = options.checkpointStore ?? memoryDreamCheckpointStore();
@@ -106,6 +107,7 @@ export function fakeDreamRuntimeOpener(
       executor: scriptedDreamExecutor(complete),
       checkpointStore,
       journalStore,
+      resetConversation: async () => (await options.resetConversation?.()) ?? false,
       steer: async () => {
         const error = new Error("Conversation idle");
         error.name = "ConversationIdle";

@@ -337,6 +337,7 @@ describe("/dual-mem dream-view", () => {
       "dream-run",
       "dream-say",
       "dream-retry",
+      "dream-reset",
       "dream-view",
     ]);
   });

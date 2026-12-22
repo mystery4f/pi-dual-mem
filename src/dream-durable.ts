@@ -118,6 +118,8 @@ export interface DurableDreamRuntime {
   readonly progressRecord?: DreamProgressRecord;
   /** Append operator input to the live run; throws ConversationIdle when idle. */
   steer(text: string): Promise<void>;
+  /** Start a clean conversation without a handoff; false when the project has none yet. */
+  resetConversation(): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -284,7 +286,6 @@ export async function openDurableDreamRuntime(
             cacheRetention: options.cacheRetention ?? "short",
             timeoutMs: DREAM_DURABLE_TIMEOUT_MS,
           },
-          compaction: { enabled: false },
         },
       },
       context,
@@ -326,7 +327,7 @@ export async function openDurableDreamRuntime(
       tools: [...dreamTools.tools],
       modelTools: [...dreamTools.tools],
       instructions,
-      compaction: { enabled: false },
+      compaction: { enabled: true },
       maxTurns: options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS,
     };
 
@@ -358,12 +359,24 @@ export async function openDurableDreamRuntime(
         return conversation;
       }
       // On reopen, pi-durable resume() can replay an unfinished run from before a crash.
-      // Abort first so the stale run is cancelled and the conversation goes idle before reset.
+      // Abort first so the stale run is cancelled, then configure (which upgrades an
+      // older compaction-disabled policy) and append to the same conversation.
       await conversation.abort(context);
       await conversation.configure(agentConfig, context);
-      await conversation.reset(handoff, context);
       await conversation.waitForIdle(context);
       return conversation;
+    };
+    const resetConversation = async (): Promise<boolean> => {
+      const document = await readDoc();
+      const existingId = document.projects[options.projectKey];
+      if (typeof existingId !== "number") return false;
+      const conversation = await harness.conversation(existingId as ConversationId, context);
+      if (conversation === undefined) return false;
+      await conversation.abort(context);
+      await conversation.configure(agentConfig, context);
+      await conversation.reset(undefined, context);
+      await conversation.waitForIdle(context);
+      return true;
     };
 
     let liveSteer: ((text: string) => Promise<void>) | undefined;
@@ -631,6 +644,7 @@ export async function openDurableDreamRuntime(
         }
         await liveSteer(text);
       },
+      resetConversation,
       close: async () => {
         await commitTail;
         await harness.close(context);

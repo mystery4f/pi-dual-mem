@@ -2,7 +2,7 @@ import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Context } from "@earendil-works/chord/context";
-import type { CommitOptions, Tx } from "@earendil-works/pi-durable";
+import type { CommitOptions, JsonObject, Tx } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
   BundleOperation,
@@ -505,6 +505,87 @@ function conversationOrderLoader(log: string[]): (specifier: string) => Promise<
     throw new Error(`Unexpected durable module: ${specifier}`);
   };
 }
+type TestRuntimeDoc = JsonObject & {
+  projects: Record<string, number>;
+  checkpoints: Record<string, never>;
+  journal: Record<string, never>;
+};
+
+function runtimeDocToken(durable: typeof import("@earendil-works/pi-durable")) {
+  return durable.defineDoc<TestRuntimeDoc>({
+    kind: "pi-dual-mem.dream-runtime",
+    version: 1,
+    scope: "session",
+    initial: () => ({ projects: {}, checkpoints: {}, journal: {} }),
+    checkpointWhen: () => false,
+  });
+}
+
+async function readPersistedAgentState(
+  directory: string,
+  models: unknown,
+): Promise<Record<string, unknown> | undefined> {
+  const durable = await import("@earendil-works/pi-durable");
+  const jsonl = await import("@earendil-works/pi-durable/storage/jsonl/node");
+  const chord = await import("@earendil-works/chord/context");
+  const context = chord.BACKGROUND_CONTEXT;
+  const storage = await jsonl.openNodeJsonlStorage(directory, context);
+  try {
+    const harness = await durable.Harness.open(
+      storage,
+      { models: models as never, registry: durable.createRegistry() },
+      context,
+    );
+    const doc = (await harness.snapshot(runtimeDocToken(durable), context)) as
+      | TestRuntimeDoc
+      | undefined;
+    const conversationId = doc?.projects.project;
+    if (typeof conversationId !== "number") return undefined;
+    return (await harness.snapshot(durable.AgentDoc, conversationId as never, context)) as
+      | Record<string, unknown>
+      | undefined;
+  } finally {
+    await storage.close(context);
+  }
+}
+
+async function seedDisabledConversation(directory: string, models: unknown): Promise<void> {
+  const durable = await import("@earendil-works/pi-durable");
+  const jsonl = await import("@earendil-works/pi-durable/storage/jsonl/node");
+  const chord = await import("@earendil-works/chord/context");
+  const context = chord.BACKGROUND_CONTEXT;
+  const storage = await jsonl.openNodeJsonlStorage(directory, context);
+  try {
+    const harness = await durable.Harness.open(
+      storage,
+      { models: models as never, registry: durable.createRegistry() },
+      context,
+    );
+    const conversation = await harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: "fake", modelId: "m" },
+          thinkingLevel: "off",
+          extensions: [],
+          tools: [],
+          modelTools: [],
+          instructions: "",
+          compaction: { enabled: false },
+          maxTurns: 1,
+        },
+      },
+      context,
+    );
+    const token = runtimeDocToken(durable);
+    await harness.commit(async (tx: Tx) => {
+      const current = await tx.doc(token);
+      current.projects.project = Number(conversation.id);
+    }, context);
+  } finally {
+    await storage.close(context);
+  }
+}
 
 describe("pi-durable dream adapter", () => {
   const roots: string[] = [];
@@ -705,10 +786,14 @@ describe("pi-durable dream adapter", () => {
       ]);
       expect(seen.at(-1)?.outcome).toBe("completed");
       expect(seen.some((progress) => progress.outcome === "failed")).toBe(false);
+      expect(fake.calls[0]?.options.sessionId).toBeTruthy();
+      for (const call of fake.calls) {
+        expect(call.options.sessionId).toBe(fake.calls[0]?.options.sessionId);
+      }
       const resets = (await readJsonlEntries(directory)).filter(
         (entry) => entry.kind === "pi.reset",
       );
-      expect(resets.length).toBeGreaterThanOrEqual(2);
+      expect(resets).toHaveLength(0);
     } finally {
       await runtime.close();
     }
@@ -1094,7 +1179,7 @@ describe("pi-durable dream adapter", () => {
     );
   });
 
-  it("resets with a bounded journal handoff before the new prompt and keeps transcript entries", async () => {
+  it("delivers a bounded journal handoff only on a new conversation and keeps transcript entries", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => validReply);
     const runtime = await openDurableDreamRuntime({
@@ -1113,15 +1198,15 @@ describe("pi-durable dream adapter", () => {
       await runtime.close();
     }
     expect(fake.calls).toHaveLength(2);
-    for (const call of fake.calls) {
-      const messages = call.context.messages ?? [];
-      expect(messages.map((message) => message.role)).toEqual(["system", "user", "user"]);
-      const systemText = JSON.stringify(messages[0]);
-      expect(systemText).toContain("Memory dream agent instructions");
-      expect(systemText).toContain("dream_finish_dream({ report })");
-      const handoff = messages[1]?.content;
-      expect(typeof handoff).toBe("string");
-      if (typeof handoff !== "string") continue;
+    expect(fake.calls).toHaveLength(2);
+    const firstMessages = fake.calls[0]?.context.messages ?? [];
+    expect(firstMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    const systemText = JSON.stringify(firstMessages[0]);
+    expect(systemText).toContain("Memory dream agent instructions");
+    expect(systemText).toContain("dream_finish_dream({ report })");
+    const handoff = firstMessages[1]?.content;
+    expect(typeof handoff).toBe("string");
+    if (typeof handoff === "string") {
       expect(handoff.length).toBeLessThanOrEqual(DREAM_HANDOFF_MAX_CHARS);
       expect(handoff).toContain("historical reference only");
       expect(handoff).toContain("current <run-header> and dream tool results");
@@ -1133,29 +1218,34 @@ describe("pi-durable dream adapter", () => {
       expect(handoff).toContain("lastScanned=1");
       expect(handoff).not.toContain("Provisional candidates");
       expect(handoff).not.toContain("Memory libraries");
-      const prompt = messages[2]?.content;
-      expect(typeof prompt).toBe("string");
-      if (typeof prompt === "string") {
-        expect(prompt).toContain("<run-header>");
-        expect(prompt).toContain("project");
-        expect(prompt).not.toBe(handoff);
-      }
     }
+    const prompt = firstMessages[2]?.content;
+    expect(typeof prompt).toBe("string");
+    if (typeof prompt === "string") {
+      expect(prompt).toContain("<run-header>");
+      expect(prompt).toContain("project");
+      expect(prompt).not.toBe(handoff);
+    }
+    const secondMessages = fake.calls[1]?.context.messages ?? [];
+    expect(secondMessages.length).toBeGreaterThan(firstMessages.length);
+    expect(secondMessages.slice(0, firstMessages.length)).toEqual(firstMessages);
+    expect(secondMessages.at(-1)?.role).toBe("user");
+    expect(
+      secondMessages.filter((message) => JSON.stringify(message).includes("Dream journal handoff")),
+    ).toHaveLength(1);
     expect(fake.calls[0]?.options.sessionId).toBeTruthy();
     expect(fake.calls[1]?.options.sessionId).toBe(fake.calls[0]?.options.sessionId);
     const entries = await readJsonlEntries(directory);
     const resetEntries = entries.filter((entry) => entry.kind === "pi.reset");
-    expect(resetEntries.length).toBeGreaterThanOrEqual(2);
-    for (const entry of resetEntries) {
-      const content = entry.model?.[0]?.content;
-      expect(typeof content).toBe("string");
-      if (typeof content === "string") expect(content).toContain("Dream journal handoff");
-    }
+    expect(resetEntries).toHaveLength(1);
+    const content = resetEntries[0]?.model?.[0]?.content;
+    expect(typeof content).toBe("string");
+    if (typeof content === "string") expect(content).toContain("Dream journal handoff");
     expect(entries.some((entry) => entry.kind === "pi.assistant")).toBe(true);
     expect(entries.some((entry) => entry.kind === "pi.compaction")).toBe(false);
   });
 
-  it("falls back to reset(undefined) without a journal", async () => {
+  it("appends subsequent rounds in the same conversation without a journal", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => validReply);
     const runtime = await openDurableDreamRuntime({
@@ -1173,16 +1263,93 @@ describe("pi-durable dream adapter", () => {
       await runtime.close();
     }
     expect(fake.calls).toHaveLength(2);
-    for (const call of fake.calls) {
-      const roles = call.context.messages?.map((message) => message.role) ?? [];
-      expect(roles.filter((role) => role === "user")).toHaveLength(1);
-      expect(JSON.stringify(call.context.messages)).not.toContain("Dream journal handoff");
+    const firstMessages = fake.calls[0]?.context.messages ?? [];
+    const secondMessages = fake.calls[1]?.context.messages ?? [];
+    expect(firstMessages.map((message) => message.role)).toEqual(["system", "user"]);
+    expect(secondMessages.length).toBeGreaterThan(firstMessages.length);
+    expect(secondMessages.slice(0, firstMessages.length)).toEqual(firstMessages);
+    expect(secondMessages.at(-1)?.role).toBe("user");
+    expect(secondMessages.filter((message) => message.role === "user")).toHaveLength(2);
+    expect(JSON.stringify(secondMessages)).not.toContain("Dream journal handoff");
+    expect(fake.calls[1]?.options.sessionId).toBe(fake.calls[0]?.options.sessionId);
+    const entries = await readJsonlEntries(directory);
+    const resetEntries = entries.filter((entry) => entry.kind === "pi.reset");
+    expect(resetEntries).toHaveLength(0);
+    expect(entries.some((entry) => entry.kind === "pi.compaction")).toBe(false);
+  });
+
+  it("manual reset clears the dream conversation and starts the next run clean without handoff", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      expect(await runtime.resetConversation()).toBe(false);
+      await runtime.journalStore.save("project", sampleJournal);
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+      expect(await runtime.resetConversation()).toBe(true);
+      expect(await runtime.journalStore.load("project")).toEqual(sampleJournal);
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await runtime.close();
     }
-    const resetEntries = (await readJsonlEntries(directory)).filter(
-      (entry) => entry.kind === "pi.reset",
-    );
-    expect(resetEntries).toHaveLength(1);
-    expect(resetEntries[0]?.model).toBeUndefined();
+    expect(fake.calls).toHaveLength(2);
+    const firstMessages = fake.calls[0]?.context.messages ?? [];
+    const secondMessages = fake.calls[1]?.context.messages ?? [];
+    expect(firstMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
+    expect(secondMessages.map((message) => message.role)).toEqual(["system", "user"]);
+    expect(JSON.stringify(secondMessages)).not.toContain("Dream journal handoff");
+    expect(fake.calls[1]?.options.sessionId).toBe(fake.calls[0]?.options.sessionId);
+  });
+
+  it("persists automatic compaction enabled on the dream conversation", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await runtime.close();
+    }
+    const agent = await readPersistedAgentState(directory, fake.models);
+    expect(agent?.compaction).toEqual({ enabled: true });
+    const durable = await import("@earendil-works/pi-durable");
+    expect(durable.DEFAULT_COMPACTION_POLICY).toMatchObject({
+      enabled: true,
+      reserveTokens: 16_384,
+      keepRecentTokens: 20_000,
+      backgroundTokens: 32_768,
+    });
+  });
+
+  it("overrides an existing dream conversation created with compaction disabled", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    await seedDisabledConversation(directory, fake.models);
+    const before = await readPersistedAgentState(directory, fake.models);
+    expect(before?.compaction).toEqual({ enabled: false });
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+    });
+    try {
+      expect((await runtime.executor.run(input)).report).toBe("hi");
+    } finally {
+      await runtime.close();
+    }
+    const after = await readPersistedAgentState(directory, fake.models);
+    expect(after?.compaction).toEqual({ enabled: true });
   });
 
   it("trims or omits the handoff for a small context window while prompt alone still errors", async () => {
@@ -1351,7 +1518,7 @@ describe("pi-durable dream adapter", () => {
     expect(String(messages[2]?.content)).toContain("<round-request>");
     expect(String(messages[2]?.content)).toContain(request);
   });
-  it("reopen with model switch preserves sessionId, applies handoff and accumulates usage per model", async () => {
+  it("reopen with model switch preserves conversation history without handoff and accumulates usage per model", async () => {
     const directory = await tempDir();
     const fake = fakeModels(() => validReply);
     const openOptions = {
@@ -1396,18 +1563,14 @@ describe("pi-durable dream adapter", () => {
       await second.close();
     }
     expect(fake.calls).toHaveLength(2);
-    expect(fake.calls[0]?.context.messages?.map((message) => message.role)).toEqual([
-      "system",
-      "user",
-    ]);
+    expect(fake.calls).toHaveLength(2);
+    const firstMessages = fake.calls[0]?.context.messages ?? [];
+    expect(firstMessages.map((message) => message.role)).toEqual(["system", "user"]);
     const secondMessages = fake.calls[1]?.context.messages ?? [];
-    expect(secondMessages.map((message) => message.role)).toEqual(["system", "user", "user"]);
-    const handoff = secondMessages[1]?.content;
-    expect(typeof handoff).toBe("string");
-    if (typeof handoff === "string") {
-      expect(handoff).toContain("reopened excerpt");
-      expect(handoff).toContain("outcome=completed");
-    }
+    expect(secondMessages.length).toBeGreaterThan(firstMessages.length);
+    expect(secondMessages.slice(0, firstMessages.length)).toEqual(firstMessages);
+    expect(secondMessages.at(-1)?.role).toBe("user");
+    expect(JSON.stringify(secondMessages)).not.toContain("Dream journal handoff");
     expect(fake.calls[0]?.model.id).toBe("m");
     expect(fake.calls[1]?.model.id).toBe("m2");
     expect(fake.calls[1]?.options.reasoning).toBe("high");
@@ -1422,13 +1585,12 @@ describe("pi-durable dream adapter", () => {
     expect((usage["fake/m2"] as { input?: number }).input).toBeGreaterThan(0);
     const entries = await readJsonlEntries(directory);
     const resets = entries.filter((entry) => entry.kind === "pi.reset");
-    expect(resets).toHaveLength(1);
-    expect(JSON.stringify(resets[0]?.model)).toContain("reopened excerpt");
+    expect(resets).toHaveLength(0);
     expect(entries.some((entry) => entry.kind === "pi.compaction")).toBe(false);
     expect(entries.some((entry) => entry.kind === "pi.assistant")).toBe(true);
   });
 
-  it("aborts an unfinished prior submission on reopen before configure/reset with no stale model call", async () => {
+  it("aborts an unfinished prior submission on reopen before configure and waitForIdle with no stale model call", async () => {
     const directory = await tempDir();
     const baseFake = fakeModels(() => validReply);
     let staleStarted = false;
@@ -1505,7 +1667,7 @@ describe("pi-durable dream adapter", () => {
       expect(prompt).toContain("fresh-222");
       expect(prompt).not.toContain("stale-111");
     }
-    expect(order.slice(0, 5)).toEqual(["abort", "configure", "reset", "waitForIdle", "submit"]);
+    expect(order.slice(0, 4)).toEqual(["abort", "configure", "waitForIdle", "submit"]);
   });
 
   it("runs multiple tool rounds, stages a proposal and finishes with dream_finish_dream", async () => {
@@ -1634,8 +1796,7 @@ describe("pi-durable dream adapter", () => {
         requested: { provider: string; id: string },
         context: { messages?: Array<{ role: string; content: unknown }> },
       ) => {
-        const staged = (context.messages ?? []).some((message) => message.role === "toolResult");
-        if (!staged) {
+        if ((context.messages ?? []).at(-1)?.role === "user") {
           return assistantToolCall(requested, {
             id: "call-staged-1",
             name: DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert,

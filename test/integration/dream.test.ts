@@ -775,7 +775,7 @@ describe("manual dream integration", () => {
       expect(await listFiles(join(dataDir, "provisional"))).toEqual([]);
     });
 
-    it("runs through pi-durable with dream_finish_dream and resets the conversation each round", async () => {
+    it("runs through pi-durable with dream_finish_dream and keeps one conversation across rounds", async () => {
       const calls: Array<{ options: { sessionId?: string; cacheRetention?: string } }> = [];
       const contexts: unknown[] = [];
       const registry = {
@@ -868,7 +868,7 @@ describe("manual dream integration", () => {
       expect(calls).toHaveLength(2);
       expect(calls[0]?.options.sessionId).toBeTruthy();
       expect(calls[1]?.options.sessionId).toBe(calls[0]?.options.sessionId);
-      expect(JSON.stringify(contexts[1] ?? "")).not.toContain("call-finish-1");
+      expect(JSON.stringify(contexts[1] ?? "")).toContain("call-finish-1");
       expect(calls[0]?.options.cacheRetention).toBe("short");
       expect((await listFiles(dataDir)).some((file) => file.includes("dream-durable"))).toBe(true);
     });
@@ -969,5 +969,92 @@ describe("manual dream integration", () => {
     expect(dreamFiles.filter((file) => file.endsWith(".md"))).toEqual([]);
     expect(dreamFiles.some((file) => file.includes(`${join("dreams", "state")}`))).toBe(true);
     expect(await listFiles(join(dataDir, "provisional"))).toEqual([]);
+  });
+  it("refuses dream-reset while a dream run is active", async () => {
+    let markStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let resetCalls = 0;
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(
+        async (_prompt, signal) => {
+          markStarted?.();
+          await new Promise<never>((_resolve, reject) => {
+            const abort = (): void => {
+              const error = new Error("provider aborted");
+              error.name = "AbortError";
+              reject(error);
+            };
+            if (signal?.aborted) abort();
+            else signal?.addEventListener("abort", abort, { once: true });
+          });
+          return "{}";
+        },
+        {
+          resetConversation: () => {
+            resetCalls += 1;
+            return true;
+          },
+        },
+      ),
+    });
+    const startedResult = await runCommand(fake, ctx, "dream-run");
+    expect(startedResult.message).toContain("Dream started");
+    await started;
+    const reset = await runCommand(fake, ctx, "dream-reset");
+    expect(reset.message).toContain("A dream run is active for this project");
+    expect(reset.message).toContain("wait for it to finish");
+    expect(resetCalls).toBe(0);
+    await fake.emit("session_shutdown", {}, ctx);
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      if (ctx.testUi.notifications.some((item) => item.message.includes("Dream cancelled."))) break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  });
+
+  it("resets the project dream conversation through the runtime", async () => {
+    let resets = 0;
+    let opened = 0;
+    let closed = 0;
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(() => "{}", {
+        resetConversation: () => {
+          resets += 1;
+          return true;
+        },
+        onOpen: () => {
+          opened += 1;
+        },
+        onClose: () => {
+          closed += 1;
+        },
+      }),
+    });
+    const reset = await runCommand(fake, ctx, "dream-reset");
+    expect(reset.message).toContain("Dream conversation reset for this project.");
+    expect(reset.type).toBe("info");
+    expect(resets).toBe(1);
+    expect(opened).toBe(1);
+    expect(closed).toBe(1);
+  });
+
+  it("reports when there is no dream conversation to reset", async () => {
+    let resets = 0;
+    const { fake, ctx } = await setup(DREAM_MODEL, {
+      openDreamRuntime: fakeDreamRuntimeOpener(() => "{}", {
+        resetConversation: () => {
+          resets += 1;
+          return false;
+        },
+      }),
+    });
+    const reset = await runCommand(fake, ctx, "dream-reset");
+    expect(reset.message).toContain(
+      "No dream conversation exists for this project yet; nothing to reset.",
+    );
+    expect(reset.type).toBe("info");
+    expect(resets).toBe(1);
   });
 });

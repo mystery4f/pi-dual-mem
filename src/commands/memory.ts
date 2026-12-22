@@ -112,7 +112,6 @@ export interface MemoryCommandOptions {
   readonly reconcilePending?: (ctx: ExtensionCommandContext) => Promise<void>;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
-  /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
   /** Read-only config load for `/dual-mem doctor` (no apply/debug side effects). */
   readonly loadDoctorConfig?: (cwd: string) => DualMemConfig;
@@ -135,6 +134,8 @@ export interface MemoryCommandOptions {
   ) => Promise<"steered" | "idle" | undefined>;
   /** Retry the last failed dream; undefined disables the subcommand. */
   readonly dreamRetry?: (ctx: ExtensionCommandContext) => Promise<void>;
+  /** Reset this project's dream conversation, refusing while a dream run is active. */
+  readonly dreamReset?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** True while a dream run is in flight; dream-view uses it for its live label. */
   readonly isDreamRunning?: () => boolean;
   /** Clock and heartbeat TTL used when projecting shared dream state. */
@@ -375,6 +376,18 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await options.dreamRetry(ctx);
         return;
       }
+      if (action === "dream-reset") {
+        if (parts.length > 1) {
+          ctx.ui.notify("Usage: /dual-mem dream-reset (no arguments)", "info");
+          return;
+        }
+        if (options.dreamReset === undefined) {
+          ctx.ui.notify("Dream is not configured.", "warning");
+          return;
+        }
+        await options.dreamReset(ctx);
+        return;
+      }
       if (action === "dream-view" && parts.length <= 1) {
         await showDreamView(ctx, options);
         return;
@@ -384,7 +397,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view",
         "info",
       );
     },
@@ -1807,6 +1820,12 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "dream-retry",
     label: "dream-retry",
     description: "Retry the last failed dream for this project",
+  },
+  {
+    value: "dream-reset",
+    label: "dream-reset",
+    description:
+      "Start a clean dream conversation for this project without a handoff; refuses while a dream run is active",
   },
   {
     value: "dream-view",
