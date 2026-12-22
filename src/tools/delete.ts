@@ -7,10 +7,10 @@
  */
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { type ChangeLog, changeOriginFor } from "../changes.js";
+import type { ChangeLog } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import type { EntryStore } from "../entry-store.js";
+import { deleteEntryFromStore, describeLocation } from "../entry-delete.js";
 import { resolveLocation } from "../location.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
@@ -171,15 +171,33 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
         );
       }
 
-      const perform = (): Promise<DeleteResult> =>
-        performDelete(
-          resolved.value.store,
+      const perform = async (): Promise<DeleteResult> => {
+        const outcome = await deleteEntryFromStore({
+          store: resolved.value.store,
           location,
           needle,
-          params.name !== undefined,
-          options,
-          ctx,
-        );
+          ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+          ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+          ...(options.usage === undefined ? {} : { usage: options.usage }),
+          onChanged: async () => {
+            await options.onChanged?.(ctx).catch(() => {});
+          },
+        });
+        if (!outcome.ok) return failure(location, outcome.message, outcome.candidates);
+        return {
+          content: [{ type: "text", text: outcome.message }],
+          details: {
+            ok: true,
+            location,
+            message: outcome.message,
+            deleted: {
+              name: outcome.deleted.name,
+              category: outcome.deleted.type,
+              body: outcome.deleted.body,
+            },
+          },
+        };
+      };
       if (policy === "confirm") {
         const pending = options.pendingWrites?.add({
           scope: policyScopeFor(location),
@@ -204,69 +222,6 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
       return perform();
     },
   };
-}
-
-function describeLocation(location: MemoryLocation): string {
-  return location === "global"
-    ? "global memory"
-    : location === "self"
-      ? "the self domain"
-      : `domain ${location}`;
-}
-
-async function performDelete(
-  store: EntryStore,
-  location: MemoryLocation,
-  needle: string,
-  byName: boolean,
-  options: DeleteToolOptions,
-  ctx: ExtensionToolContext,
-): Promise<DeleteResult> {
-  try {
-    const result = await store.delete(needle);
-    if (!result.ok) {
-      const prefix = byName ? "" : "";
-      return failure(location, `${prefix}${result.message}`, result.candidates);
-    }
-    await options.provenance?.remove({ dir: store.dir, name: result.value.deleted.name });
-    let logNote = "";
-    if (options.changeLog !== undefined) {
-      try {
-        await options.changeLog.append({
-          ...changeOriginFor(location),
-          operation: "delete",
-          oldContent: result.value.deleted.body,
-          newContent: null,
-          oldCategory: result.value.deleted.type,
-          newCategory: null,
-          name: result.value.deleted.name,
-          oldDescription: result.value.deleted.description ?? null,
-          newDescription: null,
-          storePath: store.dir,
-        });
-      } catch {
-        logNote = " The change log could not be written.";
-      }
-    }
-    await options.usage?.deleteEntry(store.dir, result.value.deleted.name);
-    const message = `Deleted from ${describeLocation(location)}: ${result.value.deleted.name}. This change takes effect in a new session or after compaction.${logNote}`;
-    await options.onChanged?.(ctx).catch(() => {});
-    return {
-      content: [{ type: "text", text: message }],
-      details: {
-        ok: true,
-        location,
-        message,
-        deleted: {
-          name: result.value.deleted.name,
-          category: result.value.deleted.type,
-          body: result.value.deleted.body,
-        },
-      },
-    };
-  } catch (error) {
-    return failure(location, `Unexpected error while deleting memory: ${String(error)}`);
-  }
 }
 
 function failure(

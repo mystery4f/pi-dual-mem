@@ -53,6 +53,7 @@ import {
   listDreamViewProjects,
   loadDreamViewProject,
 } from "../dream-view.js";
+import { deleteEntryFromStore } from "../entry-delete.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
@@ -91,6 +92,7 @@ import { ConfigPanel, type ConfigPanelResult } from "../ui/config-panel.js";
 import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.js";
 import { DreamViewPanel } from "../ui/dream-view-panel.js";
 import { type DetailRefresher, startDetailRefresher } from "../ui/dream-view-refresh.js";
+import { MemoryPanel, type MemoryPanelLibrary } from "../ui/memory-panel.js";
 import { type PendingActionResult, PendingPanel } from "../ui/pending-panel.js";
 import { undoLastChange } from "../undo.js";
 import { type UsageStore, usageKey } from "../usage.js";
@@ -300,6 +302,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await fillConfigDefaultsCommand(ctx, options);
         return;
       }
+      if (action === "memory" && parts.length <= 1) {
+        await showMemoryPanel(ctx, options);
+        return;
+      }
       if (action === "pending" && parts.length <= 1) {
         await showPendingPanel(ctx, options);
         return;
@@ -378,7 +384,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-view",
         "info",
       );
     },
@@ -1327,6 +1333,69 @@ async function showDreamView(
   });
 }
 
+async function showMemoryPanel(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  const descriptionLimit =
+    options.ensureConfig?.()?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
+  let reports: LibraryReport[] = [];
+  const load = async (): Promise<void> => {
+    reports = await readLibraryReports(ctx, options);
+  };
+  await load();
+  const libraries = (): MemoryPanelLibrary[] =>
+    reports.map((report) => ({
+      location: report.location,
+      label: report.label,
+      entries: report.entries,
+      indexUsage: report.indexUsage,
+      invalid: report.invalid,
+      ...(report.provenance === undefined ? {} : { provenance: report.provenance }),
+      ...(report.error === undefined ? {} : { error: report.error }),
+    }));
+  await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
+    const render = (): void => {
+      (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
+    };
+    return new MemoryPanel({
+      theme,
+      keybindings,
+      getLibraries: libraries,
+      descriptionLimit,
+      refresh: load,
+      requestRender: render,
+      done,
+      getTerminalRows: () => {
+        const rows = (tui as unknown as { terminal?: { rows?: number } } | undefined)?.terminal
+          ?.rows;
+        return typeof rows === "number" ? rows : undefined;
+      },
+      deleteEntry: async (location, entry) => {
+        const report = reports.find((candidate) => candidate.location === location);
+        if (report === undefined) {
+          return {
+            ok: false,
+            message: `The library ${location} is not loaded. Close and reopen /dual-mem memory.`,
+          };
+        }
+        const outcome = await deleteEntryFromStore({
+          store: report.store,
+          location,
+          needle: entry.name,
+          ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+          ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+          ...(options.usage === undefined ? {} : { usage: options.usage }),
+          onChanged: async () => {
+            await options.onChanged?.(ctx).catch(() => {});
+          },
+        });
+        return { ok: outcome.ok, message: outcome.message };
+      },
+    });
+  });
+}
+
 async function showPendingPanel(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
@@ -1713,6 +1782,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
   { value: "log", label: "log", description: "Recent change-log records" },
   { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
+  {
+    value: "memory",
+    label: "memory",
+    description: "Browse and delete memories in an interactive panel",
+  },
   {
     value: "pending",
     label: "pending",
