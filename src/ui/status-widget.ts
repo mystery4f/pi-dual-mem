@@ -1,7 +1,7 @@
 /**
  * Status widget rendered above the editor. The folded line keeps memory usage,
- * pending/dream counts and the domain count when they fit; the expanded card
- * renders semantic rows for usage, actions, and domains/capture stats instead
+ * capture stats, pending counts and the domain count when they fit; the
+ * expanded card renders semantic rows for usage, actions, and domains instead
  * of one long line. A left click toggles the expanded card.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -32,6 +32,8 @@ export interface FoldedStatus {
   readonly domains?: string;
   /** Colored pending summary; kept ahead of the domain count. */
   readonly pending?: string;
+  /** Colored non-zero capture stats, kept on the folded line. */
+  readonly capture?: string;
 }
 
 export interface ExpandedStatus {
@@ -45,8 +47,6 @@ export interface ExpandedStatus {
   readonly domains: readonly string[];
   /** Colored count fallback used when not even one badge fits. */
   readonly domainsCompact: string;
-  /** Colored non-zero capture stats. */
-  readonly capture?: string;
 }
 
 export interface StatusWidgetOptions {
@@ -133,40 +133,30 @@ export function packParts(parts: readonly string[], width: number): string[] {
 function domainRowLines(status: ExpandedStatus, available: number): string[] {
   if (available < 1) return [];
   const domains = fullDomains(status);
-  const capture =
-    status.capture === undefined || status.capture === "" ? undefined : status.capture;
-  if (domains !== "" && capture !== undefined) {
-    const combined = `${domains}${SECTION_SEPARATOR}${capture}`;
-    if (visibleWidth(combined) <= available) return [combined];
-    const fitted = fitDomains(status, available);
-    if (fitted !== undefined) {
-      return [fitted, truncateToWidth(capture, available, "…", false)];
-    }
-    return [truncateToWidth(combined, available, "…", false)];
-  }
-  if (domains !== "") {
-    const fitted = fitDomains(status, available);
-    if (fitted !== undefined) return [fitted];
-    return [truncateToWidth(domains, available, "…", false)];
-  }
-  if (capture !== undefined) return [truncateToWidth(capture, available, "…", false)];
-  return [];
+  if (domains === "") return [];
+  const fitted = fitDomains(status, available);
+  if (fitted !== undefined) return [fitted];
+  return [truncateToWidth(domains, available, "…", false)];
 }
 
-/** Build the folded line, dropping the domain count before truncating the rest. */
+/** Build the folded line, dropping the domain count first, then capture stats, before truncating. */
 export function formatFolded(status: FoldedStatus, width: number): string {
   if (width < 1) return "";
-  const sections = [status.usage, status.domains, status.pending].filter(
+  const sections = [status.usage, status.domains, status.pending, status.capture].filter(
     (value): value is string => value !== undefined && value !== "",
   );
   if (sections.length === 0) return "";
   const full = sections.join(SECTION_SEPARATOR);
   if (visibleWidth(full) <= width) return full;
-  const withoutDomains = [status.usage, status.pending]
+  const withoutDomains = [status.usage, status.pending, status.capture]
     .filter((value): value is string => value !== undefined && value !== "")
     .join(SECTION_SEPARATOR);
   if (visibleWidth(withoutDomains) <= width) return withoutDomains;
-  return truncateToWidth(withoutDomains, width, "…", false);
+  const withoutStats = [status.usage, status.pending]
+    .filter((value): value is string => value !== undefined && value !== "")
+    .join(SECTION_SEPARATOR);
+  if (visibleWidth(withoutStats) <= width) return withoutStats;
+  return truncateToWidth(withoutStats, width, "…", false);
 }
 
 /** Build the expanded card rows for the available content width. */

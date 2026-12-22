@@ -2196,7 +2196,6 @@ async function buildStatus(
       domainsLabel,
       domains: badges,
       domainsCompact: domainCountStyled,
-      ...(captureDetail === undefined ? {} : { capture: captureDetail }),
     };
     const folded: FoldedStatus = {
       usage,
@@ -2204,6 +2203,7 @@ async function buildStatus(
       ...(pendingSummary.total === 0
         ? {}
         : { pending: stylePending("pending", pendingSummary.total) }),
+      ...(captureDetail === undefined ? {} : { capture: captureDetail }),
     };
     return { folded, expanded };
   } catch {

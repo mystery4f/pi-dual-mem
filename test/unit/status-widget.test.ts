@@ -1,9 +1,9 @@
 /**
  * Unit tests for the above-editor status widget: a compact folded line and a
- * multi-line expanded card. The folded line keeps usage, pending and the domain
- * count, dropping the domain count first when narrow; the expanded card renders
- * semantic rows (usage, actions, domains/capture) and never drops an entire
- * actionable row because the terminal is narrow.
+ * multi-line expanded card. The folded line keeps usage, pending, capture
+ * stats and the domain count, dropping the domain count first then capture when
+ * narrow; the expanded card renders semantic rows (usage, actions, domains) and
+ * never drops an entire actionable row because the terminal is narrow.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -32,6 +32,7 @@ const FOLDED: FoldedStatus = {
   usage: USAGE,
   domains: `${DOMAINS_HEADER} ${GREEN}3${RESET}`,
   pending: `${MUTED}pending${RESET} ${AMBER}1${RESET}`,
+  capture: `${MUTED}capture 2 active · 6 outside${RESET}`,
 };
 const EXPANDED: ExpandedStatus = {
   usage: USAGE,
@@ -43,7 +44,6 @@ const EXPANDED: ExpandedStatus = {
     `${BLUE}● code-style${RESET}`,
   ],
   domainsCompact: `${DOMAINS_HEADER} ${GREEN}3${RESET}`,
-  capture: `${MUTED}capture 2 active · 6 outside${RESET}`,
 };
 function stripAnsi(text: string): string {
   return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
@@ -77,7 +77,7 @@ describe("StatusWidget", () => {
     expect(foldedPlain).toContain("domains 3");
     expect(foldedPlain).toContain("pending 1");
     expect(foldedPlain).not.toContain("● self");
-    expect(foldedPlain).not.toContain("capture");
+    expect(foldedPlain).toContain("capture 2 active · 6 outside");
     expect(toggles()).toBe(0);
 
     expect(widget.handleMouse(createMouseEvent())).toEqual({ handled: true });
@@ -87,7 +87,7 @@ describe("StatusWidget", () => {
     const expandedPlain = stripAnsi(expanded.join("\n"));
     expect(expandedPlain).toContain("pending: 1 (shared 1 · local 0)");
     expect(expandedPlain).toContain("domains  ● self  ● pi-plugin  ● code-style");
-    expect(expandedPlain).toContain("capture 2 active · 6 outside");
+    expect(expandedPlain).not.toContain("capture");
     expect(expanded.join("\n")).toContain(`${PURPLE}● pi-plugin${RESET}`);
 
     expect(widget.handleMouse(createMouseEvent())).toEqual({ handled: true });
@@ -125,26 +125,36 @@ describe("StatusWidget", () => {
     expect(plain).toContain("mem G 12% · S 4%");
     expect(plain).toContain("pending: 1 (shared 1 · local 0)");
     expect(plain).toContain("domains  ● self  ● pi-plugin  ● code-style");
-    expect(plain).toContain("capture 2 active · 6 outside");
+    expect(plain).not.toContain("capture");
     expect(plain).not.toContain("provisional pending");
     for (const line of lines) {
       expect(line).toContain("\x1b[38;2;");
     }
   });
 
-  it("folds away the domain count first and keeps pending", () => {
+  it("folds away the domain count first, then capture stats, and keeps pending", () => {
     const { widget } = createWidget();
-    for (const width of [120, 60]) {
+    for (const width of [120, 80]) {
       const line = widget.render(width)[0] ?? "";
       expect(visibleWidth(line)).toBe(width);
       const plain = stripAnsi(line);
       expect(plain).toContain("domains 3");
       expect(plain).toContain("pending 1");
+      expect(plain).toContain("capture 2 active · 6 outside");
     }
+    const medium = widget.render(68)[0] ?? "";
+    expect(visibleWidth(medium)).toBe(68);
+    const mediumPlain = stripAnsi(medium);
+    expect(mediumPlain).not.toContain("domains");
+    expect(mediumPlain).toContain("pending 1");
+    expect(mediumPlain).toContain("capture 2 active · 6 outside");
+    expect(mediumPlain).not.toContain("…");
+
     const narrow = widget.render(40)[0] ?? "";
     expect(visibleWidth(narrow)).toBe(40);
     const narrowPlain = stripAnsi(narrow);
     expect(narrowPlain).not.toContain("domains");
+    expect(narrowPlain).not.toContain("capture");
     expect(narrowPlain).toContain("mem G 12%");
     expect(narrowPlain).toContain("pending 1");
     expect(narrowPlain).not.toContain("…");

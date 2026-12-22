@@ -415,7 +415,7 @@ describe("capture and scan integration", () => {
     const provenance = await readFile(join(dataDir, "provenance.json"), "utf8");
     expect(provenance).toContain('"source": "curate-model"');
   });
-  it("shows compact capture stats on the expanded status widget", async () => {
+  it("shows compact capture stats on the folded status widget", async () => {
     const { root, fake, ctx } = await setup();
     await emitUser(fake, ctx, "Please use pnpm for installs");
     const sessionCtx = createFakeContext({ cwd: root, sessionId: "capture-widget-session" });
@@ -423,12 +423,14 @@ describe("capture and scan integration", () => {
     const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
     expect(component).toBeDefined();
     if (component === undefined) throw new Error("missing status widget component");
+    const folded = stripAnsi(component.render(120).join("\n"));
+    expect(folded).toContain("capture 1 active");
+    expect(folded).not.toContain("0 outside");
+    expect(folded).not.toContain("0 provisional");
+    expect(folded).not.toContain("0 refused");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const expanded = stripAnsi(component.render(120).join("\n"));
-    expect(expanded).toContain("capture 1 active");
-    expect(expanded).not.toContain("0 outside");
-    expect(expanded).not.toContain("0 provisional");
-    expect(expanded).not.toContain("0 refused");
+    expect(expanded).not.toContain("capture");
   });
   it("omits provisional pending and legacy refused from status actions", async () => {
     const { root, fake, ctx } = await setup(
