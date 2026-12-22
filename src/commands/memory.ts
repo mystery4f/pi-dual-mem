@@ -96,6 +96,7 @@ import { MemoryPanel, type MemoryPanelLibrary } from "../ui/memory-panel.js";
 import { type PendingActionResult, PendingPanel } from "../ui/pending-panel.js";
 import { undoLastChange } from "../undo.js";
 import { type UsageStore, usageKey } from "../usage.js";
+import { WorkModeFeedbackStore } from "../work-mode-feedback.js";
 
 export interface MemoryCommandOptions {
   readonly domainStores: DomainStores;
@@ -161,6 +162,8 @@ export interface MemoryCommandOptions {
   readonly manualRequestStore?: DreamManualRequestStore;
   readonly scheduleStore?: NightlyScheduleStore;
   readonly sessionEndStore?: SessionEndDreamStateStore;
+  /** Cross-project work-mode feedback ledger read by `/dual-mem feedback`. */
+  readonly feedbackStore?: WorkModeFeedbackStore;
 }
 
 /** Default refresh interval of the open dream-view panel (ms). */
@@ -245,6 +248,14 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       options.ensureConfig?.();
+      if (action === "feedback") {
+        if (parts.length > 2) {
+          ctx.ui.notify("Usage: /dual-mem feedback [1-50]", "info");
+          return;
+        }
+        await showFeedback(ctx, options, parts[1]);
+        return;
+      }
       if (action === "status" && parts.length <= 1) {
         await showStatus(ctx, options);
         return;
@@ -397,7 +408,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view | /dual-mem feedback [n]",
         "info",
       );
     },
@@ -1064,6 +1075,47 @@ async function showLog(
   ctx.ui.notify([...records].reverse().map(formatChange).join("\n"), "info");
 }
 
+async function showFeedback(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  rawLimit: string | undefined,
+): Promise<void> {
+  const limit = rawLimit === undefined ? 10 : Number(rawLimit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 50) {
+    ctx.ui.notify("Usage: /dual-mem feedback [1-50]", "info");
+    return;
+  }
+  let store = options.feedbackStore;
+  if (store === undefined) {
+    const config = options.ensureConfig?.();
+    if (config !== undefined) store = new WorkModeFeedbackStore(config.dataDir);
+  }
+  if (store === undefined) {
+    ctx.ui.notify("Work-mode feedback is unavailable.", "warning");
+    return;
+  }
+  let records: Awaited<ReturnType<WorkModeFeedbackStore["recent"]>>;
+  try {
+    records = await store.recent(limit);
+  } catch (error) {
+    ctx.ui.notify(
+      `Could not read work-mode feedback: ${error instanceof Error ? error.message : String(error)}`,
+      "warning",
+    );
+    return;
+  }
+  if (records.length === 0) {
+    ctx.ui.notify(`No work-mode feedback recorded yet. File: ${store.path}`, "info");
+    return;
+  }
+  const lines: string[] = [];
+  for (const record of records) {
+    lines.push(`- ${record.at} · ${record.projectKey} · ${record.model}`);
+    for (const complaint of record.complaints) lines.push(`  - ${complaint}`);
+  }
+  lines.push(`File: ${store.path}`);
+  ctx.ui.notify(lines.join("\n"), "info");
+}
 async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions): Promise<void> {
   if (options.changeLog === undefined) {
     ctx.ui.notify("The change log is not configured; nothing was changed.", "warning");
@@ -1851,6 +1903,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "quarantine",
     label: "quarantine",
     description: "Review quarantined candidates: list | show <id> | delete <id>",
+  },
+  {
+    value: "feedback",
+    label: "feedback",
+    description: "Read recent dream work-mode feedback",
   },
 ];
 function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {

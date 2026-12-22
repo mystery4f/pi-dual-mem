@@ -59,6 +59,7 @@ import { readPendingSummary } from "./recall-pending.js";
 import { type RejectionFeedback, ReviewMigrationError, ReviewStore } from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import { type UsageEntry, type UsageStore, usageKey } from "./usage.js";
+import { WorkModeFeedbackStore } from "./work-mode-feedback.js";
 export const DREAM_MAX_REPORT_CHARS = 8_000;
 export const DREAM_MAX_WORK_MODE_COMPLAINTS = 5;
 export const DREAM_MAX_WORK_MODE_COMPLAINT_CHARS = 300;
@@ -405,6 +406,8 @@ export interface DreamRunOptions {
   /** Verify the caller still owns the project dream coordinator before each write. */
   readonly assertOwnership?: () => Promise<void>;
   readonly signal?: AbortSignal;
+  /** Cross-project work-mode feedback ledger; defaults to `<dataDir>/feedback/work-mode.jsonl`. */
+  readonly feedbackStore?: WorkModeFeedbackStore;
 }
 
 export interface DreamCandidateOptions {
@@ -2452,6 +2455,23 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       },
     );
     if (journalWarning !== undefined) warnings.push(journalWarning);
+    if (workModeComplaints.length > 0) {
+      try {
+        const feedbackStore = options.feedbackStore ?? new WorkModeFeedbackStore(config.dataDir);
+        await feedbackStore.append({
+          version: 1,
+          at: timestamp,
+          projectKey: options.projectKey,
+          model: options.modelLabel,
+          reportPath,
+          complaints: workModeComplaints,
+        });
+      } catch (error) {
+        const feedbackWarning = `Work-mode feedback could not be saved: ${errorMessage(error)}`;
+        warnings.push(feedbackWarning);
+        notify(`[pi-dual-mem] ${feedbackWarning}`, "warning");
+      }
+    }
     reportProgress({
       outcome: "completed",
       reportPath,

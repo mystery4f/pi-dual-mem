@@ -27,6 +27,7 @@ import {
   truncateJournalText,
 } from "../../src/dream.js";
 import { PendingWrites } from "../../src/pending.js";
+import { WorkModeFeedbackStore } from "../../src/work-mode-feedback.js";
 import { memoryDreamCheckpointStore, memoryDreamJournalStore } from "../support/dream-runtime.js";
 
 const roots: string[] = [];
@@ -658,5 +659,77 @@ describe("runDream journal updates", () => {
     expect(journal?.lastRun?.rounds).toBe(3);
     expect(journal?.lastRun?.scanned).toBe(0);
     expect(journal?.lastSuccess).toEqual(previousJournal().lastSuccess);
+  });
+  it("appends one work-mode feedback record only for completed runs with complaints", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const feedbackStore = new WorkModeFeedbackStore(env.dataDir);
+    const withComplaints = await env.run({
+      feedbackStore,
+      executor: {
+        async run() {
+          return {
+            report: "done",
+            proposals: [],
+            workModeComplaints: ["tool results were truncated", "turn budget too tight"],
+          };
+        },
+      },
+    });
+    expect(withComplaints.ok).toBe(true);
+    const records = await feedbackStore.recent();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      version: 1,
+      projectKey: PROJECT_KEY,
+      model: "test/model",
+      reportPath: withComplaints.reportPath,
+      complaints: ["tool results were truncated", "turn budget too tight"],
+    });
+
+    await addActive(env.captureStore, "rec-2");
+    const withoutComplaints = await env.run({
+      feedbackStore,
+      executor: {
+        async run() {
+          return { report: "done again", proposals: [] };
+        },
+      },
+    });
+    expect(withoutComplaints.ok).toBe(true);
+    expect(await feedbackStore.recent()).toHaveLength(1);
+  });
+
+  it("keeps a work-mode feedback write failure advisory on completed runs", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const notices: Array<{ message: string; type: string }> = [];
+    const failingStore = {
+      path: "/tmp/unused/work-mode.jsonl",
+      append: async () => {
+        throw new Error("feedback disk full");
+      },
+      recent: async () => [],
+    } as unknown as WorkModeFeedbackStore;
+    const result = await env.run({
+      feedbackStore: failingStore,
+      executor: {
+        async run() {
+          return { report: "done", proposals: [], workModeComplaints: ["friction"] };
+        },
+      },
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(result.ok).toBe(true);
+    expect(result.reportPath).toBeDefined();
+    expect(result.warnings.join("\n")).toContain(
+      "Work-mode feedback could not be saved: feedback disk full",
+    );
+    expect(notices).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining("Work-mode feedback could not be saved"),
+        type: "warning",
+      }),
+    );
   });
 });

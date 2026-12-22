@@ -126,6 +126,7 @@ import {
 } from "./ui/recall-card.js";
 import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 import { type UsageEntryTarget, UsageStore } from "./usage.js";
+import { WorkModeFeedbackStore } from "./work-mode-feedback.js";
 
 const STATUS_WIDGET_KEY = "pi-dual-mem-status";
 
@@ -207,6 +208,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const sessionEndStore = new SessionEndDreamStateStore(config.dataDir);
   const activityStore = new DreamProjectActivityStore(config.dataDir);
   const rerunStore = new DreamRerunRequestStore(config.dataDir);
+  const feedbackStore = new WorkModeFeedbackStore(config.dataDir);
   let nightlyContext: ExtensionContext | undefined;
   let coordinator: DreamCoordinator | undefined;
   let coordinatorProjectKey: string | undefined;
@@ -334,6 +336,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     sessionEndStore.configure(next.dataDir);
     activityStore.configure(next.dataDir);
     rerunStore.configure(next.dataDir);
+    feedbackStore.configure(next.dataDir);
     domainLayout.configure({
       dataDir: next.dataDir,
       bodyLimit: next.entryBodyCharLimit,
@@ -1970,6 +1973,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     manualRequestStore,
     scheduleStore: nightlyStore,
     sessionEndStore,
+    feedbackStore,
     loadDoctorConfig: (cwd) => {
       const next = loadConfig({ agentDir, cwd, readOnly: true });
       configureStores(next);

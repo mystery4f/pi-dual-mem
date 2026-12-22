@@ -392,6 +392,10 @@ A run validates the model response before writing anything. On model/validation/
 
 Report files are written through a temporary file and renamed atomically; if report writing fails the run returns `ok: false`, warns, and stops before checkpoint update or archive consumption, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
 
+### Work-mode feedback ledger: `<dataDir>/feedback/work-mode.jsonl`
+
+Completed dream runs that report `workModeComplaints` append one JSON line per run through `WorkModeFeedbackStore` in `src/work-mode-feedback.ts`: `version` (1), `at` (UTC ISO timestamp), `projectKey`, `model` (`<provider>/<id>`), `reportPath` and `complaints` (1–5 non-empty strings, each at most 300 characters). Appends are serialized by the `${path}.lock` directory lock; a ledger failure warns without failing the run or suppressing the report, and retried runs cannot duplicate a record because only the successful completion path writes one. `/dual-mem feedback [n]` reads the newest records (default 10, maximum 50), skipping malformed lines. The ledger is plugin-maintenance feedback owned by the user, never a memory source and never injected into prompts. It is append-only and accumulates without automatic pruning; archiving or deleting old lines loses feedback history only and leaves dream reports, entries and checkpoints unchanged.
+
 Checkpoint format (`DreamCheckpoint`, JSON 2-space, stored in the project's pi-durable session document):
 
 ```json
@@ -442,6 +446,7 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► quarantine/<id>.json (unsafe proposals)
                              ├─► provisional/active/<id>.json (T1 pending/refused)
                              ├─► dreams/<timestamp>.md
+                             ├─► feedback/work-mode.jsonl (cross-project work-mode complaints)
                              ├─► dreams/schedule/<project>.json (nightly trigger state)
                              ├─► dreams/coordinator/<project>.json (project coordinator lease)
                              ├─► dreams/state/<project>.json (shared project dream active/last state)
@@ -493,6 +498,7 @@ Authority rules:
 | `reviews/<key>/pending/*.json` | Delete only to discard a pending review item | Pending review item is lost |
 | `reviews/<key>/history/*.json` | Archive/delete manually | Decision audit and rejection-feedback history are lost; entries unaffected |
 | `reviews/<key>/migrated-v2.json` | Leave in place while legacy provisional files exist; deleting triggers another migration attempt | Rebuilds missing canonical items from legacy files; existing matching items are kept and same-id active/archive pairs reuse deterministic ids |
+| `feedback/work-mode.jsonl` | Archive/delete old lines or file | Work-mode feedback history is lost; dream reports, entries and checkpoints are unaffected |
 | `dreams/*.md` | Archive/delete old reports | Report history lost; entries/checkpoints unaffected |
 | `dreams/projects/<key>/checkpoint.json` | Legacy local checkpoint from the removed fallback; safe to delete when no old-version run is active | Current runtime stores checkpoints under `dream-durable/<key>/`; deleting legacy files loses only old local recovery state |
 | `dreams/schedule/<key>.json` | Safe to delete when no nightly run is active; next session recreates it | Loses retry/backoff and skip history; entries/reports unaffected |
@@ -514,6 +520,7 @@ Authority rules:
 - Session state: `src/snapshot.ts`, `src/session-domains.ts`, `src/pending.ts`, `src/index.ts`.
 - Detectors: `src/domain-detectors.ts`, `src/domain-detector.ts`.
 - Dream/capture pipeline: `src/capture-store.ts`, `src/provisional-store.ts`, `src/dream.ts`, `src/dream-durable.ts`, `src/curate.ts`, `src/commands/memory.ts`.
+- Work-mode feedback ledger: `src/work-mode-feedback.ts`.
 - Project dream coordination: `src/dream-coordinator.ts`, `src/dream-state.ts`; nightly trigger: `src/dream-nightly.ts`.
 - Session-end trigger: `src/dream-session-end.ts`.
 - User-facing commands/tools: `src/tools/*.ts`, `src/commands/memory.ts`.
