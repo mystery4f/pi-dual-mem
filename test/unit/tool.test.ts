@@ -476,6 +476,8 @@ describe("dual_mem_upsert", () => {
       expect(text).toContain("E_ADMISSION");
       expect(text).toContain("new-session test");
       expect(text).toContain("llm-wiki");
+      expect(text).toContain("skip the write");
+      expect(text).not.toContain("reason argument");
     }
     const selfDir = join(dataDir, "domains", "self");
     const keys = await readdir(selfDir).catch(() => []);

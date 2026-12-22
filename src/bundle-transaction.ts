@@ -55,7 +55,7 @@ import { isMemoryCategory } from "./memory.js";
 import {
   describeMemoryAdmissionViolation,
   findMemoryAdmissionViolation,
-  MEMORY_ADMISSION_GUIDANCE,
+  MEMORY_ADMISSION_PROPOSAL_GUIDANCE,
 } from "./memory-admission.js";
 import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import { isRejectionCode, type RejectionInput, ReviewStore } from "./review-store.js";
@@ -517,7 +517,7 @@ async function simulateBundle(
         if (admission !== undefined) {
           return failure(
             "E_INVALID",
-            `Operation ${label}: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_GUIDANCE} Nothing was applied or staged.`,
+            `Operation ${label}: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_PROPOSAL_GUIDANCE} Nothing was applied or staged.`,
           );
         }
       }

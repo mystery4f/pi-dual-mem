@@ -60,9 +60,13 @@ const SESSION_NARRATIVE = new RegExp(
   "iu",
 );
 
-/** Shared remediation guidance appended to every admission refusal message. */
-export const MEMORY_ADMISSION_GUIDANCE =
+/** Remediation guidance for dream proposal refusals that accept a reason argument. */
+export const MEMORY_ADMISSION_PROPOSAL_GUIDANCE =
   'Entry fields must pass the new-session test: state a timeless rule or fact a fresh session can use, not a session log, note or dated narrative. Remove dates, "Evidence:" sections and session narration; keep provenance and capture evidence only in the reason argument, or skip the write and leave session logs to llm-wiki.';
+
+/** Remediation guidance for direct write refusals without a reason argument. */
+export const MEMORY_ADMISSION_DIRECT_GUIDANCE =
+  'Entry fields must pass the new-session test: state a timeless rule or fact a fresh session can use, not a session log, note or dated narrative. Remove dates, "Evidence:" sections and session narration; skip the write and leave session logs and notes to llm-wiki.';
 /**
  * Return the first admission violation in an upsert's stored fields, or
  * undefined when the fields look like timeless memory. The reason argument is

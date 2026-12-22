@@ -19,7 +19,7 @@ import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import {
   describeMemoryAdmissionViolation,
   findMemoryAdmissionViolation,
-  MEMORY_ADMISSION_GUIDANCE,
+  MEMORY_ADMISSION_DIRECT_GUIDANCE,
 } from "../memory-admission.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
@@ -255,7 +255,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         return failureResult(
           location,
           params.category,
-          `Memory refused [E_ADMISSION]: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_GUIDANCE}`,
+          `Memory refused [E_ADMISSION]: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_DIRECT_GUIDANCE}`,
           undefined,
           params.name,
           params.content,
