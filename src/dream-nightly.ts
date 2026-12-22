@@ -7,12 +7,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
 import type { DreamRerunRequestStore } from "./dream-activity.js";
-import { withFileLock } from "./file-lock.js";
+import { renameWithRetry, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 function sessionIdOf(ctx: ExtensionContext): string {
@@ -402,7 +402,7 @@ export class NightlyScheduleStore {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     try {
       await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-      await rename(temp, path);
+      await renameWithRetry(temp, path);
     } finally {
       await rm(temp, { force: true }).catch(() => undefined);
     }

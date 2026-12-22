@@ -6,9 +6,9 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { withFileLock } from "./file-lock.js";
+import { renameWithRetry, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_PROJECT_ACTIVITY_VERSION = 1 as const;
@@ -98,7 +98,7 @@ async function writeAtomic(path: string, payload: string): Promise<void> {
   const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
   try {
     await writeFile(temp, payload, "utf8");
-    await rename(temp, path);
+    await renameWithRetry(temp, path);
   } finally {
     await rm(temp, { force: true }).catch(() => undefined);
   }
@@ -279,7 +279,7 @@ export class DreamRerunRequestStore {
     return withFileLock(`${path}.lock`, async () => {
       const claimed = `${path}.claimed-${process.pid}-${randomUUID()}`;
       try {
-        await rename(path, claimed);
+        await renameWithRetry(path, claimed);
       } catch {
         return undefined;
       }

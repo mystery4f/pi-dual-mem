@@ -5,9 +5,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DreamProgress, DreamProgressStage } from "./dream.js";
+import { renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
@@ -362,7 +363,7 @@ export class DreamProjectStateStore {
     const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
     try {
       await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-      await rename(temp, path);
+      await renameWithRetry(temp, path);
     } finally {
       await rm(temp, { force: true }).catch(() => undefined);
     }
@@ -485,7 +486,7 @@ export class DreamManualRequestStore {
       }
       const quarantine = `${path}.invalid-${process.pid}-${randomUUID()}`;
       try {
-        await rename(path, quarantine);
+        await renameWithRetry(path, quarantine);
         await rm(quarantine, { force: true }).catch(() => undefined);
       } catch {
         return false;
@@ -498,7 +499,7 @@ export class DreamManualRequestStore {
     const path = this.pathFor(projectKey);
     const claimed = `${path}.claimed-${process.pid}-${randomUUID()}`;
     try {
-      await rename(path, claimed);
+      await renameWithRetry(path, claimed);
     } catch {
       return undefined;
     }

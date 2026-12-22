@@ -154,6 +154,12 @@ describe("/dual-mem memory command", () => {
     expect(await exists(bananaFile)).toBe(false);
     expect(await exists(appleFile)).toBe(true);
     expect(await exists(domainFile)).toBe(true);
+    await vi.waitFor(
+      () => {
+        expect(panel.render(100).join("\n")).toContain("Memory · 2 entries");
+      },
+      { timeout: 5_000 },
+    );
     const afterGlobalDelete = panel.render(100).join("\n");
     expect(afterGlobalDelete).toContain("Memory · 2 entries");
     expect(afterGlobalDelete).not.toContain("Banana note");
@@ -163,15 +169,25 @@ describe("/dual-mem memory command", () => {
     await focusEntry(panel, "plugin-tip");
     await deleteFocused(panel, "Domain pi-plugin — Plugin work", "plugin-tip");
     expect(await exists(domainFile)).toBe(false);
-    expect(panel.render(100).join("\n")).toContain("Memory · 1 entry");
+    await vi.waitFor(
+      () => {
+        expect(panel.render(100).join("\n")).toContain("Memory · 1 entry");
+      },
+      { timeout: 5_000 },
+    );
 
     await focusEntry(panel, "apple");
     await deleteFocused(panel, "Global memory", "apple");
     expect(await exists(appleFile)).toBe(false);
-    const empty = panel.render(100).join("\n");
-    expect(empty).toContain("Memory · 0 entries");
-    expect(empty).toContain("No memories.");
-    expect(panel.selectedName).toBeUndefined();
+    await vi.waitFor(
+      () => {
+        const empty = panel.render(100).join("\n");
+        expect(empty).toContain("Memory · 0 entries");
+        expect(empty).toContain("No memories.");
+        expect(panel.selectedName).toBeUndefined();
+      },
+      { timeout: 5_000 },
+    );
 
     panel.handleInput("q");
     await running;

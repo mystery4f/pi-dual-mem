@@ -166,6 +166,10 @@ describe("project trigger coalescing", () => {
     expect(prompts).toBe(0);
 
     await waitUntil(() => prompts === 1, "session-end quiet window run");
+    await waitUntil(async () => {
+      const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+      return state?.lastSuccessAt !== undefined;
+    }, "session-end state persisted");
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(prompts).toBe(1);
     const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);

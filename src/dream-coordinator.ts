@@ -6,9 +6,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
+import { renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_COORDINATOR_VERSION = 1 as const;
@@ -213,7 +214,7 @@ export class DreamCoordinatorStore {
   private async reclaimStaleLease(path: string, ttlMs: number, now: () => Date): Promise<boolean> {
     const quarantine = `${path}.stale-${process.pid}-${randomUUID()}`;
     try {
-      await rename(path, quarantine);
+      await renameWithRetry(path, quarantine);
     } catch (error) {
       return (error as NodeJS.ErrnoException).code === "ENOENT";
     }
@@ -288,7 +289,7 @@ export class DreamCoordinatorStore {
             const temp = `${path}.heartbeat-${process.pid}-${randomUUID()}`;
             try {
               await writeFile(temp, serializeLease(next), "utf8");
-              await rename(temp, path);
+              await renameWithRetry(temp, path);
               return true;
             } catch {
               lost = true;

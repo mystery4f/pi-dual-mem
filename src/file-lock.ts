@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, rename, rm, stat } from "node:fs/promises";
 
 export interface FileLockOptions {
   readonly timeoutMs?: number;
@@ -16,6 +16,26 @@ export interface FileLockOptions {
 const DEFAULT_TIMEOUT_MS = 2_000;
 const DEFAULT_STALE_MS = 5_000;
 const DEFAULT_RETRY_MS = 2;
+const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"]);
+const RENAME_MAX_ATTEMPTS = 10;
+const RENAME_RETRY_MS = 25;
+
+/**
+ * Rename with retries for transient Windows sharing errors (antivirus or a
+ * concurrent reader holding the destination open).
+ */
+export async function renameWithRetry(from: string, to: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await rename(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (!RENAME_RETRY_CODES.has(code) || attempt >= RENAME_MAX_ATTEMPTS) throw error;
+      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_MS));
+    }
+  }
+}
 
 export async function withFileLock<T>(
   lockPath: string,
