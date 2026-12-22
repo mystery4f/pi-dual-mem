@@ -4,6 +4,7 @@
 
 - [小延伸只补原 ADR，不单开 ADR](adr-extend-existing-decision-for-small-config-extension.md)
 - [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
+- [aihead hc worker must be told to hc send parent](aihead-hc-worker-must-report-to-parent.md)
 - [git push 失败：gh credential helper 指向旧 mise 路径](git-push-gh-credential-helper-stale-path.md)
 - [hashline 大范围 replace 会静默吞掉相邻块](hashline-wide-replace-deletes-neighbors.md)
 - [发 intercom 前先看目标会话的上下文占用](intercom-check-target-context-first.md)
@@ -72,6 +73,7 @@
 - [pi-dual-mem model collector config and process constraints](pi-dual-mem-model-collector-config-and-process.md)
 - [多会话待确认项设计：共享候选与会话本地项](pi-dual-mem-multi-session-pending-design.md)
 - [pi-dual-mem pending 面板集成测试驱动要点](pi-dual-mem-pending-panel-test-driver.md)
+- [pi-dual-mem Windows CI remains flaky across adjacent commits](pi-dual-mem-windows-ci-flaky-c395eef.md)
 - [pi-dual-mem Windows dataDir 无盘符路径落盘坑](pi-dual-mem-windows-datadir-drive-less-path.md)
 - [pi 冻结提示词下追加段的做法与等价读法](pi-frozen-prompt-append-missing-sections.md)
 - [pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝](pre-commit-cannot-verify-split-commits.md)

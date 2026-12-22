@@ -76,3 +76,5 @@
 {"slug":"obs-2026-12-22-pending-面板单色样式定案","title":"pending 面板单色样式定案","relevance":"medium","timestamp":"2026-12-22T02:46:57.233Z","kind":"observe"}
 {"slug":"obs-2026-12-22-added-dual-mem-memory-interactive-panel","title":"Added /dual-mem memory interactive panel","relevance":"medium","timestamp":"2026-12-22T03:28:00.484Z","kind":"observe"}
 {"slug":"obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi","title":"pi-dual-mem review findings 1-6 merged; feedback ledger pending","relevance":"medium","timestamp":"2026-12-22T12:05:18.745Z","kind":"observe"}
+{"slug":"aihead-hc-worker-must-report-to-parent","title":"aihead hc worker must be told to hc send parent","category":"gotcha","timestamp":"2026-12-22T13:27:54.022Z","kind":"retro"}
+{"slug":"pi-dual-mem-windows-ci-flaky-c395eef","title":"pi-dual-mem Windows CI remains flaky across adjacent commits","category":"bugfix","timestamp":"2026-12-22T13:28:01.286Z","kind":"retro"}

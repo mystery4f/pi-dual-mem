@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-22T12:05:18.766Z",
+  "last_updated": "2026-12-22T13:28:01.304Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -18,6 +18,15 @@
       "slug": "agent-shell-multiline-via-script-file",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/aihead-hc-worker-must-report-to-parent": {
+      "type": "source",
+      "title": "aihead hc worker must be told to hc send parent",
+      "category": "gotcha",
+      "status": "insight",
+      "slug": "aihead-hc-worker-must-report-to-parent",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
     },
     "sources/git-push-gh-credential-helper-stale-path": {
       "type": "source",
@@ -1086,6 +1095,15 @@
       "slug": "pi-dual-mem-pending-panel-test-driver",
       "created": "2026-12-18",
       "updated": "2026-12-18"
+    },
+    "sources/pi-dual-mem-windows-ci-flaky-c395eef": {
+      "type": "source",
+      "title": "pi-dual-mem Windows CI remains flaky across adjacent commits",
+      "category": "bugfix",
+      "status": "insight",
+      "slug": "pi-dual-mem-windows-ci-flaky-c395eef",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
     },
     "sources/pi-dual-mem-windows-datadir-drive-less-path": {
       "type": "source",

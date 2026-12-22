@@ -236,3 +236,9 @@
 ## [2026-12-22T12:05:18.745Z] observe
 - slug: "obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi", title: "pi-dual-mem review findings 1-6 merged; feedback ledger pending", relevance: "medium"
 
+## [2026-12-22T13:27:54.022Z] retro
+- slug: "aihead-hc-worker-must-report-to-parent", title: "aihead hc worker must be told to hc send parent", category: "gotcha"
+
+## [2026-12-22T13:28:01.286Z] retro
+- slug: "pi-dual-mem-windows-ci-flaky-c395eef", title: "pi-dual-mem Windows CI remains flaky across adjacent commits", category: "bugfix"
+

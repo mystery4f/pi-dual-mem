@@ -6,6 +6,7 @@
 
 - [[sources/adr-extend-existing-decision-for-small-config-extension]] — 小延伸只补原 ADR，不单开 ADR *(created: 2026-12-17)*
 - [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
+- [[sources/aihead-hc-worker-must-report-to-parent]] — aihead hc worker must be told to hc send parent *(created: 2026-12-22)*
 - [[sources/git-push-gh-credential-helper-stale-path]] — git push 失败：gh credential helper 指向旧 mise 路径 *(created: 2026-12-18)*
 - [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
@@ -74,6 +75,7 @@
 - [[sources/pi-dual-mem-model-collector-config-and-process]] — pi-dual-mem model collector config and process constraints *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-multi-session-pending-design]] — 多会话待确认项设计：共享候选与会话本地项 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-pending-panel-test-driver]] — pi-dual-mem pending 面板集成测试驱动要点 *(created: 2026-12-18)*
+- [[sources/pi-dual-mem-windows-ci-flaky-c395eef]] — pi-dual-mem Windows CI remains flaky across adjacent commits *(created: 2026-12-22)*
 - [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
@@ -86,4 +88,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-22T12:05:18.766Z* | *Total pages: 77*
+*Last updated: 2026-12-22T13:28:01.304Z* | *Total pages: 79*

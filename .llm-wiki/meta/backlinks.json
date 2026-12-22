@@ -1,6 +1,7 @@
 {
   "sources/adr-extend-existing-decision-for-small-config-extension": [],
   "sources/agent-shell-multiline-via-script-file": [],
+  "sources/aihead-hc-worker-must-report-to-parent": [],
   "sources/git-push-gh-credential-helper-stale-path": [],
   "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
@@ -115,6 +116,7 @@
   ],
   "sources/pi-dual-mem-multi-session-pending-design": [],
   "sources/pi-dual-mem-pending-panel-test-driver": [],
+  "sources/pi-dual-mem-windows-ci-flaky-c395eef": [],
   "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],
   "sources/pre-commit-cannot-verify-split-commits": [],
