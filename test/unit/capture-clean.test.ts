@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { chmod, mkdir, mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 async function setup() {
-  const dataDir = await mkdtemp(join(tmpdir(), "pi-dual-mem-capture-clean-"));
+  const dataDir = await realpath(await mkdtemp(join(tmpdir(), "pi-dual-mem-capture-clean-")));
   roots.push(dataDir);
   return { dataDir, store: new CaptureStore(dataDir) };
 }

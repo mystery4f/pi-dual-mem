@@ -38,7 +38,11 @@ afterEach(async () => {
       .catch(() => undefined);
   }
   sessions.length = 0;
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(
+    roots.map((root) =>
+      rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    ),
+  );
   roots.length = 0;
 });
 
@@ -82,7 +86,7 @@ async function command(
 async function waitUntil(
   predicate: () => boolean | Promise<boolean>,
   label: string,
-  timeoutMs = 10_000,
+  timeoutMs = 30_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {

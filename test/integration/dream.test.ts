@@ -37,7 +37,11 @@ afterEach(async () => {
     );
   }
   instances = [];
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(
+    roots.map((root) =>
+      rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    ),
+  );
   roots.length = 0;
 });
 

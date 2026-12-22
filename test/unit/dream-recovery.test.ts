@@ -6,7 +6,7 @@
  */
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
@@ -196,7 +196,7 @@ describe("dream crash recovery", () => {
       name.endsWith(".md"),
     );
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toBe(result.reportPath?.split("/").pop());
+    expect(entries[0]).toBe(basename(result.reportPath ?? ""));
     expect(entries.some((name) => name.includes(".tmp-"))).toBe(false);
   });
 

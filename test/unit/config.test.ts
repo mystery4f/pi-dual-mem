@@ -317,8 +317,9 @@ describe("removed durable dream config", () => {
 });
 describe("debug config", () => {
   it("defaults off with the log file inside the data directory", () => {
-    const config = resolveConfig({ dataDir: "/tmp/data" });
-    expect(config.debug).toEqual({ enabled: false, path: join("/tmp/data", "debug.log") });
+    const dataDir = join(tmpdir(), "pi-dual-mem-debug-config");
+    const config = resolveConfig({ dataDir });
+    expect(config.debug).toEqual({ enabled: false, path: join(dataDir, "debug.log") });
   });
 
   it("reads enabled and expands ~ in the log path", () => {
@@ -328,9 +329,10 @@ describe("debug config", () => {
   });
 
   it("warns and falls back when debug.path is not a non-empty string", () => {
-    const config = resolveConfig({ dataDir: "/tmp/data", debug: { path: 42 } });
+    const dataDir = join(tmpdir(), "pi-dual-mem-debug-config");
+    const config = resolveConfig({ dataDir, debug: { path: 42 } });
     expect(config.debug.enabled).toBe(false);
-    expect(config.debug.path).toBe(join("/tmp/data", "debug.log"));
+    expect(config.debug.path).toBe(join(dataDir, "debug.log"));
     expect(config.warnings.some((warning) => warning.includes('"debug.path"'))).toBe(true);
   });
 });
