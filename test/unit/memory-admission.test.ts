@@ -83,6 +83,35 @@ describe("memory admission gate", () => {
     ).toMatchObject({ field: "content", rule: "session-narrative" });
   });
 
+  it("treats evidence labels as sections only at the start of a line", () => {
+    expect(
+      findMemoryAdmissionViolation({
+        name: "Completion requires passing checks",
+        description: "Check completion rule",
+        content: "不能仅凭提交成功判断检查通过的证据：要运行完整校验并读取结果。",
+      }),
+    ).toBeUndefined();
+    expect(
+      findMemoryAdmissionViolation({
+        name: "Completion requires passing checks",
+        description: "Check completion rule",
+        content: "Report the evidence: logs, tests and command output.",
+      }),
+    ).toBeUndefined();
+    expect(
+      findMemoryAdmissionViolation({
+        name: "Completion requires passing checks",
+        content: "A rule.\n- **证据：** gh 请求超时后重试一次即可恢复。",
+      }),
+    ).toMatchObject({ field: "content", rule: "session-narrative" });
+    expect(
+      findMemoryAdmissionViolation({
+        name: "Completion requires passing checks",
+        content: "A rule.\n## Evidence: gh retries once after a timeout.",
+      }),
+    ).toMatchObject({ field: "content", rule: "session-narrative" });
+  });
+
   it("skips name checks only when an existing entry keeps its name", () => {
     const legacy = {
       name: "记录 gh TLS 超时走代理重试的工作流",

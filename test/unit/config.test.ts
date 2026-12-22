@@ -447,7 +447,7 @@ describe("loadConfig files", () => {
     const config = loadConfig({ agentDir, cwd: join(root, "src") });
     expect(config.domainDefinitions["pi-plugin"]?.name).toBe("pi-plugin");
     expect(config.domainDefinitions["pi-plugin"]?.description).toBe(
-      "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas.",
+      "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product.",
     );
     expect(config.activeDomains).toEqual(["pi-plugin", "git"]);
     expect(config.detectedDomains).toEqual([
@@ -455,7 +455,7 @@ describe("loadConfig files", () => {
         name: "pi-plugin",
         reason: "package.json pi manifest",
         description:
-          "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas.",
+          "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product.",
       },
       {
         name: "git",

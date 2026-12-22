@@ -9,7 +9,7 @@ ADR-0018 originally decided that built-in domains carry no description and that 
 ## Decision
 
 - `BuiltInDomain` carries a required `readonly description: string`; each of the four built-in domains ships one English sentence:
-  - `pi-plugin`: "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas."
+  - `pi-plugin`: "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product."
   - `git`: "Git workflows and repository conventions: branching, commit and PR hygiene, release practices."
   - `java`: "Java code conventions, build tools and pitfalls in Java projects."
   - `typescript`: "TypeScript code conventions, patterns and pitfalls in TypeScript projects."

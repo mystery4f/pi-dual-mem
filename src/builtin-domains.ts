@@ -51,7 +51,7 @@ export const BUILT_IN_DOMAINS: readonly BuiltInDomain[] = [
   {
     name: "pi-plugin",
     description:
-      "Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas.",
+      "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product.",
     detect: detectPiPlugin,
   },
   {

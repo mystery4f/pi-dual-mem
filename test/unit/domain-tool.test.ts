@@ -238,7 +238,7 @@ describe("dual_mem_list_domains", () => {
       "inactive java [built-in] — Java code conventions, build tools and pitfalls in Java projects. (0 entries)",
     );
     expect(text).toContain(
-      "inactive pi-plugin [built-in] — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas. (0 entries)",
+      "inactive pi-plugin [built-in] — Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product. (0 entries)",
     );
     expect(text).toContain(
       "inactive typescript [built-in] — TypeScript code conventions, patterns and pitfalls in TypeScript projects. (0 entries)",

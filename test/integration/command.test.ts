@@ -133,7 +133,7 @@ describe("/dual-mem status", () => {
     );
     const message = await runCommand(fake, ctx, "status");
     expect(message).toContain(
-      "Domain pi-plugin — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas. (auto: package.json pi manifest)",
+      "Domain pi-plugin — Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product. (auto: package.json pi manifest)",
     );
   });
   it("shows snapshot budget hidden and over-limit counts", async () => {

@@ -35,20 +35,19 @@ const CALENDAR_DATE =
 const LOG_NAME =
   /^(?:(?:record|note|log)\s*[:\uFF1A]|add\s+(?:note|entry|memory)(?:\s*[:\uFF1A]|\b)|recorded\b|logged\b|\u8bb0\u5f55|\u65b0\u589e\u6761\u76ee)/iu;
 
-// Session-log phrasing: Chinese "evidence:"/"user confirmed round by round"/
-// "this session"/"this round"/"in the conversation"/"today"/"yesterday", and
-// their English counterparts. All CJK characters stay escaped so the English
-// source gate passes.
+// Session-log phrasing: an evidence heading only at the start of a line,
+// "user confirmed"/"this session"/"this round"/"in the conversation"/"today"/
+// "yesterday", and their English counterparts. All CJK characters stay escaped
+// so the English source gate passes.
 const SESSION_NARRATIVE = new RegExp(
   [
-    "\\u8bc1\\u636e\\s*[:\\uFF1A]",
+    "^[ \\t]*(?:(?:#{1,6}|[-*+>]|\\d+[.)])[ \\t]*)*(?:\\*\\*|__)?(?:\\u8bc1\\u636e|evidence)[ \\t]*[:\\uFF1A]",
     "\\u7528\\u6237\\u9010\\u8f6e\\u786e\\u8ba4",
     "\\u672c\\u6b21\\u4f1a\\u8bdd",
     "\\u672c\\u8f6e",
     "\\u4f1a\\u8bdd\\u4e2d",
     "\\u4eca\\u5929",
     "\\u6628\\u5929",
-    "\\bevidence\\s*:",
     "\\buser confirmed\\b",
     "\\bin this session\\b",
     "\\bthis session\\b",
@@ -57,7 +56,7 @@ const SESSION_NARRATIVE = new RegExp(
     "\\byesterday\\b",
     "\\bjust now\\b",
   ].join("|"),
-  "iu",
+  "imu",
 );
 
 /** Remediation guidance for dream proposal refusals that accept a reason argument. */

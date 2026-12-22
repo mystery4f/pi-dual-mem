@@ -56,7 +56,7 @@
 - 删除一个域定义不会删除磁盘上的 `MEMORY.md`，只是不再注入；文件保留供恢复。
 - 域的定义与激活都不进仓库记忆库的文件系统之外：定义在设置、内容在数据目录。
 - 内置域：定义随插件发布（四条，各带一句英文说明，显示在 Active domains 索引里），无需写进 `domainDefinitions`；用户写了同名定义则覆盖内置说明（ADR-0053）：
-  - `pi-plugin` — Developing pi extensions and plugins: extension API, tool and card rendering, settings keys and package layout gotchas
+  - `pi-plugin` — Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product
   - `git` — Git workflows and repository conventions: branching, commit and PR hygiene, release practices
   - `java` — Java code conventions, build tools and pitfalls in Java projects
   - `typescript` — TypeScript code conventions, patterns and pitfalls in TypeScript projects
@@ -87,7 +87,7 @@
 ```text
 Active domains:
 - this project — the current repository's own memory
-- pi-plugin — Building pi extensions and plugins
+- pi-plugin — Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product
 
 ## domains/shared
 ### pi-plugin
