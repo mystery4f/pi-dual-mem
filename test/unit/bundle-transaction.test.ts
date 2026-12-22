@@ -1399,6 +1399,57 @@ describe("bundle transactions", () => {
     expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
   });
 
+  it("allows existing proposals to rewrite a legacy name in place", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({
+      name: "记录 gh 重试流程",
+      type: "workflow",
+      body: "2026-12-20 legacy dated body",
+    });
+    const proposed = await createBundleProposal(env.options, {
+      summary: "Clean up legacy entry",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "workflow",
+          name: "记录 gh 重试流程",
+          description: "Proxy retry workflow",
+          content: "Retry gh through the proxy once when TLS hangs.",
+        },
+      ],
+    });
+    expect(proposed.ok).toBe(true);
+    if (!proposed.ok) return;
+    const confirmed = await confirmBundle(env.options, proposed.value.id);
+    expect(confirmed.ok).toBe(true);
+    const entry = (await env.selfStore.read()).entries.find(
+      (candidate) => candidate.name === "记录 gh 重试流程",
+    );
+    expect(entry).toMatchObject({
+      description: "Proxy retry workflow",
+      body: "Retry gh through the proxy once when TLS hangs.",
+    });
+    const refused = await createBundleProposal(env.options, {
+      summary: "Rewrite with dated body",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "workflow",
+          name: "记录 gh 重试流程",
+          description: "Proxy retry workflow",
+          content: "2026-12-22 retry gh through the proxy once.",
+        },
+      ],
+    });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.code).toBe("E_INVALID");
+      expect(refused.message).toContain("calendar date");
+    }
+  });
+
   it("lets a relocation upsert carry an existing entry with old dated content", async () => {
     const env = await setup();
     await env.selfStore.upsert({

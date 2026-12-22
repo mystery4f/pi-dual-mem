@@ -511,7 +511,9 @@ async function simulateBundle(
         }
       }
       if (mode === "propose" && !pureMove) {
-        const admission = findMemoryAdmissionViolation(operation);
+        const admission = findMemoryAdmissionViolation(operation, {
+          existingName: simulated.entries.has(normalizedName),
+        });
         if (admission !== undefined) {
           return failure(
             "E_INVALID",

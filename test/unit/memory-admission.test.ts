@@ -83,6 +83,37 @@ describe("memory admission gate", () => {
     ).toMatchObject({ field: "content", rule: "session-narrative" });
   });
 
+  it("skips name checks only when an existing entry keeps its name", () => {
+    const legacy = {
+      name: "记录 gh TLS 超时走代理重试的工作流",
+      description: "Proxy retry workflow",
+      content: "Retry gh through the proxy once when TLS hangs.",
+    };
+    expect(findMemoryAdmissionViolation(legacy)).toMatchObject({
+      field: "name",
+      rule: "log-name",
+    });
+    expect(findMemoryAdmissionViolation(legacy, { existingName: true })).toBeUndefined();
+    expect(
+      findMemoryAdmissionViolation(
+        { name: "TLS retry rule 2026-12-22", content: "Retry gh through the proxy once." },
+        { existingName: true },
+      ),
+    ).toBeUndefined();
+    expect(
+      findMemoryAdmissionViolation(
+        { ...legacy, content: "2026-12-22 retry gh through the proxy once." },
+        { existingName: true },
+      ),
+    ).toMatchObject({ field: "content", rule: "calendar-date" });
+    expect(
+      findMemoryAdmissionViolation(
+        { ...legacy, description: "User confirmed this round" },
+        { existingName: true },
+      ),
+    ).toMatchObject({ field: "description", rule: "session-narrative" });
+  });
+
   it("describes each violation with a teachable reason", () => {
     expect(
       describeMemoryAdmissionViolation({

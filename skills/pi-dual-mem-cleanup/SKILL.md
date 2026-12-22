@@ -34,7 +34,7 @@ When the user asked only for an audit, stop at the table. When the user asked to
 ## Apply with dual_mem tools only
 Never grep, find, create, edit or delete files under the data directory; use the tools and their returned paths.
 - delete: `dual_mem_delete` with the entry's exact library (`scope: "global"`, or `scope: "domain"` with `domain` omitted for self and set to the shared domain name) and exact name.
-- rewrite: `dual_mem_read` first, then `dual_mem_upsert` with the same name and library, a concise timeless description and body; keep every durable fact from the old entry. If the old name carries a date or session phrasing, upsert under the new name and then delete the old name.
+- rewrite: `dual_mem_read` first, then `dual_mem_upsert` with the same name and library, a concise timeless description and body; keep every durable fact from the old entry. An existing entry keeps its legacy name (a note label or date) because the admission gate skips name checks for an existing entry, while the new description and content still must be timeless. Renaming is optional when the user wants a clean name: upsert under the new name, then delete the old name.
 - move: `dual_mem_move` with `from` and `to` naming the libraries (`global`, `self` or the shared domain).
 - merge near-duplicates: rewrite the surviving entry first with `dual_mem_upsert`, then delete each redundant entry with `dual_mem_delete`.
 - Create a missing shared domain with `dual_mem_create_domain` only when the user agrees; it defines the domain but does not activate it in this project.

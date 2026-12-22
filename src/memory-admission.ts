@@ -20,6 +20,15 @@ export interface MemoryAdmissionInput {
   readonly content: string;
 }
 
+export interface MemoryAdmissionOptions {
+  /**
+   * True when the upsert targets a location that already holds an entry with
+   * this name: legacy names keep their name, while description and content
+   * still pass every admission rule.
+   */
+  readonly existingName?: boolean;
+}
+
 const CALENDAR_DATE =
   /(?<!\d)(?:19|20)\d{2}[-/.](?:0?[1-9]|1[0-2])[-/.](?:0?[1-9]|[12]\d|3[01])(?!\d)|\d{4}\s*\u5e74\s*\d{1,2}\s*\u6708\s*\d{1,2}\s*\u65e5/u;
 
@@ -61,15 +70,17 @@ export const MEMORY_ADMISSION_GUIDANCE =
  */
 export function findMemoryAdmissionViolation(
   input: MemoryAdmissionInput,
+  options: MemoryAdmissionOptions = {},
 ): MemoryAdmissionViolation | undefined {
   const name = input.name.trim();
-  const logName = LOG_NAME.exec(name);
-  if (logName !== null) return { field: "name", rule: "log-name", match: logName[0] };
-  const fields: readonly [MemoryAdmissionField, string][] = [
-    ["name", name],
-    ["description", input.description ?? ""],
-    ["content", input.content],
-  ];
+  const skipName = options.existingName === true;
+  if (!skipName) {
+    const logName = LOG_NAME.exec(name);
+    if (logName !== null) return { field: "name", rule: "log-name", match: logName[0] };
+  }
+  const fields: [MemoryAdmissionField, string][] = [];
+  if (!skipName) fields.push(["name", name]);
+  fields.push(["description", input.description ?? ""], ["content", input.content]);
   for (const [field, text] of fields) {
     const date = CALENDAR_DATE.exec(text);
     if (date !== null) return { field, rule: "calendar-date", match: date[0] };

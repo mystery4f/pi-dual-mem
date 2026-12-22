@@ -13,7 +13,7 @@ import { formatIndexCapacity } from "../capacity.js";
 import { type ChangeLog, changeOriginFor } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import type { EntryStore } from "../entry-store.js";
+import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
 import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import {
@@ -239,7 +239,18 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           params.content,
         );
       }
-      const admission = findMemoryAdmissionViolation(params);
+      let admission = findMemoryAdmissionViolation(params);
+      if (admission?.field === "name") {
+        const normalizedName = normalizeEntryFields({
+          name: params.name,
+          description: params.description,
+          body: params.content,
+        }).name;
+        const state = await resolved.value.store.read();
+        if (state.entries.some((entry) => entry.name === normalizedName)) {
+          admission = findMemoryAdmissionViolation(params, { existingName: true });
+        }
+      }
       if (admission !== undefined) {
         return failureResult(
           location,

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { encodeProjectKey, resolveProjectIdentity } from "../../src/project-key.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 import { resolvePendingViaPanel } from "../support/pending-panel.js";
@@ -463,6 +464,11 @@ describe("dual_mem_upsert", () => {
         description: "This round confirmed the retry behavior",
         content: "Retry gh once through the proxy when TLS hangs.",
       },
+      {
+        category: "decision",
+        name: "TLS retry rule 2026-12-22",
+        content: "Retry gh once through the proxy when TLS hangs.",
+      },
     ]) {
       const result = await upsert?.execute("admission-1", params, undefined, undefined, ctx);
       expect(result?.isError).toBe(true);
@@ -476,6 +482,49 @@ describe("dual_mem_upsert", () => {
     const entries =
       keys[0] === undefined ? [] : await readdir(join(selfDir, keys[0], "entries")).catch(() => []);
     expect(entries.filter((file) => file.endsWith(".md"))).toEqual([]);
+  });
+
+  it("allows updating an existing entry under a legacy name with clean fields", async () => {
+    const { root, dataDir, fake } = await setup();
+    await seedEntry(
+      dataDir,
+      `self/${encodeProjectKey((await resolveProjectIdentity(root)).key)}`,
+      "记录 gh TLS 超时重试",
+      "workflow",
+      "2026-12-20 retry gh through the proxy.",
+    );
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    const updated = await upsert?.execute(
+      "legacy-update-1",
+      {
+        category: "workflow",
+        name: "记录 gh TLS 超时重试",
+        description: "Proxy retry workflow",
+        content: "Retry gh through the proxy once when TLS hangs.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(updated?.isError).toBeFalsy();
+    expect(updated?.details).toMatchObject({ ok: true, action: "replaced" });
+    const refused = await upsert?.execute(
+      "legacy-update-2",
+      {
+        category: "workflow",
+        name: "记录 gh TLS 超时重试",
+        description: "Proxy retry workflow",
+        content: "2026-12-22 retry gh through the proxy once.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(refused?.isError).toBe(true);
+    expect(textOf(refused as { content: Array<{ type: string; text?: string }> })).toContain(
+      "E_ADMISSION",
+    );
   });
 });
 
