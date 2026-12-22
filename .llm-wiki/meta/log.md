@@ -242,3 +242,6 @@
 ## [2026-12-22T13:28:01.286Z] retro
 - slug: "pi-dual-mem-windows-ci-flaky-c395eef", title: "pi-dual-mem Windows CI remains flaky across adjacent commits", category: "bugfix"
 
+## [2026-12-22T13:44:43.930Z] observe
+- slug: "obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line", title: "Status widget capture stats moved to folded line", relevance: "medium"
+

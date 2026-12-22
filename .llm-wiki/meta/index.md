@@ -67,6 +67,7 @@
 - [[sources/obs-2026-12-22-added-dual-mem-memory-interactive-panel]] — Observation: Added /dual-mem memory interactive panel *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-pending-面板单色样式定案]] — Observation: pending 面板单色样式定案 *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi]] — Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending *(created: 2026-12-22)*
+- [[sources/obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line]] — Observation: Status widget capture stats moved to folded line *(created: 2026-12-22)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -88,4 +89,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-22T13:28:01.304Z* | *Total pages: 79*
+*Last updated: 2026-12-22T13:44:43.954Z* | *Total pages: 80*

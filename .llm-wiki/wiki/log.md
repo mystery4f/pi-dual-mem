@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line","title":"Status widget capture stats moved to folded line"}
 - **retro**: {"category":"bugfix","slug":"pi-dual-mem-windows-ci-flaky-c395eef","title":"pi-dual-mem Windows CI remains flaky across adjacent commits"}
 - **retro**: {"category":"gotcha","slug":"aihead-hc-worker-must-report-to-parent","title":"aihead hc worker must be told to hc send parent"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi","title":"pi-dual-mem review findings 1-6 merged; feedback ledger pending"}
