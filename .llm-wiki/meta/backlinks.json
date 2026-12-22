@@ -98,6 +98,7 @@
   "sources/obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转": [],
   "sources/obs-2026-12-21-pi-dual-mem-四项改动合入-main-pr-79-82": [],
   "sources/obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本": [],
+  "sources/obs-2026-12-22-pending-面板单色样式定案": [],
   "sources/old-memory-plugins-background-not-daemon": [],
   "sources/pi-better-helper-process-pattern": [
     "sources/old-memory-plugins-background-not-daemon",

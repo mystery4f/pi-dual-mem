@@ -63,6 +63,7 @@
 - [[sources/obs-2026-12-21-pi-dual-mem-dream-状态被两台机器同步互写-过期-active-永不结转]] — Observation: pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转 *(created: 2026-12-21)*
 - [[sources/obs-2026-12-21-pi-dual-mem-dream-say-合入-main-pr-83-adr-0055]] — Observation: pi-dual-mem dream-say 合入 main（PR #83，ADR-0055） *(created: 2026-12-21)*
 - [[sources/obs-2026-12-21-stignore-排除-dream-运行时状态-清-36-份冲突副本]] — Observation: stignore 排除 dream 运行时状态，清 36 份冲突副本 *(created: 2026-12-21)*
+- [[sources/obs-2026-12-22-pending-面板单色样式定案]] — Observation: pending 面板单色样式定案 *(created: 2026-12-22)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -83,4 +84,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-21T14:29:47.751Z* | *Total pages: 74*
+*Last updated: 2026-12-22T02:46:57.288Z* | *Total pages: 75*

@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-21T14:29:47.751Z",
+  "last_updated": "2026-12-22T02:46:57.288Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -963,6 +963,23 @@
       "source_context": "用户指示修改 ~/.pi/stignore.txt，终止两台机器 dream 状态互写",
       "created": "2026-12-21",
       "updated": "2026-12-21"
+    },
+    "sources/obs-2026-12-22-pending-面板单色样式定案": {
+      "type": "source",
+      "title": "Observation: pending 面板单色样式定案",
+      "tags": [
+        "pi-dual-mem",
+        "pending-panel",
+        "ui",
+        "decision"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-22-pending-面板单色样式定案",
+      "relevance": "medium",
+      "observed_at": "2026-12-22T02:46:57.225Z",
+      "source_context": "pending 面板样式优化推送后记录",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
     },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",

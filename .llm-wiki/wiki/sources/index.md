@@ -61,6 +61,7 @@
 - [Observation: pi-dual-mem dream 状态被两台机器同步互写，过期 active 永不结转](obs-2026-12-21-pi-dual-mem-dream-%E7%8A%B6%E6%80%81%E8%A2%AB%E4%B8%A4%E5%8F%B0%E6%9C%BA%E5%99%A8%E5%90%8C%E6%AD%A5%E4%BA%92%E5%86%99-%E8%BF%87%E6%9C%9F-active-%E6%B0%B8%E4%B8%8D%E7%BB%93%E8%BD%AC.md)
 - [Observation: pi-dual-mem 四项改动合入 main（PR #79–#82）](obs-2026-12-21-pi-dual-mem-%E5%9B%9B%E9%A1%B9%E6%94%B9%E5%8A%A8%E5%90%88%E5%85%A5-main-pr-79-82.md)
 - [Observation: stignore 排除 dream 运行时状态，清 36 份冲突副本](obs-2026-12-21-stignore-%E6%8E%92%E9%99%A4-dream-%E8%BF%90%E8%A1%8C%E6%97%B6%E7%8A%B6%E6%80%81-%E6%B8%85-36-%E4%BB%BD%E5%86%B2%E7%AA%81%E5%89%AF%E6%9C%AC.md)
+- [Observation: pending 面板单色样式定案](obs-2026-12-22-pending-%E9%9D%A2%E6%9D%BF%E5%8D%95%E8%89%B2%E6%A0%B7%E5%BC%8F%E5%AE%9A%E6%A1%88.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)
