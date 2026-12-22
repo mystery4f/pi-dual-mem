@@ -1428,6 +1428,122 @@ describe("bundle transactions", () => {
     ]);
   });
 
+  it("rejects move proposals whose rewritten fields fail memory admission", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({
+      name: "move-source",
+      type: "decision",
+      description: "Existing description",
+      body: "Existing timeless decision body.",
+    });
+    const dated = await createBundleProposal(env.options, {
+      summary: "Move with dated rewrite",
+      operations: [
+        { action: "delete", scope: "domain", name: "move-source" },
+        {
+          action: "upsert",
+          scope: "global",
+          category: "decision",
+          name: "move-source",
+          description: "Existing description",
+          content: "2026-12-22 rewritten decision body",
+        },
+      ],
+    });
+    expect(dated.ok).toBe(false);
+    if (!dated.ok) {
+      expect(dated.code).toBe("E_INVALID");
+      expect(dated.message).toContain("calendar date");
+      expect(dated.message).toContain("new-session test");
+    }
+    const narrated = await createBundleProposal(env.options, {
+      summary: "Move with narrated description",
+      operations: [
+        { action: "delete", scope: "domain", name: "move-source" },
+        {
+          action: "upsert",
+          scope: "global",
+          category: "decision",
+          name: "move-source",
+          description: "User confirmed this round",
+          content: "Existing timeless decision body.",
+        },
+      ],
+    });
+    expect(narrated.ok).toBe(false);
+    if (!narrated.ok) {
+      expect(narrated.code).toBe("E_INVALID");
+      expect(narrated.message).toContain("session-log phrasing");
+    }
+    expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
+    expect((await env.selfStore.read()).entries.map((entry) => entry.name)).toEqual([
+      "move-source",
+    ]);
+  });
+
+  it("rejects a move that changes category when the unchanged body already carries a date", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({
+      name: "legacy-category",
+      type: "decision",
+      body: "2026-12-20 legacy decision body",
+    });
+    const moved = await createBundleProposal(env.options, {
+      summary: "Move legacy note with new category",
+      operations: [
+        { action: "delete", scope: "domain", name: "legacy-category" },
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "legacy-category",
+          content: "2026-12-20 legacy decision body",
+        },
+      ],
+    });
+    expect(moved.ok).toBe(false);
+    if (!moved.ok) {
+      expect(moved.code).toBe("E_INVALID");
+      expect(moved.message).toContain("calendar date");
+    }
+    expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
+  });
+
+  it("stages a move with clean target overrides", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({
+      name: "rewrite-source",
+      type: "decision",
+      description: "Old description",
+      body: "Old body.",
+    });
+    const moved = await createBundleProposal(env.options, {
+      summary: "Move with clean rewrite",
+      operations: [
+        { action: "delete", scope: "domain", name: "rewrite-source" },
+        {
+          action: "upsert",
+          scope: "global",
+          category: "decision",
+          name: "rewrite-source",
+          description: "Clean description",
+          content: "Always keep the timeless rule.",
+        },
+      ],
+    });
+    expect(moved.ok).toBe(true);
+    if (!moved.ok) return;
+    const confirmed = await confirmBundle(env.options, moved.value.id);
+    expect(confirmed.ok).toBe(true);
+    const entry = (await env.globalStore.read()).entries.find(
+      (candidate) => candidate.name === "rewrite-source",
+    );
+    expect(entry).toMatchObject({
+      description: "Clean description",
+      body: "Always keep the timeless rule.",
+    });
+  });
+
   it("keeps previously staged pending bundles confirmable after the admission gate", async () => {
     const env = await setup();
     const created = await createBundleProposal(env.options, {

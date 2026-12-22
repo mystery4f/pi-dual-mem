@@ -361,6 +361,27 @@ async function simulateBundle(
     locations.add(entryLocation(operation));
     moveSourceLocations.set(name, locations);
   }
+  const moveSourceEntries = new Map<string, EntryRecord>();
+  const sourceStoreSnapshots = new Map<string, Map<string, EntryRecord>>();
+  for (const operation of operations) {
+    if (operation.action !== "delete") continue;
+    const name = normalizeBundleEntryName(operation.name);
+    if (name === "") continue;
+    const location = entryLocation(operation);
+    try {
+      const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
+      if (!resolved.ok) continue;
+      const store = resolved.value.store;
+      let entries = sourceStoreSnapshots.get(store.dir);
+      if (entries === undefined) {
+        const state = await store.read();
+        entries = new Map(state.entries.map((entry) => [entry.name, entry]));
+        sourceStoreSnapshots.set(store.dir, entries);
+      }
+      const entry = entries.get(name);
+      if (entry !== undefined) moveSourceEntries.set(`${location}\u0000${name}`, entry);
+    } catch {}
+  }
 
   for (let index = 0; index < operations.length; index += 1) {
     const operation = operations[index] as BundleOperation | BundleOperationInput;
@@ -460,9 +481,36 @@ async function simulateBundle(
       const normalizedName = normalizeBundleEntryName(operation.name);
       const sourceLocations = moveSourceLocations.get(normalizedName);
       const location = entryLocation(operation);
-      const isMoveTarget =
-        sourceLocations !== undefined && [...sourceLocations].some((source) => source !== location);
-      if (mode === "propose" && !isMoveTarget) {
+      let pureMove = false;
+      if (sourceLocations !== undefined) {
+        const targetFields = normalizeEntryFields({
+          name: operation.name,
+          ...(operation.description === undefined ? {} : { description: operation.description }),
+          body: operation.content,
+        });
+        for (const sourceLocation of sourceLocations) {
+          if (sourceLocation === location) continue;
+          const sourceEntry = moveSourceEntries.get(`${sourceLocation}\u0000${normalizedName}`);
+          if (sourceEntry === undefined) continue;
+          const sourceFields = normalizeEntryFields({
+            name: sourceEntry.name,
+            ...(sourceEntry.description === undefined
+              ? {}
+              : { description: sourceEntry.description }),
+            body: sourceEntry.body,
+          });
+          if (
+            operation.category === sourceEntry.type &&
+            targetFields.name === sourceFields.name &&
+            (targetFields.description ?? "") === (sourceFields.description ?? "") &&
+            targetFields.body === sourceFields.body
+          ) {
+            pureMove = true;
+            break;
+          }
+        }
+      }
+      if (mode === "propose" && !pureMove) {
         const admission = findMemoryAdmissionViolation(operation);
         if (admission !== undefined) {
           return failure(
