@@ -6,10 +6,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
-import { renameWithRetry } from "./file-lock.js";
+import { renameWithRetry, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_COORDINATOR_VERSION = 1 as const;
@@ -97,43 +97,34 @@ async function readLeaseFile(path: string): Promise<DreamCoordinatorLease | unde
 const LEASE_OPERATION_LOCK_STALE_MS = 5_000;
 const LEASE_OPERATION_LOCK_TIMEOUT_MS = 2_000;
 
-async function withLeaseOperationLock<T>(path: string, task: () => Promise<T>): Promise<T> {
-  const lockPath = `${path}.ops`;
-  const deadline = Date.now() + LEASE_OPERATION_LOCK_TIMEOUT_MS;
-  for (;;) {
-    try {
-      await mkdir(lockPath);
-      break;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "EEXIST") throw error;
-      const info = await stat(lockPath).catch(() => undefined);
-      if (info !== undefined && Date.now() - info.mtimeMs > LEASE_OPERATION_LOCK_STALE_MS) {
-        await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
-        continue;
-      }
-      if (Date.now() >= deadline) {
-        throw new Error("Timed out waiting for the dream coordinator lease operation lock.");
-      }
-      await new Promise((resolve) => setTimeout(resolve, 2));
-    }
-  }
-  try {
-    return await task();
-  } finally {
-    await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
-  }
+function withLeaseOperationLock<T>(
+  path: string,
+  task: () => Promise<T>,
+  lockMkdir?: (path: string) => Promise<unknown>,
+): Promise<T> {
+  return withFileLock(`${path}.ops`, task, {
+    timeoutMs: LEASE_OPERATION_LOCK_TIMEOUT_MS,
+    staleMs: LEASE_OPERATION_LOCK_STALE_MS,
+    mkdir: lockMkdir,
+  });
 }
 
 function serializeLease(lease: DreamCoordinatorLease): string {
   return `${JSON.stringify(lease, null, 2)}\n`;
 }
 
+export interface DreamCoordinatorStoreOptions {
+  /** Test seam for transient mkdir failures on the lease operation lock. */
+  readonly lockMkdir?: (path: string) => Promise<unknown>;
+}
+
 export class DreamCoordinatorStore {
   private dataDir: string;
+  private readonly lockMkdir: ((path: string) => Promise<unknown>) | undefined;
 
-  constructor(dataDir: string) {
+  constructor(dataDir: string, options: DreamCoordinatorStoreOptions = {}) {
     this.dataDir = dataDir;
+    this.lockMkdir = options.lockMkdir;
   }
 
   configure(dataDir: string): void {
@@ -167,40 +158,44 @@ export class DreamCoordinatorStore {
     };
     const payload = serializeLease(lease);
     try {
-      return await withLeaseOperationLock(path, async () => {
-        for (let attempt = 0; attempt < 3; attempt += 1) {
-          const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
-          try {
-            await writeFile(temp, payload, "utf8");
-            await link(temp, path);
-            await rm(temp, { force: true }).catch(() => undefined);
-            return { ok: true, handle: this.createHandle(path, lease, now) };
-          } catch (error) {
-            await rm(temp, { force: true }).catch(() => undefined);
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      return await withLeaseOperationLock(
+        path,
+        async () => {
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+            try {
+              await writeFile(temp, payload, "utf8");
+              await link(temp, path);
+              await rm(temp, { force: true }).catch(() => undefined);
+              return { ok: true, handle: this.createHandle(path, lease, now) };
+            } catch (error) {
+              await rm(temp, { force: true }).catch(() => undefined);
+              if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+                return {
+                  ok: false,
+                  message: `Cannot acquire dream coordinator lease at ${path}: ${
+                    error instanceof Error ? error.message : String(error)
+                  }`,
+                };
+              }
+            }
+            const holder = await readLeaseFile(path);
+            if (holder !== undefined && !isStaleLease(holder, now(), ttlMs)) {
               return {
                 ok: false,
-                message: `Cannot acquire dream coordinator lease at ${path}: ${
-                  error instanceof Error ? error.message : String(error)
-                }`,
+                holder,
+                message: `Dream coordinator lease is held by session ${holder.sessionId} (pid ${holder.pid}).`,
               };
             }
+            await this.reclaimStaleLease(path, ttlMs, now);
           }
-          const holder = await readLeaseFile(path);
-          if (holder !== undefined && !isStaleLease(holder, now(), ttlMs)) {
-            return {
-              ok: false,
-              holder,
-              message: `Dream coordinator lease is held by session ${holder.sessionId} (pid ${holder.pid}).`,
-            };
-          }
-          await this.reclaimStaleLease(path, ttlMs, now);
-        }
-        return {
-          ok: false,
-          message: `Cannot acquire dream coordinator lease at ${path}: lease is contended.`,
-        };
-      });
+          return {
+            ok: false,
+            message: `Cannot acquire dream coordinator lease at ${path}: lease is contended.`,
+          };
+        },
+        this.lockMkdir,
+      );
     } catch (error) {
       return {
         ok: false,
@@ -276,28 +271,32 @@ export class DreamCoordinatorStore {
       exclusive(async () => {
         if (released || lost) return false;
         try {
-          return await withLeaseOperationLock(path, async () => {
-            const current = await readLeaseFile(path);
-            if (current?.token !== lease.token) {
-              lost = true;
-              return false;
-            }
-            const next: DreamCoordinatorLease = {
-              ...current,
-              heartbeatAt: now().toISOString(),
-            };
-            const temp = `${path}.heartbeat-${process.pid}-${randomUUID()}`;
-            try {
-              await writeFile(temp, serializeLease(next), "utf8");
-              await renameWithRetry(temp, path);
-              return true;
-            } catch {
-              lost = true;
-              return false;
-            } finally {
-              await rm(temp, { force: true }).catch(() => undefined);
-            }
-          });
+          return await withLeaseOperationLock(
+            path,
+            async () => {
+              const current = await readLeaseFile(path);
+              if (current?.token !== lease.token) {
+                lost = true;
+                return false;
+              }
+              const next: DreamCoordinatorLease = {
+                ...current,
+                heartbeatAt: now().toISOString(),
+              };
+              const temp = `${path}.heartbeat-${process.pid}-${randomUUID()}`;
+              try {
+                await writeFile(temp, serializeLease(next), "utf8");
+                await renameWithRetry(temp, path);
+                return true;
+              } catch {
+                lost = true;
+                return false;
+              } finally {
+                await rm(temp, { force: true }).catch(() => undefined);
+              }
+            },
+            this.lockMkdir,
+          );
         } catch {
           lost = true;
           return false;
@@ -308,11 +307,15 @@ export class DreamCoordinatorStore {
         if (released) return;
         released = true;
         try {
-          await withLeaseOperationLock(path, async () => {
-            const current = await readLeaseFile(path);
-            if (current?.token !== lease.token) return;
-            await rm(path, { force: true });
-          });
+          await withLeaseOperationLock(
+            path,
+            async () => {
+              const current = await readLeaseFile(path);
+              if (current?.token !== lease.token) return;
+              await rm(path, { force: true });
+            },
+            this.lockMkdir,
+          );
         } catch {
           // Lease directory may already be gone; release is best effort.
         }

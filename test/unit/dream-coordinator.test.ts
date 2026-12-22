@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -204,5 +204,32 @@ describe("dream coordinator lease", () => {
     expect(events).toContain("crashed:lost");
     await crashed.stop();
     await takeover.stop();
+  });
+
+  it("retries transient lease-lock mkdir errors without losing the lease", async () => {
+    const { dataDir, now } = await setup();
+    let failNext = false;
+    const lockMkdir = async (path: string) => {
+      if (failNext) {
+        failNext = false;
+        throw Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+      }
+      await mkdir(path);
+    };
+    const store = new DreamCoordinatorStore(dataDir, { lockMkdir });
+    const first = await store.acquire({
+      projectKey: "project-a",
+      sessionId: "session-a",
+      now,
+      ttlMs: 1000,
+      heartbeatMs: 100,
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) throw new Error(first.message);
+
+    failNext = true;
+    expect(await first.handle.heartbeat()).toBe(true);
+    expect(await first.handle.verify()).toBe(true);
+    await first.handle.release();
   });
 });
