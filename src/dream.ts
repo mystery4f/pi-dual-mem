@@ -647,11 +647,13 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
           })
           .join("; ")
       : "(none)";
+  const findingLines = renderDreamFindings(input.findings);
   const runHeader = [
     "<run-header>",
     `Project: ${input.projectKey} (root: ${input.projectRoot})`,
     `Active shared domains: ${activeDomains}`,
     `Scan window boundary: ${describeScanWindow(windowRecords, captureWindow, input.outsideWindow)}`,
+    ...(findingLines.length > 0 ? ["Deterministic findings:", ...findingLines] : []),
     "</run-header>",
   ].join("\n");
   if (input.request === undefined) return runHeader;

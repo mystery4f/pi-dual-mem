@@ -269,13 +269,52 @@ describe("dream instructions and run prompt", () => {
     expect(prompt).not.toContain("use pnpm for installs");
     expect(prompt).not.toContain("Provisional candidates");
     expect(prompt).not.toContain("Memory libraries");
-    expect(prompt).not.toContain("duplicates");
+    expect(prompt).toContain("Deterministic findings:");
+    expect(prompt).toContain("- duplicate: dup");
     expect(prompt).not.toContain("use pnpm");
   });
 
   it("says so when no shared domain is active", () => {
     const prompt = buildDreamPrompt(promptInput({ activeDomains: [] }));
     expect(prompt).toContain("Active shared domains: (none)");
+  });
+
+  it("includes the bounded deterministic findings summary inside the run header", () => {
+    const stale = Array.from({ length: 10 }, (_, index) => `self: stale-${index}`);
+    const prompt = buildDreamPrompt(
+      promptInput({
+        request: "focus on auth docs",
+        findings: {
+          duplicates: ['duplicate name "pnpm" in global: PNPM, self: pnpm'],
+          nearDuplicates: ["similar entries (similarity 0.91): self: a; self: b"],
+          neverUsed: ["self: unused (injections=0, reads=0, lists=0)"],
+          stale,
+          overBudget: ["global: index 3600/4000 characters (90%)"],
+        },
+      }),
+    );
+    expect(prompt.startsWith("<round-request>\n")).toBe(true);
+    const headerStart = prompt.indexOf("<run-header>");
+    const findingsStart = prompt.indexOf("Deterministic findings:");
+    const headerEnd = prompt.indexOf("</run-header>");
+    expect(headerStart).toBeGreaterThan(-1);
+    expect(findingsStart).toBeGreaterThan(prompt.indexOf("Scan window boundary:"));
+    expect(findingsStart).toBeGreaterThan(headerStart);
+    expect(headerEnd).toBeGreaterThan(findingsStart);
+    expect(prompt).toContain('- duplicate: duplicate name "pnpm" in global: PNPM, self: pnpm');
+    expect(prompt).toContain("- similar: similar entries (similarity 0.91): self: a; self: b");
+    expect(prompt).toContain("- never used: self: unused (injections=0, reads=0, lists=0)");
+    expect(prompt).toContain("- stale: self: stale-0");
+    expect(prompt).toContain("- stale: ... and 2 more (10 total, omitted)");
+    expect(prompt).not.toContain("self: stale-8");
+    expect(prompt).toContain(
+      "- index near or over budget: global: index 3600/4000 characters (90%)",
+    );
+  });
+
+  it("omits the deterministic findings section when there are no findings", () => {
+    const prompt = buildDreamPrompt(promptInput());
+    expect(prompt).not.toContain("Deterministic findings:");
   });
 });
 
