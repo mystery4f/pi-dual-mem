@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-22-added-dual-mem-memory-interactive-panel","title":"Added /dual-mem memory interactive panel"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-22-pending-面板单色样式定案","title":"pending 面板单色样式定案"}
 
 ## 2026-12-21
