@@ -41,7 +41,8 @@ Never grep, find, create, edit or delete files under the data directory; use the
 
 ## Tool constraints
 
-- The admission guard rejects calendar dates, session-log phrasing (such as "today", "yesterday", "this round" or "evidence") and tag-like angle-bracket fragments (such as `<FQCN>` or `<select>`); rephrase the entry or escape angle brackets where needed.
+- The admission guard rejects calendar dates and session-log or note phrasing (such as "today", "yesterday", "this round" or "evidence"); rephrase the entry.
+- The content-safety scan rejects tag-like angle-bracket fragments (such as `<FQCN>` or `<select>`); remove or escape the angle brackets.
 - Each library has a 12,000-character index budget built from every entry's name and description; keep descriptions to one short clause so rewrites do not push the library over budget.
 - When a write is refused, report the exact tool error and fix only the offending entry before retrying.
 
