@@ -448,7 +448,7 @@ export interface NightlyDreamSchedulerOptions {
 export class NightlyDreamScheduler {
   private readonly options: NightlyDreamSchedulerOptions;
   private timer: ReturnType<typeof setInterval> | undefined;
-  private ticking = false;
+  private tickPromise: Promise<void> | undefined;
   private lastEnqueuedScheduledFor: string | undefined;
 
   constructor(options: NightlyDreamSchedulerOptions) {
@@ -471,16 +471,28 @@ export class NightlyDreamScheduler {
     this.lastEnqueuedScheduledFor = undefined;
   }
 
+  async drain(): Promise<void> {
+    await this.tickPromise?.catch(() => undefined);
+  }
+
   async tick(): Promise<void> {
-    if (this.ticking) return;
+    if (this.tickPromise !== undefined) return;
+    const work = this.runTick();
+    this.tickPromise = work;
+    try {
+      await work;
+    } finally {
+      if (this.tickPromise === work) this.tickPromise = undefined;
+    }
+  }
+
+  private async runTick(): Promise<void> {
     const ctx = this.options.getContext();
     if (ctx === undefined) return;
     const config = this.options.getConfig();
     const nightly = config.dream?.nightly;
     if (nightly === undefined || !nightly.enabled) return;
     if (this.options.canWriteState?.() === false) return;
-
-    this.ticking = true;
     try {
       const project = await this.options.getProject(ctx);
       if (project === undefined) return;
@@ -585,7 +597,6 @@ export class NightlyDreamScheduler {
         }),
       );
     } finally {
-      this.ticking = false;
       this.options.onTrigger?.();
     }
   }

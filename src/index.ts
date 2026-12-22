@@ -220,6 +220,15 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   let processTriggersInFlight: Promise<void> | undefined;
   let processTriggersAgain = false;
   let stateWriteQueue: Promise<void> = Promise.resolve();
+  let shuttingDown = false;
+  const backgroundTasks = new Set<Promise<unknown>>();
+  const trackBackground = (promise: Promise<unknown>): void => {
+    const tracked = promise.catch(() => undefined);
+    backgroundTasks.add(tracked);
+    void tracked.then(() => {
+      backgroundTasks.delete(tracked);
+    });
+  };
   let sharedStateProjectKey: string | undefined;
   let sharedStateCacheKey: string | undefined;
   let sharedStateCache: DreamProjectState | undefined;
@@ -860,11 +869,12 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       readonly extraNotes?: readonly string[];
       readonly onProgress?: (progress: DreamProgress) => void;
       readonly signal?: AbortSignal;
+      readonly notices: Array<{ message: string; type: "info" | "warning" }>;
     },
   ): Promise<Awaited<ReturnType<typeof runDream>>> => {
     const model = input.config.dream?.model ?? null;
     if (model === null) throw new Error("scheduled dream requires dream.model");
-    const notices: Array<{ message: string; type: "info" | "warning" }> = [];
+    const { notices } = input;
     const lastDreamState =
       sharedStateCacheKey === input.projectKey && sharedStateCache !== undefined
         ? sharedStateCache
@@ -909,7 +919,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       return report;
     } finally {
       await refreshStatus(ctx).catch(() => undefined);
-      for (const notice of notices) ctx.ui.notify(notice.message, notice.type);
     }
   };
   const startDreamLocked = (
@@ -974,6 +983,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     };
     run.latestProgress = initialProgress;
     showDreamProgress(ctx, initialProgress);
+    const notices: Array<{ message: string; type: "info" | "warning" }> = [];
     const promise = (async (): Promise<DreamLockedResult> => {
       await refreshStatus(ctx).catch(() => undefined);
       let outcome: DreamProjectOutcome = "failed";
@@ -983,6 +993,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       try {
         const report = await runScheduledDream(ctx, {
           ...input,
+          notices,
           signal: controller.signal,
           onProgress: (progress) => {
             run.latestProgress = progress;
@@ -1059,6 +1070,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         if (activeDreamRun === run) activeDreamRun = undefined;
         dreamRunning = false;
         await refreshStatus(ctx).catch(() => undefined);
+        for (const notice of notices) ctx.ui.notify(notice.message, notice.type);
       }
     })();
     run.promise = promise;
@@ -1180,6 +1192,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
 
   const runPendingTriggers = async (ctx: ExtensionContext): Promise<boolean> => {
+    if (shuttingDown) return false;
     if (coordinator === undefined || !coordinator.isLeader() || dreamRunning) return false;
     const active = ensureConfig();
     const model = active.dream?.model ?? null;
@@ -1274,38 +1287,41 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (manualRequest !== undefined) {
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
     }
-    void started.promise
-      .then(async (result) => {
-        if (result.overlap === true) {
-          await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
-          return;
-        }
-        if (coordinator === undefined || !coordinator.isLeader()) {
-          await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
-          return;
-        }
-        const finishedAt = currentDate();
-        if (sessionEndReason) {
-          await applySessionEndTriggerOutcome(projectKey, preActivityKey, result, finishedAt);
-        }
-        if (nightlyReason && nightlyAt !== undefined) {
-          await applyNightlyTriggerOutcome(ctx, projectKey, nightlyAt, result, finishedAt);
-        }
-        if (manualRequest !== undefined && !result.ok && result.cancelled !== true) {
-          ctx.ui.notify(
-            `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-            "warning",
-          );
-        }
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
-      });
+    trackBackground(
+      started.promise
+        .then(async (result) => {
+          if (result.overlap === true) {
+            await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
+            return;
+          }
+          if (coordinator === undefined || !coordinator.isLeader()) {
+            await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
+            return;
+          }
+          const finishedAt = currentDate();
+          if (sessionEndReason) {
+            await applySessionEndTriggerOutcome(projectKey, preActivityKey, result, finishedAt);
+          }
+          if (nightlyReason && nightlyAt !== undefined) {
+            await applyNightlyTriggerOutcome(ctx, projectKey, nightlyAt, result, finishedAt);
+          }
+          if (manualRequest !== undefined && !result.ok && result.cancelled !== true) {
+            ctx.ui.notify(
+              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
+              "warning",
+            );
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
+        }),
+    );
     return true;
   };
 
   processPendingTriggers = (ctx: ExtensionContext): Promise<void> => {
+    if (shuttingDown) return Promise.resolve();
     if (processTriggersInFlight !== undefined) {
       processTriggersAgain = true;
       return processTriggersInFlight;
@@ -1322,6 +1338,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       }
     })().catch(() => undefined);
     processTriggersInFlight = run;
+    trackBackground(run);
     return run;
   };
   const stopSchedulerLeadership = (interruptActive: boolean): void => {
@@ -1433,6 +1450,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (legacyTools.length > 0) {
       ctx.ui.notify(`[pi-dual-mem] ${legacyMemoryWarning(legacyTools)}`, "warning");
     }
+    shuttingDown = false;
     snapshots.reset();
     clearRecallQuery();
     domainLayout.clear();
@@ -1471,20 +1489,32 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     });
   });
   pi.on("session_shutdown", async () => {
+    shuttingDown = true;
     sessionEndScheduler.stop();
     stopSharedStatePoll();
     nightlyScheduler.stop();
     nightlyContext = undefined;
     const run = activeDreamRun;
-    if (run !== undefined && !run.finished) {
-      run.interrupted = true;
-      run.controller.abort();
+    if (run !== undefined) {
+      if (!run.finished) {
+        run.interrupted = true;
+        run.controller.abort();
+      }
       await run.promise?.catch(() => undefined);
     }
+    await sessionEndScheduler.drain();
+    await nightlyScheduler.drain();
     const current = coordinator;
     coordinator = undefined;
     coordinatorProjectKey = undefined;
     if (current !== undefined) await current.stop();
+    for (let round = 0; round < 10; round += 1) {
+      const pending = new Set<Promise<unknown>>(backgroundTasks);
+      if (processTriggersInFlight !== undefined) pending.add(processTriggersInFlight);
+      if (pending.size === 0) break;
+      await Promise.allSettled([...pending]);
+    }
+    await stateWriteQueue.catch(() => undefined);
   });
   pi.registerEntryRenderer<RecallCardData>(RECALL_ENTRY_TYPE, (entry, { expanded }, theme) => {
     const data = normalizeRecallCardData(entry.data);
@@ -1907,18 +1937,20 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       return;
     }
     ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
-    void started.promise
-      .then((result) => {
-        if (!result.ok && result.cancelled !== true && result.overlap !== true) {
-          ctx.ui.notify(
-            `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-            "warning",
-          );
-        }
-      })
-      .finally(() => {
-        if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
-      });
+    trackBackground(
+      started.promise
+        .then((result) => {
+          if (!result.ok && result.cancelled !== true && result.overlap !== true) {
+            ctx.ui.notify(
+              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
+              "warning",
+            );
+          }
+        })
+        .finally(() => {
+          if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
+        }),
+    );
   };
 
   registerMemoryCommand(pi, {

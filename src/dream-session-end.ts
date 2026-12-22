@@ -160,7 +160,8 @@ export class SessionEndDreamScheduler {
   private readonly options: SessionEndDreamSchedulerOptions;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private context: ExtensionContext | undefined;
-  private ticking = false;
+  private tickPromise: Promise<void> | undefined;
+  private stopped = true;
   private readonly prepared = new Set<string>();
   private lastEnqueuedActivityKey: string | undefined;
   private lastEnqueuedAttemptAt: string | undefined;
@@ -170,6 +171,7 @@ export class SessionEndDreamScheduler {
   }
 
   stop(): void {
+    this.stopped = true;
     this.cancel();
     this.context = undefined;
     this.prepared.clear();
@@ -191,6 +193,7 @@ export class SessionEndDreamScheduler {
   }
 
   private schedule(delayMs: number): void {
+    if (this.stopped) return;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -209,6 +212,7 @@ export class SessionEndDreamScheduler {
     if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
     const project = await this.options.getProject(ctx);
     if (project === undefined) return;
+    this.stopped = false;
     this.context = ctx;
     const key = `${config.dataDir}\u0000${project.projectKey}`;
     if (this.prepared.has(key)) return;
@@ -242,15 +246,28 @@ export class SessionEndDreamScheduler {
     }
   }
 
+  async drain(): Promise<void> {
+    await this.tickPromise?.catch(() => undefined);
+  }
+
   async tick(): Promise<void> {
+    if (this.tickPromise !== undefined) return;
+    const work = this.runTick();
+    this.tickPromise = work;
+    try {
+      await work;
+    } finally {
+      if (this.tickPromise === work) this.tickPromise = undefined;
+    }
+  }
+
+  private async runTick(): Promise<void> {
     if (this.options.canWriteState?.() === false) return;
-    if (this.ticking) return;
     const ctx = this.context;
     if (ctx === undefined) return;
     const config = this.options.getConfig();
     const sessionEnd = config.dream?.sessionEnd;
     if (sessionEnd?.enabled !== true || config.dream?.model == null) return;
-    this.ticking = true;
     try {
       const project = await this.options.getProject(ctx);
       if (project === undefined) return;
@@ -261,8 +278,7 @@ export class SessionEndDreamScheduler {
         await this.tickLegacy(ctx, project, config, now);
       }
     } finally {
-      this.ticking = false;
-      this.options.onTrigger?.();
+      if (!this.stopped) this.options.onTrigger?.();
     }
   }
 
