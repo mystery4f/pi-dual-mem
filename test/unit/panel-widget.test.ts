@@ -1,6 +1,6 @@
 /**
  * Unit tests for the combined above-editor panel: one border around the status
- * widget and optional dream progress widget.
+ * widget and optional dream progress widget, plus an inner border on expanded cards.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -102,6 +102,29 @@ describe("PanelWidget", () => {
     expect(panel.progressExpanded()).toBe(true);
     expect(panel.progressToggles()).toBe(1);
     expect(stripAnsi(panel.widget.render(100).join("\n"))).toContain("model test/dream-1");
+  });
+
+  it("wraps expanded cards in an inner border while folded rows stay plain", () => {
+    const panel = createPanel({ progress: PROGRESS });
+    const folded = stripAnsi(panel.widget.render(100).join("\n"));
+    expect(folded.match(/╭/g)?.length).toBe(1);
+
+    panel.widget.handleMouse?.(createMouseEvent({ y: 1 }));
+    const statusCard = stripAnsi(panel.widget.render(100).join("\n"));
+    expect(statusCard.match(/╭/g)?.length).toBe(2);
+    expect(statusCard).toContain(`│ ╭${"─".repeat(92)}╮ │`);
+    expect(statusCard).toContain(`│ ╰${"─".repeat(92)}╯ │`);
+
+    const progressRow = statusCard.split("\n").findIndex((line) => line.includes("dream running"));
+    panel.widget.handleMouse?.(createMouseEvent({ y: progressRow }));
+    const both = stripAnsi(panel.widget.render(100).join("\n"));
+    expect(both.match(/╭/g)?.length).toBe(3);
+    expect(both).toContain("model test/dream-1");
+    for (const width of [100, 40, 20, 8]) {
+      for (const line of panel.widget.render(width)) {
+        expect(visibleWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
   });
 
   it("keeps every rendered line within the requested width", () => {

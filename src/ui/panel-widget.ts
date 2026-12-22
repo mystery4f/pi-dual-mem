@@ -1,7 +1,7 @@
 /**
  * Combined above-editor panel for pi-dual-mem: draws one border around the
  * persistent status widget and the transient dream progress widget so both
- * belong to the same plugin frame.
+ * belong to the same plugin frame; an expanded card gets its own inner border.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -70,6 +70,16 @@ function contentLine(content: string, innerWidth: number): string {
   return `${muted("│")} ${fitLine(content, innerWidth)} ${muted("│")}`;
 }
 
+/** Wrap expanded card rows in an inner border inside the panel frame. */
+function innerBox(lines: readonly string[], width: number): string[] {
+  if (lines.length === 0) return [];
+  if (width < 6) return [...lines];
+  const contentWidth = width - 4;
+  const top = muted(`╭${"─".repeat(width - 2)}╮`);
+  const bottom = muted(`╰${"─".repeat(width - 2)}╯`);
+  return [top, ...lines.map((line) => contentLine(line, contentWidth)), bottom];
+}
+
 export class PanelWidget implements Component {
   private lastStatusRows = 0;
   private lastProgressRows = 0;
@@ -109,13 +119,23 @@ export class PanelWidget implements Component {
       return padWidgetLines([...statusLines, ...progressLines], safeWidth);
     }
     const innerWidth = boxWidth - 4;
-    const statusLines = this.options.isStatusExpanded()
-      ? formatExpanded(this.options.status.expanded, innerWidth)
+    const statusExpanded = this.options.isStatusExpanded();
+    const statusBoxed = statusExpanded && innerWidth >= 6;
+    const rawStatus = statusExpanded
+      ? formatExpanded(this.options.status.expanded, statusBoxed ? innerWidth - 4 : innerWidth)
       : [formatFolded(this.options.status.folded, innerWidth)];
-    const progressLines =
+    const statusLines = statusBoxed ? innerBox(rawStatus, innerWidth) : rawStatus;
+    const progressExpanded = this.options.isProgressExpanded();
+    const progressBoxed = progressExpanded && innerWidth >= 6;
+    const rawProgress =
       this.options.progress === undefined
         ? []
-        : formatDreamProgress(this.options.progress, innerWidth, this.options.isProgressExpanded());
+        : formatDreamProgress(
+            this.options.progress,
+            progressBoxed ? innerWidth - 4 : innerWidth,
+            progressExpanded,
+          );
+    const progressLines = progressBoxed ? innerBox(rawProgress, innerWidth) : rawProgress;
     this.lastStatusRows = statusLines.length;
     this.lastProgressRows = progressLines.length;
 

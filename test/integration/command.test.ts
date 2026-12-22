@@ -438,9 +438,10 @@ describe("status widget", () => {
     expect(mediumExpanded).not.toContain("…");
 
     const tinyLines = component.render(20);
-    const tinyUsage = stripAnsi(tinyLines[1] ?? "");
-    expect(tinyUsage).toContain("mem G");
-    expect(tinyUsage).toContain("…");
+    const tinyPlain = stripAnsi(tinyLines.join("\n"));
+    expect(tinyPlain).toContain("mem G");
+    expect(tinyPlain).toContain("…");
+    expect(tinyPlain.match(/╭/g)?.length).toBe(2);
     expect(stripAnsi(tinyLines.join("\n"))).toContain("domains 2");
 
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
