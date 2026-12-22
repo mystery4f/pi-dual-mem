@@ -16,6 +16,7 @@ import {
   type ProposalBundle,
 } from "./bundle-store.js";
 import type { CaptureRecord } from "./capture-store.js";
+import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import {
   DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
   DREAM_MAX_REASON_CHARS,
@@ -27,6 +28,8 @@ import {
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
   type DreamRunInput,
+  describeScanWindow,
+  renderDreamFindings,
 } from "./dream.js";
 import {
   clusterDuplicates,
@@ -168,10 +171,15 @@ function consumeResultBudget(run: DreamToolRunState, text: string): string {
 }
 type TextToolResult = ToolExecutionResult & { readonly isError?: boolean };
 
-function textResult(text: string, isError = false): TextToolResult {
+function textResult(
+  text: string,
+  isError = false,
+  control?: ToolExecutionResult["control"],
+): TextToolResult {
   return {
     output: [{ type: "text", text }],
     ...(isError ? { isError: true } : {}),
+    ...(control === undefined ? {} : { control }),
   };
 }
 
@@ -358,6 +366,14 @@ function readMemory(input: DreamRunInput, args: Record<string, unknown>) {
 }
 
 function searchCaptures(input: DreamRunInput, args: Record<string, unknown>) {
+  const rawScope = typeof args.scope === "string" ? args.scope.trim() : "";
+  const scope = rawScope === "" ? "window" : rawScope;
+  if (scope !== "window" && scope !== "history") {
+    return textResult(
+      `Invalid scope "${rawScope}". Use scope=window (default, frozen scan window) or scope=history (all recorded captures).`,
+      true,
+    );
+  }
   const query =
     typeof args.query === "string" && args.query.trim() !== ""
       ? args.query.trim().toLowerCase()
@@ -382,6 +398,7 @@ function searchCaptures(input: DreamRunInput, args: Record<string, unknown>) {
   const matches: { record: CaptureRecord; archived: boolean }[] = [];
   for (const record of input.history) {
     const archived = activeIds === undefined ? false : !activeIds.has(record.id);
+    if (scope === "window" && !input.windowIds.has(record.id)) continue;
     if (status === "active" && archived) continue;
     if (status === "archive" && !archived) continue;
     if (kind !== undefined && record.kind !== kind) continue;
@@ -415,7 +432,7 @@ function searchCaptures(input: DreamRunInput, args: Record<string, unknown>) {
   );
   const page = matches.slice(offset, offset + limit);
   const lines = [
-    `capture matches: total=${matches.length} offset=${offset} limit=${limit} returned=${page.length}`,
+    `capture matches: scope=${scope}${scope === "window" ? ` (frozen scan window: ${input.window.length} records)` : " (all active and archived captures)"} total=${matches.length} offset=${offset} limit=${limit} returned=${page.length}`,
     ...page.map(({ record, archived }) => {
       const detail =
         record.kind === "tool"
@@ -705,20 +722,28 @@ function projectContext(input: DreamRunInput) {
   const limits = domainDefaults(input);
   const lastCapture = input.history.at(-1);
   const checkpoint = input.checkpoint;
+  const findings = renderDreamFindings(input.findings);
+  const scanWindow = describeScanWindow(
+    input.window,
+    input.captureWindow ?? DEFAULT_CAPTURE_WINDOW,
+    input.outsideWindow,
+  );
   const lines = [
     `projectKey: ${input.projectKey}`,
     `projectRoot: ${input.projectRoot}`,
     `activeDomains: ${input.activeDomains.length === 0 ? "(none)" : input.activeDomains.join(", ")}`,
     `definedSharedDomains: ${(input.domainCatalog ?? []).map((domain) => domain.name).join(", ") || "(none)"}`,
     `limits: description=${limits.description}, body=${limits.body}, index=${limits.index}, injection=${limits.injection}`,
-    `captures: totalRecorded=${input.history.length}, scanWindow=${input.windowIds.size}, outsideWindow=${input.outsideWindow}, active=${input.activeCaptureIds?.size ?? "unknown"}, lastCaptureAt=${lastCapture?.createdAt ?? "(none)"}`,
+    `scanWindowBoundary: ${scanWindow}`,
+    `captures: totalRecorded=${input.history.length}, scanWindow=${input.window.length}, outsideWindow=${input.outsideWindow}, active=${input.activeCaptureIds?.size ?? "unknown"}, lastCaptureAt=${lastCapture?.createdAt ?? "(none)"}`,
+    `deterministicFindings:${findings.length === 0 ? " (none)" : ""}`,
+    ...findings,
     `dreamCheckpoint: rounds=${checkpoint.rounds}, lastSuccessAt=${checkpoint.lastSuccessAt ?? "(never)"}, updatedAt=${checkpoint.updatedAt}`,
     `candidatePool: ${input.candidates === undefined ? input.candidateSummaries.length : input.candidates.length} active candidate(s), ${input.proposalBundles?.length ?? 0} proposal bundle(s)${input.quarantine === undefined ? "" : `, ${input.quarantine.length} quarantine record(s)`}`,
     `lastDream: ${formatLastDream(input)}`,
   ];
   return textResult(lines.join("\n"));
 }
-
 async function insideRoot(root: string, filePath: string): Promise<string | undefined> {
   try {
     const realRoot = await realpath(root);
@@ -789,7 +814,7 @@ async function searchDocs(input: DreamRunInput, args: Record<string, unknown>) {
   if (query === "") return textResult("dream_search_docs requires a non-empty query.", true);
   const limit = clampLimit(args.limit, DOC_DEFAULT_LIMIT, DOC_MAX_LIMIT);
   const offset = clampOffset(args.offset);
-  const root = resolve(input.projectRoot);
+  const root = await realpath(resolve(input.projectRoot)).catch(() => resolve(input.projectRoot));
   const files = await collectDocFiles(root);
   const terms = query.split(/\s+/).filter((term) => term.length > 0);
   const matches: { rel: string; line: number; text: string }[] = [];
@@ -828,7 +853,7 @@ async function readDoc(input: DreamRunInput, args: Record<string, unknown>) {
       true,
     );
   }
-  const root = resolve(input.projectRoot);
+  const root = await realpath(resolve(input.projectRoot)).catch(() => resolve(input.projectRoot));
   const candidate = resolve(root, rel);
   const real = await insideRoot(root, candidate);
   if (real === undefined) {
@@ -924,9 +949,13 @@ function withInput(
     try {
       const result = await handler(input, args, run);
       const { text, isError } = resultText(result);
-      if (budgeted) return textResult(consumeResultBudget(run, text), isError);
+      const control =
+        typeof result === "object" && result !== null && "control" in result
+          ? result.control
+          : undefined;
+      if (budgeted) return textResult(consumeResultBudget(run, text), isError, control);
       if (accountResult) run.remainingChars = Math.max(0, run.remainingChars - text.length);
-      return textResult(text, isError);
+      return textResult(text, isError, control);
     } catch (error) {
       return textResult(
         `Dream tool failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -1329,12 +1358,16 @@ async function finishDream(
           (bundle) =>
             `- ${bundle.id}: ${bundle.summary} (${bundle.operations.length} operation(s))`,
         );
-  return [
-    `Dream finished. Final report recorded (${report.length} characters).`,
-    `Pending proposal bundles (${bundles.length}):`,
-    ...bundleLines,
-    "These bundles stay pending until the user confirms them; nothing was applied.",
-  ].join("\n");
+  return textResult(
+    [
+      `Dream finished. Final report recorded (${report.length} characters).`,
+      `Pending proposal bundles (${bundles.length}):`,
+      ...bundleLines,
+      "These bundles stay pending until the user confirms them; nothing was applied.",
+    ].join("\n"),
+    false,
+    { terminate: true },
+  );
 }
 
 async function proposeUpsert(
@@ -1693,13 +1726,13 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.projectContext,
-      "Show the current dream project key and root, active domains, configured character limits, capture totals, the last dream checkpoint and the last finished dream outcome/error. Read-only.",
+      "Show the current dream project key and root, active domains, defined shared domains, configured character limits, scan-window boundary (record count, earliest/latest capture time and id, outside-window count), deterministic findings (duplicates, similar, never-used, stale, over-budget), capture totals, last dream checkpoint and last finished dream outcome/error. Read-only.",
       Type.Object({}),
       withInput(state, (input) => projectContext(input)),
     ),
     tool(
       DREAM_TOOL_NAMES.searchMemories,
-      "Search accessible memory libraries read-only, filtered by scope, domain, category, provenance, usage and modified time, with keyword matching and pagination. Returns metadata lines, not full bodies.",
+      "Search accessible memory libraries read-only, filtered by scope, domain, category, provenance, usage and modified time, with keyword matching and pagination. Omit query and filters to page the memory library index. Returns metadata lines, not full bodies; call dream_read_memory for a body.",
       Type.Object({
         scope: Type.Optional(Type.String()),
         domain: Type.Optional(Type.String()),
@@ -1722,8 +1755,9 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.searchCaptures,
-      "Search the current project's T0 captures read-only by keyword, kind, session, tool name, tool path, time range and active/archive status, with pagination. Returns short previews; use dream_read_capture for full text.",
+      "Search the current project's T0 captures read-only by keyword, kind, session, tool name, tool path, time range and active/archive status, with pagination. Defaults to scope=window (this round's frozen scan window); pass scope=history for all recorded captures. Returns short previews; use dream_read_capture for full text.",
       Type.Object({
+        scope: Type.Optional(Type.String()),
         query: Type.Optional(Type.String()),
         kind: Type.Optional(Type.String()),
         sessionId: Type.Optional(Type.String()),
@@ -1739,7 +1773,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.readCapture,
-      "Read one T0 capture record in full by id. Read-only.",
+      "Read one T0 capture record in full by id, including records outside this round's scan window. Read-only.",
       Type.Object({ id: Type.String() }),
       withInput(state, (input, args) => readCapture(input, args)),
     ),

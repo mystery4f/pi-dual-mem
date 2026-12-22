@@ -329,7 +329,7 @@ describe("capture and scan integration", () => {
     expect(captured[0]?.thinking).toBe("private reasoning");
   });
 
-  it("consumes scanned T0 records, compacts history in the next prompt and reuses pending candidates", async () => {
+  it("consumes scanned T0 records and keeps captures out of the next round's prompt", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(
       { dream: { model: { provider: "test", id: "dream-1" } } },
@@ -360,11 +360,12 @@ describe("capture and scan integration", () => {
     expect(started.message).toContain("Dream started");
     const report = await waitForDream(ctx);
     expect(report.message).toContain("Dream report:");
-    expect(prompts[0]).toContain(
-      "## T0 captures (scan window only: 2 records across 1 sessions; total history=2",
-    );
-    expect(prompts[0]).toContain("We prefer pnpm everywhere");
-    expect(prompts[0]).toContain("Remember pnpm for installs");
+    expect(prompts[0]).toContain("<run-header>");
+    expect(prompts[0]).toContain("Scan window boundary: latest 2 active T0 records");
+    expect(prompts[0]).toContain("outsideWindow=0");
+    expect(prompts[0]).not.toContain("<memory-data>");
+    expect(prompts[0]).not.toContain("We prefer pnpm everywhere");
+    expect(prompts[0]).not.toContain("Remember pnpm for installs");
 
     const activeAfter = (await listFiles(join(dataDir, "captures"))).filter(
       (file) => !file.includes("archive") && file.endsWith(".json"),
@@ -386,13 +387,13 @@ describe("capture and scan integration", () => {
     ctx.testUi.notifications.length = 0;
     const secondReport = await waitForDream(ctx);
     expect(secondReport.message).toContain("Dream report:");
-    expect(prompts[1]).toContain(
-      "## T0 captures (scan window only: 0 records across 0 sessions; total history=2",
-    );
-    expect(prompts[1]).not.toContain("#### record");
+    expect(prompts[1]).toContain("<run-header>");
+    expect(prompts[1]).toContain("Scan window boundary: 0 active T0 records in the scan window");
+    expect(prompts[1]).toContain("outsideWindow=0");
+    expect(prompts[1]).not.toContain("<memory-data>");
     expect(prompts[1]).not.toContain("We prefer pnpm everywhere");
-    expect(prompts[1]).toContain(`## Provisional candidates (persistent pool)`);
-    expect(prompts[1]).toContain(`${pendingId} [pending] action=upsert target=global`);
+    expect(prompts[1]).not.toContain("## Provisional candidates");
+    expect(prompts[1]).not.toContain(pendingId);
     expect((await runCommand(fake, ctx, "status")).message).toContain(
       "pending: 1 (shared 1 · local 0)",
     );

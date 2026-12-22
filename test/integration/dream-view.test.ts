@@ -12,8 +12,13 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DreamCheckpoint, DreamRunInput } from "../../src/dream.js";
+import {
+  DREAM_PROPOSAL_TOOL_NAMES,
+  type DreamCheckpoint,
+  type DreamRunInput,
+} from "../../src/dream.js";
 import { openDurableDreamRuntime } from "../../src/dream-durable.js";
+import { createDreamToolExtension } from "../../src/dream-tools.js";
 import piDualMemExtension from "../../src/index.js";
 import { encodeProjectKey } from "../../src/project-key.js";
 import { seedUserConfig } from "../support/config.js";
@@ -108,7 +113,14 @@ function fakeModels(reply: () => string): { models: unknown } {
     streamSimple: () => {
       const answer = {
         role: "assistant",
-        content: [{ type: "text", text: reply() }],
+        content: [
+          {
+            type: "toolCall",
+            id: "call-finish-1",
+            name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+            arguments: { report: reply() },
+          },
+        ],
         api: "openai-completions",
         provider: "fake",
         model: "m",
@@ -120,13 +132,13 @@ function fakeModels(reply: () => string): { models: unknown } {
           totalTokens: 2,
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
         },
-        stopReason: "stop",
+        stopReason: "toolUse",
         timestamp: Date.now(),
       };
       return {
         async *[Symbol.asyncIterator]() {
           yield { type: "start", partial: answer };
-          yield { type: "done", reason: "stop", message: answer };
+          yield { type: "done", reason: "toolUse", message: answer };
         },
         async result() {
           return answer;
@@ -187,7 +199,20 @@ async function seedDurableTranscript(dataDir: string): Promise<string> {
     directory,
     projectKey,
     model: { provider: "fake", id: "m" },
-    models: fakeModels(() => '{"report":"durable dream report","candidates":[]}').models as never,
+    models: fakeModels(() => "durable dream report").models as never,
+    dreamTools: {
+      state: {
+        proposals: {
+          validate: async () => {
+            throw new Error("unexpected validate in report-only integration seed");
+          },
+          create: async () => {
+            throw new Error("unexpected create in report-only integration seed");
+          },
+        },
+      },
+      createExtension: createDreamToolExtension,
+    },
   });
   try {
     await runtime.checkpointStore.save(projectKey, checkpoint);
@@ -224,7 +249,7 @@ describe("/dual-mem dream-view", () => {
     expect(detail).toContain("Entries (");
     expect(detail).not.toContain("No conversation entries.");
     expect(detail).toContain("Dream prompt · input (not a model action)");
-    expect(detail).toContain("Quoted data from <memory-data>");
+    expect(detail).toContain("Quoted data from <run-header>");
     panel.handleInput("i");
     expect(stripAnsi(panel.render(100).join("\n"))).toContain("pi.");
 

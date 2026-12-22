@@ -29,7 +29,7 @@ import {
   DurableDreamExecutor,
   DurableDreamJournalStore,
   DurableDreamUnavailableError,
-  openDurableDreamRuntime,
+  openDurableDreamRuntime as openDurableDreamRuntimeRaw,
 } from "../../src/dream-durable.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
 import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
@@ -288,6 +288,14 @@ function fakeModels(reply: (index: number) => string | Error): {
       const next = calls.length;
       calls.push({ model: requested, context, options });
       const replyValue = reply(next);
+      const finishReport = replyValue instanceof Error ? undefined : legacyFinishReport(replyValue);
+      if (finishReport !== undefined) {
+        return assistantToolCall(requested, {
+          id: `call-finish-${next + 1}`,
+          name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+          args: { report: finishReport },
+        });
+      }
       const answer = answerFor(requested, replyValue instanceof Error ? "" : replyValue);
       return {
         async *[Symbol.asyncIterator]() {
@@ -397,6 +405,62 @@ function assistantToolCall(
 
 const validReply = '{"report":"hi","candidates":[]}';
 
+function legacyFinishReport(reply: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(reply);
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      "report" in parsed &&
+      typeof (parsed as { report?: unknown }).report === "string"
+    ) {
+      return (parsed as { report: string }).report;
+    }
+  } catch {
+    // Plain text without a finish tool call is invalid tool-mode output.
+  }
+  return undefined;
+}
+
+function defaultProposalService(): DreamProposalService {
+  const normalize = (proposal: BundleProposalInput): BundleOperation[] =>
+    proposal.operations.map(
+      (operation) => ({ ...operation, baseline: "test-baseline" }) as BundleOperation,
+    );
+  return {
+    validate: async (proposal) => ({ ok: true, value: { operations: normalize(proposal) } }),
+    create: async (proposal) => ({
+      ok: true,
+      value: {
+        version: 1,
+        id: "pending-bundle-test",
+        projectKey: "project",
+        summary: proposal.summary,
+        ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+        operations: normalize(proposal),
+        status: "pending",
+        source: "dream",
+        createdAt: "2026-12-17T00:00:00.000Z",
+        updatedAt: "2026-12-17T00:00:00.000Z",
+      } satisfies ProposalBundle,
+    }),
+  };
+}
+
+function openDurableDreamRuntime(
+  options: Omit<Parameters<typeof openDurableDreamRuntimeRaw>[0], "dreamTools"> & {
+    dreamTools?: Parameters<typeof openDurableDreamRuntimeRaw>[0]["dreamTools"];
+  },
+): ReturnType<typeof openDurableDreamRuntimeRaw> {
+  const provided = options.dreamTools;
+  const state: DreamToolState = { ...(provided?.state ?? {}) };
+  if (state.proposals === undefined) state.proposals = defaultProposalService();
+  return openDurableDreamRuntimeRaw({
+    ...options,
+    dreamTools: { state, createExtension: provided?.createExtension ?? createDreamToolExtension },
+  });
+}
+
 function conversationOrderLoader(log: string[]): (specifier: string) => Promise<unknown> {
   return async (specifier: string) => {
     if (specifier === "@earendil-works/pi-durable") {
@@ -504,7 +568,7 @@ describe("pi-durable dream adapter", () => {
     const loaded = await first.checkpointStore.load("project");
     expect(loaded).toEqual(checkpoint);
     const firstResult = await first.executor.run(input);
-    expect(firstResult).toEqual({ report: "hi", proposals: [] });
+    expect(firstResult).toEqual({ report: "hi", proposals: [], proposalBundles: [] });
     await first.close();
 
     const second = await openDurableDreamRuntime({
@@ -956,6 +1020,14 @@ describe("pi-durable dream adapter", () => {
           };
         }
         const reply = toolReplies[Math.min(step - 1, toolReplies.length - 1)] ?? validReply;
+        const legacyReport = legacyFinishReport(reply);
+        if (legacyReport !== undefined) {
+          return assistantToolCall(requested, {
+            id: `call-finish-${step}`,
+            name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+            args: { report: legacyReport },
+          });
+        }
         const message = {
           role: "assistant",
           content: [{ type: "text", text: reply }],
@@ -1046,13 +1118,13 @@ describe("pi-durable dream adapter", () => {
       expect(messages.map((message) => message.role)).toEqual(["system", "user", "user"]);
       const systemText = JSON.stringify(messages[0]);
       expect(systemText).toContain("Memory dream agent instructions");
-      expect(systemText).toContain("Return ONLY one JSON object");
+      expect(systemText).toContain("dream_finish_dream({ report })");
       const handoff = messages[1]?.content;
       expect(typeof handoff).toBe("string");
       if (typeof handoff !== "string") continue;
       expect(handoff.length).toBeLessThanOrEqual(DREAM_HANDOFF_MAX_CHARS);
       expect(handoff).toContain("historical reference only");
-      expect(handoff).toContain("current <memory-data>");
+      expect(handoff).toContain("current <run-header> and dream tool results");
       expect(handoff).toContain("authoritative");
       expect(handoff).toContain("outcome=failed");
       expect(handoff).toContain("previous failure detail");
@@ -1064,7 +1136,7 @@ describe("pi-durable dream adapter", () => {
       const prompt = messages[2]?.content;
       expect(typeof prompt).toBe("string");
       if (typeof prompt === "string") {
-        expect(prompt).toContain("<memory-data>");
+        expect(prompt).toContain("<run-header>");
         expect(prompt).toContain("project");
         expect(prompt).not.toBe(handoff);
       }
@@ -1114,9 +1186,7 @@ describe("pi-durable dream adapter", () => {
   });
 
   it("trims or omits the handoff for a small context window while prompt alone still errors", async () => {
-    const promptLength =
-      buildDreamInstructions({ tools: false }).length +
-      buildDreamPrompt(input, { tools: false }).length;
+    const promptLength = buildDreamInstructions().length + buildDreamPrompt(input).length;
     const omittedDir = await tempDir();
     const omittedFake = fakeModels(() => validReply);
     const omittedRuntime = await openDurableDreamRuntime({
@@ -1183,14 +1253,7 @@ describe("pi-durable dream adapter", () => {
   });
 
   it("counts tool-mode instructions in the context budget", async () => {
-    const promptLength =
-      buildDreamInstructions({ tools: true }).length +
-      buildDreamPrompt(input, { tools: true }).length;
-    const promptOnlyLength =
-      buildDreamInstructions({ tools: false }).length +
-      buildDreamPrompt(input, { tools: false }).length;
-    expect(promptOnlyLength).toBeLessThan(promptLength);
-
+    const promptLength = buildDreamInstructions().length + buildDreamPrompt(input).length;
     const tightDir = await tempDir();
     const tightFake = fakeModels(() => validReply);
     const tightRuntime = await openDurableDreamRuntime({
@@ -1199,7 +1262,7 @@ describe("pi-durable dream adapter", () => {
       model: { provider: "fake", id: "m" },
       models: tightFake.models as never,
       dreamTools: { state: {}, createExtension: createDreamToolExtension },
-      contextWindow: promptOnlyLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+      contextWindow: promptLength + DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS - 1,
     });
     try {
       const error = await tightRuntime.executor.run(input).catch((caught: unknown) => caught);
@@ -1231,12 +1294,9 @@ describe("pi-durable dream adapter", () => {
   it("counts a round request in the context fit and handoff budget", async () => {
     const request = "focus on auth docs";
     const requestInput: DreamRunInput = { ...input, request };
-    const basePromptLength =
-      buildDreamInstructions({ tools: false }).length +
-      buildDreamPrompt(input, { tools: false }).length;
+    const basePromptLength = buildDreamInstructions().length + buildDreamPrompt(input).length;
     const requestPromptLength =
-      buildDreamInstructions({ tools: false }).length +
-      buildDreamPrompt(requestInput, { tools: false }).length;
+      buildDreamInstructions().length + buildDreamPrompt(requestInput).length;
     expect(requestPromptLength).toBeGreaterThan(basePromptLength);
 
     const tightDir = await tempDir();
@@ -1404,7 +1464,7 @@ describe("pi-durable dream adapter", () => {
     });
     const controller = new AbortController();
     const pendingFirst = first.executor
-      .run({ ...input, total: 111 }, undefined, controller.signal)
+      .run({ ...input, total: 111, request: "stale-111" }, undefined, controller.signal)
       .catch((caught: unknown) => caught);
     const deadline = Date.now() + 5_000;
     while (!staleStarted) {
@@ -1417,7 +1477,7 @@ describe("pi-durable dream adapter", () => {
     const snapshotEntries = await readJsonlEntries(snapshotDirectory);
     expect(snapshotEntries.some((entry) => entry.kind === "pi.user")).toBe(true);
     expect(snapshotEntries.some((entry) => entry.kind === "pi.assistant")).toBe(false);
-    expect(JSON.stringify(snapshotEntries)).toContain("total=111");
+    expect(JSON.stringify(snapshotEntries)).toContain("stale-111");
     controller.abort();
     await pendingFirst;
     await first.close();
@@ -1432,7 +1492,9 @@ describe("pi-durable dream adapter", () => {
       loader: conversationOrderLoader(order),
     });
     try {
-      expect((await second.executor.run({ ...input, total: 222 })).report).toBe("hi");
+      expect(
+        (await second.executor.run({ ...input, total: 222, request: "fresh-222" })).report,
+      ).toBe("hi");
     } finally {
       await second.close();
     }
@@ -1440,8 +1502,8 @@ describe("pi-durable dream adapter", () => {
     const prompt = secondFake.calls[0]?.context.messages?.at(-1)?.content;
     expect(typeof prompt).toBe("string");
     if (typeof prompt === "string") {
-      expect(prompt).toContain("total=222");
-      expect(prompt).not.toContain("total=111");
+      expect(prompt).toContain("fresh-222");
+      expect(prompt).not.toContain("stale-111");
     }
     expect(order.slice(0, 5)).toEqual(["abort", "configure", "reset", "waitForIdle", "submit"]);
   });
@@ -1535,13 +1597,12 @@ describe("pi-durable dream adapter", () => {
         reason: "captured preference",
         operations: [expect.objectContaining({ action: "upsert", name: "pnpm" })],
       });
-      expect(calls.length).toBeGreaterThanOrEqual(4);
+      expect(calls.length).toBeGreaterThanOrEqual(3);
       const toolResults = (calls.at(-1)?.context.messages ?? [])
         .filter((message) => message.role === "toolResult")
         .map((message) => JSON.stringify(message))
         .join("\n");
       expect(toolResults).toContain("Preflight validation passed");
-      expect(toolResults).toContain("Pending proposal bundles (1)");
     } finally {
       await runtime.close();
     }
@@ -1681,7 +1742,11 @@ describe("pi-durable dream adapter", () => {
             args: { location: "global", name: "missing" },
           });
         }
-        return assistantText(requested, '{"report":"recovered from tool error","candidates":[]}');
+        return assistantToolCall(requested, {
+          id: "call-finish-1",
+          name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+          args: { report: "recovered from tool error" },
+        });
       },
     };
     const runtime = await openDurableDreamRuntime({
@@ -1758,7 +1823,11 @@ describe("pi-durable dream adapter", () => {
             },
           };
         }
-        return assistantText(requested, '{"report":"steered","candidates":[]}');
+        return assistantToolCall(requested, {
+          id: "call-finish-steer",
+          name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+          args: { report: "steered" },
+        });
       },
     };
     const loader = async (specifier: string): Promise<unknown> => {
@@ -1848,7 +1917,14 @@ describe("pi-durable dream adapter", () => {
         steered = true;
         const message = {
           role: "assistant",
-          content: [{ type: "text", text: validReply }],
+          content: [
+            {
+              type: "toolCall",
+              id: "call-finish-late",
+              name: DREAM_PROPOSAL_TOOL_NAMES.finishDream,
+              arguments: { report: "hi" },
+            },
+          ],
           api: "openai-completions",
           provider: requested.provider,
           model: requested.id,
@@ -1860,14 +1936,14 @@ describe("pi-durable dream adapter", () => {
             totalTokens: 2,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
           },
-          stopReason: "stop",
+          stopReason: "toolUse",
           timestamp: Date.now(),
         };
         return {
           async *[Symbol.asyncIterator]() {
             await steerPromise;
             yield { type: "start", partial: message };
-            yield { type: "done", reason: "stop", message };
+            yield { type: "done", reason: "toolUse", message };
           },
           async result() {
             await steerPromise;

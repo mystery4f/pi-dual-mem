@@ -175,7 +175,7 @@ describe("dream handoff builder", () => {
     if (handoff === undefined) return;
     expect(handoff.length).toBeLessThanOrEqual(DREAM_HANDOFF_MAX_CHARS);
     expect(handoff).toContain("historical reference only");
-    expect(handoff).toContain("current <memory-data>");
+    expect(handoff).toContain("current <run-header> and dream tool results");
     expect(handoff).toContain("authoritative");
     expect(handoff).toContain("outcome=failed");
     expect(handoff).toContain("outcome=failed; at=");

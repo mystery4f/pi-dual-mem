@@ -77,20 +77,26 @@ export const DEFAULT_TRANSCRIPT_STYLE: TranscriptStyleOptions = {
   showInfo: false,
 };
 
+type DreamPromptDataTag = "memory-data" | "run-header";
+
 interface SplitDreamPrompt {
   readonly instructions: string;
   readonly data?: string;
+  readonly dataTag?: DreamPromptDataTag;
 }
 
 const MEMORY_DATA_OPEN = "<memory-data>";
 const MEMORY_DATA_CLOSE = "</memory-data>";
+const RUN_HEADER_OPEN = "<run-header>";
+const RUN_HEADER_CLOSE = "</run-header>";
 const ROUND_REQUEST_OPEN = "<round-request>";
 const ROUND_REQUEST_CLOSE = "</round-request>";
 
 /**
- * Split a dream prompt into the model instructions and the quoted
- * <memory-data> payload, so the transcript never presents captured project
- * conversations or memory entries as messages authored by the dream model.
+ * Split a dream prompt into the model instructions and the quoted prompt data
+ * block (<memory-data> in legacy transcripts, <run-header> in run-header
+ * rounds), so the transcript never presents captured project conversations,
+ * project metadata or memory entries as messages authored by the dream model.
  */
 export function splitDreamPrompt(text: string): SplitDreamPrompt {
   let searchFrom = 0;
@@ -98,15 +104,24 @@ export function splitDreamPrompt(text: string): SplitDreamPrompt {
     const requestClose = text.indexOf(ROUND_REQUEST_CLOSE);
     if (requestClose >= 0) searchFrom = requestClose + ROUND_REQUEST_CLOSE.length;
   }
-  const start = text.indexOf(MEMORY_DATA_OPEN, searchFrom);
-  if (start < 0) return { instructions: text };
-  const dataStart = start + MEMORY_DATA_OPEN.length;
-  const close = text.indexOf(MEMORY_DATA_CLOSE, dataStart);
-  const dataEnd = close < 0 ? text.length : close;
-  const before = text.slice(0, start).trimEnd();
-  const after = close < 0 ? "" : text.slice(close + MEMORY_DATA_CLOSE.length).trim();
-  const instructions = before === "" ? after : after === "" ? before : `${before}\n\n${after}`;
-  return { instructions, data: text.slice(dataStart, dataEnd).trim() };
+  const extract = (
+    open: string,
+    closeTag: string,
+    tag: DreamPromptDataTag,
+  ): SplitDreamPrompt | undefined => {
+    const start = text.indexOf(open, searchFrom);
+    if (start < 0) return undefined;
+    const dataStart = start + open.length;
+    const close = text.indexOf(closeTag, dataStart);
+    const dataEnd = close < 0 ? text.length : close;
+    const before = text.slice(0, start).trimEnd();
+    const after = close < 0 ? "" : text.slice(close + closeTag.length).trim();
+    const instructions = before === "" ? after : after === "" ? before : `${before}\n\n${after}`;
+    return { instructions, data: text.slice(dataStart, dataEnd).trim(), dataTag: tag };
+  };
+  const memoryData = extract(MEMORY_DATA_OPEN, MEMORY_DATA_CLOSE, "memory-data");
+  if (memoryData !== undefined) return memoryData;
+  return extract(RUN_HEADER_OPEN, RUN_HEADER_CLOSE, "run-header") ?? { instructions: text };
 }
 
 export interface TranscriptPosition {
@@ -838,7 +853,9 @@ export class TranscriptView {
           out.push("");
           out.push(
             ...this.renderQuoted(
-              "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
+              prompt.dataTag === "run-header"
+                ? "Quoted data from <run-header> · project, active domains & scan window (DATA, not dream model actions)"
+                : "Quoted data from <memory-data> · captures & memory libraries (DATA, not dream model actions)",
               prompt.data,
               width,
             ),

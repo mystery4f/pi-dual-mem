@@ -253,8 +253,9 @@ describe("manual dream integration", () => {
     expect(result.type).toBe("info");
     expect(result.message).toContain("Dream report:");
     expect(prompts).toHaveLength(1);
-    expect(prompts[0]).toContain("<memory-data>");
-    expect(prompts[0]).toContain("pnpm");
+    expect(prompts[0]).toContain("<run-header>");
+    expect(prompts[0]).not.toContain("<memory-data>");
+    expect(prompts[0]).not.toContain("use pnpm here");
 
     const files = await listFiles(dataDir);
     const report = files.find(
@@ -377,7 +378,7 @@ describe("manual dream integration", () => {
     expect(started.message).toContain("Dream started");
     expect((await waitForDream(ctx)).message).toContain("Dream report:");
     expect(prompts[0]).toContain(
-      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nreview auth ADR\n</round-request>\n\n<memory-data>",
+      "<round-request>\nThe operator's focus for this round only (quoted verbatim; it is direction, not evidence):\nreview auth ADR\n</round-request>\n\n<run-header>",
     );
 
     const projectKey = /Project: (\S+)/.exec(prompts[0] ?? "")?.[1];
@@ -673,7 +674,7 @@ describe("manual dream integration", () => {
       maxTokens: 8_192,
     };
 
-    it("runs a report-only legacy answer through pi-durable and writes the report", async () => {
+    it("rejects a report-only legacy answer through pi-durable without writing a report", async () => {
       const registry = {
         getAll: () => [durableModel],
         find: (provider: string, id: string) =>
@@ -731,15 +732,15 @@ describe("manual dream integration", () => {
         if (notice !== undefined) break;
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
-      expect(notice?.message).toContain("Dream report:");
-      const files = await listFiles(dataDir);
-      const report = files.find(
-        (file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md"),
+      expect(notice?.message).toContain("Dream failed:");
+      expect(notice?.message).toContain("dream model finished without calling dream_finish_dream");
+      expect(notice?.message).toContain(
+        "every dream run must end with dream_finish_dream({ report }).",
       );
-      expect(report).toBeDefined();
-      expect(await readFile(report ?? "", "utf8")).toContain("Report-only durable run.");
-      const status = await runCommand(fake, ctx, "status");
-      expect(status.message).not.toContain("dream upsert");
+      const files = await listFiles(dataDir);
+      expect(
+        files.filter((file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md")),
+      ).toEqual([]);
       expect(
         (await listFiles(join(dataDir, "provisional"))).filter((file) => file.endsWith(".json")),
       ).toEqual([]);
@@ -770,8 +771,9 @@ describe("manual dream integration", () => {
       expect(await listFiles(join(dataDir, "provisional"))).toEqual([]);
     });
 
-    it("runs through pi-durable when the host registry is available and reuses the conversation", async () => {
+    it("runs through pi-durable with dream_finish_dream and resets the conversation each round", async () => {
       const calls: Array<{ options: { sessionId?: string; cacheRetention?: string } }> = [];
+      const contexts: unknown[] = [];
       const registry = {
         getAll: () => [durableModel],
         find: (provider: string, id: string) =>
@@ -788,14 +790,20 @@ describe("manual dream integration", () => {
         },
         streamSimple: (
           requested: { provider: string; id: string },
-          _context: unknown,
+          context: unknown,
           options: { sessionId?: string; cacheRetention?: string },
         ) => {
           calls.push({ options });
+          contexts.push(context);
           const answer = {
             role: "assistant",
             content: [
-              { type: "text", text: JSON.stringify({ report: "Durable report.", candidates: [] }) },
+              {
+                type: "toolCall",
+                id: `call-finish-${calls.length}`,
+                name: "dream_finish_dream",
+                arguments: { report: "Durable report." },
+              },
             ],
             api: "openai-completions",
             provider: requested.provider,
@@ -808,13 +816,13 @@ describe("manual dream integration", () => {
               totalTokens: 2,
               cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
             },
-            stopReason: "stop",
+            stopReason: "toolUse",
             timestamp: Date.now(),
           };
           return {
             async *[Symbol.asyncIterator]() {
               yield { type: "start", partial: answer };
-              yield { type: "done", reason: "stop", message: answer };
+              yield { type: "done", reason: "toolUse", message: answer };
             },
             async result() {
               return answer;
@@ -856,6 +864,7 @@ describe("manual dream integration", () => {
       expect(calls).toHaveLength(2);
       expect(calls[0]?.options.sessionId).toBeTruthy();
       expect(calls[1]?.options.sessionId).toBe(calls[0]?.options.sessionId);
+      expect(JSON.stringify(contexts[1] ?? "")).not.toContain("call-finish-1");
       expect(calls[0]?.options.cacheRetention).toBe("short");
       expect((await listFiles(dataDir)).some((file) => file.includes("dream-durable"))).toBe(true);
     });

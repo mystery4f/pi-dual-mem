@@ -334,12 +334,13 @@ describe("dream investigation tools", () => {
       { status: "active" },
       input({ history, activeCaptureIds: new Set(["cap-1"]) }),
     );
-    expect(textOf(active)).toContain("capture matches: total=1");
+    expect(textOf(active)).toContain("capture matches: scope=window");
+    expect(textOf(active)).toContain("total=1");
     expect(textOf(active)).toContain("[active]");
 
     const tools_ = await runTool(
       DREAM_TOOL_NAMES.searchCaptures,
-      { path: "src/a" },
+      { path: "src/a", scope: "history" },
       input({ history, activeCaptureIds: new Set(["cap-1"]) }),
     );
     expect(textOf(tools_)).toContain("cap-2 [archive]");

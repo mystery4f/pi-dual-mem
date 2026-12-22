@@ -40,7 +40,6 @@ import {
   normalizeCheckpoint,
   normalizeDreamJournal,
   throwIfDreamAborted,
-  validateDreamResult,
 } from "./dream.js";
 import type { createDreamToolExtension, DreamToolState } from "./dream-tools.js";
 import {
@@ -96,8 +95,8 @@ export interface DurableDreamRuntimeOptions {
   readonly descriptionLimit?: number;
   readonly bodyLimit?: number;
   readonly loader?: DurableModuleLoader;
-  /** Installs the read-only dream tools and their per-run state; omitted, the dream runs prompt-only. */
-  readonly dreamTools?: {
+  /** Installs the read-only dream tools and their per-run state; every dream run uses tools. */
+  readonly dreamTools: {
     readonly state: DreamToolState;
     readonly createExtension: typeof createDreamToolExtension;
   };
@@ -186,18 +185,6 @@ function readCheckpoint(raw: string | undefined, projectKey: string): DreamCheck
   }
 }
 
-function answerText(entry: EntryRecord | undefined): string {
-  if (entry?.model === undefined) return "";
-  const texts: string[] = [];
-  for (const message of entry.model) {
-    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type === "text") texts.push(part.text);
-    }
-  }
-  return texts.join("\n").trim();
-}
-
 /**
  * Adapt the host ModelRegistry to the pi-durable Models surface used by the
  * harness. Registry streaming performs provider auth resolution itself, so
@@ -281,12 +268,9 @@ export async function openDurableDreamRuntime(
   const chord = await loadModule<ChordContextModule>(loader, CHORD_CONTEXT_MODULE);
   const context = chord.BACKGROUND_CONTEXT;
   const dreamRegistry = durable.createRegistry();
-  const dreamTools =
-    options.dreamTools === undefined
-      ? undefined
-      : options.dreamTools.createExtension(options.dreamTools.state);
-  const instructions = buildDreamInstructions({ tools: options.dreamTools !== undefined });
-  if (dreamTools !== undefined) dreamRegistry.install(dreamTools.extension);
+  const dreamTools = options.dreamTools.createExtension(options.dreamTools.state);
+  const instructions = buildDreamInstructions();
+  dreamRegistry.install(dreamTools.extension);
   let storage: Awaited<ReturnType<JsonlModule["openNodeJsonlStorage"]>> | undefined;
   try {
     storage = await jsonl.openNodeJsonlStorage(options.directory, context);
@@ -338,12 +322,12 @@ export async function openDurableDreamRuntime(
     const agentConfig: AgentChange = {
       model: { provider: options.model.provider, modelId: options.model.id },
       thinkingLevel: options.model.thinking ?? "off",
-      extensions: dreamTools === undefined ? [] : [dreamTools.extension],
-      tools: dreamTools === undefined ? [] : [...dreamTools.tools],
-      modelTools: dreamTools === undefined ? [] : [...dreamTools.tools],
+      extensions: [dreamTools.extension],
+      tools: [...dreamTools.tools],
+      modelTools: [...dreamTools.tools],
       instructions,
       compaction: { enabled: false },
-      maxTurns: dreamTools === undefined ? 1 : (options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS),
+      maxTurns: options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS,
     };
 
     const prepareConversation = async (handoff: string | undefined): Promise<Conversation> => {
@@ -395,7 +379,7 @@ export async function openDurableDreamRuntime(
           `Durable dream runtime opened for project ${options.projectKey}, got ${input.projectKey}`,
         );
       }
-      const prompt = buildDreamPrompt(input, { tools: options.dreamTools !== undefined });
+      const prompt = buildDreamPrompt(input);
       const contextWindow = options.contextWindow ?? input.contextWindow;
       const promptChars = instructions.length + prompt.length;
       assertDreamPromptFitsContext(prompt, contextWindow, instructions.length);
@@ -404,14 +388,12 @@ export async function openDurableDreamRuntime(
         checkpoint: input.checkpoint,
         maxChars: dreamHandoffBudget(promptChars, contextWindow),
       });
-      if (options.dreamTools !== undefined) {
-        beginDreamToolRun(
-          options.dreamTools.state,
-          input,
-          computeDreamToolResultBudget(contextWindow, promptChars),
-        );
-      }
-      let raw = "";
+      beginDreamToolRun(
+        options.dreamTools.state,
+        input,
+        computeDreamToolResultBudget(contextWindow, promptChars),
+      );
+      onStage?.("provider");
       onStage?.("provider");
       const waitForAnswer = async (conversation: Conversation) => {
         throwIfDreamAborted(signal);
@@ -502,30 +484,13 @@ export async function openDurableDreamRuntime(
           settled.status === "done" ? settled.answer : undefined,
         );
         throwIfDreamAborted(signal);
-        const finished = () =>
-          options.dreamTools === undefined
-            ? undefined
-            : getFinishedDreamResult(options.dreamTools.state, input);
-        if (settled.status !== "done") {
-          if (finished() === undefined) {
-            const detail =
-              settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
-            throw new DreamExecutorError(
-              "provider",
-              `dream model returned no answer: ${settled.reason}${detail}`,
-            );
-          }
-        } else {
-          const page = await conversation.entries(
-            { maxEntryId: settled.answer, order: "descending" },
-            1,
-            undefined,
-            context,
+        const finished = () => getFinishedDreamResult(options.dreamTools.state, input);
+        if (settled.status !== "done" && finished() === undefined) {
+          const detail = settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
+          throw new DreamExecutorError(
+            "provider",
+            `dream model returned no answer: ${settled.reason}${detail}`,
           );
-          raw = answerText(page.items[0]);
-          if (raw === "" && finished() === undefined) {
-            throw new DreamExecutorError("provider", "dream model returned an empty response");
-          }
         }
       } catch (error) {
         liveSteer = undefined;
@@ -536,10 +501,7 @@ export async function openDurableDreamRuntime(
       }
       throwIfDreamAborted(signal);
       onStage?.("validation");
-      const finishedResult =
-        options.dreamTools === undefined
-          ? undefined
-          : getFinishedDreamResult(options.dreamTools.state, input);
+      const finishedResult = getFinishedDreamResult(options.dreamTools.state, input);
       if (finishedResult !== undefined) {
         return {
           report: finishedResult.report,
@@ -548,23 +510,13 @@ export async function openDurableDreamRuntime(
           ...(steers.length === 0 ? {} : { steers }),
         };
       }
-      const stagedKeys =
-        options.dreamTools === undefined
-          ? []
-          : getStagedDreamProposalKeys(options.dreamTools.state, input);
-      if (stagedKeys.length > 0) {
-        throw new DreamExecutorError(
-          "validation",
-          `dream model returned legacy JSON without calling ${DREAM_PROPOSAL_TOOL_NAMES.finishDream}; staged proposal bundle(s) ${stagedKeys.join(", ")} were not saved. Call ${DREAM_PROPOSAL_TOOL_NAMES.finishDream} to validate and persist staged proposals.`,
-        );
-      }
-      const validated = validateDreamResult(raw, input, {
-        ...(options.descriptionLimit === undefined
-          ? {}
-          : { descriptionLimit: options.descriptionLimit }),
-        ...(options.bodyLimit === undefined ? {} : { bodyLimit: options.bodyLimit }),
-      });
-      return steers.length === 0 ? validated : { ...validated, steers };
+      const finishTool = DREAM_PROPOSAL_TOOL_NAMES.finishDream;
+      const stagedKeys = getStagedDreamProposalKeys(options.dreamTools.state, input);
+      const message =
+        stagedKeys.length > 0
+          ? `dream model finished without calling ${finishTool}; legacy JSON or plain-text replies are rejected, and staged proposal bundle(s) ${stagedKeys.join(", ")} were not saved. Call ${finishTool} to validate and persist staged proposals.`
+          : `dream model finished without calling ${finishTool}; every dream run must end with ${finishTool}({ report }).`;
+      throw new DreamExecutorError("validation", message);
     };
 
     const checkpointStore: DreamCheckpointStore = {
