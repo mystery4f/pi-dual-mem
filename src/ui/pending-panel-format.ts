@@ -1,6 +1,6 @@
 /**
  * Pure formatting helpers for the pending review list: untrusted-text
- * sanitization, state colors, header summary, and one-card list rows.
+ * sanitization, header summary, and one-card list rows.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -13,13 +13,15 @@ import {
 import type { PendingWrite } from "../pending.js";
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
 
-export type PaintColor = "accent" | "border" | "muted" | "success" | "warning" | "error";
+export type PaintColor = "accent";
 export type Paint = (color: PaintColor, text: string) => string;
 export type Bold = (text: string) => string;
 
 export interface CardOperation {
   readonly action: string;
   readonly target: string;
+  readonly scope: string;
+  readonly name: string;
   readonly domain?: string;
   readonly category?: string;
   readonly description?: string;
@@ -104,31 +106,6 @@ export function isHistoryState(state: PendingBundleState): boolean {
   return state === "applied" || state === "rejected" || state === "refused";
 }
 
-export function stateColor(
-  state: PendingBundleState,
-): "accent" | "muted" | "success" | "warning" | "error" {
-  switch (state) {
-    case "applied":
-      return "success";
-    case "rejected":
-      return "muted";
-    case "refused":
-      return "warning";
-    case "pending":
-      return "accent";
-    case "busy":
-      return "accent";
-    case "quarantine":
-    case "stale":
-    case "invalid":
-      return "warning";
-    case "conflict":
-    case "rolled-back":
-    case "error":
-      return "error";
-  }
-}
-
 /** Strip terminal control sequences while preserving explicit line breaks. */
 export function sanitizeDisplayText(text: string): string {
   return text
@@ -156,6 +133,8 @@ export function sanitizeCard(card: Card): Card {
     ...operation,
     action: oneLine(operation.action),
     target: oneLine(operation.target),
+    scope: oneLine(operation.scope),
+    name: oneLine(operation.name),
     ...(operation.domain === undefined ? {} : { domain: oneLine(operation.domain) }),
     ...(operation.category === undefined ? {} : { category: oneLine(operation.category) }),
     ...(operation.description === undefined
@@ -208,17 +187,6 @@ export function sanitizeCard(card: Card): Card {
     sourceLabel: oneLine(card.sourceLabel),
     ...(card.sourceMeta === undefined ? {} : { sourceMeta: oneLine(card.sourceMeta) }),
   };
-}
-
-export function locationOf(operation: {
-  readonly action: string;
-  readonly scope?: string;
-  readonly domain?: string;
-  readonly name: string;
-}): string {
-  const scope = operation.scope ?? "self";
-  const base = operation.domain === undefined ? scope : `${scope}/${operation.domain}`;
-  return `${base}:${operation.name}`;
 }
 
 export function baselineSummary(baseline: string): string {
@@ -316,10 +284,7 @@ export function fitHeaderSegments(
   if (parts.length === 0) return "";
   while (parts.length > 1 && visibleWidth(parts.join(" · ")) > maxWidth) parts.pop();
   const first = parts[0] ?? "";
-  const styled = [
-    paint("accent", first),
-    ...parts.slice(1).map((part) => paint("muted", part)),
-  ].join(paint("muted", " · "));
+  const styled = [paint("accent", first), ...parts.slice(1)].join(" · ");
   return clipCell(styled, maxWidth);
 }
 
@@ -336,19 +301,19 @@ export function buildMetaLine(meta: PendingMeta | undefined): string | undefined
 /**
  * Render one list card as at most two lines: cursor/mark/badge/title, then a
  * four-space-indented context line with state detail, risks, operation summary,
- * optional domains, and right-aligned source/evidence/age metadata.
+ * and right-aligned source/evidence/age metadata.
  */
 export function buildListRow(card: Card, display: CardDisplay, options: ListRowOptions): string[] {
   const { width, focused, paint, bold } = options;
   const cursor = focused ? paint("accent", "❯") : " ";
-  const mark = card.kind === "single" && options.checked ? ` ${paint("success", "✓")}` : "";
-  const badge = paint(stateColor(display.state), `[${display.state}]`);
+  const mark = card.kind === "single" && options.checked ? ` ${paint("accent", "✓")}` : "";
+  const badge = paint("accent", `[${display.state}]`);
   const titleText = focused ? bold(paint("accent", card.title)) : card.title;
   const line1 = clipCell(`${cursor}${mark} ${badge} ${titleText}`, width);
 
   const cells: string[] = [];
   const detail = display.detail === undefined ? "" : oneLine(display.detail);
-  if (detail !== "") cells.push(paint(stateColor(display.state), detail));
+  if (detail !== "") cells.push(paint("accent", detail));
   const riskLabels = [...card.risks];
   if (
     card.quarantine !== undefined &&
@@ -361,27 +326,20 @@ export function buildListRow(card: Card, display: CardDisplay, options: ListRowO
     .map((risk) => oneLine(risk))
     .filter((risk) => risk !== "" && risk !== display.state);
   if (visibleRisks.length > 0) {
-    cells.push(paint("warning", `risk: ${visibleRisks.join(", ")}`));
+    cells.push(`risk: ${visibleRisks.join(", ")}`);
   }
   const first = card.operations[0];
   if (first === undefined) {
-    cells.push(paint("muted", "No operations"));
+    cells.push("No operations");
   } else {
     const category = first.category === undefined ? "" : oneLine(first.category);
-    const categoryPart = category === "" ? "" : paint("muted", ` · ${category}`);
-    if (card.operations.length === 1) {
-      cells.push(`${paint("accent", first.action)} ${first.target}${categoryPart}`);
-    } else {
-      cells.push(
-        `${card.operations.length} ops: ${paint("accent", first.action)} ${first.target} +${card.operations.length - 1}${categoryPart}`,
-      );
-    }
+    const categoryPart = category === "" ? "" : ` · ${category}`;
+    const scopeBadge = paint("accent", `[${first.scope}]`);
+    const action = bold(paint("accent", first.action));
+    const extra = card.operations.length > 1 ? ` (+${card.operations.length - 1})` : "";
+    cells.push(`${scopeBadge} ${action} ${first.name}${extra}${categoryPart}`);
   }
-  if (width >= 60 && card.operations.length > 1 && card.domains.length > 0) {
-    cells.push(paint("muted", `[${card.domains.join("] [")}]`));
-  }
-  const separator = paint("muted", " · ");
-  const left = cells.join(separator);
+  const left = cells.join(" · ");
   const prefix = options.focused ? `${paint("accent", "│")}   ` : "    ";
   const prefixWidth = 4;
   const leftWidth = visibleWidth(left);
@@ -393,11 +351,8 @@ export function buildListRow(card: Card, display: CardDisplay, options: ListRowO
     const age = formatAge(card.createdAt, options.nowMs);
     if (age !== undefined) rightParts.push(age);
     const rightText = rightParts.filter((part) => part.trim() !== "").join(" · ");
-    if (rightText !== "") {
-      const styledRight = paint("muted", rightText);
-      if (width - prefixWidth - leftWidth - visibleWidth(styledRight) >= 8) {
-        right = styledRight;
-      }
+    if (rightText !== "" && width - prefixWidth - leftWidth - visibleWidth(rightText) >= 8) {
+      right = rightText;
     }
   }
 

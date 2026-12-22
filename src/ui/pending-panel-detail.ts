@@ -14,7 +14,6 @@ import {
   isHistoryState,
   type Paint,
   sanitizeDisplayText,
-  stateColor,
 } from "./pending-panel-format.js";
 
 export interface DetailContext {
@@ -68,18 +67,14 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
       }
     }
   };
-  const pushColoredFull = (
-    value: string,
-    prefix: string,
-    color: "success" | "warning" | "error" | "muted" | "accent",
-  ): void => {
+  const pushAccentFull = (value: string, prefix: string): void => {
     const available = Math.max(1, width - visibleWidth(prefix));
     for (const line of normalizeLines(value)) {
       if (line === "") {
         push("");
         continue;
       }
-      for (const part of wrapTextWithAnsi(paint(color, line), available)) {
+      for (const part of wrapTextWithAnsi(paint("accent", line), available)) {
         push(`${prefix}${part}`);
       }
     }
@@ -89,25 +84,17 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const pushLabeled = (
     label: string,
     value: string,
-    options: {
-      readonly color?: "warning" | "muted" | "accent";
-      readonly valueIndent?: string;
-    } = {},
+    options: { readonly valueIndent?: string } = {},
   ): void => {
-    const coloredLabel = paint("muted", fieldLabel(label));
+    const labelText = fieldLabel(label);
     const indent = options.valueIndent ?? "    ";
     const singleLine = !value.includes("\n") && !value.includes("\r");
     if (width >= 60 && singleLine && LABEL_WIDTH + visibleWidth(value) <= width) {
-      const valueText = options.color === undefined ? value : paint(options.color, value);
-      push(`${coloredLabel}${valueText}`);
+      push(`${labelText}${value}`);
       return;
     }
-    push(coloredLabel.trimEnd());
-    if (options.color === undefined) {
-      pushFull(value, indent);
-    } else {
-      pushColoredFull(value, indent, options.color);
-    }
+    push(labelText.trimEnd());
+    pushFull(value, indent);
   };
   const pushLabeledStyled = (
     label: string,
@@ -115,18 +102,18 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     plainWidth: number,
     indent: string,
   ): void => {
-    const coloredLabel = paint("muted", fieldLabel(label));
+    const labelText = fieldLabel(label);
     if (width >= 60 && !styledValue.includes("\n") && LABEL_WIDTH + plainWidth <= width) {
-      push(`${coloredLabel}${styledValue}`);
+      push(`${labelText}${styledValue}`);
       return;
     }
-    push(coloredLabel.trimEnd());
+    push(labelText.trimEnd());
     pushStyled(styledValue, indent);
   };
   const section = (name: string): void => {
     const lead = `── ${name} `;
     const filler = "─".repeat(Math.max(0, width - visibleWidth(lead)));
-    push(paint("muted", `${lead}${filler}`));
+    push(`${lead}${filler}`);
   };
 
   section("Summary");
@@ -152,15 +139,13 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const stateDetail =
     display.detail === undefined ? "" : sanitizeDisplayText(display.detail).trim();
   const stateLabel = `[${display.state}]`;
-  const statePaint = stateColor(display.state);
   if (stateDetail === "") {
-    const coloredLabel = paint(statePaint, fieldLabel(stateLabel));
-    push(coloredLabel.trimEnd());
+    push(paint("accent", fieldLabel(stateLabel)).trimEnd());
   } else if (!stateDetail.includes("\n") && LABEL_WIDTH + visibleWidth(stateDetail) <= width) {
-    push(`${paint(statePaint, fieldLabel(stateLabel))}${paint(statePaint, stateDetail)}`);
+    push(`${paint("accent", fieldLabel(stateLabel))}${paint("accent", stateDetail)}`);
   } else {
-    push(paint(statePaint, fieldLabel(stateLabel)).trimEnd());
-    pushColoredFull(stateDetail, "    ", statePaint);
+    push(paint("accent", fieldLabel(stateLabel)).trimEnd());
+    pushAccentFull(stateDetail, "    ");
   }
 
   const blockedConfirm = ctx.blockedConfirm;
@@ -168,23 +153,25 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const whole = card.kind === "bundle" ? "whole bundle" : "item";
   let actionStyled: string;
   let actionPlain: string;
-  if (isHistoryState(display.state)) {
+  if (
+    isHistoryState(display.state) ||
+    (blockedConfirm !== undefined && blockedReject !== undefined)
+  ) {
     actionPlain = `read-only (${display.state})`;
-    actionStyled = paint("muted", actionPlain);
-  } else if (blockedConfirm !== undefined && blockedReject !== undefined) {
-    actionPlain = `read-only (${display.state})`;
-    actionStyled = paint("muted", actionPlain);
+    actionStyled = actionPlain;
   } else {
-    const confirmPart =
+    const confirmText =
       blockedConfirm === undefined
-        ? paint("accent", `y confirm ${whole}`)
-        : paint("warning", `confirm blocked: ${sanitizeDisplayText(blockedConfirm)}`);
-    const rejectPart =
+        ? `y confirm ${whole}`
+        : `confirm blocked: ${sanitizeDisplayText(blockedConfirm)}`;
+    const rejectText =
       blockedReject === undefined
-        ? paint("accent", `r reject ${whole}`)
-        : paint("warning", `reject blocked: ${sanitizeDisplayText(blockedReject)}`);
-    actionStyled = `${confirmPart}${paint("muted", " · ")}${rejectPart}`;
-    actionPlain = `${blockedConfirm === undefined ? `y confirm ${whole}` : `confirm blocked: ${blockedConfirm}`} · ${blockedReject === undefined ? `r reject ${whole}` : `reject blocked: ${blockedReject}`}`;
+        ? `r reject ${whole}`
+        : `reject blocked: ${sanitizeDisplayText(blockedReject)}`;
+    const confirmPart = blockedConfirm === undefined ? paint("accent", confirmText) : confirmText;
+    const rejectPart = blockedReject === undefined ? paint("accent", rejectText) : rejectText;
+    actionStyled = `${confirmPart} · ${rejectPart}`;
+    actionPlain = `${confirmText} · ${rejectText}`;
   }
   pushLabeledStyled("action", actionStyled, visibleWidth(actionPlain), "    ");
 
@@ -213,33 +200,32 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const quarantine = card.quarantine?.trim() ?? "";
   if (risks.length > 0 || quarantine !== "") {
     section("Risks & quarantine");
-    if (risks.length > 0) pushLabeled("risks", risks.join(", "), { color: "warning" });
+    if (risks.length > 0) pushLabeled("risks", risks.join(", "));
     if (quarantine !== "") pushLabeled("quarantine", quarantine);
   }
 
   section(`Operations (${card.operations.length})`);
   if (card.operations.length === 0) {
-    push(paint("muted", "No operations in this bundle."));
+    push("No operations in this bundle.");
   }
   for (let index = 0; index < card.operations.length; index += 1) {
     const operation = card.operations[index];
     if (operation === undefined) continue;
-    const category =
+    const categorySuffix =
       operation.category === undefined || operation.category.trim() === ""
         ? ""
-        : paint("muted", ` · ${operation.category}`);
+        : ` · ${operation.category}`;
     pushStyled(
-      `${paint("accent", `${index + 1}. ${operation.action}`)} ${operation.target}${category}`,
+      `${paint("accent", `${index + 1}.`)} ${paint("accent", `[${operation.scope}]`)} ${ctx.bold(paint("accent", operation.action))} ${operation.name}${categorySuffix}`,
     );
-    const domain = operation.domain ?? "?";
+    const domain = operation.domain ?? "";
+    const domainPrefix = domain === "" ? "" : `domain ${domain} · `;
     const diff = `${operation.diffSummary} (+${operation.added}/-${operation.removed} lines)`;
     const shortBaseline = operation.baseline === "absent" || operation.baseline === "unknown";
     if (shortBaseline) {
-      pushStyled(
-        `   ${paint("muted", "domain")} ${domain}${paint("muted", " · diff ")}${diff}${paint("muted", " · baseline ")}${operation.baseline}`,
-      );
+      pushStyled(`   ${domainPrefix}diff ${diff} · baseline ${operation.baseline}`);
     } else {
-      pushStyled(`   ${paint("muted", "domain")} ${domain}${paint("muted", " · diff ")}${diff}`);
+      pushStyled(`   ${domainPrefix}diff ${diff}`);
       pushLabeled("baseline", operation.baseline, { valueIndent: "    " });
     }
     if (operation.description !== undefined) {
@@ -247,9 +233,8 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
       const length = description.length;
       const over = length > ctx.descriptionLimit;
       const label = `   description (${length}/${ctx.descriptionLimit})`;
-      const styled = `${paint("muted", label)}${over ? paint("warning", " · over limit") : ""}`;
-      pushStyled(styled);
-      if (description === "") push(paint("muted", "    (none)"));
+      pushStyled(`${label}${over ? " · over limit" : ""}`);
+      if (description === "") push("    (none)");
       else pushFull(description, "    ");
     }
     if (operation.content !== undefined) {
@@ -257,14 +242,13 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
       const length = content.length;
       const over = length > ctx.contentLimit;
       const label = `   content (${length}/${ctx.contentLimit})`;
-      const styled = `${paint("muted", label)}${over ? paint("warning", " · over limit") : ""}`;
-      pushStyled(styled);
-      if (content === "") push(paint("muted", "    (empty)"));
+      pushStyled(`${label}${over ? " · over limit" : ""}`);
+      if (content === "") push("    (empty)");
       else pushFull(content, "    ");
     }
     const operationReason = operation.reason?.trim() ?? "";
     if (operationReason !== "") {
-      push(paint("muted", "   reason"));
+      push("   reason");
       pushFull(operationReason, "    ");
     }
   }

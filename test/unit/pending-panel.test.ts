@@ -100,7 +100,7 @@ describe("PendingPanel", () => {
     expect(text).toContain("pending-1");
     expect(text).toContain("upsert");
     expect(text).toContain("[pending]");
-    expect(text).toContain("upsert global:pending-1");
+    expect(text).toContain("[global] upsert pending-1");
     expect(text).toContain("Enter detail");
     expect(text).toContain("Space mark · c/x batch");
     for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
@@ -392,14 +392,15 @@ describe("PendingPanel proposal bundles", () => {
     );
     expect(text).toContain("legacy refused 1");
     expect(text).toContain("❯ [pending] Consolidate auth notes");
-    expect(text).toContain("3 ops: upsert global:rule-1 +2 · gotcha · [self]");
+    expect(text).toContain("[global] upsert rule-1 (+2) · gotcha");
+    expect(text).not.toContain("3 ops:");
     expect(text).toContain("[quarantine] summary bundle-b");
     expect(text).toContain("Quarantine rule secret-assignment");
     expect(text).toContain("[refused] summary bundle-c");
     expect(text).toContain("Refused by dream.");
     expect(text).toContain("[invalid] (unreadable bundle)");
     expect(text).toContain("bundle-d.json: Invalid JSON");
-    expect(text).not.toContain("1. upsert global:rule-1");
+    expect(text).not.toContain("1. [global] upsert rule-1");
     expect(text).not.toContain("reason: merge duplicates");
     expect(text).toContain("↑↓/jk move · Enter detail · y confirm bundle · r reject · Esc close");
     for (const width of [40, 80, 120]) {
@@ -416,9 +417,9 @@ describe("PendingPanel proposal bundles", () => {
     expect(detail).toContain("── Reason");
     expect(detail).toContain("merge duplicates");
     expect(detail).toContain("── Operations (3)");
-    expect(detail).toContain("1. upsert global:rule-1 · gotcha");
-    expect(detail).toContain("2. delete self:old");
-    expect(detail).toContain("3. create_domain");
+    expect(detail).toContain("1. [global] upsert rule-1 · gotcha");
+    expect(detail).toContain("2. [self] delete old");
+    expect(detail).toContain("3. [shared] create_domain auth");
     expect(detail).toContain("baseline absent");
     for (const width of [40, 80, 120]) {
       for (const line of panel.render(width)) {
@@ -442,7 +443,7 @@ describe("PendingPanel proposal bundles", () => {
     expect(text).toContain("summary bundle-a");
     expect(text).toContain("created    created 2026-12-17 00:00 UTC");
     expect(text).toContain("── Operations (1)");
-    expect(text).toContain("1. upsert global:rule-1");
+    expect(text).toContain("1. [global] upsert rule-1");
     expect(text).toContain("description (4/200)");
     expect(text).toContain("content (4/4000)");
     expect(text).toContain("baseline absent");

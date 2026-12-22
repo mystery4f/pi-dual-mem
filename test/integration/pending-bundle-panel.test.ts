@@ -147,7 +147,7 @@ describe("pending review bundle panel", () => {
     const rendered = panel.render(120).join("\n");
     expect(rendered).toContain("1 bundle");
     expect(rendered).toContain(`[pending] Add pnpm rule`);
-    expect(rendered).toContain("upsert global:pnpm-rule · convention");
+    expect(rendered).toContain("[global] upsert pnpm-rule · convention");
     expect(rendered).toContain("Add pnpm rule");
     expect(rendered).toContain("Enter detail");
     panel.handleInput("y");
@@ -265,7 +265,7 @@ describe("pending review bundle panel", () => {
       { action: "create_domain", name: "bundle-domain", description: "Bundle domain" },
     ]);
     const { panel, running } = await openPending(env);
-    expect(panel.render(120).join("\n")).toContain("create_domain bundle-domain");
+    expect(panel.render(120).join("\n")).toContain("[shared] create_domain bundle-domain");
     panel.handleInput("y");
     await vi.waitFor(() => expect(panel.isFinished).toBe(true), { timeout: 5_000 });
     expect(panel.resultMessage).toContain(`Confirmed bundle ${id}`);

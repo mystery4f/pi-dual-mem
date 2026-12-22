@@ -1,7 +1,7 @@
 /**
  * Unit tests for the vertical card workbench semantics in PendingPanel:
  * legacy single cards, multi-operation bundle cards, width degradation,
- * theme semantic colors with text dual encoding, detail sections and the
+ * a single accent highlight with text dual encoding, detail sections and the
  * optional rejection reason flow.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -164,11 +164,14 @@ describe("PendingPanel card workbench", () => {
     expect(text).toContain("1 pending");
     expect(text).toContain("1 single");
     expect(text).toContain("❯ [pending] upsert global (preference): legacy-1");
-    expect(text).toContain("upsert global:legacy-1");
+    expect(text).toContain("[global] upsert legacy-1");
+    expect(bolded).toContain("upsert");
+    expect(colors).toContainEqual({ color: "accent", text: "[global]" });
+    expect(colors).toContainEqual({ color: "accent", text: "upsert" });
     expect(text).not.toContain("Full description");
     expect(text).not.toContain("[Enter expand]");
     expect(lines).toHaveLength(6);
-    expect(colors.some((entry) => entry.text.includes("[pending]"))).toBe(true);
+    expect(colors).toContainEqual({ color: "accent", text: "[pending]" });
     expect(colors.some((entry) => entry.color === "accent" && entry.text === "❯")).toBe(true);
     expect(bolded).toContain("upsert global (preference): legacy-1");
 
@@ -183,7 +186,8 @@ describe("PendingPanel card workbench", () => {
     expect(detail).toContain("── Evidence");
     expect(detail).toContain("dream brief");
     expect(detail).toContain("── Operations (1)");
-    expect(detail).toContain("1. upsert global:legacy-1");
+    expect(detail).toContain("1. [global] upsert legacy-1");
+    expect(detail).not.toContain("domain ?");
     expect(detail).toContain("pending write");
     expect(detail).toContain("baseline unknown");
     expect(detail).toContain("Esc back");
@@ -201,7 +205,7 @@ describe("PendingPanel card workbench", () => {
     expect(collapsed).toContain("1 pending");
     expect(collapsed).toContain("1 bundle");
     expect(collapsed).toContain("❯ [pending] Two related changes");
-    expect(collapsed).toContain("2 ops: upsert global:rule-a +1");
+    expect(collapsed).toContain("[global] upsert rule-a (+1)");
     expect(collapsed).toContain("gotcha");
     expect(collapsed).not.toContain("first body");
     expect(collapsed).not.toContain("keep both in sync");
@@ -222,8 +226,9 @@ describe("PendingPanel card workbench", () => {
     expect(firstPage).toContain("capture-1, capture-2");
     expect(firstPage).toContain("observed in two sessions");
     expect(firstPage).toContain("── Operations (2)");
-    expect(firstPage).toContain("1. upsert global:rule-a · gotcha");
-    expect(firstPage).toContain("domain ? · diff +2 / -0 (+2/-0 lines) · baseline absent");
+    expect(firstPage).toContain("1. [global] upsert rule-a · gotcha");
+    expect(firstPage).toContain("diff +2 / -0 (+2/-0 lines) · baseline absent");
+    expect(firstPage).not.toContain("domain ?");
     expect(firstPage).toContain("description (17/200)");
 
     panel.handleInput("pagedown");
@@ -232,7 +237,7 @@ describe("PendingPanel card workbench", () => {
     expect(nextPage).toContain("first body");
     expect(nextPage).toContain("line two");
     expect(nextPage).toContain("content (19/4000)");
-    expect(nextPage).toContain("2. delete self:old-rule");
+    expect(nextPage).toContain("2. [self] delete old-rule");
     expect(nextPage).toContain("superseded by rule-a");
 
     panel.handleInput("\x1b");
@@ -269,19 +274,50 @@ describe("PendingPanel card workbench", () => {
         },
       ],
     });
-    const { panel } = makePanel({ getBundles: () => [makeEntry(bundle)] });
+    const { panel, colors } = makePanel({ getBundles: () => [makeEntry(bundle)] });
     const list = panel.render(120).join("\n");
-    expect(list).toContain("2 ops: delete global:rule-a +1");
+    expect(list).toContain("[global] delete rule-a (+1)");
+    expect(colors).toContainEqual({ color: "accent", text: "delete" });
     expect(list).toContain("pending");
     panel.handleInput("\r");
     const detail = panel.render(120).join("\n");
-    expect(detail).toContain("1. delete global:rule-a");
+    expect(detail).toContain("1. [global] delete rule-a");
     expect(detail).toContain("+0 / -1 (+0/-1 lines)");
     panel.handleInput("pagedown");
     const rest = panel.render(120).join("\n");
-    expect(rest).toContain("2. upsert self:rule-a");
+    expect(rest).toContain("2. [self] upsert rule-a");
     expect(rest).toContain("new body");
     expect(rest).toContain("rule-a moved");
+  });
+
+  it("shows the domain badge and bold action for a domain-scoped operation", () => {
+    const bundle = makeBundle({
+      id: "domain-bundle",
+      summary: "Domain scoped change",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          domain: "pi-plugin",
+          category: "convention",
+          name: "domain-rule",
+          description: "domain description",
+          content: "domain body",
+          baseline: "absent",
+        },
+      ],
+    });
+    const { panel, colors, bolded } = makePanel({ getBundles: () => [makeEntry(bundle)] });
+    const list = panel.render(120).join("\n");
+    expect(list).toContain("[pi-plugin] upsert domain-rule · convention");
+    expect(bolded).toContain("upsert");
+    expect(colors).toContainEqual({ color: "accent", text: "[pi-plugin]" });
+    expect(colors).toContainEqual({ color: "accent", text: "upsert" });
+    panel.handleInput("\r");
+    const detail = panel.render(120).join("\n");
+    expect(detail).toContain("1. [pi-plugin] upsert domain-rule · convention");
+    expect(detail).toContain("domain pi-plugin · diff ");
+    expect(detail).not.toContain("domain ?");
   });
 
   it("degrades cleanly at 60, 80 and 120 columns and keeps dual text+color encoding", () => {
@@ -297,7 +333,7 @@ describe("PendingPanel card workbench", () => {
     const narrow = panel.render(60).join("\n");
     expect(narrow).toContain("[quarantine] Two related changes");
     expect(narrow).toContain("1 quarantine");
-    expect(narrow).toContain("2 ops: upsert");
+    expect(narrow).toContain("[global] upsert rule-a (+1) · gotcha");
 
     panel.handleInput("\r");
     for (const width of [40, 60, 80, 120]) {
@@ -310,11 +346,8 @@ describe("PendingPanel card workbench", () => {
     panel.handleInput("pagedown");
     expect(panel.render(120).join("\n")).toContain("baseline absent");
 
-    const allowed = new Set(["accent", "border", "warning", "error", "success", "muted"]);
-    for (const entry of colors) expect(allowed.has(entry.color)).toBe(true);
-    expect(colors.some((entry) => entry.color === "warning" && entry.text === "[quarantine]")).toBe(
-      true,
-    );
+    expect(new Set(colors.map((entry) => entry.color))).toEqual(new Set(["accent"]));
+    expect(colors).toContainEqual({ color: "accent", text: "[quarantine]" });
   });
 
   it("sanitizes control sequences in card fields and keeps explicit newlines in detail", () => {
@@ -390,12 +423,12 @@ describe("PendingPanel card workbench", () => {
     const list = panel.render(120).join("\n");
     expect(list).toContain("[rejected] Decided bundle");
     expect(list).toContain("dream · 5m");
-    expect(list).not.toContain("1. upsert");
+    expect(list).not.toContain("1. [global] upsert");
     panel.handleInput("\r");
     const detail = panel.render(120).join("\n");
     expect(detail).toContain("source dream model-x openai run-7");
     expect(detail).toContain("── Operations (1)");
-    expect(detail).toContain("1. upsert global:rule-1");
+    expect(detail).toContain("1. [global] upsert rule-1");
     expect(detail).toContain("+1 / -0 (+1/-0 lines)");
     expect(detail).toContain("read-only (rejected)");
     panel.handleInput("pagedown");

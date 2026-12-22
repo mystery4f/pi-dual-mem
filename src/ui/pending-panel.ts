@@ -29,6 +29,7 @@ import {
   type ReviewItem,
   type ReviewOperation,
   reviewItemTitle,
+  reviewOperationDomain,
   reviewOperationFromBundle,
   reviewOperationTarget,
 } from "../review-store.js";
@@ -47,7 +48,6 @@ import {
   type PaintColor,
   sanitizeCard,
   sanitizeDisplayText,
-  stateColor,
 } from "./pending-panel-format.js";
 
 export interface PendingPanelKeybindings {
@@ -368,12 +368,12 @@ export class PendingPanel implements Component {
       return this.renderRejectFlow(safeWidth, contentWidth, paint);
     }
 
-    const statusLines = this.statusLines(contentWidth, paint);
+    const statusLines = this.statusLines(contentWidth);
     const selectedCard =
       this.viewMode === "detail"
         ? this.detailCard()
         : (cards.find((card) => card.key === this.cursorKey) ?? cards[0]);
-    const hintLines = this.hintLines(contentWidth, safeWidth, paint, selectedCard);
+    const hintLines = this.hintLines(contentWidth, safeWidth, selectedCard);
     const terminalRows = this.terminalRows();
 
     if (this.viewMode === "detail" && selectedCard !== undefined) {
@@ -423,7 +423,7 @@ export class PendingPanel implements Component {
       const maxTitle = Math.max(1, safeWidth - 6);
       const titleStyled = fitHeaderSegments(segments, maxTitle, paint);
       lines.push(this.topBorder(titleStyled, undefined, safeWidth));
-      lines.push(this.bodyRow(paint("muted", "No pending writes."), safeWidth));
+      lines.push(this.bodyRow("No pending writes.", safeWidth));
       for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
       for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
       lines.push(this.bottomBorder(safeWidth));
@@ -527,7 +527,7 @@ export class PendingPanel implements Component {
 
     let visibleCount = 0;
     if (windowed && start > 0) {
-      lines.push(this.bodyRow(paint("muted", `↑ ${start} more`), safeWidth));
+      lines.push(this.bodyRow(`↑ ${start} more`, safeWidth));
     }
     for (let index = start; index < end; index += 1) {
       const row = allRows[index];
@@ -539,7 +539,7 @@ export class PendingPanel implements Component {
       }
     }
     if (windowed && end < cards.length) {
-      lines.push(this.bodyRow(paint("muted", `↓ ${cards.length - end} more`), safeWidth));
+      lines.push(this.bodyRow(`↓ ${cards.length - end} more`, safeWidth));
     }
     this.lastListWindowCount = visibleCount;
     for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
@@ -580,22 +580,18 @@ export class PendingPanel implements Component {
     const position = windowed ? `${start + 1}–${end}/${total}` : undefined;
     const posWidth = position === undefined ? 0 : 1 + visibleWidth(position);
     const maxTitle = Math.max(1, safeWidth - 6 - posWidth);
-    const stateText = `[${display.state}]`;
-    const rawTitle = `Pending review · ${card.id} · ${stateText}`;
-    const titleStyled =
-      maxTitle <= visibleWidth(rawTitle)
-        ? clipCell(paint("accent", rawTitle), maxTitle)
-        : `${paint("accent", `Pending review · ${card.id} · `)}${paint(stateColor(display.state), stateText)}`;
+    const rawTitle = `Pending review · ${card.id} · [${display.state}]`;
+    const titleStyled = clipCell(paint("accent", rawTitle), maxTitle);
     lines.push(this.topBorder(titleStyled, position, safeWidth));
 
     if (windowed && start > 0) {
-      lines.push(this.bodyRow(paint("muted", `↑ ${start} lines above`), safeWidth));
+      lines.push(this.bodyRow(`↑ ${start} lines above`, safeWidth));
     }
     for (let index = start; index < end; index += 1) {
       lines.push(this.bodyRow(detailLines[index] ?? "", safeWidth));
     }
     if (windowed && end < total) {
-      lines.push(this.bodyRow(paint("muted", `↓ ${total - end} lines below`), safeWidth));
+      lines.push(this.bodyRow(`↓ ${total - end} lines below`, safeWidth));
     }
     for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
     for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
@@ -607,7 +603,7 @@ export class PendingPanel implements Component {
   private renderRejectFlow(safeWidth: number, contentWidth: number, paint: Paint): string[] {
     const body = this.rejectFlowBodyLines(contentWidth, paint);
     const hintText = this.rejectFlowHintText();
-    const hintLines = wrapTextWithAnsi(paint("muted", hintText), contentWidth);
+    const hintLines = wrapTextWithAnsi(hintText, contentWidth);
     const terminalRows = this.terminalRows();
     let visibleBody = body;
     if (terminalRows !== undefined) {
@@ -639,12 +635,8 @@ export class PendingPanel implements Component {
     return out.slice(0, terminalRows);
   }
 
-  private themeFg(color: PaintColor, text: string): string {
-    return this.options.theme.fg(color, text);
-  }
-
   private paint(color: PaintColor, text: string): string {
-    return this.themeFg(color, text);
+    return this.options.theme.fg(color, text);
   }
 
   private bold(text: string): string {
@@ -652,25 +644,25 @@ export class PendingPanel implements Component {
   }
 
   private topBorder(titleStyled: string, position: string | undefined, width: number): string {
-    const posPart = position === undefined ? "" : ` ${this.paint("muted", position)}`;
+    const posPart = position === undefined ? "" : ` ${position}`;
     const maxTitle = Math.max(1, width - 6 - (posPart === "" ? 0 : visibleWidth(posPart)));
     const fitted = truncateToWidth(titleStyled, maxTitle, "…", false);
     const filler = Math.max(
       1,
       width - 5 - visibleWidth(fitted) - (posPart === "" ? 0 : visibleWidth(posPart)),
     );
-    return `${this.themeFg("border", "╭─ ")}${fitted}${posPart}${this.themeFg("border", ` ${"─".repeat(filler)}╮`)}`;
+    return `╭─ ${fitted}${posPart} ${"─".repeat(filler)}╮`;
   }
 
   private bottomBorder(width: number): string {
-    return this.themeFg("border", `╰${"─".repeat(Math.max(2, width - 2))}╯`);
+    return `╰${"─".repeat(Math.max(2, width - 2))}╯`;
   }
 
   private bodyRow(content: string, width: number): string {
     const cellWidth = Math.max(1, width - 4);
     const cell = clipCell(content, cellWidth);
     const padded = `${cell}${" ".repeat(Math.max(0, cellWidth - visibleWidth(cell)))}`;
-    return `${this.themeFg("border", "│")} ${padded} ${this.themeFg("border", "│")}`;
+    return `│ ${padded} │`;
   }
 
   private terminalRows(): number | undefined {
@@ -679,17 +671,16 @@ export class PendingPanel implements Component {
     return Math.floor(rows);
   }
 
-  private statusLines(contentWidth: number, paint: Paint): string[] {
+  private statusLines(contentWidth: number): string[] {
     const lines: string[] = [];
-    const pushWrapped = (text: string, color?: PaintColor): void => {
+    const pushWrapped = (text: string): void => {
       const safe = sanitizeDisplayText(text);
       for (const raw of safe.split("\n")) {
         if (raw === "") {
           lines.push("");
           continue;
         }
-        const styled = color === undefined ? raw : paint(color, raw);
-        for (const part of wrapTextWithAnsi(styled, contentWidth)) lines.push(part);
+        for (const part of wrapTextWithAnsi(raw, contentWidth)) lines.push(part);
       }
     };
     if (this.options.maxPending !== undefined) {
@@ -697,32 +688,27 @@ export class PendingPanel implements Component {
         this.options.getPendingSummary?.()?.total ??
         this.cards().filter((card) => this.displayCard(card).state === "pending").length;
       const warning = formatPendingBacklogWarningForCount(pendingCount, this.options.maxPending);
-      if (warning !== undefined) pushWrapped(warning, "warning");
+      if (warning !== undefined) pushWrapped(warning);
     }
     if (this.meta?.loadError !== undefined && this.meta.loadError !== "") {
-      pushWrapped(this.meta.loadError, "error");
+      pushWrapped(this.meta.loadError);
     }
     if (this.refreshError !== undefined && this.refreshError !== "") {
-      pushWrapped(this.refreshError, "error");
+      pushWrapped(this.refreshError);
     }
-    if (this.busy) pushWrapped("Working…", "accent");
+    if (this.busy) pushWrapped("Working…");
     if (this.notice !== undefined && this.notice !== "") {
-      pushWrapped(this.notice, "muted");
+      pushWrapped(this.notice);
     }
     if (this.result !== undefined) {
-      pushWrapped(`Result: ${this.result}`, this.resultOkState ? "success" : "error");
+      pushWrapped(`Result: ${this.result}`);
     }
     return lines;
   }
 
-  private hintLines(
-    contentWidth: number,
-    safeWidth: number,
-    paint: Paint,
-    selected: Card | undefined,
-  ): string[] {
+  private hintLines(contentWidth: number, safeWidth: number, selected: Card | undefined): string[] {
     const text = this.hintText(safeWidth, selected);
-    return wrapTextWithAnsi(paint("muted", text), contentWidth);
+    return wrapTextWithAnsi(text, contentWidth);
   }
 
   private hintText(safeWidth: number, selected: Card | undefined): string {
@@ -778,9 +764,9 @@ export class PendingPanel implements Component {
         paint("accent", "Reject reason (optional) — 1-8 choose, 0/Enter skip, Esc cancel"),
       );
       for (let index = 0; index < REJECTION_CODES.length; index += 1) {
-        pushWrapped(paint("muted", `  ${index + 1}. ${REJECTION_CODES[index]}`));
+        pushWrapped(`  ${index + 1}. ${REJECTION_CODES[index]}`);
       }
-      pushWrapped(paint("muted", "  0. skip reason (reject without reason)"));
+      pushWrapped("  0. skip reason (reject without reason)");
       return lines;
     }
     pushWrapped(
@@ -789,7 +775,7 @@ export class PendingPanel implements Component {
         `Reject reason: ${flow.code ?? "none"} · type a short note (optional), Enter confirm, Esc confirm`,
       ),
     );
-    pushWrapped(paint("muted", `  note: ${flow.note === "" ? "(none)" : flow.note}`));
+    pushWrapped(`  note: ${flow.note === "" ? "(none)" : flow.note}`);
     return lines;
   }
 
@@ -1308,6 +1294,8 @@ export class PendingPanel implements Component {
     return {
       action,
       target,
+      scope: reviewOperationDomain(operation),
+      name: operation.name,
       ...(operation.domain === undefined ? {} : { domain: operation.domain }),
       ...(operation.category === undefined ? {} : { category: operation.category }),
       ...(action === "delete" ? {} : { description: operation.description ?? "" }),
@@ -1325,6 +1313,8 @@ export class PendingPanel implements Component {
     return {
       action: item.operation,
       target: `${domain}:${item.id}`,
+      scope: domain,
+      name: item.id,
       domain,
       ...(item.operation === "delete" ? {} : { description: item.description }),
       baseline: "unknown",
