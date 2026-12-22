@@ -32,7 +32,11 @@ import { resolvePendingViaPanel } from "../support/pending-panel.js";
 const roots: string[] = [];
 
 afterEach(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(
+    roots.map((root) =>
+      rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    ),
+  );
   roots.length = 0;
 });
 
@@ -877,6 +881,7 @@ describe("/dual-mem pending panel", () => {
     const panel = ctx.testUi.customComponents[start] as {
       render(width: number): string[];
       handleInput(data: string): void;
+      readonly resultMessage: string | undefined;
     };
     const rendered = panel.render(120).join("\n");
     expect(rendered).toContain("1 pending");
@@ -888,10 +893,11 @@ describe("/dual-mem pending panel", () => {
       archive: true,
     }));
     panel.handleInput("y");
-    await vi.waitFor(() => expect(panel.render(120).join("\n")).toContain("is stale"), {
+    await vi.waitFor(() => expect(panel.resultMessage ?? "").toContain("is stale"), {
       timeout: 5_000,
     });
     const staleView = panel.render(120).join("\n");
+    expect(staleView).toContain("is stale");
     expect(staleView).toContain("Pending review");
     panel.handleInput("\x1b");
     expect(await running).toContain("No pending writes.");
@@ -915,13 +921,15 @@ describe("/dual-mem pending panel", () => {
     const panel2 = ctx.testUi.customComponents[start2] as {
       render(width: number): string[];
       handleInput(data: string): void;
+      readonly resultMessage: string | undefined;
     };
     await provisionalStore.markRefused("shared-panel-project", second.id);
     panel2.handleInput("r");
     panel2.handleInput("0");
-    await vi.waitFor(() => expect(panel2.render(120).join("\n")).toContain("is stale"), {
+    await vi.waitFor(() => expect(panel2.resultMessage ?? "").toContain("is stale"), {
       timeout: 5_000,
     });
+    expect(panel2.render(120).join("\n")).toContain("is stale");
     expect(panel2.render(120).join("\n")).toContain("Pending review");
     panel2.handleInput("\x1b");
     expect(await running2).toContain("No pending writes.");
