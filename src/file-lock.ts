@@ -24,15 +24,26 @@ const RENAME_RETRY_MS = 25;
  * Rename with retries for transient Windows sharing errors (antivirus or a
  * concurrent reader holding the destination open).
  */
-export async function renameWithRetry(from: string, to: string): Promise<void> {
+export interface RenameWithRetryOptions {
+  readonly rename?: (from: string, to: string) => Promise<void>;
+  readonly delayMs?: number;
+}
+
+export async function renameWithRetry(
+  from: string,
+  to: string,
+  options: RenameWithRetryOptions = {},
+): Promise<void> {
+  const runRename = options.rename ?? rename;
+  const delayMs = options.delayMs ?? RENAME_RETRY_MS;
   for (let attempt = 1; ; attempt += 1) {
     try {
-      await rename(from, to);
+      await runRename(from, to);
       return;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? "";
       if (!RENAME_RETRY_CODES.has(code) || attempt >= RENAME_MAX_ATTEMPTS) throw error;
-      await new Promise((resolve) => setTimeout(resolve, RENAME_RETRY_MS));
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
 }
