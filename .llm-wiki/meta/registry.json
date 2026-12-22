@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-22T03:28:00.528Z",
+  "last_updated": "2026-12-22T12:05:18.766Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -995,6 +995,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-22T02:46:57.225Z",
       "source_context": "pending 面板样式优化推送后记录",
+      "created": "2026-12-22",
+      "updated": "2026-12-22"
+    },
+    "sources/obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending",
+      "tags": [
+        "pi-dual-mem",
+        "dream",
+        "review",
+        "p0-fixes"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi",
+      "relevance": "medium",
+      "observed_at": "2026-12-22T12:05:18.741Z",
+      "source_context": "pi-dual-mem review fixes and dream feedback ledger",
       "created": "2026-12-22",
       "updated": "2026-12-22"
     },
