@@ -6,7 +6,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { findMissing, scopedFiles } from "../../scripts/check-acceptance-links.mjs";
+import {
+  findDuplicateAdrNumbers,
+  findHeadingMismatches,
+  findMissing,
+  scopedFiles,
+} from "../../scripts/check-acceptance-links.mjs";
 
 const roots: string[] = [];
 
@@ -46,5 +51,49 @@ describe("acceptance link check", () => {
       "docs/adr/0016-x.md",
     ]);
     expect(findMissing(scopedFiles(root), (path) => path === "test/unit/here.test.ts")).toEqual([]);
+  });
+  it("reports a repeated ADR number and accepts unique numbers", () => {
+    const root = fixture({
+      "docs/adr/0049-first.md": "# ADR-0049 — First\n",
+      "docs/adr/0049-second.md": "# ADR-0049 — Second\n",
+      "docs/adr/0050-only.md": "# ADR-0050 — Only\n",
+    });
+    expect(findDuplicateAdrNumbers(root)).toEqual([
+      "ADR 0049: docs/adr/0049-first.md, docs/adr/0049-second.md",
+    ]);
+    const unique = fixture({
+      "docs/adr/0049-first.md": "# ADR-0049 — First\n",
+      "docs/adr/0050-second.md": "# ADR-0050 — Second\n",
+    });
+    expect(findDuplicateAdrNumbers(unique)).toEqual([]);
+    const titleOnly = fixture({
+      "docs/adr/0049-first.md": "# ADR-0049 — First\n",
+      "docs/adr/notes.md": "# ADR-0049 — Title number\n",
+    });
+    expect(findDuplicateAdrNumbers(titleOnly)).toEqual([
+      "ADR 0049: docs/adr/0049-first.md, docs/adr/notes.md",
+    ]);
+  });
+
+  it("reports bilingual pairs whose ## heading counts differ", () => {
+    const root = fixture({
+      "docs/guide.md": "# Guide\n## One\n## Two\n",
+      "docs/guide.zh-CN.md": "# 指南\n## 一\n",
+      "docs/ok.md": "# OK\n## One\n",
+      "docs/ok.zh-CN.md": "# 好\n## 一\n",
+      "README.md": "# Readme\n## A\n",
+      "README.zh-CN.md": "# 说明\n",
+    });
+    expect(findHeadingMismatches(root)).toEqual([
+      "docs/guide.md has 2 ## headings, docs/guide.zh-CN.md has 1",
+      "README.md has 1 ## headings, README.zh-CN.md has 0",
+    ]);
+    const balanced = fixture({
+      "docs/guide.md": "# Guide\n## One\n",
+      "docs/guide.zh-CN.md": "# 指南\n## 一\n",
+      "README.md": "# Readme\n## A\n",
+      "README.zh-CN.md": "# 说明\n## 甲\n",
+    });
+    expect(findHeadingMismatches(balanced)).toEqual([]);
   });
 });
