@@ -679,7 +679,7 @@ export function buildDreamInstructions(): string {
     "## Profile document",
     `- The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}", category preference, description a one-line summary, body <= ${DEFAULT_ENTRY_BODY_LIMIT} characters; it is not a list of atomic facts.`,
     `- The document is one Markdown document with five sections in this order, each under a short heading of a few words in the language the user reads, covering: ${PROFILE_DOCUMENT_SECTIONS.join("; ")}.`,
-    `- Under each heading start with a \`summary: <short line>\` line of a sentence or less (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters) that injection shows in place of the full document, then the section body as short bullets.`,
+    `- Under each heading start with a \`summary: <short line>\` line of a sentence or less (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters) that opens the section, then the section body as short bullets. The whole document is injected into the system prompt every turn, so every line spends tokens.`,
     `- ${PROFILE_DOCUMENT_STYLE_RULE}`,
     "- Strictly evidence-based: admit only traits, preferences and behaviour patterns with explicit evidence from profile entries, user statements in captures (kind: user records) or observable behaviour. When evidence is missing, mark the area as insufficient evidence / to be added (rendered in the document's language) with the inference basis or an example; never invent.",
     "- Mine evidence with dream_search_captures scope=history filtered to kind: user records for past user statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person.",

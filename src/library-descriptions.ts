@@ -28,8 +28,8 @@ export const PROFILE_DOCUMENT_SECTIONS = [
   "Collaboration guide for agents",
 ] as const;
 
-/** Max characters of one summary line injected per profile document section. */
+/** Max characters of one `summary:` line inside the persona document. */
 export const PROFILE_SUMMARY_LINE_LIMIT = 120;
 
-/** Writing-style rule for the persona document (ADR-0070): plain words, short summaries. */
-export const PROFILE_DOCUMENT_STYLE_RULE = `Write the document in plain everyday words in the language the user reads, the way a coworker would describe the person: short sentences, blunt or snarky wording welcome, no formal or pretty prose. Keep each heading to a few words and each \`summary:\` line about 20 characters (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters): injection shows only those five lines plus a read hint every turn, and the full document is read on demand.`;
+/** Writing-style rule for the persona document (ADR-0070, ADR-0071): plain words, short summaries. */
+export const PROFILE_DOCUMENT_STYLE_RULE = `Write the document in plain everyday words in the language the user reads, the way a coworker would describe the person: short sentences, blunt or snarky wording welcome, no formal or pretty prose. Keep each heading to a few words and each \`summary:\` line about 20 characters (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters): the full document is injected into the system prompt every turn, so every line spends tokens; keep it tight within the 4,000-character budget.`;

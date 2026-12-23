@@ -92,14 +92,15 @@ function resultText(result: unknown): string {
 }
 
 describe("profile persona document", () => {
-  it("renders one summary line per section and the read hint in dual-mem-profile", async () => {
+  it("renders the full persona document body in dual-mem-profile without a read hint", async () => {
     const { fake } = await setupExtension();
+    const body = personaBody();
     const result = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
       name: PROFILE_DOCUMENT_NAME,
       description: "User persona summary",
-      content: personaBody(),
+      content: body,
     });
     expect(result?.isError).toBeFalsy();
 
@@ -111,12 +112,10 @@ describe("profile persona document", () => {
     );
     const sections = event.systemPromptOptions.sections as Record<string, string>;
     const profile = sections["dual-mem-profile"] ?? "";
-    for (const [index, heading] of PERSONA_SECTIONS.entries()) {
-      expect(profile).toContain(`- ${heading}: Section summary ${index + 1}.`);
+    for (const line of body.split("\n").filter((item) => item.trim() !== "")) {
+      expect(profile).toContain(line);
     }
-    expect(profile).toContain(
-      `full text: dual_mem_read name="${PROFILE_DOCUMENT_NAME}" scope=profile`,
-    );
+    expect(profile).not.toContain("full text: dual_mem_read");
   });
 
   it("refuses a direct profile upsert with any name other than the document name", async () => {
@@ -155,7 +154,10 @@ describe("profile persona document", () => {
       createFakeContext({ sessionId: "session-confirm" }),
     );
     const sections = event.systemPromptOptions.sections as Record<string, string>;
-    expect(sections["dual-mem-profile"]).toContain("- 核心定位与关注领域: Section summary 1.");
+    const profile = sections["dual-mem-profile"] ?? "";
+    expect(profile).toContain("## 核心定位与关注领域");
+    expect(profile).toContain("summary: Section summary 1.");
+    expect(profile).not.toContain("full text: dual_mem_read");
   });
 
   it("refuses a document upsert when writePolicy.profile is off", async () => {

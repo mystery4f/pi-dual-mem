@@ -1,5 +1,7 @@
 # ADR-0070 — The profile library is one user-persona document
 
+> Injection shape superseded by ADR-0071: `<dual-mem-profile>` injects the full persona document body every turn; the per-section summary lines and the read hint described below are removed.
+
 ## Background
 
 ADR-0063 gave the person profile its own library with the typed entry format, and ADR-0068 made admission eager. Both kept one shape: the profile library is a list of atomic entries, each a short single-fact Markdown file. Read back into a fresh session, that list answers "what rules did the user state" but not "what kind of person is this": the entries arrive as scattered bullets with no synthesis of how the user thinks, where they get stuck, or what an agent should keep in mind when working with them.

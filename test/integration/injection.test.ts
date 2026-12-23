@@ -147,10 +147,11 @@ describe("global memory injection", () => {
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
     const sections = event.systemPromptOptions.sections as Record<string, string>;
-    expect(sections["dual-mem-profile"]).toContain("- Core: Prefers short answers.");
-    expect(sections["dual-mem-profile"]).toContain(
-      `full text: dual_mem_read name="${PROFILE_DOCUMENT_NAME}" scope=profile`,
-    );
+    expect(sections["dual-mem-profile"]).toContain("# Persona");
+    expect(sections["dual-mem-profile"]).toContain("## Core");
+    expect(sections["dual-mem-profile"]).toContain("summary: Prefers short answers.");
+    expect(sections["dual-mem-profile"]).toContain("Body.");
+    expect(sections["dual-mem-profile"]).not.toContain("full text: dual_mem_read");
     expect(sections["dual-mem-guidance"]).toContain(PROFILE_ADMISSION_RULE);
     expect(sections["dual-mem-guidance"]).not.toContain("never logs of single events");
     expect(Object.keys(sections).indexOf("dual-mem-profile")).toBeLessThan(
@@ -158,7 +159,7 @@ describe("global memory injection", () => {
     );
     const snapshot = fake.entries.find((entry) => entry.customType === "pi-dual-mem:snapshot");
     expect((snapshot?.data as { profile?: string } | undefined)?.profile).toContain(
-      "- Core: Prefers short answers.",
+      "summary: Prefers short answers.",
     );
   });
 
