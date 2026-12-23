@@ -71,6 +71,7 @@
 - [[sources/obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi]] — Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line]] — Observation: Status widget capture stats moved to folded line *(created: 2026-12-22)*
 - [[sources/obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged]] — Observation: pi-dual-mem dream withdrawal and documented-fact gate merged *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem]] — Observation: Profile memory library implemented, user-profile category removed *(created: 2026-12-23)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -93,4 +94,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T04:55:29.486Z* | *Total pages: 84*
+*Last updated: 2026-12-23T07:26:53.929Z* | *Total pages: 85*

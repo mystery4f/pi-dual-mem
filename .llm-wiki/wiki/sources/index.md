@@ -69,6 +69,7 @@
 - [Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending](obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi.md)
 - [Observation: Status widget capture stats moved to folded line](obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line.md)
 - [Observation: pi-dual-mem dream withdrawal and documented-fact gate merged](obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged.md)
+- [Observation: Profile memory library implemented, user-profile category removed](obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)

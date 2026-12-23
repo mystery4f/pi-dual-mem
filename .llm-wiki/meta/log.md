@@ -257,3 +257,6 @@
 ## [2026-12-23T04:55:29.430Z] observe
 - slug: "obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged", title: "pi-dual-mem dream withdrawal and documented-fact gate merged", relevance: "medium"
 
+## [2026-12-23T07:26:53.877Z] observe
+- slug: "obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem", title: "Profile memory library implemented, user-profile category removed", relevance: "medium"
+
