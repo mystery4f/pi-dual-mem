@@ -13,12 +13,11 @@ export const MEMORY_CATEGORIES = [
   "convention",
   "gotcha",
   "workflow",
-  "user-profile",
 ] as const;
 export type MemoryCategory = (typeof MEMORY_CATEGORIES)[number];
 
 /** Change-log scope: "domain" marks a v3 domain write ("project" is legacy). */
-export type MemoryScope = "global" | "domain" | "project";
+export type MemoryScope = "global" | "domain" | "profile" | "project";
 
 export interface MemoryEntry {
   readonly category: MemoryCategory;

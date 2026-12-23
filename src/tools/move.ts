@@ -50,7 +50,7 @@ type MoveResult = {
 };
 
 const LOCATION_DESCRIPTION =
-  'Source library: "global", "self" (the current project\'s own domain), or a shared domain name such as "pi-plugin". See the dual-mem-domains section in the system prompt.';
+  'Source library: "profile" (the person profile), "global", "self" (the current project\'s own domain), or a shared domain name such as "pi-plugin". See the dual-mem-domains section in the system prompt.';
 
 const MoveParameters = Type.Object({
   from: Type.String({ description: LOCATION_DESCRIPTION }),
@@ -73,7 +73,7 @@ export function createMoveTool(options: MoveToolOptions): ToolDefinition {
     name: "dual_mem_move",
     label: "Move memory",
     description:
-      "Move one uniquely matched memory entry between the global library and any memory domain (the current project's own domain or a shared domain), or between two domains. Both libraries are unchanged when the match is missing, ambiguous, or the target rejects the write.",
+      "Move one uniquely matched memory entry between the profile library, the global library, and any memory domain (the current project's own domain or a shared domain), or between two domains. Both libraries are unchanged when the match is missing, ambiguous, or the target rejects the write.",
     parameters: MoveParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -238,7 +238,13 @@ function cardScope(params: MoveParams): string {
 }
 
 function describeLocation(location: MemoryLocation): string {
-  return location === "global" ? "global" : location === "self" ? "self" : location;
+  return location === "profile"
+    ? "profile"
+    : location === "global"
+      ? "global"
+      : location === "self"
+        ? "self"
+        : location;
 }
 
 async function performMove(

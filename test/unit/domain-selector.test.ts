@@ -38,7 +38,7 @@ function makeConfig(overrides: Partial<DualMemConfig> = {}): DualMemConfig {
     entryBodyCharLimit: 4_000,
     descriptionCharLimit: 200,
     dataDir: "/data",
-    writePolicy: { global: "auto", domain: "auto", project: "auto" },
+    writePolicy: { global: "auto", domain: "auto", profile: "confirm", project: "auto" },
     recall: { auto: { enabled: false, maxConfirmed: 3, maxPending: 2, maxChars: 1_200 } },
     projectKey: undefined,
     projectAliases: {},

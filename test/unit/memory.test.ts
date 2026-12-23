@@ -16,7 +16,6 @@ describe("parseMemory", () => {
     const parsed = parseMemory(text);
     expect(parsed.invalid).toEqual([]);
     expect(parsed.entries.map((entry) => entry.category)).toEqual([...MEMORY_CATEGORIES]);
-    expect(MEMORY_CATEGORIES).toContain("user-profile");
   });
 
   it("treats CRLF and BOM like LF", () => {
@@ -65,10 +64,22 @@ describe("renderSectionsForPrompt", () => {
     expect(sections["dual-mem-global"]).toBe(once);
     const rendered = renderSectionsForPrompt(sections);
     expect(sectionsMissingFrom(rendered, sections)).toEqual({
+      "dual-mem-profile": "",
       "dual-mem-global": "",
       "dual-mem-domains": "",
       "dual-mem-guidance": "",
     });
+  });
+
+  it("renders the profile section before global and omits it for legacy snapshots", () => {
+    const rendered = renderSectionsForPrompt(
+      memorySections({ profile: "p", global: "g", domains: "d" }),
+    );
+    expect(
+      rendered.startsWith("<dual-mem-profile>\np\n</dual-mem-profile>\n\n<dual-mem-global>"),
+    ).toBe(true);
+    const legacy = renderSectionsForPrompt(memorySections({ global: "g", domains: "d" }));
+    expect(legacy).not.toContain("<dual-mem-profile>");
   });
 });
 

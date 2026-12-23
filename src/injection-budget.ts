@@ -25,6 +25,8 @@ import type { InjectionBudgetState, SnapshotContent } from "./snapshot.js";
 export interface PendingSections {
   readonly readable: boolean;
   readonly warnings?: readonly string[];
+  readonly profile: EntryRecord[];
+  readonly profilePath?: string;
   readonly global: EntryRecord[];
   readonly globalPath?: string;
   readonly self: EntryRecord[];
@@ -62,6 +64,7 @@ export function applyInjectionBudgetWithKept(
   descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
 ): BudgetedInjection {
   const kept: EntryRecord[][] = [
+    [...state.profile],
     [...state.global],
     [...state.self],
     ...state.shared.map((domain) => [...domain.entries]),
@@ -74,8 +77,8 @@ export function applyInjectionBudgetWithKept(
     );
   while (total() > limit) {
     let index = kept.length - 1;
-    while (index >= 2 && (kept[index]?.length ?? 0) === 0) index -= 1;
-    if (index < 2) break;
+    while (index >= 3 && (kept[index]?.length ?? 0) === 0) index -= 1;
+    if (index < 3) break;
     const list = kept[index] ?? [];
     let oldest = list[0];
     if (oldest === undefined) break;
@@ -98,14 +101,14 @@ export function applyInjectionBudgetWithKept(
   const selfBlock: DomainBlock = {
     heading: SELF_DOMAIN_HEADING,
     ...(state.selfPath === undefined ? {} : { path: state.selfPath }),
-    lines: renderEntryIndexLines(kept[1] ?? [], descriptionLimit),
+    lines: renderEntryIndexLines(kept[2] ?? [], descriptionLimit),
   };
   // An empty domain stays in the Active domains index and gets no block, so
   // activating a domain never injects bare headings (scope-v3, empty domains).
   const sharedBlocks: DomainBlock[] = [];
   state.shared.forEach((domain, offset) => {
-    const count = dropped[offset + 2] ?? 0;
-    const lines = renderEntryIndexLines(kept[offset + 2] ?? [], descriptionLimit);
+    const count = dropped[offset + 3] ?? 0;
+    const lines = renderEntryIndexLines(kept[offset + 3] ?? [], descriptionLimit);
     if (count > 0) lines.push(droppedMarker(count));
     if (lines.length === 0) return;
     sharedBlocks.push({
@@ -126,22 +129,23 @@ export function applyInjectionBudgetWithKept(
     ...warnings.map((warning) => `> WARNING: memory store unavailable: ${warning}`),
     ...(overLimitBy > 0
       ? [
-          `> WARNING: memory injection exceeds the budget by ${overLimitBy} characters; global and self entries are never dropped`,
+          `> WARNING: memory injection exceeds the budget by ${overLimitBy} characters; profile, global and self entries are never dropped`,
         ]
       : []),
   ];
   const domains = neutralizeInjectedText(
     [renderedDomains, ...notices].filter((part) => part !== "").join("\n\n"),
   );
-  const global = renderEntryIndexBlock(kept[0] ?? [], descriptionLimit);
+  const profile = renderEntryIndexBlock(kept[0] ?? [], descriptionLimit);
+  const global = renderEntryIndexBlock(kept[1] ?? [], descriptionLimit);
   const budget: InjectionBudgetState = {
     limit,
-    used: global.length + domains.length,
+    used: profile.length + global.length + domains.length,
     hidden,
     overLimitBy,
     unreadable: warnings,
   };
-  return { content: { global, domains, budget }, kept };
+  return { content: { profile, global, domains, budget }, kept };
 }
 
 export function applyInjectionBudget(
@@ -183,6 +187,28 @@ export async function collectSections(
   const warnings: string[] = [];
   const provenanceState = provenance === undefined ? undefined : await provenance.read();
   let global: EntryRecord[] = [];
+  let profile: EntryRecord[] = [];
+  let profilePath: string | undefined;
+  try {
+    const resolved = await domainStores.resolve(ctx, "profile");
+    if (!resolved.ok) {
+      warnings.push(`profile: ${resolved.message}`);
+    } else {
+      profilePath = resolved.value.store.dir;
+      try {
+        profile = provenanceFiltered(
+          (await resolved.value.store.read()).entries,
+          provenance,
+          provenanceState,
+          profilePath,
+        );
+      } catch (error) {
+        warnings.push(`profile: ${warningText(error)}`);
+      }
+    }
+  } catch (error) {
+    warnings.push(`profile: ${warningText(error)}`);
+  }
   let globalPath: string | undefined;
   try {
     const resolved = await domainStores.resolve(ctx, "global");
@@ -245,6 +271,8 @@ export async function collectSections(
   return {
     readable: warnings.length === 0,
     warnings,
+    profile,
+    ...(profilePath === undefined ? {} : { profilePath }),
     global,
     ...(globalPath === undefined ? {} : { globalPath }),
     self,

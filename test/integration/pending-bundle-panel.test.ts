@@ -69,6 +69,7 @@ async function setup() {
   const domainStores = new DomainStores({
     layout,
     globalEntriesDir: join(config.dataDir, "global", "entries"),
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,

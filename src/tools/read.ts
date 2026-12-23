@@ -65,7 +65,7 @@ export interface ReadToolOptions {
 }
 
 type ReadParams = {
-  scope?: "global" | "domain";
+  scope?: "global" | "domain" | "profile";
   domain?: string;
   name?: string;
 };
@@ -75,9 +75,9 @@ const DOMAIN_DESCRIPTION =
 
 const ReadParameters = Type.Object({
   scope: Type.Optional(
-    Type.Union([Type.Literal("global"), Type.Literal("domain")], {
+    Type.Union([Type.Literal("global"), Type.Literal("domain"), Type.Literal("profile")], {
       description:
-        'Omit to read the global library and every active domain at once (the recommended first call). "global" reads only the global library; "domain" reads the domain named by the domain parameter.',
+        'Omit to read the profile library, global library, and every active domain at once (the recommended first call). "profile" reads only the person profile library; "global" reads only the global library; "domain" reads the domain named by the domain parameter.',
     }),
   ),
   domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),
@@ -94,7 +94,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
     name: "dual_mem_read",
     label: "Read memory",
     description:
-      "Read long-term memory entries. With no arguments this returns the injected index (global plus every active domain) with paths and each library's index usage against its character limit, including near-full and full warnings. Pass a name to fetch one entry's full body; use it before saving or updating a related fact to avoid duplicates.",
+      "Read long-term memory entries. With no arguments this returns the injected index (profile, global, plus every active domain) with paths and each library's index usage against its character limit, including near-full and full warnings. Pass a name to fetch one entry's full body; use it before saving or updating a related fact to avoid duplicates.",
     parameters: ReadParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -102,9 +102,11 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       const scope =
         params.scope === undefined && params.name === undefined
           ? "all"
-          : params.scope === "global"
-            ? "global"
-            : params.domain?.trim() || "self";
+          : params.scope === "profile"
+            ? "profile"
+            : params.scope === "global"
+              ? "global"
+              : params.domain?.trim() || "self";
       return new MemoryCard(
         {
           toolName: "dual_mem_read",
@@ -217,7 +219,7 @@ export function createReadTool(options: ReadToolOptions): ToolDefinition {
       const summaries: ReadLibrarySummary[] = [];
       for (const { location, store } of libraries) {
         const description =
-          location === "global" || location === "self"
+          location === "global" || location === "self" || location === "profile"
             ? undefined
             : config?.domainDefinitions[location]?.description;
         const summary = await readLibrary(
@@ -258,7 +260,11 @@ async function selectLibraries(
     return domainStores.resolveAll(ctx);
   }
   const location: MemoryLocation =
-    params.scope === "global" ? "global" : params.domain?.trim() || "self";
+    params.scope === "profile"
+      ? "profile"
+      : params.scope === "global"
+        ? "global"
+        : params.domain?.trim() || "self";
   const resolved = await domainStores.resolve(ctx, location);
   if (!resolved.ok) return { error: resolved.message };
   return [{ location, store: resolved.value.store }];
@@ -423,11 +429,13 @@ async function readLibrary(
 
 function renderLibrary(library: ReadLibrarySummary, descriptionLimit: number): string {
   const label =
-    library.location === "global"
-      ? "Global memory"
-      : library.location === "self"
-        ? "This project (self domain)"
-        : `Domain ${library.location}`;
+    library.location === "profile"
+      ? "Profile memory"
+      : library.location === "global"
+        ? "Global memory"
+        : library.location === "self"
+          ? "This project (self domain)"
+          : `Domain ${library.location}`;
   if (library.error !== undefined) return `${label}: unavailable (${library.error})`;
   const title = library.description === undefined ? label : `${label} — ${library.description}`;
   const header = `${title} (${library.path}) — ${library.entries.length} entries, index ${formatIndexCapacity(library.indexUsage, library.indexLimit)}`;

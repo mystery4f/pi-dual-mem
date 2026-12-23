@@ -15,7 +15,7 @@ _避免_: 记忆目录、memory table、entries dump.
 
 ## 记忆分类（category）
 
-条目的类型标签，只允许七个值：`preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`、`user-profile`。分类写在条目 frontmatter 的 `type` 字段里，索引与注入按这个固定顺序分组。`user-profile` 专收归纳提炼后的用户画像：把反复观察到的偏好、习惯与稳定规律合并成画像，而不是记录单次事件；与 `preference` 并存。
+条目的类型标签，只允许六个值：`preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`。分类写在条目 frontmatter 的 `type` 字段里，索引与注入按这个固定顺序分组。
 
 _避免_: 类型、type、标签。
 
@@ -24,6 +24,12 @@ _避免_: 类型、type、标签。
 只收绝对通用内容的记忆库：用户画像、偏好与通用规范，在任何项目、任何机器、任何时候都成立；不收日志（带日期的事件、提交、测量值、单机状态）。存储在 `global/entries/`，只发索引。
 
 _避免_: 用户记忆、user memory、通用库。
+
+## 人物画像（profile memory）
+
+独立的全局记忆库，保存与模型聊天的人的习惯、偏好与长期要求：一个用户只有一份，不分项目与领域，不参与域激活，也不能按域拆分。存储在 `profile/entries/`，条目沿用其余分类，注入为独立的 `dual-mem-profile` section（排在 global 之前），容量单独计算，不占全局库预算。写入策略由 `writePolicy.profile` 控制，默认 `confirm`（ADR-0063）。
+
+_避免_: 用户画像分类、user-profile、global-人物画像。
 
 ## 领域记忆（domain memory）
 
@@ -79,7 +85,7 @@ _避免_: 笔记、附件、memory annex。
 
 ## 作用域（scope）
 
-记忆条目所属的层级：`global`（全局库）与 `domain`（领域记忆，再分自身域与共享域）。工具里的 `domain` 参数可再指定共享域名，省略即自身域。旧值 `project` 已废弃：工具收到时给教学式错误，提示改用 `self`。
+记忆条目所属的层级：`profile`（人物画像库）、`global`（全局库）与 `domain`（领域记忆，再分自身域与共享域）。工具里的 `domain` 参数可再指定共享域名，省略即自身域。旧值 `project` 已废弃：工具收到时给教学式错误，提示改用 `self`。
 
 _避免_: 层级、level、target。
 
@@ -108,7 +114,7 @@ _避免_: 注入缓存、prompt cache、快照缓存。
 
 ## 注入（injection）
 
-把记忆快照（索引文本）放进系统提示的固定 section：`dual-mem-global`、`dual-mem-domains`。指导文本放在 `dual-mem-guidance`。注入只改 `systemPromptOptions.sections`，不整体替换系统提示。
+把记忆快照（索引文本）放进系统提示的固定 section：`dual-mem-profile`、`dual-mem-global`、`dual-mem-domains`。指导文本放在 `dual-mem-guidance`。注入只改 `systemPromptOptions.sections`，不整体替换系统提示。
 
 _避免_: 拼提示、prompt 拼接、塞上下文。
 
@@ -157,7 +163,7 @@ _避免_: 历史文件、audit log、操作记录。
 
 ## 写入策略（write policy）
 
-按作用域（全局 / 领域）控制写入是否立即落盘的配置，取 `auto`、`confirm`、`off`；`confirm` 产生只在本进程有效的待确认 id，`/dual-mem pending` 中确认后才真正写入（ADR-0010）。
+按作用域（全局 / 人物画像 / 领域）控制写入是否立即落盘的配置，取 `auto`、`confirm`、`off`；`confirm` 产生只在本进程有效的待确认 id，`/dual-mem pending` 中确认后才真正写入（ADR-0010）。
 
 _避免_: 写入模式、审批开关、write mode。
 

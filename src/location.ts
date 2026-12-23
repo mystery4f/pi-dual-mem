@@ -8,9 +8,10 @@
 import type { MemoryLocation } from "./domain-stores.js";
 
 export function resolveLocation(params: {
-  scope?: "global" | "domain";
+  scope?: "global" | "domain" | "profile";
   domain?: string;
 }): MemoryLocation {
+  if (params.scope === "profile") return "profile";
   if (params.scope === "global") return "global";
   const domain = params.domain?.trim() ?? "";
   return domain === "" || domain === "self" ? "self" : domain;

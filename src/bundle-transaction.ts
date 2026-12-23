@@ -221,7 +221,7 @@ function validateSimDomainName(input: string): MemoryResult<string> {
   if ((RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)) {
     return failure(
       "E_INVALID",
-      `"${name}" is reserved: global is the shared library and self is each project's own domain. Pick another name.`,
+      `"${name}" is reserved: global is the shared library, self is each project's own domain and profile is the person profile library. Pick another name.`,
     );
   }
   return { ok: true, value: name };
@@ -447,6 +447,13 @@ async function simulateBundle(
       return failure(
         "E_INVALID",
         `Operation ${label}: scope "global" must not name a domain. Omit domain or use scope "domain". Nothing was applied.`,
+      );
+    }
+    const entryDomain = (operation.domain ?? "").trim();
+    if (operation.scope === "domain" && (entryDomain === "global" || entryDomain === "profile")) {
+      return failure(
+        "E_INVALID",
+        `Operation ${label}: domain "${entryDomain}" is reserved for a built-in library and cannot be targeted. Nothing was applied.`,
       );
     }
     const location = entryLocation(operation);

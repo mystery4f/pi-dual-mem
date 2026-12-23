@@ -40,7 +40,12 @@ export interface DeleteToolOptions {
   readonly provenance?: ProvenanceStore;
 }
 
-type DeleteParams = { scope?: "global" | "domain"; domain?: string; name?: string; query?: string };
+type DeleteParams = {
+  scope?: "global" | "domain" | "profile";
+  domain?: string;
+  name?: string;
+  query?: string;
+};
 
 type DeleteResult = {
   content: Array<{ type: "text"; text: string }>;
@@ -50,9 +55,9 @@ type DeleteResult = {
 
 const DeleteParameters = Type.Object({
   scope: Type.Optional(
-    Type.Union([Type.Literal("global"), Type.Literal("domain")], {
+    Type.Union([Type.Literal("global"), Type.Literal("domain"), Type.Literal("profile")], {
       description:
-        '"global" for the global library; "domain" (default) for domain memory picked by the domain parameter.',
+        '"global" for the global library; "profile" for the person profile library; "domain" (default) for domain memory picked by the domain parameter.',
     }),
   ),
   domain: Type.Optional(

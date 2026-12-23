@@ -127,6 +127,7 @@ describe("memory search", () => {
     expect(result.ok).toBe(true);
     expect(result.terms).toEqual(["needle"]);
     expect(result.libraries.map((library) => library.location)).toEqual([
+      "profile",
       "global",
       "pi-plugin",
       "self",
@@ -138,7 +139,7 @@ describe("memory search", () => {
     expect(result.hits[0]?.snippet).toContain("needle");
 
     const report = formatMemorySearchReport(result);
-    expect(report).toContain('3 matches for "needle" across global, pi-plugin, self:');
+    expect(report).toContain('3 matches for "needle" across profile, global, pi-plugin, self:');
     expect(report).not.toContain("inactive hit");
     expect(report).not.toContain("other hit");
   });
@@ -256,7 +257,7 @@ describe("memory search", () => {
 
     const report = formatMemorySearchReport(result);
     expect(report).toContain(
-      'Showing top 5 of 7 matches for "match" across global, pi-plugin, self:',
+      'Showing top 5 of 7 matches for "match" across profile, global, pi-plugin, self:',
     );
   });
 
@@ -293,13 +294,14 @@ describe("memory search", () => {
     expect(result.ok).toBe(true);
     expect(result.totalMatches).toBe(0);
     expect(result.libraries.map((library) => library.location)).toEqual([
+      "profile",
       "global",
       "pi-plugin",
       "self",
     ]);
     expect(result.libraries.every((library) => library.entries === 0)).toBe(true);
     expect(formatMemorySearchReport(result)).toContain(
-      'No entries matched "needle" across global, pi-plugin, self.',
+      'No entries matched "needle" across profile, global, pi-plugin, self.',
     );
     expect(await readdir(join(dataDir, "global")).catch(() => null)).toBeNull();
     expect(await readdir(join(dataDir, "domains")).catch(() => null)).toBeNull();

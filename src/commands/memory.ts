@@ -903,12 +903,16 @@ async function showStatus(
     config?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING,
   );
   if (pendingBacklogWarning !== undefined) lines.push(pendingBacklogWarning);
+  const snapshotProfile = countSnapshotEntries(snapshot.profile ?? "");
   const snapshotGlobal = countSnapshotEntries(snapshot.global);
   const snapshotDomains = countSnapshotEntries(snapshot.domains ?? snapshot.project ?? "");
-  const globalCount = reports[0]?.entries.length ?? 0;
-  const domainCount = reports.slice(1).reduce((sum, report) => sum + report.entries.length, 0);
+  const profileCount = reports.find((report) => report.location === "profile")?.entries.length ?? 0;
+  const globalCount = reports.find((report) => report.location === "global")?.entries.length ?? 0;
+  const domainCount = reports
+    .filter((report) => report.location !== "profile" && report.location !== "global")
+    .reduce((sum, report) => sum + report.entries.length, 0);
   lines.push(
-    `snapshot: global ${snapshotGlobal} (${Math.max(0, globalCount - snapshotGlobal)} behind disk), domains ${snapshotDomains} (${Math.max(0, domainCount - snapshotDomains)} behind disk)`,
+    `snapshot: profile ${snapshotProfile} (${Math.max(0, profileCount - snapshotProfile)} behind disk), global ${snapshotGlobal} (${Math.max(0, globalCount - snapshotGlobal)} behind disk), domains ${snapshotDomains} (${Math.max(0, domainCount - snapshotDomains)} behind disk)`,
   );
   const budget = snapshot.budget;
   if (budget !== undefined) {
@@ -919,7 +923,10 @@ async function showStatus(
       lines.push(`snapshot warnings: ${budget.unreadable.join("; ")}`);
     }
   } else {
-    const used = snapshot.global.length + (snapshot.domains ?? snapshot.project ?? "").length;
+    const used =
+      (snapshot.profile ?? "").length +
+      snapshot.global.length +
+      (snapshot.domains ?? snapshot.project ?? "").length;
     lines.push(
       `budget: legacy snapshot (${used} characters; hidden and over-limit state unavailable)`,
     );
@@ -1005,24 +1012,27 @@ async function showEntries(
 ): Promise<void> {
   const reports = await readLibraryReports(ctx, options);
   const selected =
-    target === "all"
-      ? reports
-      : reports.filter((report) =>
-          target === "global" ? report.location === "global" : report.location === target,
-        );
+    target === "all" ? reports : reports.filter((report) => report.location === target);
   if (selected.length === 0) {
-    ctx.ui.notify(`Unknown library "${target}". Use all, global, self, or a domain name.`, "info");
+    ctx.ui.notify(
+      `Unknown library "${target}". Use all, profile, global, self, or a domain name.`,
+      "info",
+    );
     return;
   }
+  const profileReport = selected.find((report) => report.location === "profile");
   const globalReport = selected.find((report) => report.location === "global");
   const selfReport = selected.find((report) => report.location === "self");
   const sharedReports = selected.filter(
-    (report) => report.location !== "global" && report.location !== "self",
+    (report) =>
+      report.location !== "profile" && report.location !== "global" && report.location !== "self",
   );
   const config = options.ensureConfig?.();
   const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
   const dataDir = config?.dataDir ?? selected[0]?.store.dir ?? "";
   const sections: string[] = [];
+  if (profileReport !== undefined)
+    sections.push(`## profile\n\n${renderReportBody(profileReport, descriptionLimit)}`);
   if (globalReport !== undefined)
     sections.push(`## global\n\n${renderReportBody(globalReport, descriptionLimit)}`);
   if (sharedReports.length > 0) {
@@ -1800,6 +1810,7 @@ async function readLibraryReports(
 }
 
 function describeLibrary(location: MemoryLocation, description?: string): string {
+  if (location === "profile") return "Profile memory";
   if (location === "global") return "Global memory";
   if (location === "self") return "This project (self domain)";
   return description === undefined || description === ""
@@ -1822,7 +1833,11 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     label: "status",
     description: "Per-library characters, tokens and entry counts",
   },
-  { value: "show", label: "show", description: "List entries: all | global | self | <domain>" },
+  {
+    value: "show",
+    label: "show",
+    description: "List entries: all | profile | global | self | <domain>",
+  },
   {
     value: "domains",
     label: "domains",
@@ -1915,6 +1930,7 @@ function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
   const names = Object.keys(config?.domainDefinitions ?? {});
   return [
     { value: "all", label: "all", description: "Every library" },
+    { value: "profile", label: "profile", description: "Profile memory" },
     { value: "global", label: "global", description: "Global memory" },
     { value: "self", label: "self", description: "This project's self domain" },
     ...names.map((name) => ({ value: name, label: name, description: "Shared domain" })),
@@ -1941,13 +1957,20 @@ function groupEntryLines(
 }
 
 function formatChange(record: ChangeRecord): string {
-  const from = record.scope === "global" ? "global" : (record.domain ?? "self");
+  const from =
+    record.scope === "global"
+      ? "global"
+      : record.scope === "profile"
+        ? "profile"
+        : (record.domain ?? "self");
   const to =
     record.targetScope === undefined
       ? undefined
-      : record.targetScope === "global"
-        ? "global"
-        : (record.targetDomain ?? "self");
+      : record.targetScope === "profile"
+        ? "profile"
+        : record.targetScope === "global"
+          ? "global"
+          : (record.targetDomain ?? "self");
   const scope = to === undefined ? from : `${from}→${to}`;
   const name = record.name === undefined ? "" : ` ${record.name}`;
   const undo = record.undoneId === undefined ? "" : ` (undo of ${record.undoneId})`;

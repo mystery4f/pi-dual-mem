@@ -13,10 +13,12 @@ export function writePolicyFor(
   location: MemoryLocation,
 ): WritePolicy {
   if (config === undefined) return "auto";
+  if (location === "profile") return config.profile;
   return location === "global" ? config.global : config.domain;
 }
 
 /** The scope key a pending confirmation and a change record carry. */
-export function policyScopeFor(location: MemoryLocation): "global" | "domain" {
+export function policyScopeFor(location: MemoryLocation): "global" | "profile" | "domain" {
+  if (location === "profile") return "profile";
   return location === "global" ? "global" : "domain";
 }

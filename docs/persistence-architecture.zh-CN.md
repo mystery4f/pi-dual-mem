@@ -8,7 +8,7 @@
 
 ## 摘要
 
-- 权威记忆是每条一个 Markdown 文件，位于 `<dataDir>/global/entries/`、`<dataDir>/domains/self/<encoded-project-key>/entries/` 或 `<dataDir>/domains/shared/<domain>/entries/`。没有保存的索引文件；索引在加载时派生。
+- 权威记忆是每条一个 Markdown 文件，位于 `<dataDir>/profile/entries/`、`<dataDir>/global/entries/`、`<dataDir>/domains/self/<encoded-project-key>/entries/` 或 `<dataDir>/domains/shared/<domain>/entries/`。没有保存的索引文件；索引在加载时派生。
 - `provenance.json`、`usage.json`、`changes.jsonl` 和 `quarantine/` 是条目周围的旁路状态和审计状态。它们不替代条目，可以与条目内容分开处理。
 - 快照和会话域选择以自定义条目的形式存放在 Pi 的会话 JSONL 中，不是 `<dataDir>` 下的文件。
 - ADR-0028 的 capture/dream 管线已在当前源码中实现，在 `<dataDir>` 下增加 `captures/`、`provisional/` 和 `dreams/`。issue #39 最初把这些路径称为“计划中”；这里把它们当作已实现的实时存储来记录。
@@ -35,7 +35,7 @@ Windows 与 POSIX 的差异：
 | 用户配置 | `<agentDir>/pi-dual-mem.json` | JSON | 插件设置；由 `src/config-writer.ts` 中的 `addDomainDefinition()`、`updateDomainDefinition()`、`fillConfigDefaults()` 和 `saveConfigDraft()` 写入 |
 | 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 只允许 `domains`、`writePolicy`，以及被容忍的 `$schema`；插件通过 `activateProjectDomain()` 写入 `domains.active` |
 | Schema | 仓库根 `pi-dual-mem.schema.json` | JSON Schema draft-07 | 静态包文件；通过 `$schema` URL 引用，运行时从不写入 |
-| 条目 | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
+| 条目 | `<dataDir>/{profile,global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
 | 来源 | `<dataDir>/provenance.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
 | 使用计数 | `<dataDir>/usage.json` | JSON v1 | 观察性计数；尽力而为 |
 | 变更日志 | `<dataDir>/changes.jsonl` | JSON Lines | 只追加的写入/撤销日志 |
@@ -129,17 +129,18 @@ Windows 与 POSIX 的差异：
 
 `DomainLayout` 和 `DomainStores`（`src/domain-store.ts`、`src/domain-stores.ts`）把位置映射到目录：
 
+- profile：`<dataDir>/profile/entries/`
 - global：`<dataDir>/global/entries/`
 - self（当前项目）：`<dataDir>/domains/self/<encodedProjectKey>/entries/`
 - 共享域：`<dataDir>/domains/shared/<domain-name>/entries/`
 
-`MemoryLocation` 是 `"global"`、`"self"` 或共享域名。共享库按激活顺序解析；未定义的激活域会跳过并警告。
+`MemoryLocation` 是 `"profile"`、`"global"`、`"self"` 或共享域名。profile 库在 global 之前解析；共享库按激活顺序解析；未定义的激活域会跳过并警告。
 
 旧布局：较旧的 `<dataDir>/projects/<encodedKey>/MEMORY.md`（以及可选的 `.dates.json`）会在首次解析时迁移，前提是自身域目录不存在。旧目录重命名为 `domains/self/<encodedKey>/`，`MEMORY.md` 的每一行变成一个条目文件，原始文件保留为条目目录旁边的 `MEMORY.md.bak`。旧的 `notes/`、`MEMORY.md.dates.json` 和带日期的 `MEMORY.md.bak.*` 不转换也不移动，留在 `domains/self/<encodedKey>/` 内。如果新旧目录都存在，旧目录保持不动并警告。迁移是幂等的，只在旧文件/目录存在时运行；见 `src/domain-store.ts` 中的 `migrateLegacyProject()` 和 `convertLegacyMemoryFile()`。
 
 ### 条目文件格式
 
-`src/entry-file.ts` 定义了一种刻意最小的 Markdown 格式：行式 frontmatter，不是通用 YAML。已知键只有 `name`、`description`、`type`、`created`、`modified`。`name` 必需；`description` 可选（缺失时索引从正文派生）；`type` 是 `preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow`、`user-profile` 之一。未知键或未闭合的块会让文件无效。
+`src/entry-file.ts` 定义了一种刻意最小的 Markdown 格式：行式 frontmatter，不是通用 YAML。已知键只有 `name`、`description`、`type`、`created`、`modified`。`name` 必需；`description` 可选（缺失时索引从正文派生）；`type` 是 `preference`、`architecture`、`decision`、`convention`、`gotcha`、`workflow` 之一。未知键或未闭合的块会让文件无效。
 
 ```markdown
 ---

@@ -1,9 +1,9 @@
 /**
- * Memory locations for tool calls: `global`, `self` (the current project's own
- * domain), or the name of an active shared domain. The resolver turns a
- * location into the `EntryStore` that owns its `entries/` directory, using the
- * same DomainLayout the injection path uses, so tools and injection always see
- * the same libraries.
+ * Memory locations for tool calls: `profile`, `global`, `self` (the current
+ * project's own domain), or the name of an active shared domain. The resolver
+ * turns a location into the `EntryStore` that owns its `entries/` directory,
+ * using the same DomainLayout the injection path uses, so tools and injection
+ * always see the same libraries.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -13,13 +13,14 @@ import { type EntryStore, EntryStore as EntryStoreClass } from "./entry-store.js
 import { failure, type MemoryResult } from "./store.js";
 
 /**
- * A write target named the way tools name it: `global`, `self`, or a shared
- * domain name. `self` is also the default when a tool omits the domain.
+ * A write target named the way tools name it: `profile`, `global`, `self`, or
+ * a shared domain name. `self` is also the default when a tool omits the domain.
  */
-export type MemoryLocation = "global" | "self" | (string & {});
+export type MemoryLocation = "profile" | "global" | "self" | (string & {});
 
 export interface DomainStoresOptions {
   readonly layout: DomainLayout;
+  readonly profileEntriesDir: string;
   readonly globalEntriesDir: string;
   readonly bodyLimit: number;
   readonly descriptionLimit: number;
@@ -33,14 +34,17 @@ export interface ResolvedLocation {
 
 export class DomainStores {
   private layout: DomainLayout;
+  private profileDir: string;
   private globalDir: string;
   private bodyLimit: number;
   private descriptionLimit: number;
   private indexLimit: number;
   private globalCache: EntryStore | undefined;
+  private profileCache: EntryStore | undefined;
 
   constructor(options: DomainStoresOptions) {
     this.layout = options.layout;
+    this.profileDir = options.profileEntriesDir;
     this.globalDir = options.globalEntriesDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
@@ -49,15 +53,18 @@ export class DomainStores {
 
   configure(options: DomainStoresOptions): void {
     this.layout = options.layout;
+    this.profileDir = options.profileEntriesDir;
     this.globalDir = options.globalEntriesDir;
     this.bodyLimit = options.bodyLimit;
     this.descriptionLimit = options.descriptionLimit;
     this.indexLimit = options.indexLimit;
     this.globalCache = undefined;
+    this.profileCache = undefined;
   }
 
   clear(): void {
     this.globalCache = undefined;
+    this.profileCache = undefined;
   }
 
   /**
@@ -81,6 +88,9 @@ export class DomainStores {
     location: MemoryLocation,
     extraActiveNames: readonly string[],
   ): Promise<MemoryResult<ResolvedLocation>> {
+    if (location === "profile") {
+      return { ok: true, value: { location, store: this.profileStore() } };
+    }
     if (location === "global") {
       return { ok: true, value: { location, store: this.globalStore() } };
     }
@@ -107,10 +117,11 @@ export class DomainStores {
     };
   }
 
-  /** Every library a read-with-no-scope call should list: global, active shared domains, then self. */
+  /** Every library a read-with-no-scope call should list: profile, global, active shared domains, then self. */
   async resolveAll(ctx: ExtensionContext): Promise<ResolvedLocation[]> {
     const resolved = await this.layout.resolve(ctx.cwd);
     return [
+      { location: "profile", store: this.profileStore() },
       { location: "global", store: this.globalStore() },
       ...resolved.shared.map((shared) => ({
         location: shared.name as MemoryLocation,
@@ -118,6 +129,18 @@ export class DomainStores {
       })),
       { location: "self", store: resolved.self },
     ];
+  }
+
+  private profileStore(): EntryStore {
+    if (this.profileCache === undefined) {
+      this.profileCache = new EntryStoreClass({
+        dir: this.profileDir,
+        bodyLimit: this.bodyLimit,
+        descriptionLimit: this.descriptionLimit,
+        indexLimit: this.indexLimit,
+      });
+    }
+    return this.profileCache;
   }
 
   private globalStore(): EntryStore {

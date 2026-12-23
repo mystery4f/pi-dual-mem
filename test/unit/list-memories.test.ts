@@ -173,16 +173,17 @@ describe("dual_mem_list_memories", () => {
       includeBody: false,
     });
     expect(details.libraries.map((library) => library.location)).toEqual([
+      "profile",
       "global",
       "pi-plugin",
       "self",
     ]);
-    expect(details.libraries[0]).toMatchObject({
+    expect(details.libraries.find((library) => library.location === "global")).toMatchObject({
       totalEntries: 1,
       matchedEntries: 1,
       invalidFiles: [],
     });
-    expect(details.libraries[0]?.entries[0]).toEqual({
+    expect(details.libraries.find((library) => library.location === "global")?.entries[0]).toEqual({
       location: "global",
       name: "use pnpm",
       type: "preference",
@@ -266,7 +267,7 @@ describe("dual_mem_list_memories", () => {
     expect(sharedOnly.text).toContain("### pi-plugin — 1 entry");
 
     const conventionOnly = await run({ category: "convention" });
-    expect(conventionOnly.locations).toEqual(["global", "pi-plugin", "self"]);
+    expect(conventionOnly.locations).toEqual(["profile", "global", "pi-plugin", "self"]);
     expect(conventionOnly.names).toEqual(["prefix names"]);
     expect(conventionOnly.text).toContain("0 of 1 entry");
     expect(conventionOnly.text).toContain("(no matches)");
@@ -360,11 +361,20 @@ describe("dual_mem_list_memories", () => {
     const text = textOf(result);
     expect(text).toContain("0 of 1 entry");
     expect(text).toContain("(no matches)");
-    expect(text).not.toContain("(empty)");
+    expect(text).toContain("## profile — 0 entries");
     const details = result?.details as {
-      libraries: Array<{ totalEntries: number; matchedEntries: number; entries: unknown[] }>;
+      libraries: Array<{
+        location: string;
+        totalEntries: number;
+        matchedEntries: number;
+        entries: unknown[];
+      }>;
     };
-    expect(details.libraries.every((library) => library.totalEntries === 1)).toBe(true);
+    expect(
+      details.libraries
+        .filter((library) => library.location !== "profile")
+        .every((library) => library.totalEntries === 1),
+    ).toBe(true);
     expect(details.libraries.every((library) => library.matchedEntries === 0)).toBe(true);
     expect(details.libraries.every((library) => library.entries.length === 0)).toBe(true);
   });
@@ -583,7 +593,7 @@ describe("dual_mem_list_memories", () => {
       [{ scope: "domain", domain: "   " }, "Domain name is empty."],
       [
         { category: "bogus" },
-        'Invalid category "bogus". Use one of: preference, architecture, decision, convention, gotcha, workflow, user-profile.',
+        'Invalid category "bogus". Use one of: preference, architecture, decision, convention, gotcha, workflow.',
       ],
       [{ query: "   " }, "Query cannot be empty; omit query to list every entry."],
       [
@@ -617,7 +627,7 @@ describe("dual_mem_list_memories", () => {
     expect(textOf(empty)).toContain("(empty)");
     expect(textOf(empty)).not.toContain("(no matches)");
     const details = empty?.details as { libraries: Array<{ entries: unknown[] }> };
-    expect(details.libraries).toHaveLength(2);
+    expect(details.libraries).toHaveLength(3);
     expect(details.libraries.every((library) => library.entries.length === 0)).toBe(true);
 
     const theme = { fg: (_color: string, text: string) => text } as unknown as Theme;

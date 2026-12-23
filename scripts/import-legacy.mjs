@@ -30,7 +30,6 @@ const VALID_CATEGORIES = new Set([
   "convention",
   "gotcha",
   "workflow",
-  "user-profile",
 ]);
 const YANDY_TYPE_CATEGORIES = new Map([
   ["user", "preference"],

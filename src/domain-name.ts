@@ -8,7 +8,7 @@
 
 /** A shared-domain name: lowercase letter first, then lowercase, digits, hyphens. */
 export const DOMAIN_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
-export const RESERVED_DOMAIN_NAMES = ["self", "global"] as const;
+export const RESERVED_DOMAIN_NAMES = ["self", "global", "profile"] as const;
 
 /** A domain name is valid when it matches the pattern and is not reserved. */
 export function isValidDomainName(name: string): boolean {

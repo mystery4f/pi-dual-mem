@@ -55,7 +55,12 @@ describe("resolveConfig", () => {
 
   it("defaults to automatic writes and no project overrides", () => {
     const config = resolveConfig({});
-    expect(config.writePolicy).toEqual({ global: "auto", domain: "auto", project: "auto" });
+    expect(config.writePolicy).toEqual({
+      global: "auto",
+      domain: "auto",
+      profile: "confirm",
+      project: "auto",
+    });
     expect(config.projectKey).toBeUndefined();
     expect(config.projectAliases).toEqual({});
     expect(config.defaultDomains).toEqual([]);
@@ -64,7 +69,12 @@ describe("resolveConfig", () => {
 
   it("reads write policies and warns per invalid scope", () => {
     const config = resolveConfig({ writePolicy: { global: "confirm", domain: "sometimes" } });
-    expect(config.writePolicy).toEqual({ global: "confirm", domain: "auto", project: "auto" });
+    expect(config.writePolicy).toEqual({
+      global: "confirm",
+      domain: "auto",
+      profile: "confirm",
+      project: "auto",
+    });
     expect(config.warnings.some((warning) => warning.includes("writePolicy.domain"))).toBe(true);
   });
 

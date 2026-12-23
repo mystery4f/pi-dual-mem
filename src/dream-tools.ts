@@ -1023,6 +1023,11 @@ function readEntryScope(
   if (scope === "global" && trimmedDomain !== "") {
     return { error: `${scopeKey} "global" must not set ${domainKey}.` };
   }
+  if (scope === "domain" && (trimmedDomain === "global" || trimmedDomain === "profile")) {
+    return {
+      error: `${domainKey} "${trimmedDomain}" is reserved for a built-in library and cannot be targeted here.`,
+    };
+  }
   const domain =
     scope === "domain" && trimmedDomain !== "" && trimmedDomain !== "self"
       ? trimmedDomain

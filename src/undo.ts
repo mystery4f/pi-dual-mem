@@ -34,12 +34,14 @@ export function recordLocation(record: {
   readonly targetDomain?: string;
 }): MemoryLocation {
   if (record.scope === "global") return "global";
+  if (record.scope === "profile") return "profile";
   if (record.scope === "project") return "self";
   return record.domain ?? "self";
 }
 
 function targetLocation(record: ChangeRecord): MemoryLocation | undefined {
   if (record.targetScope === undefined) return undefined;
+  if (record.targetScope === "profile") return "profile";
   if (record.targetScope === "global") return "global";
   if (record.targetScope === "project") return "self";
   return record.targetDomain ?? "self";
@@ -204,6 +206,7 @@ async function belongsToThisWorkspace(
 }
 
 function describeLocation(location: MemoryLocation): string {
+  if (location === "profile") return "profile";
   if (location === "global") return "global";
   if (location === "self") return "domain self";
   return `domain ${location}`;

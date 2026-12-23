@@ -26,13 +26,17 @@ describe("config schema parity", () => {
 
   it("accepts only the writePolicy keys the parser understands", () => {
     const keys = Object.keys(schema.properties.writePolicy.properties).sort();
-    expect(keys).toEqual(["domain", "global", "project", "self"]);
+    expect(keys).toEqual(["domain", "global", "profile", "project", "self"]);
     for (const key of keys) {
       const config = resolveConfig({ writePolicy: { [key]: "confirm" } });
       expect(config.warnings).toEqual([]);
-      expect(key === "global" ? config.writePolicy.global : config.writePolicy.domain).toBe(
-        "confirm",
-      );
+      expect(
+        key === "global"
+          ? config.writePolicy.global
+          : key === "profile"
+            ? config.writePolicy.profile
+            : config.writePolicy.domain,
+      ).toBe("confirm");
     }
   });
   it("removes the old durable switch from the schema and keeps defaults", () => {

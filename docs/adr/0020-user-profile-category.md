@@ -1,4 +1,5 @@
 # ADR-0020 — 新增 user-profile 记忆分类
+> 已被 ADR-0063 取代：`user-profile` 分类移除，人物画像改由独立的 profile 记忆库承载。
 
 ## 背景
 

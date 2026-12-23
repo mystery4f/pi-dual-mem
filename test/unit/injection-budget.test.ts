@@ -24,7 +24,7 @@ function entry(
 }
 
 function sections(overrides: Partial<PendingSections> = {}): PendingSections {
-  return { readable: true, global: [], self: [], shared: [], ...overrides };
+  return { readable: true, profile: [], global: [], self: [], shared: [], ...overrides };
 }
 
 describe("applyInjectionBudget", () => {
@@ -84,6 +84,23 @@ describe("applyInjectionBudget", () => {
     const result = applyInjectionBudget(state, 1);
     expect(result.global).toContain("g");
     expect(result.domains).toContain("s");
+  });
+
+  it("keeps profile entries when the budget is exceeded and counts them in used", () => {
+    const result = applyInjectionBudget(
+      sections({
+        profile: [entry("p", "2026-01-01T00:00:00.000Z")],
+        global: [entry("g", "2026-01-01T00:00:00.000Z")],
+        self: [entry("s", "2026-01-01T00:00:00.000Z")],
+      }),
+      1,
+    );
+    expect(result.profile).toContain("p");
+    expect(result.global).toContain("g");
+    expect(result.domains).toContain("s");
+    expect(result.budget?.used).toBe(
+      (result.profile ?? "").length + result.global.length + result.domains.length,
+    );
   });
 
   it("marks overflow and records budget state when global and self exceed the limit", () => {

@@ -186,8 +186,8 @@ describe("EntryStore.read", () => {
       createdAt: "2026-01-03T00:00:00.000Z",
     });
     await store.upsert({
-      name: "a profile",
-      type: "user-profile",
+      name: "a workflow",
+      type: "workflow",
       body: "b4",
       createdAt: "2026-01-01T00:00:00.000Z",
     });
@@ -196,7 +196,7 @@ describe("EntryStore.read", () => {
       "a preference",
       "early gotcha",
       "late gotcha",
-      "a profile",
+      "a workflow",
     ]);
   });
 

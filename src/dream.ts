@@ -1094,7 +1094,9 @@ async function readDreamLibraries(
 ): Promise<DreamLibrarySnapshot[]> {
   const signal = options.signal;
   throwIfDreamAborted(signal);
-  const resolved = await options.domainStores.resolveAll(ctx);
+  const resolved = (await options.domainStores.resolveAll(ctx)).filter(
+    (library) => library.location !== "profile",
+  );
   const provenanceState: ProvenanceReadState | undefined =
     options.provenance === undefined ? undefined : await options.provenance.read();
   const usageSummary: Readonly<Record<string, UsageEntry>> =

@@ -7,7 +7,7 @@ Verified against the current source on 2026-12-18. Paths under the data director
 
 ## TL;DR
 
-- The canonical memory is one Markdown file per entry under `<dataDir>/global/entries/`, `<dataDir>/domains/self/<encoded-project-key>/entries/`, or `<dataDir>/domains/shared/<domain>/entries/`. There is no stored index file; the index is derived on load.
+- The canonical memory is one Markdown file per entry under `<dataDir>/profile/entries/`, `<dataDir>/global/entries/`, `<dataDir>/domains/self/<encoded-project-key>/entries/`, or `<dataDir>/domains/shared/<domain>/entries/`. There is no stored index file; the index is derived on load.
 - `provenance.json`, `usage.json`, `changes.jsonl`, and `quarantine/` are sidecars and audit state around entries. They do not replace entries and can be separated from entry content.
 - Snapshots and session domain selections are stored as custom entries inside Pi's session JSONL, not as files under `<dataDir>`.
 - The ADR-0028 capture/dream pipeline is implemented in the current source and adds `captures/`, `provisional/`, and `dreams/` under `<dataDir>`. The original issue #39 text called these paths planned; they are live stores documented here as implemented.
@@ -34,7 +34,7 @@ Windows/POSIX differences:
 | User config | `<agentDir>/pi-dual-mem.json` | JSON | Plugin settings; written by `addDomainDefinition()`, `updateDomainDefinition()`, `fillConfigDefaults()`, and `saveConfigDraft()` in `src/config-writer.ts` |
 | Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Only `domains`, `writePolicy`, and tolerated `$schema`; the plugin writes `domains.active` through `activateProjectDomain()` |
 | Schema | repo root `pi-dual-mem.schema.json` | JSON Schema draft-07 | Static package file; referenced by `$schema` URL, never written at runtime |
-| Entries | `<dataDir>/{global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
+| Entries | `<dataDir>/{profile,global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
 | Provenance | `<dataDir>/provenance.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
 | Usage | `<dataDir>/usage.json` | JSON v1 | Observational counters; best effort |
 | Change log | `<dataDir>/changes.jsonl` | JSON Lines | Append-only write/undo journal |
@@ -128,17 +128,17 @@ Purpose: editor validation for user and project config files. It lives at the pa
 
 `DomainLayout` and `DomainStores` (`src/domain-store.ts`, `src/domain-stores.ts`) map locations to directories:
 
+- profile: `<dataDir>/profile/entries/`
 - global: `<dataDir>/global/entries/`
 - self (current project): `<dataDir>/domains/self/<encodedProjectKey>/entries/`
 - shared domain: `<dataDir>/domains/shared/<domain-name>/entries/`
-
-`MemoryLocation` is `"global"`, `"self"`, or a shared domain name. Shared stores are resolved in activation order; undefined active domains are skipped with a warning.
+`MemoryLocation` is `"profile"`, `"global"`, `"self"`, or a shared domain name. The profile library resolves before global; shared stores are resolved in activation order; undefined active domains are skipped with a warning.
 
 Legacy layout: an older `<dataDir>/projects/<encodedKey>/MEMORY.md` (and optional `.dates.json`) is migrated on first resolution if the self-domain directory does not exist. The old directory is renamed to `domains/self/<encodedKey>/`, each `MEMORY.md` line becomes an entry file, and the original is kept as `MEMORY.md.bak` next to the entries directory. Legacy `notes/`, `MEMORY.md.dates.json`, and dated `MEMORY.md.bak.*` are not converted or moved; they stay inside `domains/self/<encodedKey>/`. If both old and new directories exist, the old one is left untouched with a warning. The migration is idempotent and runs only while the legacy file/directory exists; see `migrateLegacyProject()` and `convertLegacyMemoryFile()` in `src/domain-store.ts`.
 
 ### Entry file format
 
-`src/entry-file.ts` defines a deliberately minimal Markdown format: a line-oriented frontmatter block, not general YAML. Known keys are only `name`, `description`, `type`, `created`, `modified`. `name` is required; `description` is optional (the index derives one from the body when absent); `type` is one of `preference`, `architecture`, `decision`, `convention`, `gotcha`, `workflow`, `user-profile`. Unknown keys or an unclosed block make the file invalid.
+`src/entry-file.ts` defines a deliberately minimal Markdown format: a line-oriented frontmatter block, not general YAML. Known keys are only `name`, `description`, `type`, `created`, `modified`. `name` is required; `description` is optional (the index derives one from the body when absent); `type` is one of `preference`, `architecture`, `decision`, `convention`, `gotcha`, `workflow`. Unknown keys or an unclosed block make the file invalid.
 
 ```markdown
 ---

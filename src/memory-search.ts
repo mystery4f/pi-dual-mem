@@ -117,6 +117,7 @@ function searchLibraries(
 ): LibraryTarget[] {
   const dataDir = config.dataDir;
   const targets: LibraryTarget[] = [
+    { location: "profile", dir: join(dataDir, "profile", "entries") },
     { location: "global", dir: join(dataDir, "global", "entries") },
   ];
   for (const name of activeDomains) {

@@ -29,7 +29,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SNAPSHOT_VERSION = 1;
-const MEMORY_STORE_PATHS = ["global/entries", "domains", "provenance.json", "usage.json"];
+const MEMORY_STORE_PATHS = [
+  "profile/entries",
+  "global/entries",
+  "domains",
+  "provenance.json",
+  "usage.json",
+];
 const MEMORY_CATEGORIES = new Set([
   "preference",
   "architecture",
@@ -37,7 +43,6 @@ const MEMORY_CATEGORIES = new Set([
   "convention",
   "gotcha",
   "workflow",
-  "user-profile",
 ]);
 const SOURCE_AGENT_FILES = ["auth.json", "models.json", "models-store.json"];
 
