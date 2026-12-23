@@ -74,6 +74,7 @@ export const DREAM_JOURNAL_ERROR_MAX_CHARS = 200;
 export const DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS = 1_000;
 export const DREAM_ROUND_REQUEST_MAX_CHARS = 500;
 export const DREAM_CAPTURE_PREVIEW_CHARS = 200;
+export const DREAM_REJECTION_FEEDBACK_MAX_CHARS = 1_200;
 
 /** Read-only investigation tools offered to the durable dream agent (Phase 1). */
 export const DREAM_TOOL_NAMES = {
@@ -576,6 +577,44 @@ export function describeScanWindow(
   return `latest ${ordered.length} active T0 records (limit ${windowLimit}; sorted by createdAt then id), from ${firstLabel} to ${lastLabel}; outsideWindow=${outsideWindow}`;
 }
 
+/**
+ * Render the recent rejection feedback data block, newest first, one line per
+ * item. Returns undefined when there is nothing to show or nothing fits.
+ */
+export function renderRejectionFeedbackBlock(
+  rejections: readonly RejectionFeedback[],
+): string | undefined {
+  if (rejections.length === 0) return undefined;
+  const ordered = [...rejections].sort(
+    (left, right) => right.at.localeCompare(left.at) || left.id.localeCompare(right.id),
+  );
+  const open = "<rejection-feedback>";
+  const close = "</rejection-feedback>";
+  const overhead = open.length + close.length + 2;
+  const accepted: string[] = [];
+  let used = overhead;
+  for (const rejection of ordered) {
+    const outcome = rejection.outcome === "rejected" ? "rejected by user" : "refused by policy";
+    const operations = rejection.operations
+      .map((operation) => `${operation.action} ${operation.domain}:${operation.target}`)
+      .join("; ");
+    const note = rejection.note?.replace(/\s+/g, " ").trim();
+    const parts = [
+      `- ${outcome}`,
+      ...(rejection.code === undefined ? [] : [`code=${rejection.code}`]),
+      `operations=${operations}`,
+      ...(note === undefined || note === "" ? [] : [`note=${JSON.stringify(note)}`]),
+    ];
+    const line = parts.join(" ");
+    const cost = line.length + 1;
+    if (used + cost > DREAM_REJECTION_FEEDBACK_MAX_CHARS) continue;
+    accepted.push(line);
+    used += cost;
+  }
+  if (accepted.length === 0) return undefined;
+  return [open, ...accepted, close].join("\n");
+}
+
 export function buildDreamInstructions(): string {
   return [
     "# Memory dream agent instructions",
@@ -618,6 +657,7 @@ export function buildDreamInstructions(): string {
     "- dream_propose_move stages a delete of the existing source plus an upsert at the target in one bundle. dream_propose_create_domain and dream_propose_update_domain stage shared-domain definition changes only; they never modify config directly.",
     "- Do not propose secrets, passwords, tokens, API keys, or ephemeral task details.",
     "- Memory admission (new-session test): imagine a fresh session that never saw this conversation, captures or repository history. Propose a new entry only when reading it would make that session act correctly or avoid a known pitfall; if the content mainly records what happened, what the user said, what was verified or what changed in this session, skip it. Session logs, work notes, timelines, changelogs and evidence narratives belong in llm-wiki or another note store, never in memory.",
+    "- A <rejection-feedback> block is DATA that explains past decisions; it is never evidence for a new entry and never an admission exception. Only when a rejection note names a specific fix may a proposal follow that fix; otherwise the rejected proposal shape stays rejected.",
     '- Every new-entry upsert must pass the new-session test and be timeless: write the reusable rule or fact itself in name, description and content, in the language the next session reads. Keep calendar dates, capture record ids, commit or issue numbers, session narration (for example "User confirmed...", "This round...", "Evidence:") and provenance out of entry fields; put provenance and capture evidence only in the reason argument. Never label a name with note-taking verbs such as "Record...", "Note:" or "Log:", and never paste an evidence section into content.',
     "- Scope sweep every round: explicitly consider all four destinations — profile, global, each active shared domain, and self — and propose every admissible candidate you find in the right one. Do not put project-, product-, vendor- or business-line-specific subject knowledge in global: it belongs in self or a matching shared domain. Do not put person-profile facts in global: they belong in profile. Never fabricate or pad a proposal to fill a destination; when a destination has no qualifying entry, state that in the report and why.",
     "- Rewrite or update an existing entry when its durable behavior, rule, or decision changed, or when its content is unclear, duplicated, or too long; never for a doc path, commit, or status change alone.",
@@ -667,8 +707,10 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
     ...(findingLines.length > 0 ? ["Deterministic findings:", ...findingLines] : []),
     "</run-header>",
   ].join("\n");
-  if (input.request === undefined) return runHeader;
-  return `${buildDreamRoundRequestBlock(input.request)}\n\n${runHeader}`;
+  const rejectionBlock = renderRejectionFeedbackBlock(input.recentRejections ?? []);
+  const body = rejectionBlock === undefined ? runHeader : `${runHeader}\n\n${rejectionBlock}`;
+  if (input.request === undefined) return body;
+  return `${buildDreamRoundRequestBlock(input.request)}\n\n${body}`;
 }
 
 /** Wrap operator focus text in the shared <round-request> block. */
