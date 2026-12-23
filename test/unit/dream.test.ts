@@ -22,6 +22,7 @@ import {
   PROFILE_ADMISSION_RULE,
   PROFILE_DOCUMENT_NAME,
   PROFILE_DOCUMENT_SECTIONS,
+  PROFILE_DOCUMENT_STYLE_RULE,
   PROFILE_LIBRARY_DESCRIPTION,
 } from "../../src/library-descriptions.js";
 import type { RejectionFeedback } from "../../src/review-store.js";
@@ -249,6 +250,7 @@ describe("dream instructions and run prompt", () => {
       expect(prompt).toContain("Do not wait for it to repeat");
       expect(prompt).toContain("What never enters profile is what happened in a session");
       expect(prompt).toContain("in the language the user reads");
+      expect(prompt).toContain(PROFILE_DOCUMENT_STYLE_RULE);
       expect(prompt).not.toContain("never logs of single events");
       expect(prompt).not.toContain("distillation");
       expect(prompt).not.toContain("durable facts about the person");
@@ -263,8 +265,7 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("body <= 4000 characters");
     expect(instructions).toContain("Strictly evidence-based");
     expect(instructions).toContain("insufficient evidence / to be added");
-    expect(instructions).toContain("stated group");
-    expect(instructions).toContain("inferred group");
+    expect(instructions).toContain(PROFILE_DOCUMENT_STYLE_RULE);
     expect(instructions).toContain("kind: user");
     expect(instructions).toContain("What happened in a session is still never a profile fact");
     expect(instructions).toContain("never create a second profile entry");
