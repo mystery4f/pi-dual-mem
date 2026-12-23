@@ -14,7 +14,7 @@ The language column tells you which file is the current source of truth. Chinese
 | [`docs/tools-v1.md`](docs/tools-v1.md) | Chinese | Tool contracts for `dual_mem_*`, write behavior, cards, and entry format. |
 | [`docs/persistence-architecture.md`](docs/persistence-architecture.md) | English | Every file and directory the plugin reads or writes, including config, entries, sidecars, session state, captures, and dream data. Also available in [简体中文](docs/persistence-architecture.zh-CN.md). |
 | [`GLOSSARY.md`](GLOSSARY.md) | Chinese | Domain terms used by the design documents. |
-| [`docs/adr/`](docs/adr/) | English | Architecture decision records, ADR-0001 through ADR-0068. |
+| [`docs/adr/`](docs/adr/) | English | Architecture decision records, ADR-0001 through ADR-0069. |
 | [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | Chinese | Multi-remote and multi-repository project identity (ADR-0021). |
 | [`docs/eval-curation.md`](docs/eval-curation.md) | Chinese | Deterministic curation evaluation, holdout, and replay fixtures. |
 | [`docs/eval-replay.md`](docs/eval-replay.md) | English | Replay memory-effects evaluation, frozen snapshots, task fixtures, and report isolation. |

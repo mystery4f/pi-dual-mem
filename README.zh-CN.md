@@ -25,7 +25,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0068。 |
+| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0069。 |
 | [`docs/semantic-search.md`](docs/semantic-search.md) | 可选语义检索的 provider、排序和隐私说明。 |
 | [`docs/eval-semantic.md`](docs/eval-semantic.md) | 语义检索 holdout 评估及局限。 |
 | [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | dream 周期和 UI 后续工作的交接。 |
