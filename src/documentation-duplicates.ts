@@ -43,7 +43,7 @@ function normalizeDocWithLineMap(docText: string): { text: string; lines: number
   const lines: number[] = [];
   let line = 1;
   let pendingSpace = false;
-  for (const ch of docText) {
+  for (const ch of docText.toLowerCase()) {
     if (ch === "\n") line += 1;
     if (/\s/.test(ch)) {
       pendingSpace = text.length > 0;
@@ -54,10 +54,8 @@ function normalizeDocWithLineMap(docText: string): { text: string; lines: number
       lines.push(line);
       pendingSpace = false;
     }
-    for (const lowered of ch.toLowerCase()) {
-      text += lowered;
-      lines.push(line);
-    }
+    text += ch;
+    for (let unit = 0; unit < ch.length; unit += 1) lines.push(line);
   }
   return { text, lines };
 }
