@@ -70,6 +70,7 @@
 - [Observation: Status widget capture stats moved to folded line](obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line.md)
 - [Observation: ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92）](obs-2026-12-23-adr-0067-%E6%8B%92%E7%BB%9D%E5%8F%8D%E9%A6%88%E6%B3%A8%E5%85%A5-dream-prompt-%E7%9A%84%E8%AE%BE%E8%AE%A1%E4%B8%8E%E6%B4%BE%E5%B7%A5-issue-92.md)
 - [Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works](obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r.md)
+- [Observation: Persona document rewritten to plain words; style rule added to prompts](obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t.md)
 - [Observation: pi-dual-mem dream withdrawal and documented-fact gate merged](obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged.md)
 - [Observation: pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1](obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6.md)
 - [Observation: pi-dual-mem profile user-persona document merged to main 3715b7c](obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371.md)

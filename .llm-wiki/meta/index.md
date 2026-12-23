@@ -72,6 +72,7 @@
 - [[sources/obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line]] — Observation: Status widget capture stats moved to folded line *(created: 2026-12-22)*
 - [[sources/obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92]] — Observation: ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92） *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r]] — Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t]] — Observation: Persona document rewritten to plain words; style rule added to prompts *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat]] — Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修]] — Observation: pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修 *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged]] — Observation: pi-dual-mem dream withdrawal and documented-fact gate merged *(created: 2026-12-23)*
@@ -102,4 +103,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T13:55:28.365Z* | *Total pages: 93*
+*Last updated: 2026-12-23T14:17:30.046Z* | *Total pages: 94*

@@ -284,3 +284,6 @@
 ## [2026-12-23T13:55:28.335Z] observe
 - slug: "obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符", title: "user-persona 画像文档改为白话短摘要（注入 206 字符）", relevance: "medium"
 
+## [2026-12-23T14:17:30.021Z] observe
+- slug: "obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t", title: "Persona document rewritten to plain words; style rule added to prompts", relevance: "medium"
+

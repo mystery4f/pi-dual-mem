@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T13:55:28.365Z",
+  "last_updated": "2026-12-23T14:17:30.046Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1100,6 +1100,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-23T12:09:46.419Z",
       "source_context": "re-dispatching the pi-dual-mem phase-2 delivery worker with a different model",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t": {
+      "type": "source",
+      "title": "Observation: Persona document rewritten to plain words; style rule added to prompts",
+      "tags": [
+        "pi-dual-mem",
+        "profile",
+        "persona-document",
+        "prompt"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T14:17:30.020Z",
+      "source_context": "Rewriting the pi-dual-mem persona document prompt rules",
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },
