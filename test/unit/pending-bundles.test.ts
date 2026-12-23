@@ -277,4 +277,17 @@ describe("pending bundle helpers", () => {
     ]);
     expect(listing.meta.loadError).toBeUndefined();
   });
+
+  it("maps a withdrawn proposal bundle to the withdrawn state", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
+    roots.push(root);
+    const store = new BundleStore(root);
+    await store.save("project-a", makeBundle("bundle-withdrawn"));
+    const withdrawn = await store.markWithdrawn("project-a", "bundle-withdrawn");
+    expect(withdrawn?.status).toBe("withdrawn");
+    const listing = await loadPendingBundleReview({ projectKey: "project-a", bundleStore: store });
+    expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([
+      ["bundle-withdrawn", "withdrawn"],
+    ]);
+  });
 });

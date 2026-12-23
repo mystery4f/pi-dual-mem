@@ -20,6 +20,7 @@ import {
   recoverBundleTransactions,
   rejectBundle,
   validateBundleProposal,
+  withdrawBundle,
 } from "../../src/bundle-transaction.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig } from "../../src/config.js";
@@ -1622,5 +1623,158 @@ describe("bundle transactions", () => {
     await writeFile(path, JSON.stringify(raw), "utf8");
     const confirmed = await confirmBundle(env.options, created.value.id);
     expect(confirmed.ok).toBe(true);
+  });
+
+  it("withdraws a whole pending bundle atomically without applying memory or config", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Documented gotcha",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "gotcha",
+          name: "documented rule",
+          description: "Documented rule description",
+          content: "Documented rule body.",
+        },
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "second rule",
+          description: "Second rule description",
+          content: "Second rule body.",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const withdrawn = await withdrawBundle(env.options, created.value.id, {
+      reason: "documented in docs/adr/0062",
+    });
+    expect(withdrawn.ok).toBe(true);
+    if (!withdrawn.ok) return;
+    expect(withdrawn.value.status).toBe("withdrawn");
+    expect(withdrawn.value.decision).toMatchObject({
+      outcome: "withdrawn",
+      by: "dream",
+      note: "documented in docs/adr/0062",
+    });
+    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("withdrawn");
+    expect(await env.bundleStore.listPending(env.projectKey)).toEqual([]);
+    expect((await env.selfStore.read()).entries).toEqual([]);
+    expect((await env.globalStore.read()).entries).toEqual([]);
+    const reviewStore = new ReviewStore(env.dataDir);
+    expect((await reviewStore.listPending(env.projectKey)).map((item) => item.id)).not.toContain(
+      created.value.id,
+    );
+    const history = await reviewStore.listHistory(env.projectKey);
+    expect(history.find((item) => item.id === created.value.id)).toMatchObject({
+      status: "withdrawn",
+      decision: { outcome: "withdrawn", by: "dream" },
+    });
+    expect(await reviewStore.recentRejections(env.projectKey)).toEqual([]);
+
+    const again = await withdrawBundle(env.options, created.value.id);
+    expect(again.ok).toBe(false);
+    if (!again.ok) {
+      expect(again.code).toBe("E_STALE");
+      expect(again.message).toContain("withdrawn");
+    }
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(false);
+    if (!confirmed.ok) expect(confirmed.code).toBe("E_STALE");
+    const rejected = await rejectBundle(env.options, created.value.id);
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) expect(rejected.code).toBe("E_STALE");
+    const reProposed = await createBundleProposal(env.options, {
+      summary: "Documented gotcha",
+      operations: created.value.operations,
+    });
+    expect(reProposed.ok).toBe(false);
+    if (!reProposed.ok) {
+      expect(reProposed.code).toBe("E_STALE");
+      expect(reProposed.message).toContain("withdrawn");
+    }
+  });
+
+  it("serializes a concurrent dream withdrawal against reject or confirm with one winner", async () => {
+    for (const mode of ["reject", "confirm"] as const) {
+      const env = await setup();
+      const created = await createBundleProposal(env.options, {
+        summary: `Atomic race ${mode}`,
+        operations: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "convention",
+            name: "atomic-race-rule",
+            description: "Atomic race rule",
+            content: "Atomic race body.",
+          },
+        ],
+      });
+      expect(created.ok).toBe(true);
+      if (!created.ok) continue;
+      const id = created.value.id;
+      const settled = await Promise.all([
+        mode === "reject" ? rejectBundle(env.options, id) : confirmBundle(env.options, id),
+        withdrawBundle(env.options, id),
+      ]);
+      const failures = settled.filter((result) => !result.ok);
+      expect(settled.filter((result) => result.ok)).toHaveLength(1);
+      expect(failures).toHaveLength(1);
+      expect(failures[0] && "code" in failures[0] ? failures[0].code : undefined).toBe("E_STALE");
+      const review = await new ReviewStore(env.dataDir).get(env.projectKey, id);
+      const entries = (await env.globalStore.read()).entries;
+      if (mode === "reject") {
+        expect(["rejected", "withdrawn"]).toContain(review?.status);
+        expect(entries).toEqual([]);
+      } else if (review?.status === "applied") {
+        expect(review.decision).toMatchObject({ outcome: "confirmed", by: "user" });
+        expect(entries.map((entry) => entry.name)).toEqual(["atomic-race-rule"]);
+      } else {
+        expect(review?.status).toBe("withdrawn");
+        expect(review?.decision).toMatchObject({ outcome: "withdrawn", by: "dream" });
+        expect(entries).toEqual([]);
+      }
+    }
+  });
+
+  it("refuses to withdraw a review item whose source is not dream", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Foreign source bundle",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "foreign-rule",
+          content: "Foreign rule body.",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const reviewStore = new ReviewStore(env.dataDir);
+    await reviewStore.listDetailed(env.projectKey);
+    const pendingPath = join(reviewStore.pendingDir(env.projectKey), `${created.value.id}.json`);
+    const raw = JSON.parse(await readFile(pendingPath, "utf8")) as Record<string, unknown>;
+    await writeFile(
+      pendingPath,
+      `${JSON.stringify({ ...raw, source: { kind: "heuristic" } }, null, 2)}\n`,
+      "utf8",
+    );
+    const refused = await withdrawBundle(env.options, created.value.id);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.code).toBe("E_INVALID");
+      expect(refused.message).toContain("not a dream proposal");
+    }
+    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
+    expect((await reviewStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
   });
 });

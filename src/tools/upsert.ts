@@ -12,6 +12,7 @@ import { Type } from "typebox";
 import { formatIndexCapacity } from "../capacity.js";
 import { type ChangeLog, changeOriginFor } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
+import { findDocumentedDuplicate } from "../documentation-duplicates.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
 import { resolveLocation } from "../location.js";
@@ -256,6 +257,22 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           location,
           params.category,
           `Memory refused [E_ADMISSION]: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_DIRECT_GUIDANCE}`,
+          undefined,
+          params.name,
+          params.content,
+        );
+      }
+
+      const documented = await findDocumentedDuplicate(ctx.cwd, {
+        name: params.name,
+        ...(params.description === undefined ? {} : { description: params.description }),
+        content: params.content,
+      });
+      if (documented !== undefined) {
+        return failureResult(
+          location,
+          params.category,
+          `Memory refused [E_ADMISSION]: content duplicates repository docs at ${documented.path}:${documented.line} (similarity ${documented.similarity.toFixed(2)}). Facts already documented in README, AGENTS.md or docs must not be repeated in memory; keep the fact in repository docs or the LLM wiki instead.`,
           undefined,
           params.name,
           params.content,

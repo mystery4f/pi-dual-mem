@@ -40,9 +40,9 @@ export const REJECTION_CODES = [
 export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 export type ReviewItemKind = "bundle" | "single";
-export type ReviewStatus = "pending" | "applied" | "rejected" | "refused";
-export type ReviewDecisionOutcome = "confirmed" | "rejected" | "refused";
-export type ReviewDecisionActor = "user" | "policy";
+export type ReviewStatus = "pending" | "applied" | "rejected" | "refused" | "withdrawn";
+export type ReviewDecisionOutcome = "confirmed" | "rejected" | "refused" | "withdrawn";
+export type ReviewDecisionActor = "user" | "policy" | "dream";
 export type ReviewSourceKind = "dream" | "heuristic" | "model" | "legacy";
 
 export interface ReviewDecision {
@@ -251,13 +251,17 @@ export function reviewItemFromBundle(
     ? "applied"
     : bundle.status === "refused"
       ? "refused"
-      : "pending";
+      : bundle.status === "withdrawn"
+        ? "withdrawn"
+        : "pending";
   const decision: ReviewDecision | undefined =
     status === "applied"
       ? { outcome: "confirmed", at: bundle.updatedAt, by: "user" }
       : status === "refused"
         ? { outcome: "refused", at: bundle.updatedAt, by: "policy" }
-        : undefined;
+        : status === "withdrawn"
+          ? { outcome: "withdrawn", at: bundle.updatedAt, by: "dream" }
+          : undefined;
   return {
     schema: 2,
     id: bundle.id,
@@ -404,15 +408,29 @@ export function isReviewItem(value: unknown): value is ReviewItem {
     (value.status !== "pending" &&
       value.status !== "applied" &&
       value.status !== "rejected" &&
-      value.status !== "refused")
+      value.status !== "refused" &&
+      value.status !== "withdrawn")
   ) {
     return false;
   }
   if (value.decision !== undefined) {
     if (!isRecord(value.decision)) return false;
     const outcome = value.decision.outcome;
-    if (outcome !== "confirmed" && outcome !== "rejected" && outcome !== "refused") return false;
-    if (value.decision.by !== "user" && value.decision.by !== "policy") return false;
+    if (
+      outcome !== "confirmed" &&
+      outcome !== "rejected" &&
+      outcome !== "refused" &&
+      outcome !== "withdrawn"
+    )
+      return false;
+    if (
+      value.decision.by !== "user" &&
+      value.decision.by !== "policy" &&
+      value.decision.by !== "dream"
+    )
+      return false;
+    if (outcome === "withdrawn" && value.decision.by !== "dream") return false;
+    if (outcome !== "withdrawn" && value.decision.by === "dream") return false;
     if (typeof value.decision.at !== "string") return false;
     if (value.decision.code !== undefined && !isRejectionCode(value.decision.code)) return false;
     if (value.decision.note !== undefined && typeof value.decision.note !== "string") return false;
@@ -922,6 +940,16 @@ export class ReviewStore {
     decision: ReviewDecision,
   ): Promise<MemoryResult<ReviewItem>> {
     if (!isSafeId(id)) return failure("E_INVALID", `Invalid review item id "${id}".`);
+    if (decision.outcome === "withdrawn") {
+      if (decision.by !== "dream") {
+        return failure("E_INVALID", "Only the dream source can withdraw a pending proposal.");
+      }
+      if (decision.code !== undefined) {
+        return failure("E_INVALID", "A withdrawn decision does not take a rejection code.");
+      }
+    } else if (decision.by === "dream") {
+      return failure("E_INVALID", "The dream source can only record withdrawn decisions.");
+    }
     if (decision.outcome !== "confirmed" && decision.code !== undefined) {
       if (!isRejectionCode(decision.code)) {
         return failure("E_INVALID", `Unknown rejection code "${String(decision.code)}".`);
@@ -935,6 +963,12 @@ export class ReviewStore {
           return failure(
             "E_STALE",
             `Review item "${id}" already has decision "${existing.decision?.outcome ?? existing.status}" and cannot be overwritten.`,
+          );
+        }
+        if (decision.outcome === "withdrawn" && existing.source.kind !== "dream") {
+          return failure(
+            "E_INVALID",
+            `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
           );
         }
         const updated: ReviewItem = this.withDecision(existing, decision);
@@ -978,10 +1012,30 @@ export class ReviewStore {
           );
         }
       }
+      if (decision.outcome === "withdrawn" && legacy.source.kind !== "dream") {
+        return failure(
+          "E_INVALID",
+          `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
+        );
+      }
       const { decision: _legacyDecision, ...base } = legacy;
       const updated = this.withDecision({ ...base, status: "pending" }, decision);
       await this.writeItem(projectKey, updated);
       return { ok: true, value: updated };
+    });
+  }
+  /** Withdraw a pending dream-owned review item; never used for user rejection. */
+  async withdrawPending(
+    projectKey: string,
+    id: string,
+    options: { readonly at?: string; readonly note?: string } = {},
+  ): Promise<MemoryResult<ReviewItem>> {
+    const note = options.note?.trim();
+    return this.recordDecision(projectKey, id, {
+      outcome: "withdrawn",
+      at: options.at ?? new Date().toISOString(),
+      by: "dream",
+      ...(note === undefined || note === "" ? {} : { note }),
     });
   }
 
@@ -991,7 +1045,9 @@ export class ReviewStore {
         ? "applied"
         : decision.outcome === "rejected"
           ? "rejected"
-          : "refused";
+          : decision.outcome === "withdrawn"
+            ? "withdrawn"
+            : "refused";
     const { decision: _previous, ...rest } = item;
     return {
       ...rest,

@@ -802,4 +802,45 @@ describe("dual_mem_move", () => {
       "must differ",
     );
   });
+
+  it("refuses to save facts already documented in repository docs", async () => {
+    const { root, dataDir, fake } = await setup();
+    await mkdir(join(root, "docs"), { recursive: true });
+    const documentedFact =
+      "The pending review panel uses one accent color and never color-codes scopes or actions.";
+    await writeFile(join(root, "docs", "adr-doc.md"), `# ADR\n\n${documentedFact}\n`, "utf8");
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const refused = await upsert?.execute(
+      "doc-1",
+      {
+        category: "convention",
+        name: "Pending review panel uses one accent color",
+        description: "Pending review panel color constraint",
+        content: documentedFact,
+      },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(refused?.isError).toBe(true);
+    const refusedText = textOf(refused as { content: Array<{ type: string; text?: string }> });
+    expect(refusedText).toContain("duplicates repository docs at docs/adr-doc.md:");
+    expect(refusedText).toContain("LLM wiki");
+    expect(await readdir(join(dataDir, "global", "entries")).catch(() => [])).toEqual([]);
+    expect(await readdir(join(dataDir, "domains", "self")).catch(() => [])).toEqual([]);
+
+    const allowed = await upsert?.execute(
+      "doc-2",
+      {
+        category: "workflow",
+        name: "Run the full test suite",
+        description: "Test gate before committing",
+        content: "Always run the full test suite before committing changes.",
+      },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(allowed?.isError).not.toBe(true);
+  });
 });

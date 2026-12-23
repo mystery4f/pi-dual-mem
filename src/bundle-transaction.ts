@@ -58,7 +58,12 @@ import {
   MEMORY_ADMISSION_PROPOSAL_GUIDANCE,
 } from "./memory-admission.js";
 import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
-import { isRejectionCode, type RejectionInput, ReviewStore } from "./review-store.js";
+import {
+  isRejectionCode,
+  type RejectionInput,
+  type ReviewItem,
+  ReviewStore,
+} from "./review-store.js";
 import {
   failure,
   type MemoryFailure,
@@ -1260,6 +1265,104 @@ export async function rejectBundle(
             );
           }
           return { ok: true, value: refused };
+        });
+      },
+    );
+    if (!outcome.ok) return outcome;
+    return outcome;
+  } catch (error) {
+    return mapException(error);
+  }
+}
+
+/**
+ * Withdraw a whole pending proposal bundle or canonical dream review item without
+ * applying anything. Serializes with confirm/reject on the bundle and review locks;
+ * only pending dream-source items can be withdrawn.
+ */
+export async function withdrawBundle(
+  options: BundleTransactionOptions,
+  id: string,
+  withdrawOptions: { readonly reason?: string } = {},
+): Promise<MemoryResult<ReviewItem>> {
+  try {
+    if (!isSafeBundleId(id)) {
+      return failure("E_INVALID", `Invalid proposal bundle id "${id}".`);
+    }
+    const store = storeFor(options);
+    const reviewStore = new ReviewStore(options.dataDir ?? store.dataRoot());
+    const note = withdrawOptions.reason?.trim();
+    const outcome: MemoryResult<ReviewItem> = await store.withTransactionLock(
+      options.projectKey,
+      async () => {
+        const recovery = await recoverUnlocked(options, store);
+        if (!recovery.ok) return recovery;
+        return reviewStore.withProjectLock(options.projectKey, async () => {
+          const existingReview = await reviewStore.get(options.projectKey, id);
+          const bundle = await store.get(options.projectKey, id);
+          const now = (options.now ?? (() => new Date()))().toISOString();
+          const decision = {
+            outcome: "withdrawn" as const,
+            ...(note === undefined || note === "" ? {} : { note }),
+            at: now,
+            by: "dream" as const,
+          };
+          if (bundle === undefined) {
+            if (existingReview === undefined) {
+              return failure(
+                "E_NO_BUNDLE",
+                `No active proposal bundle "${id}" exists for this project.`,
+              );
+            }
+            if (existingReview.source.kind !== "dream") {
+              return failure(
+                "E_INVALID",
+                `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
+              );
+            }
+            if (existingReview.decision !== undefined || existingReview.status !== "pending") {
+              return failure(
+                "E_STALE",
+                `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be withdrawn.`,
+              );
+            }
+            return reviewStore.recordDecision(options.projectKey, id, decision);
+          }
+          if (bundle.status !== "pending") {
+            return failure(
+              "E_STALE",
+              `Proposal bundle "${id}" is already ${bundle.status} and cannot be withdrawn.`,
+            );
+          }
+          if (existingReview !== undefined) {
+            if (existingReview.source.kind !== "dream") {
+              return failure(
+                "E_INVALID",
+                `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
+              );
+            }
+            if (existingReview.decision !== undefined || existingReview.status !== "pending") {
+              return failure(
+                "E_STALE",
+                `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be withdrawn.`,
+              );
+            }
+          }
+          const withdrawn = await store.markWithdrawnLocked(options.projectKey, id, now);
+          if (withdrawn === undefined) {
+            return failure(
+              "E_NO_BUNDLE",
+              `No active proposal bundle "${id}" exists for this project.`,
+            );
+          }
+          const recorded = await reviewStore.recordDecision(options.projectKey, id, decision);
+          if (!recorded.ok) {
+            return failure(
+              "E_MEMORY_UNAVAILABLE",
+              `The bundle "${id}" was withdrawn, but recording its review decision failed: ${recorded.message}`,
+            );
+          }
+          return recorded;
         });
       },
     );

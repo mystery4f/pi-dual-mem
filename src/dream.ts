@@ -99,6 +99,7 @@ export const DREAM_PROPOSAL_TOOL_NAMES = {
   proposeMove: "dream_propose_move",
   proposeCreateDomain: "dream_propose_create_domain",
   proposeUpdateDomain: "dream_propose_update_domain",
+  withdrawProposal: "dream_withdraw_proposal",
   validateProposal: "dream_validate_proposal",
   finishDream: "dream_finish_dream",
 } as const;
@@ -587,11 +588,11 @@ export function buildDreamInstructions(): string {
     "## Memory model and placement",
     "Memory model: the global library holds cross-project facts and preferences that hold in every project on every machine; the self library holds facts about this specific project; shared domains are subject-area libraries shared across repositories.",
     `Placement rules: propose global only for universal durable preferences and conventions that hold in every project on every machine (never project-, product-, vendor- or business-line-specific subject knowledge); self (scope "domain" without a domain) for project-specific architecture, gotchas, workflows or decisions; an active shared domain for cross-project subject-area knowledge that matches its description. Defined shared domains that are inactive in this project are not listed in the run header: call ${DREAM_TOOL_NAMES.listDomains} to see every defined shared domain and its description. Inactive domains are not readable or writable proposal targets and cannot be written directly; only the user can activate them in project config. New shared domains cannot be targeted directly: stage dream_propose_create_domain in the same bundle as any entries for that new domain.`,
-    "Repository docs (README, AGENTS.md, docs, ADRs) exist to enforce the rule against memorizing documented facts.",
+    "Repository docs (README, AGENTS.md, docs, ADRs) and the LLM wiki are the canonical home for documented facts. A fact already stated in repository docs or the LLM wiki must not be kept or created as memory; memory is justified only when repository docs and the LLM wiki do not contain it. Check repository docs with dream_search_docs and dream_read_doc before proposing; dream cannot read LLM wiki content, and T0 tool captures record only tool name, outcome and path, so treat a docs or .llm-wiki tool path or an operator statement that the fact is documented as the available wiki evidence.",
     "",
     "## Tool contract",
     `Read-only investigation tools (${DREAM_TOOL_NAMES_LIST.join(", ")}) never modify memory, config, or files. Use them to check memory entries, captures, candidate history, rejections, domain catalog, window boundary, deterministic findings and repository docs before proposing.`,
-    `Pending-only proposal tools (${DREAM_PROPOSAL_TOOL_NAMES_LIST.join(", ")}) only stage pending transactional bundles; they never apply memory or config changes directly, and user confirmation remains the only apply path.`,
+    `Pending-only proposal tools (${DREAM_PROPOSAL_TOOL_NAMES_LIST.join(", ")}) stage or withdraw pending transactional bundles; they never apply memory or config changes directly, and user confirmation remains the only apply path.`,
     "Group related operations by passing the same bundle name and summary; keep unrelated proposals in separate bundles.",
     "",
     "## Workflow",
@@ -599,6 +600,7 @@ export function buildDreamInstructions(): string {
     "- Call dream_project_context when unsure about the project, active domains, window boundary or deterministic findings (duplicates, similar, never-used, stale, over-budget).",
     "- Browse memory libraries with dream_search_memories; omit query and filters to page the memory library index. List and search results return metadata only; read the full body with dream_read_memory before rewriting, merging, or deleting an entry.",
     "- T0 captures: dream_search_captures defaults to the frozen scan window for this round; pass scope=history only when older captures outside the window are needed. Search results carry bounded previews; call dream_read_capture with the record id for full text before relying on a truncated capture.",
+    "- Before staging a new-entry upsert, call dream_search_docs with its key terms; if the fact is already documented in repository docs, skip it. If a staged or persisted pending bundle is now documented (repository docs, a T0 docs/wiki capture path, or the operator's statement), call dream_withdraw_proposal for the whole bundle instead of finishing or waiting for review.",
     "- Proactively check duplicate and similar entries, never-used, stale and over-budget findings, contradictions or outdated entries, capture evidence, and shared-domain descriptions.",
     "- Stage proposals for evidence-backed findings with dream_propose_* using the same bundle name, call dream_validate_proposal once before finishing, then call dream_finish_dream with the final report. When returning report-only, state in the report what you checked and why nothing qualified.",
     "- You have a limited number of tool turns: batch calls per turn, stop reading when the evidence is sufficient, do not re-read the same data, and call dream_finish_dream promptly.",
@@ -618,7 +620,8 @@ export function buildDreamInstructions(): string {
     "- Rewrite or update an existing entry when its durable behavior, rule, or decision changed, or when its content is unclear, duplicated, or too long; never for a doc path, commit, or status change alone.",
     "- Curate existing memory: merge duplicate or overlapping entries into one entry with dream_propose_merge; rewrite an existing entry in place with dream_propose_upsert using its exact scope, domain and name; delete obsolete entries with dream_propose_delete.",
     "- Merge and rewrite proposals are grounded in the existing entries they replace, not in T0 captures; carry every durable fact from the merged entries into the merged content and name the merged entries in reason. Merged and rewritten entry fields must also pass the new-session test: strip session dates and evidence narratives while keeping every durable fact.",
-    "- Do not delete an entry only because it is unused or stale; delete only duplicates, obsolete facts, or content already stated in repository docs.",
+    "- Do not delete an entry only because it is unused or stale; delete only duplicates, obsolete facts, or content already stated in repository docs or the LLM wiki.",
+    "- A fact already documented in repository docs or the LLM wiki must not be created or kept as memory. When a dream proposal is superseded by documentation, withdraw the whole bundle with dream_withdraw_proposal: bundle=<staged bundle name> drops a staged bundle before finish, id=<pending bundle id> withdraws a persisted pending bundle from an earlier round. Withdrawal records decision outcome withdrawn (distinct from user rejection and policy refusal) and never feeds rejection fingerprints; never use withdrawal to imitate a user rejection.",
     "- Provisional candidates already in the pool (pending or refused) are visible through dream_list_candidates; do not propose the same signature again. Refused candidates are negative examples: do not propose the same or a near-identical update again, especially status or changelog updates.",
     "- Recent user rejections and policy refusals are visible through dream_list_candidates as negative examples: user-rejected means the user declined the proposal; policy-refused means validation or safety blocked it. Do not repeat their signatures or near-identical proposals; only adjust when the rejection note names a specific fix.",
     "",
@@ -1926,9 +1929,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       candidateSummaryWindow,
     );
     const candidates = await provisionalStore.listActive(options.projectKey);
-    const proposalBundles: readonly ProposalBundle[] = await new BundleStore(config.dataDir)
-      .listActive(options.projectKey)
-      .catch(() => []);
+    const proposalBundles: readonly ProposalBundle[] = (
+      await new BundleStore(config.dataDir).listActive(options.projectKey).catch(() => [])
+    ).filter((bundle) => bundle.status !== "withdrawn");
     let recentRejections: readonly RejectionFeedback[] = [];
     try {
       recentRejections = await new ReviewStore(config.dataDir).recentRejections(options.projectKey);

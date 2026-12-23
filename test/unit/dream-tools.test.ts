@@ -36,6 +36,7 @@ import {
   MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
 } from "../../src/dream-tools.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
+import { type ReviewItem, reviewOperationFromBundle } from "../../src/review-store.js";
 
 const entry = (overrides: Partial<DreamEntrySnapshot> = {}): DreamEntrySnapshot => ({
   location: "global",
@@ -213,6 +214,8 @@ function fakeProposalService() {
   const validated: BundleProposalInput[] = [];
   const created: BundleProposalInput[] = [];
   let failWith: { code: "E_CONFLICT"; message: string } | undefined;
+  let failWithdraw: { code: "E_STALE"; message: string } | undefined;
+  const withdrawn: { id: string; reason?: string }[] = [];
   const normalize = (input: BundleProposalInput): BundleOperation[] =>
     input.operations.map(
       (operation) => ({ ...operation, baseline: "test-baseline" }) as BundleOperation,
@@ -239,16 +242,58 @@ function fakeProposalService() {
       };
       return { ok: true, value: bundle };
     },
+    async withdraw(id, options) {
+      withdrawn.push({
+        id,
+        ...(options?.reason === undefined ? {} : { reason: options.reason }),
+      });
+      if (failWithdraw !== undefined) return { ok: false, ...failWithdraw };
+      const item: ReviewItem = {
+        schema: 2,
+        id,
+        projectKey: "project-key",
+        kind: "bundle",
+        revision: "withdrawn",
+        signature: "test-signature",
+        title: "Withdrawn bundle",
+        summary: "Withdrawn bundle",
+        source: { kind: "dream" },
+        createdAt: "2026-12-17T00:00:00.000Z",
+        updatedAt: "2026-12-17T00:00:00.000Z",
+        operations: [
+          reviewOperationFromBundle({
+            action: "delete",
+            scope: "global",
+            name: "pnpm",
+            baseline: "absent",
+          }),
+        ],
+        status: "withdrawn",
+        decision: {
+          outcome: "withdrawn",
+          at: "2026-12-17T00:00:00.000Z",
+          by: "dream",
+        },
+      };
+      return { ok: true, value: item };
+    },
   };
   return {
     service,
     validated,
     created,
+    withdrawn,
     failNext(message: string) {
       failWith = { code: "E_CONFLICT", message };
     },
     clearFailure() {
       failWith = undefined;
+    },
+    failWithdraw(message: string) {
+      failWithdraw = { code: "E_STALE", message };
+    },
+    clearWithdrawFailure() {
+      failWithdraw = undefined;
     },
   };
 }
@@ -266,7 +311,7 @@ describe("dream investigation tools", () => {
     expect(extension.name).toBe("pi-dual-mem-dream");
     const names = list.map((tool) => tool.name);
     expect(names).toEqual([...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]);
-    expect(names).toHaveLength(19);
+    expect(names).toHaveLength(20);
     expect(new Set(names).size).toBe(names.length);
   });
 
@@ -1214,5 +1259,195 @@ describe("dream investigation tools", () => {
     expect(finish.isError).toBeUndefined();
     expect(textOf(finish)).toContain("Pending proposal bundles (3)");
     expect(fake.created).toHaveLength(3);
+  });
+
+  it("withdraws a whole staged bundle without saving it", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    const runtimeUpsert = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs.",
+      bundle: "runtime",
+      summary: "Runtime preferences",
+    });
+    expect(runtimeUpsert.isError).toBeUndefined();
+    const runtimeDelete = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeDelete, {
+      scope: "global",
+      name: "yarn",
+      bundle: "runtime",
+    });
+    expect(runtimeDelete.isError).toBeUndefined();
+    const other = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "vitest",
+      description: "use vitest",
+      content: "Always use vitest for tests.",
+      bundle: "other",
+      summary: "Test tooling",
+    });
+    expect(other.isError).toBeUndefined();
+
+    const missingArgs = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {});
+    expect(missingArgs.isError).toBe(true);
+    expect(textOf(missingArgs)).toContain("exactly one of bundle");
+    const bothArgs = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {
+      bundle: "runtime",
+      id: "bundle-pending-1",
+    });
+    expect(bothArgs.isError).toBe(true);
+    const unknown = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, { bundle: "missing" });
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toContain('No staged bundle named "missing"');
+
+    const withdrawn = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {
+      bundle: "runtime",
+      reason: "now documented",
+    });
+    expect(withdrawn.isError).toBeUndefined();
+    expect(textOf(withdrawn)).toContain(
+      'Withdrew staged proposal bundle "runtime" (2 operation(s))',
+    );
+    expect(state.run?.groups.has("runtime")).toBe(false);
+    expect(state.run?.groups.has("other")).toBe(true);
+
+    const validated = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validated.isError).toBeUndefined();
+    expect(textOf(validated)).toContain('bundle "other"');
+    expect(textOf(validated)).not.toContain('bundle "runtime"');
+
+    const finished = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, { report: "Done." });
+    expect(finished.isError).toBeUndefined();
+    expect(fake.created).toHaveLength(1);
+    expect(fake.created[0]?.summary).toBe("Test tooling");
+
+    const afterFinish = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {
+      bundle: "other",
+    });
+    expect(afterFinish.isError).toBe(true);
+    expect(textOf(afterFinish)).toContain("already finished");
+  });
+
+  it("withdraws a persisted pending bundle by id through the proposal service", async () => {
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input(),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+    const withdrawn = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {
+      id: "bundle-pending-1",
+      reason: "documented in docs/adr/0062",
+    });
+    expect(withdrawn.isError).toBeUndefined();
+    expect(textOf(withdrawn)).toContain(
+      'Withdrew pending proposal bundle "bundle-pending-1" (1 operation(s))',
+    );
+    expect(fake.withdrawn).toEqual([
+      { id: "bundle-pending-1", reason: "documented in docs/adr/0062" },
+    ]);
+
+    fake.failWithdraw("Review item already has decision confirmed and cannot be withdrawn.");
+    const refused = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {
+      id: "bundle-pending-2",
+    });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("Withdraw refused [E_STALE]");
+    expect(textOf(refused)).toContain("already has decision confirmed");
+    fake.clearWithdrawFailure();
+  });
+
+  it("refuses documented duplicate proposals and lets the model withdraw a now-documented staged bundle", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-documented-"));
+    roots.push(root);
+    await mkdir(join(root, "docs"), { recursive: true });
+    const documentedFact =
+      "Pending review cards must show one accent color and never color-code scopes or actions.";
+    await writeFile(join(root, "docs", "adr-doc.md"), `# ADR\n\n${documentedFact}\n`, "utf8");
+    const fake = fakeProposalService();
+    const state: DreamToolState = {
+      current: input({ projectRoot: root }),
+      proposals: fake.service,
+    };
+    const run = toolRunner(state);
+
+    const duplicate = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "Pending review panel uses one accent color",
+      description: "Pending review panel color constraint",
+      content: documentedFact,
+    });
+    expect(duplicate.isError).toBe(true);
+    const duplicateText = textOf(duplicate);
+    expect(duplicateText).toContain("duplicates documented content");
+    expect(duplicateText).toContain("docs/adr-doc.md:");
+    expect(duplicateText).toContain("dream_withdraw_proposal");
+    expect(duplicateText).toContain("Nothing was staged");
+    expect(fake.created).toHaveLength(0);
+    expect(state.run?.groups.size ?? 0).toBe(0);
+
+    const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "global",
+      category: "convention",
+      name: "Run the full test suite",
+      description: "Test gate before committing",
+      content: "Always run the full test suite before committing changes.",
+      bundle: "docs-covered",
+    });
+    expect(staged.isError).toBeUndefined();
+
+    await writeFile(
+      join(root, "docs", "adr-doc.md"),
+      "# ADR\n\nAlways run the full test suite before committing changes.\n",
+      "utf8",
+    );
+    const validated = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(validated.isError).toBe(true);
+    expect(textOf(validated)).toContain("duplicates documented content");
+    expect(textOf(validated)).toContain("dream_withdraw_proposal");
+
+    const blockedFinish = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Report.",
+    });
+    expect(blockedFinish.isError).toBe(true);
+    expect(textOf(blockedFinish)).toContain("Cannot finish dream");
+    expect(fake.created).toHaveLength(0);
+
+    const withdrawn = await run(DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal, {
+      bundle: "docs-covered",
+      reason: "documented in docs/adr-doc.md",
+    });
+    expect(withdrawn.isError).toBeUndefined();
+    const reportOnly = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Everything proposed was documented; nothing to save.",
+    });
+    expect(reportOnly.isError).toBeUndefined();
+    expect(textOf(reportOnly)).toContain("No proposal bundles were staged.");
+  });
+
+  it("does not read project .llm-wiki content through dream_search_docs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-wiki-"));
+    roots.push(root);
+    await mkdir(join(root, ".llm-wiki", "wiki"), { recursive: true });
+    await writeFile(
+      join(root, ".llm-wiki", "wiki", "page.md"),
+      "# Wiki\nuniquewikionlytoken\n",
+      "utf8",
+    );
+    const result = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { query: "uniquewikionlytoken" },
+      input({ projectRoot: root }),
+    );
+    expect(textOf(result)).toContain("total=0");
+    expect(textOf(result)).not.toContain("uniquewikionlytoken");
   });
 });

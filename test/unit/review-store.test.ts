@@ -671,4 +671,109 @@ describe("ReviewStore", () => {
       ["dream-sync-archive", "applied"],
     ]);
   });
+
+  it("withdraws a dream pending item with an immutable withdrawn decision and no rejection feedback", async () => {
+    const store = new ReviewStore(await makeDataDir());
+    await store.savePending(
+      PROJECT_KEY,
+      makeItem({ id: "dream-withdraw", signature: "sig-withdraw" }),
+    );
+
+    const withdrawn = await store.withdrawPending(PROJECT_KEY, "dream-withdraw", {
+      at: "2026-12-17T05:00:00.000Z",
+      note: "documented in docs/adr/0062",
+    });
+    expect(withdrawn.ok).toBe(true);
+    if (!withdrawn.ok) return;
+    expect(withdrawn.value.status).toBe("withdrawn");
+    expect(withdrawn.value.decision).toEqual({
+      outcome: "withdrawn",
+      note: "documented in docs/adr/0062",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "dream",
+    });
+    expect(await store.listPending(PROJECT_KEY)).toEqual([]);
+    expect((await store.listHistory(PROJECT_KEY)).map((item) => [item.id, item.status])).toEqual([
+      ["dream-withdraw", "withdrawn"],
+    ]);
+    expect(await store.recentRejections(PROJECT_KEY)).toEqual([]);
+
+    const second = await store.withdrawPending(PROJECT_KEY, "dream-withdraw");
+    expect(second.ok).toBe(false);
+    if (!second.ok) expect(second.code).toBe("E_STALE");
+    const rejectedAfter = await store.recordDecision(PROJECT_KEY, "dream-withdraw", {
+      outcome: "rejected",
+      at: "2026-12-17T06:00:00.000Z",
+      by: "user",
+    });
+    expect(rejectedAfter.ok).toBe(false);
+    if (!rejectedAfter.ok) expect(rejectedAfter.code).toBe("E_STALE");
+  });
+
+  it("limits withdrawal to dream-source pending items and keeps actors separated", async () => {
+    const store = new ReviewStore(await makeDataDir());
+    await store.savePending(
+      PROJECT_KEY,
+      makeItem({ id: "heuristic-pending", source: { kind: "heuristic" } }),
+    );
+    const foreign = await store.withdrawPending(PROJECT_KEY, "heuristic-pending");
+    expect(foreign.ok).toBe(false);
+    if (!foreign.ok) {
+      expect(foreign.code).toBe("E_INVALID");
+      expect(foreign.message).toContain("dream");
+    }
+    const forced = await store.recordDecision(PROJECT_KEY, "heuristic-pending", {
+      outcome: "withdrawn",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "dream",
+    });
+    expect(forced.ok).toBe(false);
+    if (!forced.ok) expect(forced.code).toBe("E_INVALID");
+    expect((await store.get(PROJECT_KEY, "heuristic-pending"))?.status).toBe("pending");
+
+    await store.savePending(PROJECT_KEY, makeItem({ id: "dream-actor", signature: "sig-actor" }));
+    const wrongActor = await store.recordDecision(PROJECT_KEY, "dream-actor", {
+      outcome: "withdrawn",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "user",
+    });
+    expect(wrongActor.ok).toBe(false);
+    if (!wrongActor.ok) expect(wrongActor.code).toBe("E_INVALID");
+    const wrongDream = await store.recordDecision(PROJECT_KEY, "dream-actor", {
+      outcome: "rejected",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "dream",
+    });
+    expect(wrongDream.ok).toBe(false);
+    if (!wrongDream.ok) expect(wrongDream.code).toBe("E_INVALID");
+    expect((await store.get(PROJECT_KEY, "dream-actor"))?.status).toBe("pending");
+  });
+
+  it("maps a legacy withdrawn proposal bundle into history on sync", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "bundles", "active"), { recursive: true });
+    await writeFile(
+      join(base, "bundles", "active", "legacy-withdrawn.json"),
+      JSON.stringify(
+        legacyBundle({
+          id: "legacy-withdrawn",
+          status: "withdrawn",
+          updatedAt: "2026-12-17T07:00:00.000Z",
+        }),
+      ),
+      "utf8",
+    );
+    const store = new ReviewStore(dataDir);
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.pending).toEqual([]);
+    expect(
+      listing.history.map((item) => [
+        item.id,
+        item.status,
+        item.decision?.outcome,
+        item.decision?.by,
+      ]),
+    ).toEqual([["legacy-withdrawn", "withdrawn", "withdrawn", "dream"]]);
+  });
 });
