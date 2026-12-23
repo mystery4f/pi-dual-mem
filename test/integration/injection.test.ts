@@ -154,6 +154,7 @@ describe("global memory injection", () => {
     expect(sections["dual-mem-profile"]).not.toContain("full text: dual_mem_read");
     expect(sections["dual-mem-guidance"]).toContain(PROFILE_ADMISSION_RULE);
     expect(sections["dual-mem-guidance"]).not.toContain("never logs of single events");
+    expect(sections["dual-mem-guidance"]).toContain("body <= 2000 characters");
     expect(Object.keys(sections).indexOf("dual-mem-profile")).toBeLessThan(
       Object.keys(sections).indexOf("dual-mem-global"),
     );
