@@ -5,11 +5,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { atomicWrite, renameWithRetry, withFileLock } from "../../src/file-lock.js";
+import { MemoryLockTimeoutError, withLock } from "../../src/store.js";
 
 function fsError(code: string): NodeJS.ErrnoException {
   const error = new Error(code) as NodeJS.ErrnoException;
@@ -94,6 +95,7 @@ describe("withFileLock mkdir retries", () => {
           calls.push(path);
           const outcome = outcomes[calls.length - 1];
           if (outcome !== undefined) throw outcome;
+          await mkdir(path, { recursive: true });
         },
       },
     );
@@ -161,6 +163,246 @@ describe("atomicWrite", () => {
       await atomicWrite(path, "new content");
       expect(await readFile(path, "utf8")).toBe("new content");
       expect((await readdir(root)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+function sleep(milliseconds: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+}
+
+async function tokenAt(path: string): Promise<string> {
+  const parsed = JSON.parse(await readFile(path, "utf8")) as { token?: unknown };
+  return String(parsed.token);
+}
+
+describe("withLock owner token", () => {
+  it("keeps the lock while the holder is heartbeating", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      let heldToken = "";
+      const holder = withLock(
+        lockPath,
+        async () => {
+          heldToken = await tokenAt(lockPath);
+          await sleep(160);
+        },
+        { staleMs: 40, waitMs: 1_000, heartbeatMs: 10 },
+      );
+      await sleep(60);
+      await expect(
+        withLock(lockPath, async () => {}, { staleMs: 40, waitMs: 80, heartbeatMs: 10 }),
+      ).rejects.toBeInstanceOf(MemoryLockTimeoutError);
+      expect(await tokenAt(lockPath)).toBe(heldToken);
+      await holder;
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("takes over a lock left behind by a crashed holder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      await writeFile(lockPath, `${JSON.stringify({ token: "dead", pid: 1 })}\n`, "utf8");
+      const past = new Date(Date.now() - 60_000);
+      await utimes(lockPath, past, past);
+      let ran = false;
+      await withLock(
+        lockPath,
+        async () => {
+          ran = true;
+        },
+        { staleMs: 50, waitMs: 1_000, heartbeatMs: 20 },
+      );
+      expect(ran).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not delete a lock another holder acquired after the original was removed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      let releaseA: () => void = () => {};
+      const gateA = new Promise<void>((resolve) => {
+        releaseA = resolve;
+      });
+      let startedA: () => void = () => {};
+      const aStarted = new Promise<void>((resolve) => {
+        startedA = resolve;
+      });
+      const holderA = withLock(
+        lockPath,
+        async () => {
+          startedA();
+          await gateA;
+        },
+        { staleMs: 60_000, waitMs: 1_000, heartbeatMs: 10 },
+      );
+      await aStarted;
+      await rm(lockPath, { force: true });
+      let releaseB: () => void = () => {};
+      const gateB = new Promise<void>((resolve) => {
+        releaseB = resolve;
+      });
+      let tokenB = "";
+      let startedB: () => void = () => {};
+      const bStarted = new Promise<void>((resolve) => {
+        startedB = resolve;
+      });
+      const holderB = withLock(
+        lockPath,
+        async () => {
+          tokenB = await tokenAt(lockPath);
+          startedB();
+          await gateB;
+        },
+        { staleMs: 60_000, waitMs: 1_000, heartbeatMs: 10 },
+      );
+      await bStarted;
+      releaseA();
+      await holderA;
+      expect(await tokenAt(lockPath)).toBe(tokenB);
+      releaseB();
+      await holderB;
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a tokenless legacy lock as another owner's lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      await writeFile(lockPath, "other-process\n", "utf8");
+      await expect(
+        withLock(lockPath, async () => "ran", { staleMs: 60_000, waitMs: 80 }),
+      ).rejects.toThrow(/Another session is writing/);
+      expect(await readFile(lockPath, "utf8")).toBe("other-process\n");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("withFileLock owner token", () => {
+  it("keeps the lock directory while the holder is heartbeating", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "dream.lock");
+      let heldToken = "";
+      const holder = withFileLock(
+        lockPath,
+        async () => {
+          heldToken = await tokenAt(join(lockPath, "owner.json"));
+          await sleep(160);
+        },
+        { staleMs: 40, timeoutMs: 1_000, heartbeatMs: 10, retryMs: 5 },
+      );
+      await sleep(60);
+      await expect(
+        withFileLock(lockPath, async () => {}, {
+          staleMs: 40,
+          timeoutMs: 80,
+          heartbeatMs: 10,
+          retryMs: 5,
+        }),
+      ).rejects.toThrow("Timed out waiting for file lock");
+      expect(await tokenAt(join(lockPath, "owner.json"))).toBe(heldToken);
+      await holder;
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("takes over a directory lock left behind by a crashed holder", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "dream.lock");
+      await mkdir(lockPath, { recursive: true });
+      await writeFile(join(lockPath, "owner.json"), '{"token":"dead"}\n', "utf8");
+      const past = new Date(Date.now() - 60_000);
+      await utimes(lockPath, past, past);
+      let ran = false;
+      await withFileLock(
+        lockPath,
+        async () => {
+          ran = true;
+        },
+        { staleMs: 50, timeoutMs: 1_000, heartbeatMs: 20, retryMs: 5 },
+      );
+      expect(ran).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not delete a directory lock another holder acquired after the original was removed", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "dream.lock");
+      let releaseA: () => void = () => {};
+      const gateA = new Promise<void>((resolve) => {
+        releaseA = resolve;
+      });
+      let startedA: () => void = () => {};
+      const aStarted = new Promise<void>((resolve) => {
+        startedA = resolve;
+      });
+      const holderA = withFileLock(
+        lockPath,
+        async () => {
+          startedA();
+          await gateA;
+        },
+        { staleMs: 60_000, timeoutMs: 1_000, heartbeatMs: 10, retryMs: 5 },
+      );
+      await aStarted;
+      await rm(lockPath, { recursive: true, force: true });
+      let releaseB: () => void = () => {};
+      const gateB = new Promise<void>((resolve) => {
+        releaseB = resolve;
+      });
+      let tokenB = "";
+      let startedB: () => void = () => {};
+      const bStarted = new Promise<void>((resolve) => {
+        startedB = resolve;
+      });
+      const holderB = withFileLock(
+        lockPath,
+        async () => {
+          tokenB = await tokenAt(join(lockPath, "owner.json"));
+          startedB();
+          await gateB;
+        },
+        { staleMs: 60_000, timeoutMs: 1_000, heartbeatMs: 10, retryMs: 5 },
+      );
+      await bStarted;
+      releaseA();
+      await holderA;
+      expect(await tokenAt(join(lockPath, "owner.json"))).toBe(tokenB);
+      releaseB();
+      await holderB;
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("treats a tokenless legacy owner file as another owner's lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "dream.lock");
+      await mkdir(lockPath, { recursive: true });
+      await writeFile(join(lockPath, "owner.json"), "other-process\n", "utf8");
+      await expect(
+        withFileLock(lockPath, async () => "ran", { staleMs: 60_000, timeoutMs: 80 }),
+      ).rejects.toThrow("Timed out waiting for file lock");
+      expect(await readFile(join(lockPath, "owner.json"), "utf8")).toBe("other-process\n");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

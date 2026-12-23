@@ -5,8 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, open, rm, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { withOwnerTokenLock } from "./file-lock.js";
 
 export const LOCK_WAIT_MS = 2_000;
 export const LOCK_STALE_MS = 10_000;
@@ -59,66 +58,23 @@ export function failure(code: MemoryFailureCode, message: string): MemoryFailure
   return { ok: false, code, message };
 }
 
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
-}
-
 export interface LockOptions {
   readonly waitMs?: number;
   readonly staleMs?: number;
+  /** Test seam for heartbeat timing; defaults to one third of the stale window. */
+  readonly heartbeatMs?: number;
 }
-
 export async function withLock<T>(
   lockPath: string,
   work: () => Promise<T>,
   options: LockOptions = {},
 ): Promise<T> {
-  try {
-    await mkdir(dirname(lockPath), { recursive: true });
-  } catch (error) {
-    throw new MemoryUnavailableError(lockPath, error);
-  }
-  const waitMs = options.waitMs ?? LOCK_WAIT_MS;
-  const staleMs = options.staleMs ?? LOCK_STALE_MS;
-  const deadline = Date.now() + waitMs;
-  let handle: Awaited<ReturnType<typeof open>> | undefined;
-  while (handle === undefined) {
-    try {
-      handle = await open(lockPath, "wx");
-      await handle.writeFile(
-        `${process.pid}
-${Date.now()}
-`,
-        "utf8",
-      );
-    } catch (error) {
-      if (handle !== undefined) {
-        await handle.close().catch(() => {});
-        await rm(lockPath, { force: true }).catch(() => {});
-        handle = undefined;
-      }
-      if (errorCode(error) !== "EEXIST") {
-        throw new MemoryUnavailableError(lockPath, error);
-      }
-      const lockStat = await stat(lockPath).catch(() => undefined);
-      if (lockStat && Date.now() - lockStat.mtimeMs > staleMs) {
-        await rm(lockPath, { force: true }).catch(() => {});
-        continue;
-      }
-      if (Date.now() >= deadline) throw new MemoryLockTimeoutError(lockPath);
-      await sleep(50);
-    }
-  }
-  try {
-    return await work();
-  } finally {
-    await handle.close().catch(() => {});
-    await rm(lockPath, { force: true }).catch(() => {});
-  }
-}
-
-function sleep(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+  return withOwnerTokenLock(lockPath, work, {
+    kind: "file",
+    waitMs: options.waitMs ?? LOCK_WAIT_MS,
+    staleMs: options.staleMs ?? LOCK_STALE_MS,
+    heartbeatMs: options.heartbeatMs,
+    onTimeout: (path) => new MemoryLockTimeoutError(path),
+    onAcquireError: (error) => new MemoryUnavailableError(lockPath, error),
+  });
 }

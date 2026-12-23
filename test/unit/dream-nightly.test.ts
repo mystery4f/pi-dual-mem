@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -23,6 +23,7 @@ import {
   parseNightlyTime,
   planNightlyTick,
 } from "../../src/dream-nightly.js";
+import { withFileLock } from "../../src/file-lock.js";
 
 const roots: string[] = [];
 
@@ -499,5 +500,21 @@ describe("NightlyDreamScheduler", () => {
       nextRunKind: "nightly",
     });
     expect(state?.lastSuccessAt).toBeUndefined();
+  });
+});
+
+describe("withFileLock timeout", () => {
+  it("reports the lock path when another owner keeps the lock directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-nightly-lock-"));
+    try {
+      const lockPath = join(root, "dream-nightly.lock");
+      await mkdir(lockPath, { recursive: true });
+      await writeFile(join(lockPath, "owner.json"), '{"token":"other"}\n', "utf8");
+      await expect(
+        withFileLock(lockPath, async () => {}, { timeoutMs: 50, staleMs: 60_000 }),
+      ).rejects.toThrow(`Timed out waiting for file lock ${lockPath}.`);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

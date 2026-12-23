@@ -18,6 +18,7 @@ import {
 } from "../../src/pending-bundles.js";
 import type { ProvisionalStore } from "../../src/provisional-store.js";
 import type { QuarantineStore } from "../../src/quarantine.js";
+import { MemoryLockTimeoutError, withLock } from "../../src/store.js";
 
 const roots: string[] = [];
 
@@ -289,5 +290,23 @@ describe("pending bundle helpers", () => {
     expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([
       ["bundle-withdrawn", "withdrawn"],
     ]);
+  });
+  it("maps an E_LOCK_TIMEOUT error from another session to the busy state", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
+    roots.push(root);
+    const lockPath = join(root, "entries.lock");
+    await writeFile(lockPath, "other-process\n", "utf8");
+    let failure: unknown;
+    try {
+      await withLock(lockPath, async () => "ran", { waitMs: 50, staleMs: 60_000 });
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(MemoryLockTimeoutError);
+    const lockError = failure as MemoryLockTimeoutError;
+    expect(lockError.message).toContain("Another session is writing");
+    expect(
+      bundleFailureState({ ok: false, code: lockError.code, message: lockError.message }),
+    ).toBe("busy");
   });
 });
