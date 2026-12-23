@@ -8,6 +8,7 @@
 - [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
 - [[sources/aihead-hc-worker-must-report-to-parent]] — aihead hc worker must be told to hc send parent *(created: 2026-12-22)*
 - [[sources/context-mode-folds-codemode-large-output]] — context-mode folds bash and codemode output over ~4KB *(created: 2026-12-22)*
+- [[sources/dream-duplicate-gate-blind-to-user-instruction-files]] — Dream duplicate gate blind to user instruction files *(created: 2026-12-23)*
 - [[sources/git-push-gh-credential-helper-stale-path]] — git push 失败：gh credential helper 指向旧 mise 路径 *(created: 2026-12-18)*
 - [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
@@ -87,6 +88,7 @@
 - [[sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符]] — Observation: user-persona 画像文档改为白话短摘要（注入 206 字符） *(created: 2026-12-23)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
+- [[sources/pi-core-section-tags-no-attributes]] — pi core builds custom section tags itself; no tag attributes *(created: 2026-12-23)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
 - [[sources/pi-dual-mem-candidate-concurrency-lock]] — pi-dual-mem 候选并发锁与 Dream 快照跳过 *(created: 2026-12-18)*
 - [[sources/pi-dual-mem-command-removal-touchpoints]] — pi-dual-mem 移除 CLI 子命令的连带触点 *(created: 2026-12-18)*
@@ -98,6 +100,7 @@
 - [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
+- [[sources/profile-library-describes-person-not-workflow]] — Profile library describes the person, not operational workflow *(created: 2026-12-23)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
 
 ## Synthesiss
@@ -107,4 +110,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T15:23:43.421Z* | *Total pages: 98*
+*Last updated: 2026-12-23T15:45:35.763Z* | *Total pages: 101*

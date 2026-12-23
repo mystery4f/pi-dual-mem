@@ -299,3 +299,12 @@
 ## [2026-12-23T15:23:43.394Z] observe
 - slug: "obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072", title: "Profile document capped at 2,000 characters (ADR-0072)", relevance: "high"
 
+## [2026-12-23T15:45:35.729Z] retro
+- slug: "pi-core-section-tags-no-attributes", title: "pi core builds custom section tags itself; no tag attributes", category: "pi-plugin"
+
+## [2026-12-23T15:45:35.733Z] retro
+- slug: "dream-duplicate-gate-blind-to-user-instruction-files", title: "Dream duplicate gate blind to user instruction files", category: "design"
+
+## [2026-12-23T15:45:35.735Z] retro
+- slug: "profile-library-describes-person-not-workflow", title: "Profile library describes the person, not operational workflow", category: "design"
+

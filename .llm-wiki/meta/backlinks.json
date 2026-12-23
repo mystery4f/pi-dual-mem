@@ -3,6 +3,7 @@
   "sources/agent-shell-multiline-via-script-file": [],
   "sources/aihead-hc-worker-must-report-to-parent": [],
   "sources/context-mode-folds-codemode-large-output": [],
+  "sources/dream-duplicate-gate-blind-to-user-instruction-files": [],
   "sources/git-push-gh-credential-helper-stale-path": [],
   "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
@@ -125,6 +126,7 @@
     "sources/old-memory-plugins-background-not-daemon",
     "sources/pi-dual-mem-model-collector-config-and-process"
   ],
+  "sources/pi-core-section-tags-no-attributes": [],
   "sources/pi-dual-mem-budget-keys-truth": [],
   "sources/pi-dual-mem-candidate-concurrency-lock": [],
   "sources/pi-dual-mem-command-removal-touchpoints": [],
@@ -139,6 +141,7 @@
   "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],
   "sources/pre-commit-cannot-verify-split-commits": [],
+  "sources/profile-library-describes-person-not-workflow": [],
   "sources/prompt-injection-verify-on-the-wire": [],
   "syntheses/pi-dual-mem-勘察现有记忆插件与宿主接口": [],
   "syntheses/pi-dual-mem-评审-v1-处理清单共识版": [],

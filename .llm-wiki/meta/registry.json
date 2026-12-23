@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T15:23:43.421Z",
+  "last_updated": "2026-12-23T15:45:35.763Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -36,6 +36,15 @@
       "slug": "context-mode-folds-codemode-large-output",
       "created": "2026-12-22",
       "updated": "2026-12-22"
+    },
+    "sources/dream-duplicate-gate-blind-to-user-instruction-files": {
+      "type": "source",
+      "title": "Dream duplicate gate blind to user instruction files",
+      "category": "design",
+      "status": "insight",
+      "slug": "dream-duplicate-gate-blind-to-user-instruction-files",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
     },
     "sources/git-push-gh-credential-helper-stale-path": {
       "type": "source",
@@ -1354,6 +1363,15 @@
       "created": "2026-12-16",
       "updated": "2026-12-16"
     },
+    "sources/pi-core-section-tags-no-attributes": {
+      "type": "source",
+      "title": "pi core builds custom section tags itself; no tag attributes",
+      "category": "pi-plugin",
+      "status": "insight",
+      "slug": "pi-core-section-tags-no-attributes",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
     "sources/pi-dual-mem-budget-keys-truth": {
       "type": "source",
       "title": "pi-dual-mem 四个预算键中三个从未生效",
@@ -1452,6 +1470,15 @@
       "slug": "pre-commit-cannot-verify-split-commits",
       "created": "2026-12-14",
       "updated": "2026-12-14"
+    },
+    "sources/profile-library-describes-person-not-workflow": {
+      "type": "source",
+      "title": "Profile library describes the person, not operational workflow",
+      "category": "design",
+      "status": "insight",
+      "slug": "profile-library-describes-person-not-workflow",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
     },
     "sources/prompt-injection-verify-on-the-wire": {
       "type": "source",

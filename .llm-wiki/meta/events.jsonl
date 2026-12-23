@@ -97,3 +97,6 @@
 {"slug":"obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071","title":"Profile injection renders full persona document (ADR-0071)","relevance":"high","timestamp":"2026-12-23T15:06:05.431Z","kind":"observe"}
 {"slug":"obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree","title":"aihead core work has no worktree flag; create a git worktree and pass --cwd","relevance":"medium","timestamp":"2026-12-23T15:18:45.297Z","kind":"observe"}
 {"slug":"obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072","title":"Profile document capped at 2,000 characters (ADR-0072)","relevance":"high","timestamp":"2026-12-23T15:23:43.394Z","kind":"observe"}
+{"slug":"pi-core-section-tags-no-attributes","title":"pi core builds custom section tags itself; no tag attributes","category":"pi-plugin","timestamp":"2026-12-23T15:45:35.729Z","kind":"retro"}
+{"slug":"dream-duplicate-gate-blind-to-user-instruction-files","title":"Dream duplicate gate blind to user instruction files","category":"design","timestamp":"2026-12-23T15:45:35.733Z","kind":"retro"}
+{"slug":"profile-library-describes-person-not-workflow","title":"Profile library describes the person, not operational workflow","category":"design","timestamp":"2026-12-23T15:45:35.735Z","kind":"retro"}
