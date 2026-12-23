@@ -1388,7 +1388,7 @@ describe("dream investigation tools", () => {
     expect(duplicate.isError).toBe(true);
     const duplicateText = textOf(duplicate);
     expect(duplicateText).toContain("duplicates documented content");
-    expect(duplicateText).toContain("docs/adr-doc.md:");
+    expect(duplicateText).toContain("docs/adr-doc.md:3");
     expect(duplicateText).toContain("dream_withdraw_proposal");
     expect(duplicateText).toContain("Nothing was staged");
     expect(fake.created).toHaveLength(0);

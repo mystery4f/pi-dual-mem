@@ -484,14 +484,7 @@ export class BundleStore {
     id: string,
     now = new Date().toISOString(),
   ): Promise<ProposalBundle | undefined> {
-    const existing = await this.readActivePath(this.activePath(projectKey, id));
-    if (existing === undefined || existing.status !== "pending") return undefined;
-    const refused: ProposalBundle = { ...existing, status: "refused", updatedAt: now };
-    await this.writeAtomic(
-      this.activePath(projectKey, id),
-      `${JSON.stringify(refused, null, 2)}\n`,
-    );
-    return refused;
+    return this.markStatusLocked(projectKey, id, "refused", now);
   }
 
   async markWithdrawn(
@@ -510,14 +503,23 @@ export class BundleStore {
     id: string,
     now = new Date().toISOString(),
   ): Promise<ProposalBundle | undefined> {
+    return this.markStatusLocked(projectKey, id, "withdrawn", now);
+  }
+
+  private async markStatusLocked(
+    projectKey: string,
+    id: string,
+    status: "refused" | "withdrawn",
+    now: string,
+  ): Promise<ProposalBundle | undefined> {
     const existing = await this.readActivePath(this.activePath(projectKey, id));
     if (existing === undefined || existing.status !== "pending") return undefined;
-    const withdrawn: ProposalBundle = { ...existing, status: "withdrawn", updatedAt: now };
+    const updated: ProposalBundle = { ...existing, status, updatedAt: now };
     await this.writeAtomic(
       this.activePath(projectKey, id),
-      `${JSON.stringify(withdrawn, null, 2)}\n`,
+      `${JSON.stringify(updated, null, 2)}\n`,
     );
-    return withdrawn;
+    return updated;
   }
 
   async archive(projectKey: string, id: string): Promise<boolean> {

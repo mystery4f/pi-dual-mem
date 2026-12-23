@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { BundleStore } from "../../src/bundle-store.js";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
@@ -300,5 +301,45 @@ describe("dream crash recovery", () => {
     const finalCheckpoint = await localStore.load(PROJECT_KEY);
     expect(finalCheckpoint.rounds).toBe(1);
     expect(finalCheckpoint.pendingArchive).toEqual([]);
+  });
+  it("passes withdrawn proposal bundles to the run so duplicate signatures stay refused", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const bundleStore = new BundleStore(env.dataDir);
+    const saved = await bundleStore.save(PROJECT_KEY, {
+      version: 1,
+      id: "withdrawn-bundle",
+      projectKey: PROJECT_KEY,
+      summary: "Documented gotcha",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "gotcha",
+          name: "documented-rule",
+          content: "Documented rule body.",
+          baseline: "absent",
+        },
+      ],
+      status: "pending",
+      source: "dream",
+      createdAt: "2026-12-18T00:00:00.000Z",
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    });
+    expect(saved.ok).toBe(true);
+    const withdrawn = await bundleStore.markWithdrawn(PROJECT_KEY, "withdrawn-bundle");
+    expect(withdrawn?.status).toBe("withdrawn");
+    let seen: DreamRunInput | undefined;
+    const executor: DreamExecutor = {
+      async run(dreamInput) {
+        seen = dreamInput;
+        return { report: "summary", proposals: [] };
+      },
+    };
+    const result = await env.run({ executor });
+    expect(result.ok).toBe(true);
+    expect(seen?.proposalBundles?.map((bundle) => [bundle.id, bundle.status])).toEqual([
+      ["withdrawn-bundle", "withdrawn"],
+    ]);
   });
 });

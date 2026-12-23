@@ -31,12 +31,41 @@ export interface DocumentationEntryInput {
 interface DocumentationChunk {
   readonly path: string;
   readonly line: number;
-  readonly text: string;
   readonly tokens: ReadonlySet<string>;
 }
 
 function normalizeForMatch(text: string): string {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function normalizeDocWithLineMap(docText: string): { text: string; lines: number[] } {
+  let text = "";
+  const lines: number[] = [];
+  let line = 1;
+  let pendingSpace = false;
+  for (const ch of docText) {
+    if (ch === "\n") line += 1;
+    if (/\s/.test(ch)) {
+      pendingSpace = text.length > 0;
+      continue;
+    }
+    if (pendingSpace) {
+      text += " ";
+      lines.push(line);
+      pendingSpace = false;
+    }
+    for (const lowered of ch.toLowerCase()) {
+      text += lowered;
+      lines.push(line);
+    }
+  }
+  return { text, lines };
+}
+
+function locateNormalizedPhrase(docText: string, phrase: string): number | undefined {
+  const normalized = normalizeDocWithLineMap(docText);
+  const index = normalized.text.indexOf(phrase);
+  return index < 0 ? undefined : normalized.lines[index];
 }
 
 /** Whether a project-relative path is a documentation file in the allowed scope. */
@@ -102,9 +131,7 @@ export async function collectDocFiles(root: string): Promise<string[]> {
     const realDocs = await insideRoot(root, docsDir);
     if (realDocs !== undefined) await walk(realDocs);
   }
-  return files
-    .map((full) => full)
-    .sort((left, right) => relative(root, left).localeCompare(relative(root, right)));
+  return files.sort((left, right) => relative(root, left).localeCompare(relative(root, right)));
 }
 
 function blockChunks(
@@ -120,14 +147,14 @@ function blockChunks(
     current = [];
     currentChars = 0;
     if (text === "") return;
-    chunks.push({ path: rel, line: startLine, text, tokens: new Set(searchTerms(text)) });
+    chunks.push({ path: rel, line: startLine, tokens: new Set(searchTerms(text)) });
   };
   for (const line of lines) {
     if (line.length > MAX_DOCUMENT_CHUNK_CHARS) {
       flush();
       for (let offset = 0; offset < line.length; offset += MAX_DOCUMENT_CHUNK_CHARS) {
         const text = line.slice(offset, offset + MAX_DOCUMENT_CHUNK_CHARS);
-        chunks.push({ path: rel, line: startLine, text, tokens: new Set(searchTerms(text)) });
+        chunks.push({ path: rel, line: startLine, tokens: new Set(searchTerms(text)) });
       }
       continue;
     }
@@ -195,12 +222,9 @@ export async function findDocumentedDuplicate(
     const content = await readFile(real, "utf8").catch(() => undefined);
     if (content === undefined) continue;
     const chunks = documentationChunks(rel, content);
-    const normalizedDoc = normalizeForMatch(content);
-    if (
-      normalizedContent.length >= MIN_EXACT_PHRASE_CHARS &&
-      normalizedDoc.includes(normalizedContent)
-    ) {
-      return { path: rel, line: 1, similarity: 1 };
+    if (normalizedContent.length >= MIN_EXACT_PHRASE_CHARS) {
+      const exactLine = locateNormalizedPhrase(content, normalizedContent);
+      if (exactLine !== undefined) return { path: rel, line: exactLine, similarity: 1 };
     }
     for (const chunk of chunks) {
       const similarity = similarityFor(entryTokens, chunk.tokens);

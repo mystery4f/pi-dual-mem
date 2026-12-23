@@ -1301,11 +1301,27 @@ export async function withdrawBundle(
           const existingReview = await reviewStore.get(options.projectKey, id);
           const bundle = await store.get(options.projectKey, id);
           const now = (options.now ?? (() => new Date()))().toISOString();
-          const decision = {
-            outcome: "withdrawn" as const,
-            ...(note === undefined || note === "" ? {} : { note }),
-            at: now,
-            by: "dream" as const,
+          const withdrawal = (): Promise<MemoryResult<ReviewItem>> =>
+            reviewStore.withdrawPending(options.projectKey, id, {
+              at: now,
+              ...(note === undefined || note === "" ? {} : { note }),
+            });
+          const rejectUnavailableReview = (
+            review: ReviewItem,
+          ): MemoryResult<ReviewItem> | undefined => {
+            if (review.source.kind !== "dream") {
+              return failure(
+                "E_INVALID",
+                `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
+              );
+            }
+            if (review.decision !== undefined || review.status !== "pending") {
+              return failure(
+                "E_STALE",
+                `Review item "${id}" already has decision "${review.decision?.outcome ?? review.status}" and cannot be withdrawn.`,
+              );
+            }
+            return undefined;
           };
           if (bundle === undefined) {
             if (existingReview === undefined) {
@@ -1314,19 +1330,9 @@ export async function withdrawBundle(
                 `No active proposal bundle "${id}" exists for this project.`,
               );
             }
-            if (existingReview.source.kind !== "dream") {
-              return failure(
-                "E_INVALID",
-                `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
-              );
-            }
-            if (existingReview.decision !== undefined || existingReview.status !== "pending") {
-              return failure(
-                "E_STALE",
-                `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be withdrawn.`,
-              );
-            }
-            return reviewStore.recordDecision(options.projectKey, id, decision);
+            const unavailable = rejectUnavailableReview(existingReview);
+            if (unavailable !== undefined) return unavailable;
+            return withdrawal();
           }
           if (bundle.status !== "pending") {
             return failure(
@@ -1335,18 +1341,8 @@ export async function withdrawBundle(
             );
           }
           if (existingReview !== undefined) {
-            if (existingReview.source.kind !== "dream") {
-              return failure(
-                "E_INVALID",
-                `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
-              );
-            }
-            if (existingReview.decision !== undefined || existingReview.status !== "pending") {
-              return failure(
-                "E_STALE",
-                `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be withdrawn.`,
-              );
-            }
+            const unavailable = rejectUnavailableReview(existingReview);
+            if (unavailable !== undefined) return unavailable;
           }
           const withdrawn = await store.markWithdrawnLocked(options.projectKey, id, now);
           if (withdrawn === undefined) {
@@ -1355,7 +1351,7 @@ export async function withdrawBundle(
               `No active proposal bundle "${id}" exists for this project.`,
             );
           }
-          const recorded = await reviewStore.recordDecision(options.projectKey, id, decision);
+          const recorded = await withdrawal();
           if (!recorded.ok) {
             return failure(
               "E_MEMORY_UNAVAILABLE",

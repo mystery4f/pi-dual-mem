@@ -44,6 +44,7 @@ import {
   clipCell,
   domainsOf,
   fitHeaderSegments,
+  isHistoryState,
   type Paint,
   type PaintColor,
   sanitizeCard,
@@ -1124,28 +1125,14 @@ export class PendingPanel implements Component {
         ...(legacyById.get(item.id) === undefined ? {} : { legacy: legacyById.get(item.id) }),
       };
       const card = sanitizeCard(this.cardFromReview(source));
-      if (
-        this.options.includeHistory !== true &&
-        (card.state === "applied" ||
-          card.state === "rejected" ||
-          card.state === "refused" ||
-          card.state === "withdrawn")
-      )
-        continue;
+      if (this.options.includeHistory !== true && isHistoryState(card.state)) continue;
       cards.push(card);
       seen.add(item.id);
     }
     for (const entry of this.bundlesState) {
       if (seen.has(entry.id)) continue;
       const card = sanitizeCard(this.cardFromBundleEntry(entry));
-      if (
-        this.options.includeHistory !== true &&
-        (card.state === "applied" ||
-          card.state === "rejected" ||
-          card.state === "refused" ||
-          card.state === "withdrawn")
-      )
-        continue;
+      if (this.options.includeHistory !== true && isHistoryState(card.state)) continue;
       cards.push(card);
     }
     for (const item of this.itemsState) {

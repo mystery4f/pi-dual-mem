@@ -1777,4 +1777,35 @@ describe("bundle transactions", () => {
     expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
     expect((await reviewStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
   });
+
+  it("refuses to withdraw a pending review item whose bundle was already archived", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Archived bundle review",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "archived-rule",
+          content: "Archived rule body.",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const reviewStore = new ReviewStore(env.dataDir);
+    await reviewStore.listDetailed(env.projectKey);
+    expect(await env.bundleStore.archive(env.projectKey, created.value.id)).toBe(true);
+    const refused = await withdrawBundle(env.options, created.value.id);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.code).toBe("E_STALE");
+      expect(refused.message).toContain("cannot be withdrawn");
+    }
+    expect(await reviewStore.get(env.projectKey, created.value.id)).toMatchObject({
+      status: "applied",
+      decision: { outcome: "confirmed", by: "user" },
+    });
+  });
 });
