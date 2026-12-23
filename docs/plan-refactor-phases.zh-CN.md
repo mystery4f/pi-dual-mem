@@ -111,6 +111,8 @@
 | 2.4 | 在唯一的原语里加持有者令牌、续期和核对令牌再删 | `test/unit/file-lock.test.ts` 的新用例 |
 | 2.5 | 重写 `docs/persistence-architecture.md` 及中文版的「Read, write, and corruption behavior」一节 | 只改措辞；路径不变 |
 
+阶段 2 已落地：记录在 [ADR-0065](adr/0065-one-write-path-and-owner-token-lock.md)。
+
 之前：
 
 ```

@@ -111,6 +111,8 @@ Decision to record first, in a new ADR (the next free number, 0064 today, after 
 | 2.4 | Owner token, refresh and token-checked release in the one primitive | New cases in `test/unit/file-lock.test.ts` |
 | 2.5 | Rewrite the "Read, write, and corruption behavior" section of `docs/persistence-architecture.md` and its Chinese pair | Wording only; no path changes |
 
+Phase 2 landed: recorded in [ADR-0065](adr/0065-one-write-path-and-owner-token-lock.md).
+
 Before:
 
 ```
