@@ -36,13 +36,15 @@ export function scopeBadge(scope: string): string {
   return scope
     .split("→")
     .map((part) =>
-      part === "global" || part === "all" || part.startsWith("domain:") ? part : `domain:${part}`,
+      part === "profile" || part === "global" || part === "all" || part.startsWith("domain:")
+        ? part
+        : `domain:${part}`,
     )
     .join("→");
 }
 
 function scopeColor(badge: string): ThemeColor {
-  if (badge === "global") return "accent";
+  if (badge === "profile" || badge === "global") return "accent";
   if (badge === "all") return "muted";
   return "success";
 }
@@ -54,7 +56,6 @@ const CATEGORY_COLORS: Readonly<Record<string, ThemeColor>> = {
   convention: "success",
   gotcha: "error",
   workflow: "muted",
-  "user-profile": "mdHeading",
 };
 export function categoryColor(category: string): ThemeColor {
   return CATEGORY_COLORS[category] ?? "muted";

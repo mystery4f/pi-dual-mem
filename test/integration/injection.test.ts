@@ -122,6 +122,40 @@ describe("global memory injection", () => {
     expect(event.systemPromptOptions.sections["dual-mem-project"]).toBeUndefined();
   });
 
+  it("injects the profile library in its own section before global", async () => {
+    const { dataDir, fake } = await setup({ writePolicy: { profile: "auto" } });
+    const ctx = createFakeContext({ sessionId: "session-profile" });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "profile-1",
+      {
+        scope: "profile",
+        category: "preference",
+        name: "concise replies",
+        description: "prefers short answers",
+        content: "Prefers short answers.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    expect(
+      await readFile(join(dataDir, "profile", "entries", "concise replies.md"), "utf8"),
+    ).toContain("name: concise replies");
+    const event = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", event, ctx);
+    const sections = event.systemPromptOptions.sections as Record<string, string>;
+    expect(sections["dual-mem-profile"]).toContain("concise replies");
+    expect(Object.keys(sections).indexOf("dual-mem-profile")).toBeLessThan(
+      Object.keys(sections).indexOf("dual-mem-global"),
+    );
+    const snapshot = fake.entries.find((entry) => entry.customType === "pi-dual-mem:snapshot");
+    expect((snapshot?.data as { profile?: string } | undefined)?.profile).toContain(
+      "concise replies",
+    );
+  });
+
   it("writes one snapshot entry per session, not per turn", async () => {
     const { fake } = await setup();
     const ctx = createFakeContext({ sessionId: "session-d" });

@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { DreamRunInput } from "../../src/dream.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import { fakeDreamRuntimeOpener, memoryDreamJournalStore } from "../support/dream-runtime.js";
@@ -220,6 +221,40 @@ describe("manual dream integration", () => {
     expect(await readFile(report ?? "", "utf8")).toContain("Only a report.");
     const status = await runCommand(fake, ctx, "status");
     expect(status.message).not.toContain("dream upsert");
+  });
+
+  it("excludes profile entries from the dream memory catalog", async () => {
+    const inputs: DreamRunInput[] = [];
+    const base = fakeDreamRuntimeOpener(async () => '{"report":"Profile stays private."}');
+    const { fake, ctx } = await setup(
+      { ...DREAM_MODEL, writePolicy: { profile: "auto" } },
+      {
+        openDreamRuntime: async (options) => {
+          const runtime = await base(options);
+          return {
+            ...runtime,
+            executor: {
+              run: async (input, onStage, signal) => {
+                inputs.push(input);
+                return runtime.executor.run(input, onStage, signal);
+              },
+            },
+          };
+        },
+      },
+    );
+    await upsertEntry(fake, ctx, "profile-seed", {
+      scope: "profile",
+      category: "preference",
+      name: "private profile fact",
+      content: "Prefers concise replies.",
+    });
+    const started = await runCommand(fake, ctx, "dream-run");
+    expect(started.message).toContain("Dream started");
+    const result = await waitForDream(ctx);
+    expect(result.type).toBe("info");
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.libraries.some((library) => library.location === "profile")).toBe(false);
   });
 
   it("writes a report, queues a candidate and confirms it through the normal write path", async () => {

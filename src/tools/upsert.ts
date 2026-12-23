@@ -54,7 +54,7 @@ export interface UpsertToolOptions {
 }
 
 type UpsertParams = {
-  scope?: "global" | "domain";
+  scope?: "global" | "domain" | "profile";
   domain?: string;
   category: string;
   name: string;
@@ -73,9 +73,9 @@ const DOMAIN_DESCRIPTION =
 
 const UpsertParameters = Type.Object({
   scope: Type.Optional(
-    Type.Union([Type.Literal("global"), Type.Literal("domain")], {
+    Type.Union([Type.Literal("global"), Type.Literal("domain"), Type.Literal("profile")], {
       description:
-        '"global" only for personal preferences and standards that hold in every project on every machine; "domain" (default) for domain memory — the current project\'s own domain or a shared domain picked by the domain parameter.',
+        '"global" only for personal preferences and standards that hold in every project on every machine; "profile" for the person profile library (the user\'s own preferences, habits and stable patterns); "domain" (default) for domain memory — the current project\'s own domain or a shared domain picked by the domain parameter.',
     }),
   ),
   domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),
@@ -83,7 +83,7 @@ const UpsertParameters = Type.Object({
     MEMORY_CATEGORIES.map((category) => Type.Literal(category)),
     {
       description:
-        "Memory category: preference (personal preference), architecture (stack and architecture), decision (stage decisions and decision pointers), convention (code style and conventions), gotcha (bugs and pitfalls), workflow (build, deploy, or test commands), user-profile (distilled user profile: preferences and stable patterns).",
+        "Memory category: preference (personal preference), architecture (stack and architecture), decision (stage decisions and decision pointers), convention (code style and conventions), gotcha (bugs and pitfalls), workflow (build, deploy, or test commands).",
     },
   ),
   name: Type.String({
@@ -110,12 +110,12 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     name: "dual_mem_upsert",
     label: "Save memory",
     description:
-      "Save or update a long-term memory entry. Before writing, apply the new-session test: a fresh session that never saw this conversation or repository history must benefit by acting correctly or avoiding a known pitfall. Memory is not a log, note or timeline (those belong in llm-wiki or another note store), and name, description and content must state the timeless fact without calendar dates, capture, commit or issue ids, session narration, provenance or note-taking labels. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring.",
+      "Save or update a long-term memory entry. Before writing, apply the new-session test: a fresh session that never saw this conversation or repository history must benefit by acting correctly or avoiding a known pitfall. Memory is not a log, note or timeline (those belong in llm-wiki or another note store), and name, description and content must state the timeless fact without calendar dates, capture, commit or issue ids, session narration, provenance or note-taking labels. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), a durable fact about the person profile (profile), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring.",
     parameters: UpsertParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
       const params = args as {
-        scope?: "global" | "domain";
+        scope?: "global" | "domain" | "profile";
         domain?: string;
         category?: string;
         name?: string;
@@ -319,16 +319,21 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
   };
 }
 
-function cardScope(params: { scope?: "global" | "domain"; domain?: string }): MemoryLocation {
+function cardScope(params: {
+  scope?: "global" | "domain" | "profile";
+  domain?: string;
+}): MemoryLocation {
   return resolveLocation(params);
 }
 
 function describeLocation(location: MemoryLocation): string {
-  return location === "global"
-    ? "global"
-    : location === "self"
-      ? "domain self"
-      : `domain ${location}`;
+  return location === "profile"
+    ? "profile"
+    : location === "global"
+      ? "global"
+      : location === "self"
+        ? "domain self"
+        : `domain ${location}`;
 }
 
 async function performUpsert(

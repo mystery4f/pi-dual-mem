@@ -128,7 +128,12 @@ function operationLine(operation: RecallPendingOperation): string {
   if (operation.action === "create_domain" || operation.action === "update_domain") {
     return `${operation.action} ${operation.name}`;
   }
-  const location = operation.scope === "global" ? "global" : (operation.domain ?? "self");
+  const location =
+    operation.scope === "global"
+      ? "global"
+      : operation.scope === "profile"
+        ? "profile"
+        : (operation.domain ?? "self");
   const category = operation.category === undefined ? "" : ` [${operation.category}]`;
   return `${operation.action} ${location}:${operation.name}${category}`;
 }

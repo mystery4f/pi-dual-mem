@@ -99,7 +99,7 @@ export interface MemoryListLibrary {
 }
 
 export interface ListMemoriesFilters {
-  readonly scope?: "global" | "domain";
+  readonly scope?: "global" | "domain" | "profile";
   readonly domain?: string;
   readonly category?: MemoryCategory;
   readonly query?: string;
@@ -127,7 +127,7 @@ export interface ListMemoriesOptions {
 }
 
 type ListMemoriesParams = {
-  scope?: "global" | "domain";
+  scope?: "global" | "domain" | "profile";
   domain?: string;
   category?: MemoryCategory;
   query?: string;
@@ -138,7 +138,7 @@ type ListMemoriesParams = {
 };
 
 interface NormalizedParams {
-  readonly scope?: "global" | "domain";
+  readonly scope?: "global" | "domain" | "profile";
   readonly domain?: string;
   readonly category?: MemoryCategory;
   readonly query?: string;
@@ -171,9 +171,9 @@ const SortSchema = Type.Union(
 
 const Parameters = Type.Object({
   scope: Type.Optional(
-    Type.Union([Type.Literal("global"), Type.Literal("domain")], {
+    Type.Union([Type.Literal("global"), Type.Literal("domain"), Type.Literal("profile")], {
       description:
-        'Omit to list the global library and every active domain. "global" lists only the global library; "domain" lists the domain named by the domain parameter.',
+        'Omit to list the profile library, global library, and every active domain. "profile" lists only the person profile library; "global" lists only the global library; "domain" lists the domain named by the domain parameter.',
     }),
   ),
   domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),
@@ -209,7 +209,7 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
     name: "dual_mem_list_memories",
     label: "List memories",
     description:
-      "List memory entries in the global library and every active domain with their category, name, description, created and updated timestamps, and source file, plus each library's index usage against its character limit. Filter by scope/domain, category, or a relevance-ranked query (weighted term rarity across name, description, and body; see query); sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
+      "List memory entries in the profile library, the global library and every active domain with their category, name, description, created and updated timestamps, and source file, plus each library's index usage against its character limit. Filter by scope (profile/global/domain), category, or a relevance-ranked query (weighted term rarity across name, description, and body; see query); sort by relevance, dates, name, or injection order; paginate with limit/offset; include full bodies when needed. Use it when the user asks for a memory list or when entry dates matter; use dual_mem_read to read one entry's full body.",
     parameters: Parameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -217,9 +217,11 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
       const scope =
         params.scope === undefined
           ? "all"
-          : params.scope === "global"
-            ? "global"
-            : params.domain?.trim() || "self";
+          : params.scope === "profile"
+            ? "profile"
+            : params.scope === "global"
+              ? "global"
+              : params.domain?.trim() || "self";
       return new MemoryCard(
         {
           toolName: "dual_mem_list_memories",
@@ -249,9 +251,11 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
       const scope =
         filters.scope === undefined
           ? "all"
-          : filters.scope === "global"
-            ? "global"
-            : filters.domain?.trim() || "self";
+          : filters.scope === "profile"
+            ? "profile"
+            : filters.scope === "global"
+              ? "global"
+              : filters.domain?.trim() || "self";
       const config = options.ensureConfig?.();
       const dataDir = config?.dataDir ?? "";
       const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
@@ -499,9 +503,9 @@ function parseParams(raw: ListMemoriesParams): ParsedParams {
   };
   const fail = (message: string): ParsedParams => ({ ok: false, message, filters: defaultFilters });
   const scope = raw.scope;
-  if (scope !== undefined && scope !== "global" && scope !== "domain") {
+  if (scope !== undefined && scope !== "global" && scope !== "domain" && scope !== "profile") {
     return fail(
-      `Invalid scope "${String(scope)}". Use "global" or "domain", or omit scope to list every library.`,
+      `Invalid scope "${String(scope)}". Use "global", "domain" or "profile", or omit scope to list every library.`,
     );
   }
   if (raw.domain !== undefined && typeof raw.domain !== "string") {
@@ -579,7 +583,12 @@ async function selectLibraries(
   params: NormalizedParams,
 ): Promise<Array<{ location: MemoryLocation; store: EntryStore }> | { error: string }> {
   if (params.scope === undefined) return domainStores.resolveAll(ctx);
-  const location: MemoryLocation = params.scope === "global" ? "global" : (params.domain ?? "self");
+  const location: MemoryLocation =
+    params.scope === "profile"
+      ? "profile"
+      : params.scope === "global"
+        ? "global"
+        : (params.domain ?? "self");
   const resolved = await domainStores.resolve(ctx, location);
   if (!resolved.ok) return { error: resolved.message };
   return [{ location, store: resolved.value.store }];
@@ -710,7 +719,7 @@ function renderEntryLine(entry: ListedMemory, dataDir: string, includeBody: bool
 
 function renderLibraryLines(
   library: MemoryListLibrary,
-  prefix: "## global" | "## domains/self" | "shared",
+  prefix: "## profile" | "## global" | "## domains/self" | "shared",
   filtered: boolean,
   offset: number,
   dataDir: string,
@@ -755,11 +764,28 @@ function renderListing(
   if (filters.query !== undefined) attrs.push(`query="${escapeAttribute(filters.query)}"`);
   const lines = [`<dual-mem-memory ${attrs.join(" ")}>`];
   if (details.warning !== undefined) lines.push(`! ${details.warning}`);
+  const profileLibrary = details.libraries.find((library) => library.location === "profile");
   const globalLibrary = details.libraries.find((library) => library.location === "global");
   const sharedLibraries = details.libraries.filter(
-    (library) => library.location !== "global" && library.location !== "self",
+    (library) =>
+      library.location !== "profile" &&
+      library.location !== "global" &&
+      library.location !== "self",
   );
   const selfLibrary = details.libraries.find((library) => library.location === "self");
+  if (profileLibrary !== undefined) {
+    lines.push(
+      ...renderLibraryLines(
+        profileLibrary,
+        "## profile",
+        filtered,
+        filters.offset,
+        dataDir,
+        filters.includeBody,
+        indexLimit,
+      ),
+    );
+  }
   if (globalLibrary !== undefined) {
     lines.push(
       ...renderLibraryLines(

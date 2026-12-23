@@ -87,7 +87,7 @@ describe("loadConfigDraft", () => {
       entryBody: 4000,
       description: 200,
     });
-    expect(document.writePolicy).toEqual({ global: "confirm", domain: "auto" });
+    expect(document.writePolicy).toEqual({ global: "confirm", domain: "auto", profile: "confirm" });
     expect(document.project).toEqual({
       aliases: { demo: "other" },
     });

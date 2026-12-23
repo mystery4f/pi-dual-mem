@@ -283,6 +283,14 @@ const ROOT_FIELDS: readonly RootField[] = [
   },
   {
     group: "Write policy",
+    path: "writePolicy.profile",
+    label: "Profile write policy",
+    kind: "enum",
+    options: WRITE_POLICIES,
+    fallback: "confirm",
+  },
+  {
+    group: "Write policy",
     path: "writePolicy.self",
     label: "Legacy self policy",
     kind: "optional-enum",

@@ -7,6 +7,7 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
 import { encodeProjectKey, resolveProjectIdentity } from "../../src/project-key.js";
@@ -123,11 +124,14 @@ describe("dual_mem_read", () => {
       libraries: Array<{ location: string; entries: unknown[] }>;
     };
     expect(details.libraries.map((library) => library.location)).toEqual([
+      "profile",
       "global",
       "pi-plugin",
       "self",
     ]);
-    expect(details.libraries[0]?.entries).toHaveLength(1);
+    expect(
+      details.libraries.find((library) => library.location === "global")?.entries,
+    ).toHaveLength(1);
   });
 
   it("reads only the requested library", async () => {
@@ -842,5 +846,184 @@ describe("dual_mem_move", () => {
       createFakeContext({ cwd: root }),
     );
     expect(allowed?.isError).not.toBe(true);
+  });
+});
+
+describe("profile library", () => {
+  it("supports upsert, read, list and delete in the profile library", async () => {
+    const { root, dataDir, fake } = await setup({ writePolicy: { profile: "auto" } });
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const created = await upsert?.execute(
+      "profile-1",
+      {
+        scope: "profile",
+        category: "preference",
+        name: "prefers short replies",
+        content: "The user prefers short replies.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(created?.isError).not.toBe(true);
+    const files = (await readdir(join(dataDir, "profile", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+    expect(files).toHaveLength(1);
+
+    const read = fake.tools.get("dual_mem_read");
+    const readResult = await read?.execute(
+      "profile-2",
+      { scope: "profile" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const readText = textOf(readResult as { content: Array<{ type: string; text?: string }> });
+    expect(readText).toContain("Profile memory");
+    expect(readText).toContain("[preference] prefers short replies");
+
+    const list = fake.tools.get("dual_mem_list_memories");
+    const listResult = await list?.execute(
+      "profile-3",
+      { scope: "profile" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const listText = textOf(listResult as { content: Array<{ type: string; text?: string }> });
+    expect(listText).toContain("## profile");
+    expect(listText).toContain("prefers short replies");
+
+    const remove = fake.tools.get("dual_mem_delete");
+    const removed = await remove?.execute(
+      "profile-4",
+      { scope: "profile", name: "prefers short replies" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(removed?.isError).not.toBe(true);
+    expect(
+      (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
+    ).toHaveLength(0);
+    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { scope?: string; operation?: string });
+    expect(records.at(-1)).toMatchObject({ scope: "profile", operation: "delete" });
+  });
+
+  it("defaults to confirm for profile writes and can be turned off", async () => {
+    const { root, dataDir, fake } = await setup();
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "profile-policy-1",
+      {
+        scope: "profile",
+        category: "preference",
+        name: "uses tabs",
+        content: "The user uses tabs.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
+      "Pending confirmation",
+    );
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
+    expect(confirmed.message).toContain("Saved");
+    expect(
+      (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
+    ).toHaveLength(1);
+
+    const off = await setup({ writePolicy: { profile: "off" } });
+    const offUpsert = off.fake.tools.get("dual_mem_upsert");
+    const refused = await offUpsert?.execute(
+      "profile-policy-2",
+      { scope: "profile", category: "preference", name: "x", content: "The user uses spaces." },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: off.root }),
+    );
+    expect(refused?.isError).toBe(true);
+    expect(textOf(refused as { content: Array<{ type: string; text?: string }> })).toContain(
+      "writePolicy=off",
+    );
+  });
+
+  it("moves entries into and out of the profile library", async () => {
+    const { root, dataDir, fake } = await setup({ writePolicy: { profile: "auto" } });
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "profile-move-1",
+      {
+        scope: "profile",
+        category: "preference",
+        name: "likes tea",
+        content: "The user likes tea.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const move = fake.tools.get("dual_mem_move");
+    const out = await move?.execute(
+      "profile-move-2",
+      { from: "profile", to: "global", name: "likes tea" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(out?.isError).not.toBe(true);
+    expect(
+      (await readdir(join(dataDir, "global", "entries"))).filter((file) => file.endsWith(".md")),
+    ).toHaveLength(1);
+    const back = await move?.execute(
+      "profile-move-3",
+      { from: "global", to: "profile", name: "likes tea" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(back?.isError).not.toBe(true);
+    expect(
+      (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
+    ).toHaveLength(1);
+    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { targetScope?: string });
+    expect(records.some((record) => record.targetScope === "profile")).toBe(true);
+  });
+  it("undoes a profile upsert", async () => {
+    const { root, dataDir, fake } = await setup({ writePolicy: { profile: "auto" } });
+    const ctx = createFakeContext({ cwd: root });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    await upsert?.execute(
+      "profile-undo-1",
+      {
+        scope: "profile",
+        category: "preference",
+        name: "likes coffee",
+        content: "The user likes coffee.",
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const command = fake.commands.get("dual-mem") as {
+      handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
+    };
+    await command.handler("undo", ctx as unknown as ExtensionCommandContext);
+    const message = ctx.testUi.notifications.at(-1)?.message ?? "";
+    expect(message).toContain("Undid upsert on profile");
+    expect(
+      (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
+    ).toHaveLength(0);
   });
 });

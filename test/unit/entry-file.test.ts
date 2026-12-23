@@ -61,6 +61,11 @@ describe("parseEntryFile", () => {
     if ("invalid" in badType) expect(badType.invalid.reason).toContain("novel");
   });
 
+  it("rejects the retired user-profile type", () => {
+    const parsed = parseEntryFile("---\nname: x\ntype: user-profile\n---\n\nbody\n", "old.md");
+    expect("invalid" in parsed).toBe(true);
+    if ("invalid" in parsed) expect(parsed.invalid.reason).toContain("user-profile");
+  });
   it("treats a missing description as absent", () => {
     const parsed = parseEntryFile("---\nname: x\ntype: gotcha\n---\n\nbody\n", "ok.md");
     if (!("entry" in parsed)) throw new Error("expected a valid entry");

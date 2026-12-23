@@ -806,12 +806,13 @@ function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConf
   const result: Record<MemoryScope, WritePolicy> = {
     global: "auto",
     domain: "auto",
+    profile: "confirm",
     project: "auto",
   };
   if (value === undefined) return result;
   if (!isRecord(value)) {
     warnings.push(
-      `Invalid pi-dual-mem setting "writePolicy": expected an object with global/domain values, got ${describe(value)}; using auto for both.`,
+      `Invalid pi-dual-mem setting "writePolicy": expected an object with global/domain/profile values, got ${describe(value)}; using defaults.`,
     );
     return result;
   }
@@ -819,6 +820,7 @@ function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConf
   for (const [key, scope] of [
     ["global", "global"],
     ["domain", "domain"],
+    ["profile", "profile"],
     ["self", "domain"],
     ["project", "domain"],
   ] as const) {
@@ -828,7 +830,7 @@ function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConf
       result[scope] = policy;
     } else {
       warnings.push(
-        `Invalid pi-dual-mem setting "writePolicy.${key}": expected auto, confirm, or off, got ${describe(policy)}; using auto.`,
+        `Invalid pi-dual-mem setting "writePolicy.${key}": expected auto, confirm, or off, got ${describe(policy)}; using ${result[scope]}.`,
       );
     }
   }
@@ -985,7 +987,7 @@ export function defaultUserConfig(
       },
     },
     debug: { enabled: DEFAULT_DEBUG_ENABLED },
-    writePolicy: { global: "auto", domain: "auto" },
+    writePolicy: { global: "auto", domain: "auto", profile: "confirm" },
     project: { aliases: {} },
   };
 }

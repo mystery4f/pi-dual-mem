@@ -37,11 +37,13 @@ export type DeleteEntryOutcome =
     };
 
 export function describeLocation(location: MemoryLocation): string {
-  return location === "global"
-    ? "global memory"
-    : location === "self"
-      ? "the self domain"
-      : `domain ${location}`;
+  return location === "profile"
+    ? "profile memory"
+    : location === "global"
+      ? "global memory"
+      : location === "self"
+        ? "the self domain"
+        : `domain ${location}`;
 }
 
 export async function deleteEntryFromStore(

@@ -20,7 +20,10 @@ const agentDir = expandHome(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), "
 const settings = readSettings(join(agentDir, "pi-dual-mem.json"));
 const section = isRecord(settings) ? settings : {};
 const dataDir = resolve(expandHome(section.dataDir ?? join(agentDir, "dual-mem")));
-const stores = [{ label: "Global memory", dir: join(dataDir, "global", "entries") }];
+const stores = [
+  { label: "Profile library", dir: join(dataDir, "profile", "entries") },
+  { label: "Global memory", dir: join(dataDir, "global", "entries") },
+];
 for (const [label, base] of [
   ["Self domain", join(dataDir, "domains", "self")],
   ["Shared domain", join(dataDir, "domains", "shared")],

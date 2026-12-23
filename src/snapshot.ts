@@ -19,6 +19,8 @@ export interface InjectionBudgetState {
 }
 
 export interface SnapshotContent {
+  /** The rendered `dual-mem-profile` text; absent in legacy snapshots. */
+  readonly profile?: string;
   readonly global: string;
   /** The rendered `dual-mem-domains` text (shared domains first, then self). */
   readonly domains: string;

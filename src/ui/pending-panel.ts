@@ -1302,7 +1302,8 @@ export class PendingPanel implements Component {
   }
 
   private legacyOperation(item: PendingWrite): CardOperation {
-    const domain = item.scope === "global" ? "global" : "self";
+    const domain =
+      item.scope === "global" ? "global" : item.scope === "profile" ? "profile" : "self";
     return {
       action: item.operation,
       target: `${domain}:${item.id}`,

@@ -160,6 +160,7 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
   const config = options.config;
   const encoded = encodeProjectKey(options.projectKey);
   const libraries: Array<{ location: string; label: string; dir: string }> = [
+    { location: "profile", label: "profile", dir: join(config.dataDir, "profile", "entries") },
     { location: "global", label: "global", dir: join(config.dataDir, "global", "entries") },
   ];
   for (const name of config.activeDomains) {

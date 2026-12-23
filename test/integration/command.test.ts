@@ -121,7 +121,9 @@ describe("/dual-mem status", () => {
     expect(message).toContain(join(dataDir, "global", "entries"));
     expect(message).toContain("entries: 2");
     expect(message).toContain("invalid files: 1");
-    expect(message).toContain("snapshot: global 1 (1 behind disk)");
+    expect(message).toContain(
+      "snapshot: profile 0 (0 behind disk), global 1 (1 behind disk), domains 1 (0 behind disk)",
+    );
   });
 
   it("marks a domain activated by detection with its reason", async () => {
@@ -311,7 +313,7 @@ describe("status widget", () => {
 
     const foldedLine = component.render(120).join("\n");
     const foldedPlain = stripAnsi(foldedLine);
-    expect(foldedPlain).toMatch(/mem G \d+% · S 0%/);
+    expect(foldedPlain).toMatch(/P \d+% · mem G \d+% · S 0%/);
     expect(foldedPlain).toContain("domains 1");
     expect(foldedLine).not.toContain("● self");
     expect(foldedLine).toContain(
@@ -326,8 +328,8 @@ describe("status widget", () => {
     expect(expandedLines.length).toBeGreaterThan(1);
     const expandedLine = expandedLines.join("\n");
     const expandedPlain = stripAnsi(expandedLine);
-    expect(expandedPlain).toMatch(/mem G [1-9]\d*% · S 0%/);
-    expect(expandedPlain).toContain("domains  ● self");
+    expect(expandedPlain).toMatch(/P \d+% · mem G [1-9]\d*% · S 0%/);
+    expect(expandedPlain).toContain("domains  ● profile  ● self");
     expect(expandedLine).not.toContain("…");
     expect(expandedLine).toContain(`${ESC}[38;2;118;129;134mmem G${ESC}[0m`);
     expect(expandedLine).toContain("● self");
@@ -335,7 +337,7 @@ describe("status widget", () => {
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     expect(sessionCtx.testUi.widgetRenderRequests).toBe(2);
     const collapsedAgain = component.render(120).join("\n");
-    expect(stripAnsi(collapsedAgain)).toMatch(/mem G \d+% · S 0%/);
+    expect(stripAnsi(collapsedAgain)).toMatch(/P \d+% · mem G \d+% · S 0%/);
     expect(stripAnsi(collapsedAgain)).toContain("domains 1");
     expect(collapsedAgain).not.toContain("● self");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
@@ -359,7 +361,7 @@ describe("status widget", () => {
 
     const collapsedLine = component.render(120).join("\n");
     const collapsedPlain = stripAnsi(collapsedLine);
-    expect(collapsedPlain).toContain("mem G 0% · S 0% · D 0%");
+    expect(collapsedPlain).toContain("P 0% · mem G 0% · S 0% · D 0%");
     expect(collapsedPlain).toContain("domains 3");
     expect(collapsedLine).toContain(
       `${ESC}[38;2;118;129;134mdomains${ESC}[0m ${ESC}[38;2;104;183;141m3${ESC}[0m`,
@@ -368,8 +370,8 @@ describe("status widget", () => {
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const line = component.render(120).join("\n");
     const plain = stripAnsi(line);
-    expect(plain).toMatch(/mem G \d+% · S \d+% · D \d+%/);
-    expect(plain).toContain("domains  ● self  ● pi-plugin  ● code-style");
+    expect(plain).toMatch(/P \d+% · mem G \d+% · S \d+% · D \d+%/);
+    expect(plain).toContain("domains  ● profile  ● self  ● pi-plugin  ● code-style");
     expect(plain).not.toContain("domains 3");
     expect(line).toContain("● self");
     expect(line).toContain("● pi-plugin");
@@ -377,7 +379,7 @@ describe("status widget", () => {
     expect(line).toContain("\x1b[38;2;");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const collapsedAgain = stripAnsi(component.render(120).join("\n"));
-    expect(collapsedAgain).toContain("mem G 0% · S 0% · D 0%");
+    expect(collapsedAgain).toContain("P 0% · mem G 0% · S 0% · D 0%");
     expect(collapsedAgain).toContain("domains 3");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
   });
@@ -433,13 +435,13 @@ describe("status widget", () => {
     }
 
     const mediumExpanded = stripAnsi(component.render(40).join("\n"));
-    expect(mediumExpanded).toContain("mem G 0% · S 0% · D 0%");
-    expect(mediumExpanded).toContain("domains  ● self  ● pi-plugin");
+    expect(mediumExpanded).toContain("P 0% · mem G 0% · S 0% · D 0%");
+    expect(mediumExpanded).toContain("domains  ● profile  ● self  +1");
     expect(mediumExpanded).not.toContain("…");
 
     const tinyLines = component.render(20);
     const tinyPlain = stripAnsi(tinyLines.join("\n"));
-    expect(tinyPlain).toContain("mem G");
+    expect(tinyPlain).toContain("P 0%");
     expect(tinyPlain).toContain("…");
     expect(tinyPlain.match(/╭/g)?.length).toBe(2);
     expect(stripAnsi(tinyLines.join("\n"))).toContain("domains 2");
@@ -448,7 +450,7 @@ describe("status widget", () => {
     const foldedAgain = component.render(120);
     expect(foldedAgain).toHaveLength(3);
     const foldedAgainText = stripAnsi(foldedAgain.join("\n"));
-    expect(foldedAgainText).toMatch(/mem G 0% · S 0% · D 0%/);
+    expect(foldedAgainText).toMatch(/P 0% · mem G 0% · S 0% · D 0%/);
     expect(foldedAgainText).toContain("domains 2");
     expect(foldedAgainText).not.toContain("● self");
     expect(sessionCtx.testUi.statuses.has("pi-dual-mem")).toBe(false);
@@ -483,7 +485,7 @@ describe("status widget", () => {
     const collapsedAgain = rebuilt.render(120);
     expect(collapsedAgain).toHaveLength(3);
     const collapsedAgainText = stripAnsi(collapsedAgain.join("\n"));
-    expect(collapsedAgainText).toMatch(/mem G \d+% · S 0%/);
+    expect(collapsedAgainText).toMatch(/P \d+% · mem G \d+% · S 0%/);
     expect(collapsedAgainText).not.toContain("● self");
   });
 });
@@ -579,7 +581,7 @@ describe("/dual-mem config-fill", () => {
     const dream = config.dream as Record<string, unknown>;
     expect(dream.model).toBeNull();
     expect(dream.nightly).toEqual({ enabled: false, at: "03:00" });
-    expect(config.writePolicy).toEqual({ global: "auto", domain: "auto" });
+    expect(config.writePolicy).toEqual({ global: "auto", domain: "auto", profile: "confirm" });
     expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
     const again = await runCommand(fake, ctx, "config-fill");
     expect(again).toContain("already has every default key");

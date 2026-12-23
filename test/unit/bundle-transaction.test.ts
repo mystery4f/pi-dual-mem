@@ -73,6 +73,7 @@ async function setup(extra: SetupOptions = {}) {
   const domainStores = new DomainStores({
     layout,
     globalEntriesDir: join(config.dataDir, "global", "entries"),
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
@@ -142,6 +143,7 @@ async function addProject(
   const domainStores = new DomainStores({
     layout,
     globalEntriesDir: join(config.dataDir, "global", "entries"),
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
@@ -169,6 +171,31 @@ async function exists(path: string): Promise<boolean> {
 }
 
 describe("bundle transactions", () => {
+  it("rejects entry operations that name a built-in library as a domain", async () => {
+    const env = await setup();
+    for (const domain of ["profile", "global"]) {
+      const created = await createBundleProposal(env.options, {
+        summary: `Target ${domain}`,
+        reason: "reserved",
+        operations: [
+          {
+            action: "upsert",
+            scope: "domain",
+            domain,
+            category: "preference",
+            name: "blocked",
+            content: "Should not stage.",
+          },
+        ],
+      });
+      expect(created.ok).toBe(false);
+      if (created.ok) continue;
+      expect(created.code).toBe("E_INVALID");
+      expect(created.message).toContain("reserved");
+    }
+    const staged = await env.bundleStore.listActive(env.projectKey);
+    expect(staged).toHaveLength(0);
+  });
   it("creates a pending bundle with execution order and baseline fingerprints", async () => {
     const env = await setup();
     await env.selfStore.upsert({ name: "old", type: "convention", body: "old body" });

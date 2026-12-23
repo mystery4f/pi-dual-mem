@@ -90,7 +90,7 @@ describe("fillConfigDefaults", () => {
         auto: { enabled: false, maxConfirmed: 0, maxPending: 2, maxChars: 1200 },
       },
       debug: { enabled: false },
-      writePolicy: { global: "auto", domain: "auto" },
+      writePolicy: { global: "auto", domain: "auto", profile: "confirm" },
       project: { aliases: {} },
     });
   });
@@ -163,7 +163,7 @@ describe("fillConfigDefaults", () => {
       entryBody: 4000,
       description: 200,
     });
-    expect(config.writePolicy).toEqual({ global: "confirm", domain: "auto" });
+    expect(config.writePolicy).toEqual({ global: "confirm", domain: "auto", profile: "confirm" });
     expect(config.customKey).toEqual({ keep: true });
     expect((config.domains as Record<string, unknown>).definitions).toEqual({});
     expect((config.dream as Record<string, unknown>).nightly).toEqual({

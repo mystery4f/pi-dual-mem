@@ -297,6 +297,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const domainStores = new DomainStores({
     layout: domainLayout,
     globalEntriesDir: join(config.dataDir, "global", "entries"),
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
     bodyLimit: config.entryBodyCharLimit,
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
@@ -349,6 +350,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     domainStores.configure({
       layout: domainLayout,
       globalEntriesDir: join(next.dataDir, "global", "entries"),
+      profileEntriesDir: join(next.dataDir, "profile", "entries"),
       bodyLimit: next.entryBodyCharLimit,
       descriptionLimit: next.descriptionCharLimit,
       indexLimit: next.indexCharLimit,
@@ -434,10 +436,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         if (dir === undefined || entries === undefined) return;
         for (const entry of entries) injected.push({ dir, name: entry.name });
       };
-      add(budgeted.kept[0], sections.globalPath);
-      add(budgeted.kept[1], sections.selfPath);
+      add(budgeted.kept[0], sections.profilePath);
+      add(budgeted.kept[1], sections.globalPath);
+      add(budgeted.kept[2], sections.selfPath);
       for (const [offset, domain] of sections.shared.entries())
-        add(budgeted.kept[offset + 2], domain.path);
+        add(budgeted.kept[offset + 3], domain.path);
       return { content: budgeted.content, injected };
     },
     async (injected) => {
@@ -618,7 +621,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     sharedStatePollTimer.unref?.();
   };
   const readDreamFingerprintLibraries = async (ctx: ExtensionContext) => {
-    const libraries = await domainStores.resolveAll(ctx);
+    const libraries = (await domainStores.resolveAll(ctx)).filter(
+      (library) => library.location !== "profile",
+    );
     const states = await Promise.all(libraries.map((library) => library.store.read()));
     return libraries.map((library, index) => ({
       location: library.location,
@@ -1611,7 +1616,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (debugLogger.isEnabled()) {
       debugLogger.log("inject", "before_agent_start", {
         budget: snapshot.budget,
-        snapshot: { globalChars: snapshot.global.length, domainsChars: snapshot.domains.length },
+        snapshot: {
+          profileChars: snapshot.profile?.length ?? 0,
+          globalChars: snapshot.global.length,
+          domainsChars: snapshot.domains.length,
+        },
         sections: Object.keys(sections),
         pending: pendingWrites.list().length,
       });
@@ -2170,19 +2179,22 @@ async function buildStatus(
     const usageByLocation = new Map(
       libraries.map((library, index) => [library.location, states[index]?.indexUsage ?? 0]),
     );
+    const profile = indexCapacity(usageByLocation.get("profile") ?? 0, indexLimit).percent;
     const global = indexCapacity(usageByLocation.get("global") ?? 0, indexLimit).percent;
     const self = indexCapacity(usageByLocation.get("self") ?? 0, indexLimit).percent;
     const sharedLocations = [...usageByLocation.keys()].filter(
-      (location) => location !== "global" && location !== "self",
+      (location) => location !== "profile" && location !== "global" && location !== "self",
     );
     const shared = sharedLocations.map((location) => usageByLocation.get(location) ?? 0);
-    const parts = [styleUsage("mem G", global), styleUsage("S", self)];
+    const parts = [styleUsage("P", profile), styleUsage("mem G", global), styleUsage("S", self)];
     if (shared.length > 0) {
       const usageSum = shared.reduce((sum, value) => sum + value, 0);
       parts.push(styleUsage("D", indexCapacity(usageSum, indexLimit * shared.length).percent));
     }
     const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
-    const domainCount = libraries.filter((library) => library.location !== "global").length;
+    const domainCount = libraries.filter(
+      (library) => library.location !== "profile" && library.location !== "global",
+    ).length;
     const usage = parts.join(` ${dot} `);
     const domainCountStyled = styleCount("domains", domainCount);
     const domainsLabel = `\x1b[${MUTED_COLOR}mdomains\x1b[0m`;
@@ -2253,10 +2265,12 @@ const DOMAIN_BADGE_COLORS = [
   "38;2;93;179;186",
 ];
 
-/** Colored badges naming this session's self and active shared domains. */
+/** Colored badges naming the profile library, this session's self and active shared domains. */
 function renderDomainBadges(locations: readonly string[]): string[] {
-  const badges = ["\x1b[38;2;104;183;141m● self\x1b[0m"];
-  const shared = locations.filter((location) => location !== "global" && location !== "self");
+  const badges = ["\x1b[38;2;167;152;215m● profile\x1b[0m", "\x1b[38;2;104;183;141m● self\x1b[0m"];
+  const shared = locations.filter(
+    (location) => location !== "profile" && location !== "global" && location !== "self",
+  );
   shared.forEach((name, index) => {
     const color = DOMAIN_BADGE_COLORS[index % DOMAIN_BADGE_COLORS.length] ?? "38;2;167;152;215";
     badges.push(`\x1b[${color}m● ${name}\x1b[0m`);

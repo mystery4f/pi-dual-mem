@@ -19,8 +19,8 @@ export const MEMORY_GUIDANCE = [
   "Long-term memory rules:",
   "- Save only durable, reusable facts: a stable preference, decision, convention, gotcha, workflow or architecture fact. Never save what the repository already states (README, AGENTS.md, ADRs, code) or what the LLM wiki already records, and never save a log entry (a date, commit, measurement, fixed bug or machine state).",
   '- Memory admission (new-session test): before saving or updating, imagine a fresh session that never saw this conversation or repository history. Write only when reading the entry would make that session act correctly or avoid a known pitfall; if it mainly records what happened, what the user said, what was verified or what changed in this session, skip the write. Session logs, work notes, timelines, changelogs and evidence narratives belong in llm-wiki or another note store, never in memory. State the timeless rule or fact itself in name, description and content: keep calendar dates, capture, commit or issue ids, session narration (for example "User confirmed...", "This round...", "Evidence:"), note-taking labels ("Record...", "Note:", "Log:") and provenance out of entry fields. The same test applies when updating an existing entry: strip stale dates and session narration while keeping every durable fact.',
-  "- Use the `user-profile` category for a distillation, not a log: merge repeated observations of the user's preferences and habits into one profile entry and update it by name.",
-  `- Route by domain: this repository's own code, paths, history or commands go to its self domain; a fact true for the user in every project and machine goes to global; otherwise use an existing shared domain such as ${builtInDomainExamples} when it is active in this project. Pick the shared domain whose description in the Active domains index matches the fact, and ask the user when none does. Subject knowledge never goes to global. Only shared domains active for this project can be read or written (see the Active domains index or dual_mem_list_domains); a declared but inactive domain is rejected. To activate a shared domain, add its name to the "domains" array in the project's .pi/pi-dual-mem.json, then start a new session or run /dual-mem refresh. If no shared domain matches, ask the user before calling dual_mem_create_domain. When two stores could hold a fact, self wins over shared and shared wins over global; if still unclear, ask.`,
+  "- Use the `profile` library for a distillation, not a log: merge repeated observations of the person's preferences and habits into profile entries and update them by name; profile entries still use the normal categories.",
+  `- Route by library: this repository's own code, paths, history or commands go to its self domain; preferences and habits about the person chatting with the model go to the profile library; a working standard that holds in every project and machine goes to global; otherwise use an existing shared domain such as ${builtInDomainExamples} when it is active in this project. Pick the shared domain whose description in the Active domains index matches the fact, and ask the user when none does. Subject knowledge never goes to global or profile. Only shared domains active for this project can be read or written (see the Active domains index or dual_mem_list_domains); a declared but inactive domain is rejected. To activate a shared domain, add its name to the "domains" array in the project's .pi/pi-dual-mem.json, then start a new session or run /dual-mem refresh. If no shared domain matches, ask the user before calling dual_mem_create_domain. When two stores could hold a fact, self wins over shared and shared wins over global; if still unclear, ask.`,
   "- To change an existing entry, read its body with dual_mem_read using its name, then update it with dual_mem_upsert using the same name and library (scope and domain); a different name adds a new entry.",
   "- Browse with dual_mem_list_memories (scope, domain, category, query, sort, limit, offset, includeBody) and read one body with dual_mem_read; when a task may depend on existing decisions, preferences, project facts or history beyond the active instruction files and directory listing, search with a short query first.",
   "- Check usage with dual_mem_read without arguments; at 100% writes fail with E_CAPACITY — report it and suggest /dual-mem audit; never delete or rewrite entries on your own to make room. Report refused or ambiguous writes with the exact error and candidates.",
@@ -32,7 +32,11 @@ export const MEMORY_GUIDANCE = [
 ].join("\n");
 
 /** The two sections that carry entries; a closing tag inside an entry must not end the block. */
-export const CONTENT_SECTIONS = ["dual-mem-global", "dual-mem-domains"] as const;
+export const CONTENT_SECTIONS = [
+  "dual-mem-profile",
+  "dual-mem-global",
+  "dual-mem-domains",
+] as const;
 
 export interface DomainBlock {
   /** Heading line: `## domains/self` or `### <name>`. */
@@ -53,6 +57,7 @@ export interface DomainsSectionInput {
 }
 
 export interface MemorySections {
+  readonly "dual-mem-profile": string;
   readonly "dual-mem-global": string;
   readonly "dual-mem-domains": string;
   readonly "dual-mem-guidance": string;
@@ -66,11 +71,13 @@ type MemorySectionName = (typeof MEMORY_SECTION_ORDER)[number];
  * is read as self-domain text, so an old session resumes without error.
  */
 export function memorySections(snapshot: {
+  readonly profile?: string;
   readonly global: string;
   readonly domains?: string;
   readonly project?: string;
 }): MemorySections {
   return {
+    "dual-mem-profile": neutralizeInjectedText(snapshot.profile ?? ""),
     "dual-mem-global": neutralizeInjectedText(snapshot.global),
     "dual-mem-domains": neutralizeInjectedText(snapshot.domains ?? snapshot.project ?? ""),
     "dual-mem-guidance": MEMORY_GUIDANCE,
@@ -143,6 +150,7 @@ export function sectionsMissingFrom(prompt: string, sections: MemorySections): M
     return block !== undefined && !prompt.includes(block);
   };
   return {
+    "dual-mem-profile": lacking("dual-mem-profile") ? sections["dual-mem-profile"] : "",
     "dual-mem-global": lacking("dual-mem-global") ? sections["dual-mem-global"] : "",
     "dual-mem-domains": lacking("dual-mem-domains") ? sections["dual-mem-domains"] : "",
     "dual-mem-guidance": lacking("dual-mem-guidance") ? sections["dual-mem-guidance"] : "",

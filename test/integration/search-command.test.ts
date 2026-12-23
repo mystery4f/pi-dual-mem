@@ -147,7 +147,7 @@ describe("/dual-mem search", () => {
 
     expect(notification.type).toBe("info");
     expect(notification.message).toContain(
-      '3 matches for "needle" across global, pi-plugin, self:',
+      '3 matches for "needle" across profile, global, pi-plugin, self:',
     );
     expect(notification.message).toContain("- [global] (preference) global hit — global scope");
     expect(notification.message).toContain("- [pi-plugin] (convention) active hit — active shared");
@@ -185,7 +185,7 @@ describe("/dual-mem search", () => {
 
     const notification = await runCommand(fake, "search needle", ctx);
 
-    expect(notification.message).toContain("across global, dormant, self:");
+    expect(notification.message).toContain("across profile, global, dormant, self:");
     expect(notification.message).toContain("dormant hit");
     expect(notification.message).not.toContain("default hit");
   });
@@ -288,7 +288,7 @@ describe("/dual-mem search", () => {
 
     expect(notification.type).toBe("info");
     expect(notification.message).toContain(
-      'Showing top 5 of 7 matches for "match" across global, pi-plugin, self:',
+      'Showing top 5 of 7 matches for "match" across profile, global, pi-plugin, self:',
     );
     expect(notification.message.split("\n").filter((line) => line.startsWith("- ["))).toHaveLength(
       5,

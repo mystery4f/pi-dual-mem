@@ -46,6 +46,7 @@ export type ChangeInput = Omit<ChangeRecord, "id" | "timestamp">;
 
 /** Change-log scope and optional domain for a source library. */
 export function changeOriginFor(location: string): { scope: MemoryScope; domain?: string } {
+  if (location === "profile") return { scope: "profile" };
   if (location === "global") return { scope: "global" };
   if (location === "self") return { scope: "domain" };
   return { scope: "domain", domain: location };
@@ -56,6 +57,7 @@ export function changeTargetFor(location: string): {
   targetScope: MemoryScope;
   targetDomain?: string;
 } {
+  if (location === "profile") return { targetScope: "profile" };
   if (location === "global") return { targetScope: "global" };
   if (location === "self") return { targetScope: "domain" };
   return { targetScope: "domain", targetDomain: location };
@@ -126,7 +128,10 @@ export function isChangeRecord(value: unknown): value is ChangeRecord {
   return (
     typeof record.id === "string" &&
     typeof record.timestamp === "string" &&
-    (record.scope === "global" || record.scope === "domain" || record.scope === "project") &&
+    (record.scope === "global" ||
+      record.scope === "domain" ||
+      record.scope === "profile" ||
+      record.scope === "project") &&
     (record.domain === undefined || typeof record.domain === "string") &&
     (record.operation === "upsert" ||
       record.operation === "delete" ||
@@ -138,6 +143,7 @@ export function isChangeRecord(value: unknown): value is ChangeRecord {
     (record.newCategory === null || typeof record.newCategory === "string") &&
     (record.targetScope === undefined ||
       record.targetScope === "global" ||
+      record.targetScope === "profile" ||
       record.targetScope === "domain" ||
       record.targetScope === "project") &&
     (record.targetDomain === undefined || typeof record.targetDomain === "string") &&
