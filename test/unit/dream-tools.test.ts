@@ -37,6 +37,10 @@ import {
 } from "../../src/dream-tools.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import { type ReviewItem, reviewOperationFromBundle } from "../../src/review-store.js";
+import { probeSymlinkCapability } from "../support/symlink-capability.js";
+
+// Skip when the OS refuses symlink creation; probeSymlinkCapability().reason names the cause.
+const symlinksUnsupported = !probeSymlinkCapability().supported;
 
 const entry = (overrides: Partial<DreamEntrySnapshot> = {}): DreamEntrySnapshot => ({
   location: "global",
@@ -728,55 +732,50 @@ describe("dream investigation tools", () => {
     expect(textOf(read)).toContain('Location "java" is not an accessible library');
   });
 
-  it("refuses an escaping symlinked docs root and a nested symlink escape", async () => {
-    const outside = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-outside-"));
-    roots.push(outside);
-    await writeFile(join(outside, "leak.md"), "# Leak\nuniquesymlinktoken\n", "utf8");
+  it.skipIf(symlinksUnsupported)(
+    "refuses an escaping symlinked docs root and a nested symlink escape",
+    async () => {
+      const outside = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-outside-"));
+      roots.push(outside);
+      await writeFile(join(outside, "leak.md"), "# Leak\nuniquesymlinktoken\n", "utf8");
 
-    const linkedRoot = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-symlink-root-"));
-    roots.push(linkedRoot);
-    try {
+      const linkedRoot = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-symlink-root-"));
+      roots.push(linkedRoot);
       await symlink(outside, join(linkedRoot, "docs"), "dir");
-    } catch {
-      return;
-    }
-    const linkedSearch = await runTool(
-      DREAM_TOOL_NAMES.searchDocs,
-      { query: "uniquesymlinktoken" },
-      input({ projectRoot: linkedRoot }),
-    );
-    expect(textOf(linkedSearch)).toContain("total=0");
-    expect(textOf(linkedSearch)).not.toContain("uniquesymlinktoken");
-    const linkedRead = await runTool(
-      DREAM_TOOL_NAMES.readDoc,
-      { path: "docs/leak.md" },
-      input({ projectRoot: linkedRoot }),
-    );
-    expect(linkedRead.isError).toBe(true);
-    expect(textOf(linkedRead)).not.toContain("uniquesymlinktoken");
+      const linkedSearch = await runTool(
+        DREAM_TOOL_NAMES.searchDocs,
+        { query: "uniquesymlinktoken" },
+        input({ projectRoot: linkedRoot }),
+      );
+      expect(textOf(linkedSearch)).toContain("total=0");
+      expect(textOf(linkedSearch)).not.toContain("uniquesymlinktoken");
+      const linkedRead = await runTool(
+        DREAM_TOOL_NAMES.readDoc,
+        { path: "docs/leak.md" },
+        input({ projectRoot: linkedRoot }),
+      );
+      expect(linkedRead.isError).toBe(true);
+      expect(textOf(linkedRead)).not.toContain("uniquesymlinktoken");
 
-    const nestedRoot = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-symlink-nested-"));
-    roots.push(nestedRoot);
-    await mkdir(join(nestedRoot, "docs"), { recursive: true });
-    try {
+      const nestedRoot = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-symlink-nested-"));
+      roots.push(nestedRoot);
+      await mkdir(join(nestedRoot, "docs"), { recursive: true });
       await symlink(outside, join(nestedRoot, "docs", "linked"), "dir");
-    } catch {
-      return;
-    }
-    const nestedSearch = await runTool(
-      DREAM_TOOL_NAMES.searchDocs,
-      { query: "uniquesymlinktoken" },
-      input({ projectRoot: nestedRoot }),
-    );
-    expect(textOf(nestedSearch)).toContain("total=0");
-    const nestedRead = await runTool(
-      DREAM_TOOL_NAMES.readDoc,
-      { path: "docs/linked/leak.md" },
-      input({ projectRoot: nestedRoot }),
-    );
-    expect(nestedRead.isError).toBe(true);
-    expect(textOf(nestedRead)).not.toContain("uniquesymlinktoken");
-  });
+      const nestedSearch = await runTool(
+        DREAM_TOOL_NAMES.searchDocs,
+        { query: "uniquesymlinktoken" },
+        input({ projectRoot: nestedRoot }),
+      );
+      expect(textOf(nestedSearch)).toContain("total=0");
+      const nestedRead = await runTool(
+        DREAM_TOOL_NAMES.readDoc,
+        { path: "docs/linked/leak.md" },
+        input({ projectRoot: nestedRoot }),
+      );
+      expect(nestedRead.isError).toBe(true);
+      expect(textOf(nestedRead)).not.toContain("uniquesymlinktoken");
+    },
+  );
 
   it("refuses a readDoc offset past the end with a clear range error", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-eof-"));
