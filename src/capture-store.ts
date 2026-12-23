@@ -17,11 +17,11 @@ import {
   rm,
   stat,
   utimes,
-  writeFile,
 } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, sep } from "node:path";
 import { DEFAULT_CANDIDATE_SUMMARY_WINDOW, DEFAULT_CAPTURE_WINDOW } from "./config.js";
+import { atomicWrite } from "./file-lock.js";
 import {
   encodeProjectKey,
   type ProjectKeyOptions,
@@ -522,9 +522,7 @@ export class CaptureStore {
         return { ok: false, reason: "limit" };
       }
       const path = join(recordsDir, `${record.id}.json`);
-      const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
-      await writeFile(temp, `${JSON.stringify(record, null, 2)}\n`, "utf8");
-      await rename(temp, path);
+      await atomicWrite(path, `${JSON.stringify(record, null, 2)}\n`);
       return { ok: true, id: record.id };
     } catch (error) {
       return {

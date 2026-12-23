@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DreamProgress, DreamProgressStage } from "./dream.js";
-import { renameWithRetry } from "./file-lock.js";
+import { atomicWrite, renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
@@ -359,14 +359,7 @@ export class DreamProjectStateStore {
   }
   private async save(state: DreamProjectState): Promise<void> {
     const path = this.pathFor(state.projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
-    try {
-      await writeFile(temp, `${JSON.stringify(state, null, 2)}\n`, "utf8");
-      await renameWithRetry(temp, path);
-    } finally {
-      await rm(temp, { force: true }).catch(() => undefined);
-    }
+    await atomicWrite(path, `${JSON.stringify(state, null, 2)}\n`);
   }
 }
 

@@ -5,8 +5,9 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { isAbsolute, join, resolve } from "node:path";
+import { atomicWrite } from "./file-lock.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
@@ -400,7 +401,7 @@ export class BundleStore {
         status: "pending",
         createdAt: proposal.createdAt,
       };
-      await this.writeAtomic(
+      await atomicWrite(
         this.activePath(projectKey, record.id),
         `${JSON.stringify(record, null, 2)}\n`,
       );
@@ -516,10 +517,7 @@ export class BundleStore {
     const existing = await this.readActivePath(this.activePath(projectKey, id));
     if (existing === undefined || existing.status !== "pending") return undefined;
     const updated: ProposalBundle = { ...existing, status, updatedAt: now };
-    await this.writeAtomic(
-      this.activePath(projectKey, id),
-      `${JSON.stringify(updated, null, 2)}\n`,
-    );
+    await atomicWrite(this.activePath(projectKey, id), `${JSON.stringify(updated, null, 2)}\n`);
     return updated;
   }
 
@@ -551,7 +549,7 @@ export class BundleStore {
 
   async writeJournal(journal: BundleJournal): Promise<string> {
     const path = this.journalPath(journal.projectKey, journal.bundleId, journal.transactionId);
-    await this.writeAtomic(path, `${JSON.stringify(journal, null, 2)}\n`);
+    await atomicWrite(path, `${JSON.stringify(journal, null, 2)}\n`);
     return path;
   }
 
@@ -640,12 +638,5 @@ export class BundleStore {
       return { ok: false, reason: "Invalid proposal bundle shape" };
     }
     return { ok: true, value: parsed };
-  }
-
-  private async writeAtomic(path: string, content: string): Promise<void> {
-    await mkdir(dirname(path), { recursive: true });
-    const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(temp, content, "utf8");
-    await rename(temp, path);
   }
 }

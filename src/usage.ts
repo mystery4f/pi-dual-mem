@@ -6,8 +6,9 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
+import { atomicWrite } from "./file-lock.js";
 import { withLock } from "./store.js";
 
 export interface UsageEntry {
@@ -129,14 +130,7 @@ export class UsageStore implements UsageTracker {
   private async writeCounts(entries: Record<string, UsageEntry>): Promise<void> {
     await mkdir(dirname(this.path), { recursive: true });
     const body = `${JSON.stringify({ version: 1, entries }, null, 2)}\n`;
-    const temp = `${this.path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    try {
-      await writeFile(temp, body, "utf8");
-      await rename(temp, this.path);
-    } catch (error) {
-      await rm(temp, { force: true }).catch(() => {});
-      throw error;
-    }
+    await atomicWrite(this.path, body);
   }
 
   private async mutate(

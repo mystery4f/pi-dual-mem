@@ -7,8 +7,9 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { atomicWrite } from "./file-lock.js";
 import { withLock } from "./store.js";
 
 export const PROVENANCE_VERSION = 1;
@@ -161,19 +162,11 @@ export function provenanceCounts(
 }
 
 async function writeAtomic(path: string, entries: Record<string, ProvenanceRecord>): Promise<void> {
-  await mkdir(dirname(path), { recursive: true });
   const sorted = Object.fromEntries(
     Object.entries(entries).sort(([left], [right]) => left.localeCompare(right)),
   );
   const body = `${JSON.stringify({ version: PROVENANCE_VERSION, entries: sorted }, null, 2)}\n`;
-  const temp = `${path}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  try {
-    await writeFile(temp, body, "utf8");
-    await rename(temp, path);
-  } catch (error) {
-    await rm(temp, { force: true }).catch(() => {});
-    throw error;
-  }
+  await atomicWrite(path, body);
 }
 
 export class ProvenanceStore {

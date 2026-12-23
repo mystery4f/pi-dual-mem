@@ -7,9 +7,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { neutralizeInjectedText } from "./content-safety.js";
+import { atomicWrite } from "./file-lock.js";
 
 export type QuarantineSource = "capture" | "model";
 export const QUARANTINE_RULES = [
@@ -186,14 +187,10 @@ export class QuarantineStore {
       createdAt: new Date().toISOString(),
     };
     const path = join(this.dir, `${id}.json`);
-    const temp = `${path}.tmp-${process.pid}-${Date.now()}`;
     try {
-      await mkdir(this.dir, { recursive: true });
-      await writeFile(temp, `${JSON.stringify(record, null, 2)}\n`, "utf8");
-      await rename(temp, path);
+      await atomicWrite(path, `${JSON.stringify(record, null, 2)}\n`);
       return { ok: true, value: record };
     } catch (error) {
-      await rm(temp, { force: true }).catch(() => {});
       return {
         ok: false,
         message: `Cannot write quarantine record at ${path}: ${error instanceof Error ? error.message : String(error)}`,

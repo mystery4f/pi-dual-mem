@@ -6,9 +6,9 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { renameWithRetry, withFileLock } from "./file-lock.js";
+import { atomicWrite, renameWithRetry, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_PROJECT_ACTIVITY_VERSION = 1 as const;
@@ -94,16 +94,6 @@ export function dreamActivitySignature(
   ].join("|");
 }
 
-async function writeAtomic(path: string, payload: string): Promise<void> {
-  const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
-  try {
-    await writeFile(temp, payload, "utf8");
-    await renameWithRetry(temp, path);
-  } finally {
-    await rm(temp, { force: true }).catch(() => undefined);
-  }
-}
-
 export class DreamProjectActivityStore {
   private dataDir: string;
 
@@ -148,7 +138,7 @@ export class DreamProjectActivityStore {
         observedAtMs: options.observedAtMs ?? Date.now(),
         updatedAt: settledAt,
       };
-      await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+      await atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`);
       return next;
     });
   }
@@ -241,7 +231,7 @@ export class DreamRerunRequestStore {
             ? {}
             : { scheduledFor: options.scheduledFor }),
       };
-      await writeAtomic(path, `${JSON.stringify(next, null, 2)}\n`);
+      await atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`);
       return next;
     });
   }
@@ -252,7 +242,7 @@ export class DreamRerunRequestStore {
     await withFileLock(`${path}.lock`, async () => {
       const current = await this.load(request.projectKey);
       if (current === undefined) {
-        await writeAtomic(path, `${JSON.stringify(request, null, 2)}\n`);
+        await atomicWrite(path, `${JSON.stringify(request, null, 2)}\n`);
         return;
       }
       const merged: DreamRerunRequest = {
@@ -269,7 +259,7 @@ export class DreamRerunRequestStore {
             ? {}
             : { scheduledFor: current.scheduledFor }),
       };
-      await writeAtomic(path, `${JSON.stringify(merged, null, 2)}\n`);
+      await atomicWrite(path, `${JSON.stringify(merged, null, 2)}\n`);
     });
   }
 

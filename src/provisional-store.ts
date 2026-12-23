@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { atomicWrite } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export type ProvisionalStatus = "pending" | "refused";
@@ -273,9 +274,7 @@ export class ProvisionalStore {
     const dir = this.activeDir(candidate.projectKey);
     await mkdir(dir, { recursive: true });
     const path = this.pathFor(candidate.projectKey, candidate.id);
-    const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
-    await writeFile(temp, `${JSON.stringify(candidate, null, 2)}\n`, "utf8");
-    await rename(temp, path);
+    await atomicWrite(path, `${JSON.stringify(candidate, null, 2)}\n`);
   }
 
   /** Insert or update an active candidate; returns the stored record. */

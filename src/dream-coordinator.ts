@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
 import { dirname, join } from "node:path";
-import { renameWithRetry, withFileLock } from "./file-lock.js";
+import { atomicWrite, renameWithRetry, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_COORDINATOR_VERSION = 1 as const;
@@ -283,16 +283,12 @@ export class DreamCoordinatorStore {
                 ...current,
                 heartbeatAt: now().toISOString(),
               };
-              const temp = `${path}.heartbeat-${process.pid}-${randomUUID()}`;
               try {
-                await writeFile(temp, serializeLease(next), "utf8");
-                await renameWithRetry(temp, path);
+                await atomicWrite(path, serializeLease(next));
                 return true;
               } catch {
                 lost = true;
                 return false;
-              } finally {
-                await rm(temp, { force: true }).catch(() => undefined);
               }
             },
             this.lockMkdir,

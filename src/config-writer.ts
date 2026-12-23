@@ -10,7 +10,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   DOMAIN_NAME_PATTERN,
@@ -19,6 +19,7 @@ import {
   resolveConfig,
   SCHEMA_URL,
 } from "./config.js";
+import { atomicWrite } from "./file-lock.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
 export interface AddDomainDefinitionInput {
@@ -469,7 +470,6 @@ async function writeConfigDocument(
   refusalSuffix: string,
 ): Promise<MemoryResult<string | undefined>> {
   let backupPath: string | undefined;
-  const temporary = `${configPath}.${process.pid}.${Date.now()}.tmp`;
   try {
     await mkdir(dirname(configPath), { recursive: true });
     if (raw !== undefined) {
@@ -477,10 +477,8 @@ async function writeConfigDocument(
       await copyFile(configPath, backupPath);
     }
     const serialized = `${JSON.stringify(next, null, 2)}\n`;
-    await writeFile(temporary, serialized, "utf8");
-    await rename(temporary, configPath);
+    await atomicWrite(configPath, serialized);
   } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {});
     return failure(
       "E_MEMORY_UNAVAILABLE",
       `Could not write ${configPath} (${errorText(error)}). ${refusalSuffix}`,

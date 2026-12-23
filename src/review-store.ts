@@ -7,8 +7,8 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
 import {
   type BundleEntryScope,
   type BundleOperation,
@@ -17,6 +17,7 @@ import {
   isProposalBundle,
   type ProposalBundle,
 } from "./bundle-store.js";
+import { atomicWrite } from "./file-lock.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
@@ -776,10 +777,10 @@ export class ReviewStore {
     try {
       for (const item of plan) {
         const path = this.itemPath(projectKey, item);
-        await this.writeAtomic(path, `${JSON.stringify(item, null, 2)}\n`);
+        await atomicWrite(path, `${JSON.stringify(item, null, 2)}\n`);
         written.push(path);
       }
-      await this.writeAtomic(
+      await atomicWrite(
         this.markerPath(projectKey),
         `${JSON.stringify(
           {
@@ -806,19 +807,7 @@ export class ReviewStore {
 
   private async writeItem(projectKey: string, item: ReviewItem): Promise<void> {
     const path = this.itemPath(projectKey, item);
-    await this.writeAtomic(path, `${JSON.stringify(item, null, 2)}\n`);
-  }
-
-  private async writeAtomic(path: string, content: string): Promise<void> {
-    await mkdir(dirname(path), { recursive: true });
-    const temp = `${path}.${process.pid}.${Date.now()}.tmp`;
-    try {
-      await writeFile(temp, content, "utf8");
-      await rename(temp, path);
-    } catch (error) {
-      await rm(temp, { force: true }).catch(() => undefined);
-      throw error;
-    }
+    await atomicWrite(path, `${JSON.stringify(item, null, 2)}\n`);
   }
 
   private async removeItemFile(projectKey: string, id: string): Promise<void> {
