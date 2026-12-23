@@ -1,5 +1,7 @@
 # ADR-0063 — A separate profile memory library
 
+> Admission wording revised by ADR-0068: profile admission is eager (a preference is a candidate the first time it appears); the guidance text below is kept as the historical decision.
+
 ## Background
 
 ADR-0020 added `user-profile` as a seventh entry category, meant to hold a distilled description of the person using the plugin. In practice a category is the wrong shape: the profile is not a kind of fact inside a library, it is one global, person-scoped library. Treating it as a category made the same category writable into global, self and shared domains, blurred the injected index, and left write policy with no way to treat profile updates differently from ordinary global or domain writes. The category also carried a contradictory instruction: it was a "distillation" while every other category is one atomic fact.

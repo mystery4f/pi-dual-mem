@@ -25,7 +25,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0031。 |
+| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0068。 |
 | [`docs/semantic-search.md`](docs/semantic-search.md) | 可选语义检索的 provider、排序和隐私说明。 |
 | [`docs/eval-semantic.md`](docs/eval-semantic.md) | 语义检索 holdout 评估及局限。 |
 | [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | dream 周期和 UI 后续工作的交接。 |
@@ -33,7 +33,7 @@
 
 ## 功能概览
 
-- **Profile 库**：保存与模型对话的人的特征（偏好、习惯与稳定模式），跨项目全局共享，拥有独立注入段与 `writePolicy.profile`（默认 `confirm`）。
+- **Profile 库**：保存用户是谁、希望事情怎么做（偏好、习惯、工作方式、好恶、对工作方式的要求、语言与阅读限制、希望被怎样对待），首次出现即收录（ADR-0068），跨项目全局共享，拥有独立注入段与 `writePolicy.profile`（默认 `confirm`）。
 - **全局库**：保存任何项目、任何机器上都成立的事实。
 - **自身域**：每个项目自动激活的专属记忆库。
 - **共享域**：按名字复用的库，例如 `pi-plugin`（开发 pi 扩展与插件：扩展 API、工具与卡片渲染、设置键与包布局坑）、`git`（git 工作流与仓库约定：分支、提交与 PR 卫生、发布习惯）、`java`（Java 项目中的代码约定、构建工具与坑）、`typescript`（TypeScript 项目中的代码约定、模式与坑）；可显式声明，也可由内置识别器自动激活。内置域会在 Active domains 索引里显示这些说明；同名用户定义会覆盖它。

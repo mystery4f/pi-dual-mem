@@ -14,7 +14,7 @@ The language column tells you which file is the current source of truth. Chinese
 | [`docs/tools-v1.md`](docs/tools-v1.md) | Chinese | Tool contracts for `dual_mem_*`, write behavior, cards, and entry format. |
 | [`docs/persistence-architecture.md`](docs/persistence-architecture.md) | English | Every file and directory the plugin reads or writes, including config, entries, sidecars, session state, captures, and dream data. Also available in [简体中文](docs/persistence-architecture.zh-CN.md). |
 | [`GLOSSARY.md`](GLOSSARY.md) | Chinese | Domain terms used by the design documents. |
-| [`docs/adr/`](docs/adr/) | English | Architecture decision records, ADR-0001 through ADR-0031. |
+| [`docs/adr/`](docs/adr/) | English | Architecture decision records, ADR-0001 through ADR-0068. |
 | [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | Chinese | Multi-remote and multi-repository project identity (ADR-0021). |
 | [`docs/eval-curation.md`](docs/eval-curation.md) | Chinese | Deterministic curation evaluation, holdout, and replay fixtures. |
 | [`docs/eval-replay.md`](docs/eval-replay.md) | English | Replay memory-effects evaluation, frozen snapshots, task fixtures, and report isolation. |
@@ -28,7 +28,7 @@ The language column tells you which file is the current source of truth. Chinese
 
 ## What it provides
 
-- **Profile library**: durable facts about the person chatting with the model (preferences, habits and stable patterns), global across projects with its own injection section and `writePolicy.profile` (default `confirm`).
+- **Profile library**: who the user is and how the user wants things done (preferences, habits, working style, likes and dislikes, instructions about how work should be done, language and reading constraints, how the user wants to be talked to), admitted eagerly on first appearance (ADR-0068), global across projects with its own injection section and `writePolicy.profile` (default `confirm`).
 - **Global library**: facts that hold in every project and on every machine.
 - **Self domain**: one automatically active library per project.
 - **Shared domains**: named libraries such as `pi-plugin` (generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product), `git` (git workflows and repository conventions: branching, commit and PR hygiene, release practices), `java` (Java code conventions, build tools and pitfalls in Java projects), and `typescript` (TypeScript code conventions, patterns and pitfalls in TypeScript projects), activated explicitly or by built-in detectors. Built-in domains show these descriptions in the Active domains index; a user definition of the same name replaces one.
