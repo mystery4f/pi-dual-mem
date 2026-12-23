@@ -1,11 +1,3 @@
-/**
- * pi-dual-mem: a global memory store shared across projects and a project
- * memory store isolated to the current repository. This entry registers the
- * prompt sections, the snapshot lifecycle, the memory tools and `/dual-mem`.
- *
- * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
- */
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -21,7 +13,6 @@ import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
   DEFAULT_CAPTURE_WINDOW,
-  type DreamModelConfig,
   type DualMemConfig,
   legacySettingsWarning,
   loadConfig,
@@ -31,49 +22,19 @@ import { runHeuristicCuration } from "./curate.js";
 import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
-import {
-  type DreamJournalEntry,
-  type DreamProgress,
-  type DreamRunRuntime,
-  runDream,
-} from "./dream.js";
-import {
-  DreamProjectActivityStore,
-  type DreamRerunRequest,
-  DreamRerunRequestStore,
-} from "./dream-activity.js";
-import {
-  DREAM_COORDINATOR_HEARTBEAT_MS,
-  DREAM_COORDINATOR_RETRY_MS,
-  DREAM_COORDINATOR_TTL_MS,
-  DreamCoordinator,
-  DreamCoordinatorStore,
-} from "./dream-coordinator.js";
-import { createDurableDreamModels, openDurableDreamRuntime } from "./dream-durable.js";
-import {
-  analyzeDreamInputs,
-  applyNightlyOutcome,
-  NightlyDreamScheduler,
-  type NightlyScheduleState,
-  NightlyScheduleStore,
-} from "./dream-nightly.js";
-import { createBundleDreamProposalService } from "./dream-proposals.js";
-import {
-  computeSessionEndActivityKey,
-  DREAM_SESSION_END_DEBOUNCE_MS,
-  DREAM_SESSION_END_MIN_INTERVAL_MS,
-  SessionEndDreamScheduler,
-  type SessionEndDreamState,
-  SessionEndDreamStateStore,
-} from "./dream-session-end.js";
+import type { DreamJournalEntry, DreamProgress, DreamRunRuntime } from "./dream.js";
+import { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
+import { DREAM_COORDINATOR_TTL_MS, DreamCoordinatorStore } from "./dream-coordinator.js";
+import type { openDurableDreamRuntime } from "./dream-durable.js";
+import { analyzeDreamInputs, NightlyScheduleStore } from "./dream-nightly.js";
+import { createDreamRuntime } from "./dream-runtime.js";
+import { computeSessionEndActivityKey, SessionEndDreamStateStore } from "./dream-session-end.js";
 import {
   DREAM_PROJECT_STATE_TTL_MS,
-  type DreamManualRequest,
   DreamManualRequestStore,
-  type DreamProjectOutcome,
   DreamProjectStateStore,
 } from "./dream-state.js";
-import { createDreamToolExtension, type DreamToolState } from "./dream-tools.js";
+import { createDreamTriggers, createLeaderGate, type DreamTriggers } from "./dream-triggers.js";
 import { loadDurableDreamJournal } from "./dream-view.js";
 import type { EntryRecord } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
@@ -81,7 +42,6 @@ import { applyInjectionBudgetWithKept, collectSections } from "./injection-budge
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PendingWrites, pendingCounts, reconcileSharedPending } from "./pending.js";
 import { createSharedPendingWrite } from "./pending-reconcile.js";
-import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
@@ -94,7 +54,7 @@ import {
 import { readPendingSummary } from "./recall-pending.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
-import { type ActiveDreamRun, createSharedDreamState } from "./shared-dream-state.js";
+import { createSharedDreamState } from "./shared-dream-state.js";
 import { SnapshotService } from "./snapshot.js";
 import { buildStatus, configSnapshot, type StatusLines } from "./status.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
@@ -149,14 +109,6 @@ export interface ExtensionOptions {
   readonly dreamStatePollMs?: number;
 }
 
-interface DreamLockedResult {
-  ok: boolean;
-  reportPath?: string;
-  error?: string;
-  overlap?: boolean;
-  cancelled?: boolean;
-}
-
 export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionOptions = {}): void {
   // Loading runs with throwing action stubs: settings may only be read from a
   // real runtime (session_start or a later action), never in this factory.
@@ -181,19 +133,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const activityStore = new DreamProjectActivityStore(config.dataDir);
   const rerunStore = new DreamRerunRequestStore(config.dataDir);
   const feedbackStore = new WorkModeFeedbackStore(config.dataDir);
-  let nightlyContext: ExtensionContext | undefined;
-  let coordinator: DreamCoordinator | undefined;
-  let coordinatorProjectKey: string | undefined;
   const pendingWrites = new PendingWrites();
-  let dreamRunning = false;
-  let activeDreamRun: ActiveDreamRun | undefined;
-  let liveDreamSteer:
-    | { readonly projectKey: string; readonly steer: (text: string) => Promise<void> }
-    | undefined;
-  let processPendingTriggers: (ctx: ExtensionContext) => Promise<void> = async () => undefined;
-  let processTriggersInFlight: Promise<void> | undefined;
-  let processTriggersAgain = false;
-  let shuttingDown = false;
   const backgroundTasks = new Set<Promise<unknown>>();
   const trackBackground = (promise: Promise<unknown>): void => {
     const tracked = promise.catch(() => undefined);
@@ -427,10 +367,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     },
   };
   const currentDate = (): Date => options.now?.() ?? new Date();
+  let triggers: DreamTriggers;
+  const gate = createLeaderGate(() => triggers.coordinator());
   const sharedState = createSharedDreamState({
     projectStateStore,
-    getCoordinator: () => coordinator,
-    getCoordinatorProjectKey: () => coordinatorProjectKey,
+    getCoordinator: () => triggers.coordinator(),
+    isLeader: () => gate.holdsLease(),
+    getCoordinatorProjectKey: () => triggers.coordinatorProjectKey(),
     now: currentDate,
     ...(options.coordinatorTtlMs === undefined ? {} : { ttlMs: options.coordinatorTtlMs }),
     pollMs: options.dreamStatePollMs ?? 1_000,
@@ -604,651 +547,65 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       ? undefined
       : { projectKey: project.projectKey, root: project.root };
   };
-  const openDreamRuntime = async (
-    ctx: ExtensionContext,
-    input: {
-      readonly config: DualMemConfig;
-      readonly projectKey: string;
-      readonly model: DreamModelConfig;
-    },
-  ): Promise<DreamRunRuntime> => {
-    if (coordinator === undefined || !coordinator.isLeader()) {
-      throw new Error("Dream coordinator lease was lost; another session owns this project.");
-    }
-    await coordinator.assertLeadership();
-    const dreamToolState: DreamToolState = {
-      proposals: createBundleDreamProposalService({
-        ctx,
-        projectKey: input.projectKey,
-        dataDir: input.config.dataDir,
-        userConfigPath: userConfigPath(agentDir),
-        domainStores,
-        changeLog,
-        onConfigChanged: async () => {
-          await refreshStatus(ctx).catch(() => undefined);
-        },
-      }),
-    };
-    const contextWindow = ctx.modelRegistry?.find?.(
-      input.model.provider,
-      input.model.id,
-    )?.contextWindow;
-    let runtime: Awaited<ReturnType<typeof openDurableDreamRuntime>>;
-    try {
-      runtime = await (options.openDreamRuntime ?? openDurableDreamRuntime)({
-        directory: join(input.config.dataDir, "dream-durable", encodeProjectKey(input.projectKey)),
-        projectKey: input.projectKey,
-        model: input.model,
-        models: createDurableDreamModels(ctx.modelRegistry),
-        ...(contextWindow === undefined ? {} : { contextWindow }),
-        descriptionLimit: input.config.descriptionCharLimit,
-        bodyLimit: input.config.entryBodyCharLimit,
-        dreamTools: { state: dreamToolState, createExtension: createDreamToolExtension },
-      });
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        `Durable dream runtime unavailable: ${detail}. Install or repair @earendil-works/pi-durable, verify dream.model, and check that the dream data directory is writable. The local dream fallback was removed.`,
-      );
-    }
-    const steer = (text: string): Promise<void> => runtime.steer(text);
-    liveDreamSteer = { projectKey: input.projectKey, steer };
-    return {
-      steer,
-      executor: runtime.executor,
-      checkpointStore: runtime.checkpointStore,
-      journalStore: runtime.journalStore,
-      ...(runtime.progressRecord === undefined ? {} : { progressRecord: runtime.progressRecord }),
-      resetConversation: () => runtime.resetConversation(),
-      close: async () => {
-        try {
-          await runtime.close();
-        } catch (error) {
-          ctx.ui.notify(
-            `[pi-dual-mem] Durable dream runtime close failed: ${error instanceof Error ? error.message : String(error)}`,
-            "warning",
-          );
-        }
-        if (liveDreamSteer?.steer === steer) liveDreamSteer = undefined;
-      },
-    };
-  };
-  const runScheduledDream = async (
-    ctx: ExtensionContext,
-    input: {
-      readonly projectKey: string;
-      readonly projectRoot: string;
-      readonly config: DualMemConfig;
-      readonly sessionDomains?: readonly string[];
-      readonly previousError?: string;
-      readonly request?: string;
-      readonly extraNotes?: readonly string[];
-      readonly onProgress?: (progress: DreamProgress) => void;
-      readonly signal?: AbortSignal;
-      readonly notices: Array<{ message: string; type: "info" | "warning" }>;
-    },
-  ): Promise<Awaited<ReturnType<typeof runDream>>> => {
-    const model = input.config.dream?.model ?? null;
-    if (model === null) throw new Error("scheduled dream requires dream.model");
-    const { notices } = input;
-    const lastDreamState =
-      sharedState.cached(input.projectKey) ??
-      (await projectStateStore.load(input.projectKey).catch(() => undefined));
-    try {
-      const report = await runDream({
-        ctx,
-        config: input.config,
-        ...(input.sessionDomains === undefined ? {} : { sessionDomains: input.sessionDomains }),
-        projectKey: input.projectKey,
-        projectRoot: input.projectRoot,
-        domainStores,
-        captureStore,
-        provisionalStore,
-        pendingWrites,
-        changeLog,
-        provenance,
-        quarantine,
-        usage,
-        modelLabel: `${model.provider}/${model.id}`,
-        ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
-        ...(input.request === undefined ? {} : { request: input.request }),
-        ...(lastDreamState?.last === undefined ? {} : { lastDream: lastDreamState.last }),
-        ...(input.extraNotes === undefined ? {} : { extraNotes: input.extraNotes }),
-        onChanged: refreshStatus,
-        onNotice: (message, type) => notices.push({ message, type }),
-        ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
-        ...(input.signal === undefined ? {} : { signal: input.signal }),
-        openRuntime: () =>
-          openDreamRuntime(ctx, {
-            config: input.config,
-            projectKey: input.projectKey,
-            model,
-          }),
-        assertOwnership: async () => {
-          if (coordinator === undefined || !coordinator.isLeader()) {
-            throw new Error("Dream coordinator lease was lost; another session owns this project.");
-          }
-          await coordinator.assertLeadership();
-        },
-      });
-      return report;
-    } finally {
-      await refreshStatus(ctx).catch(() => undefined);
-    }
-  };
-  const startDreamLocked = (
-    ctx: ExtensionContext,
-    input: {
-      readonly projectKey: string;
-      readonly projectRoot: string;
-      readonly config: DualMemConfig;
-      readonly sessionDomains?: readonly string[];
-      readonly previousError?: string;
-      readonly request?: string;
-      readonly extraNotes?: readonly string[];
-      readonly onProgress?: (progress: DreamProgress) => void;
-    },
-    hooks?: { readonly onStarted?: () => void },
-  ):
-    | { readonly started: false; readonly result: DreamLockedResult }
-    | { readonly started: true; readonly promise: Promise<DreamLockedResult> } => {
-    if (dreamRunning) {
-      return {
-        started: false,
-        result: {
-          ok: false,
-          overlap: true,
-          error: "Dream is already running for this project.",
-        },
-      };
-    }
-    if (coordinator === undefined || !coordinator.isLeader()) {
-      return {
-        started: false,
-        result: {
-          ok: false,
-          overlap: true,
-          error: "Dream is coordinated by another session for this project.",
-        },
-      };
-    }
-    dreamRunning = true;
-    const controller = new AbortController();
-    const model = input.config.dream?.model ?? null;
-    const modelLabel = model === null ? undefined : `${model.provider}/${model.id}`;
-    const domains = resolveActiveDomains(input.config, input.sessionDomains);
-    const run: ActiveDreamRun = {
-      runId: randomUUID(),
-      projectKey: input.projectKey,
-      sessionId: ctx.sessionManager.getSessionId(),
-      startedAt: currentDate().toISOString(),
-      ...(modelLabel === undefined ? {} : { modelLabel }),
-      domains,
-      controller,
-      ownsLock: false,
-      interrupted: false,
-      finished: false,
-    };
-    activeDreamRun = run;
-    const initialProgress: DreamProgress = {
-      outcome: "running",
-      stage: "scanning",
-      ...(modelLabel === undefined ? {} : { model: modelLabel }),
-      project: input.projectKey,
-    };
-    run.latestProgress = initialProgress;
-    showDreamProgress(ctx, initialProgress);
-    const notices: Array<{ message: string; type: "info" | "warning" }> = [];
-    const promise = (async (): Promise<DreamLockedResult> => {
-      await refreshStatus(ctx).catch(() => undefined);
-      let outcome: DreamProjectOutcome = "failed";
-      let reportPath: string | undefined;
-      let errorMessage: string | undefined;
-      let lockContention = false;
-      try {
-        const report = await runScheduledDream(ctx, {
-          ...input,
-          notices,
-          signal: controller.signal,
-          onProgress: (progress) => {
-            run.latestProgress = progress;
-            if (progress.outcome === "running") {
-              run.ownsLock = true;
-              sharedState.enqueueActive(run, progress);
-            }
-            showDreamProgress(ctx, progress);
-            input.onProgress?.(progress);
-          },
-        });
-        lockContention =
-          report.lockContention === true ||
-          (report.ok === false &&
-            report.error !== undefined &&
-            report.error.includes("already running"));
-        if (lockContention) {
-          const busyProgress: DreamProgress = {
-            ...initialProgress,
-            outcome: "running",
-            error: report.error ?? "Dream is already running in another session.",
-          };
-          run.latestProgress = busyProgress;
-          showDreamProgress(ctx, busyProgress);
-          return {
-            ok: false,
-            overlap: true,
-            ...(report.error === undefined ? {} : { error: report.error }),
-          };
-        }
-        reportPath = report.reportPath;
-        errorMessage = report.error;
-        if (run.interrupted) outcome = "interrupted";
-        else if (controller.signal.aborted || report.cancelled === true) outcome = "cancelled";
-        else if (report.ok) outcome = "completed";
-        else outcome = "failed";
-        return {
-          ok: report.ok,
-          ...(report.cancelled === true ? { cancelled: true } : {}),
-          ...(report.reportPath === undefined ? {} : { reportPath: report.reportPath }),
-          ...(report.error === undefined ? {} : { error: report.error }),
-          ...(lockContention ? { overlap: true } : {}),
-        };
-      } catch (error) {
-        const aborted =
-          run.interrupted ||
-          controller.signal.aborted ||
-          (error instanceof Error && error.name === "AbortError");
-        const message = aborted
-          ? "Dream cancelled."
-          : error instanceof Error
-            ? error.message
-            : String(error);
-        errorMessage = message;
-        outcome = run.interrupted ? "interrupted" : aborted ? "cancelled" : "failed";
-        const failedProgress: DreamProgress = {
-          outcome: aborted ? "skipped" : "failed",
-          error: message,
-          ...(modelLabel === undefined ? {} : { model: modelLabel }),
-          project: input.projectKey,
-        };
-        run.latestProgress = failedProgress;
-        showDreamProgress(ctx, failedProgress);
-        return {
-          ok: false,
-          ...(aborted ? { cancelled: true } : {}),
-          error: message,
-        };
-      } finally {
-        if (!lockContention) {
-          await sharedState
-            .finishRun(run, outcome, reportPath, errorMessage)
-            .catch(() => undefined);
-        }
-        clearDreamProgress(ctx);
-        if (activeDreamRun === run) activeDreamRun = undefined;
-        dreamRunning = false;
-        await refreshStatus(ctx).catch(() => undefined);
-        for (const notice of notices) ctx.ui.notify(notice.message, notice.type);
-      }
-    })();
-    run.promise = promise;
-    hooks?.onStarted?.();
-    return { started: true, promise };
-  };
-  const runLockedDream = async (
-    ctx: ExtensionContext,
-    input: {
-      readonly projectKey: string;
-      readonly projectRoot: string;
-      readonly config: DualMemConfig;
-      readonly previousError?: string;
-      readonly request?: string;
-      readonly extraNotes?: readonly string[];
-      readonly onProgress?: (progress: DreamProgress) => void;
-    },
-  ): Promise<DreamLockedResult> => {
-    const started = startDreamLocked(ctx, input);
-    if (!started.started) return started.result;
-    return started.promise;
-  };
-  const restoreTriggerClaims = async (
-    projectKey: string,
-    manualRequest: DreamManualRequest | undefined,
-    rerunRequest: DreamRerunRequest | undefined,
-  ): Promise<void> => {
-    if (manualRequest !== undefined) {
-      await manualRequestStore
-        .enqueue({
-          projectKey,
-          sessionId: manualRequest.sessionId,
-          ...(manualRequest.domains === undefined ? {} : { domains: manualRequest.domains }),
-          ...(manualRequest.previousError === undefined
-            ? {}
-            : { previousError: manualRequest.previousError }),
-          ...(manualRequest.request === undefined ? {} : { request: manualRequest.request }),
-          ...(options.now === undefined ? {} : { now: options.now }),
-        })
-        .catch(() => false);
-    }
-    if (rerunRequest !== undefined) {
-      await rerunStore.restore(rerunRequest).catch(() => undefined);
-    }
-  };
-
-  const applySessionEndTriggerOutcome = async (
-    projectKey: string,
-    preActivityKey: string | undefined,
-    result: DreamLockedResult,
-    finishedAt: Date,
-  ): Promise<void> => {
-    if (result.cancelled === true) return;
-    await sessionEndStore
-      .update(projectKey, (current) => {
-        const base: SessionEndDreamState =
-          current !== undefined
-            ? current
-            : {
-                version: 2,
-                projectKey,
-                ...(preActivityKey === undefined ? {} : { lastActivityKey: preActivityKey }),
-              };
-        if (result.ok) {
-          const lastActivityKey = preActivityKey ?? base.lastActivityKey;
-          return {
-            version: 2,
-            projectKey,
-            lastAttemptAt: finishedAt.toISOString(),
-            lastSuccessAt: finishedAt.toISOString(),
-            ...(lastActivityKey === undefined ? {} : { lastActivityKey }),
-            ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
-          };
-        }
-        return {
-          ...base,
-          version: 2,
-          projectKey,
-          lastAttemptAt: finishedAt.toISOString(),
-          lastError: result.error ?? "session-end dream failed",
-        };
-      })
-      .catch(() => undefined);
-  };
-
-  const applyNightlyTriggerOutcome = async (
-    ctx: ExtensionContext,
-    projectKey: string,
-    at: string,
-    result: DreamLockedResult,
-    finishedAt: Date,
-  ): Promise<void> => {
-    if (result.cancelled === true) return;
-    const existing = await nightlyStore.load(projectKey).catch(() => undefined);
-    if (existing === undefined) return;
-    if (result.ok) {
-      const stats = await readNightlyStats(ctx, projectKey).catch(() => undefined);
-      await nightlyStore
-        .update(projectKey, (latest) => {
-          const base: NightlyScheduleState = latest ?? existing;
-          return applyNightlyOutcome(base, at, finishedAt, {
-            kind: "success",
-            fingerprint: stats?.fingerprint ?? base.lastFingerprint ?? "",
-            ...(result.reportPath === undefined ? {} : { reportPath: result.reportPath }),
-          });
-        })
-        .catch(() => undefined);
-      return;
-    }
-    await nightlyStore
-      .update(projectKey, (latest) => {
-        const base: NightlyScheduleState = latest ?? existing;
-        return applyNightlyOutcome(base, at, finishedAt, {
-          kind: "failure",
-          error: result.error ?? "nightly dream failed",
-        });
-      })
-      .catch(() => undefined);
-  };
-
-  const runPendingTriggers = async (ctx: ExtensionContext): Promise<boolean> => {
-    if (shuttingDown) return false;
-    if (coordinator === undefined || !coordinator.isLeader() || dreamRunning) return false;
-    const active = ensureConfig();
-    const model = active.dream?.model ?? null;
-    if (model === null) return false;
-    const captureProject = await resolveCaptureProject(ctx.cwd, {
-      projectKey: active.projectKey,
-      aliases: active.projectAliases,
-    }).catch(() => undefined);
-    if (captureProject === undefined) return false;
-    const projectKey = captureProject.projectKey;
-    const now = currentDate();
-    const manualPeek = await manualRequestStore.load(projectKey).catch(() => undefined);
-    const rerunPeek = await rerunStore.load(projectKey).catch(() => undefined);
-    if (manualPeek === undefined && rerunPeek === undefined) return false;
-    const reasons = new Set(rerunPeek?.reasons ?? []);
-    const marker = await activityStore.load(projectKey).catch(() => undefined);
-    const sessionEndState = await sessionEndStore.load(projectKey).catch(() => undefined);
-    const debounceMs = options.sessionEndDebounceMs ?? DREAM_SESSION_END_DEBOUNCE_MS;
-    const minIntervalMs = options.sessionEndMinIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS;
-    const quietElapsed = marker === undefined || Date.now() >= marker.observedAtMs + debounceMs;
-    const lastAttempt = sessionEndState?.lastAttemptAt;
-    const cooled =
-      lastAttempt === undefined ||
-      !Number.isFinite(Date.parse(lastAttempt)) ||
-      now.getTime() - Date.parse(lastAttempt) >= minIntervalMs;
-    const sessionEndChanged =
-      marker !== undefined &&
-      active.dream?.sessionEnd?.enabled === true &&
-      (sessionEndState === undefined || sessionEndState.lastActivityKey !== marker.activityKey);
-    const manualRequested = manualPeek !== undefined;
-
-    let sessionEndReason = false;
-    if (sessionEndChanged) {
-      if (reasons.has("session-end")) {
-        if (manualRequested) sessionEndReason = true;
-        else if (quietElapsed && cooled) sessionEndReason = true;
-        else return false;
-      } else if (manualRequested) {
-        sessionEndReason = true;
-      }
-    }
-
-    const nightlyEnabled = active.dream?.nightly?.enabled === true;
-    const nightlyState = nightlyEnabled
-      ? await nightlyStore.load(projectKey).catch(() => undefined)
-      : undefined;
-    const nightlyDue =
-      nightlyState !== undefined && Date.parse(nightlyState.nextRunAt) <= now.getTime();
-    const nightlyReason =
-      nightlyEnabled &&
-      nightlyDue &&
-      (reasons.has("nightly") || manualRequested) &&
-      nightlyState !== undefined;
-
-    if (!manualRequested && !sessionEndReason && !nightlyReason) {
-      if (rerunPeek !== undefined) await rerunStore.take(projectKey).catch(() => undefined);
-      return false;
-    }
-
-    const manualRequest =
-      manualPeek === undefined
-        ? undefined
-        : await manualRequestStore.take(projectKey).catch(() => undefined);
-    const rerunRequest =
-      rerunPeek === undefined
-        ? undefined
-        : await rerunStore.take(projectKey).catch(() => undefined);
-    if (manualRequest === undefined && rerunRequest === undefined) return false;
-    if (coordinator === undefined || !coordinator.isLeader() || dreamRunning) {
-      await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
-      return false;
-    }
-
-    const preActivityKey = sessionEndReason ? marker?.activityKey : undefined;
-    const nightlyAt = nightlyReason ? active.dream?.nightly?.at : undefined;
-    const started = startDreamLocked(ctx, {
-      projectKey,
-      projectRoot: captureProject.root,
-      config: active,
-      ...(manualRequest?.domains === undefined ? {} : { sessionDomains: manualRequest.domains }),
-      ...(manualRequest?.previousError !== undefined
-        ? { previousError: manualRequest.previousError }
-        : nightlyReason && nightlyState?.lastError !== undefined
-          ? { previousError: nightlyState.lastError }
-          : {}),
-      ...(manualRequest?.request === undefined ? {} : { request: manualRequest.request }),
-    });
-    if (!started.started) {
-      await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
-      return false;
-    }
-    if (manualRequest !== undefined) {
-      ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
-    }
-    trackBackground(
-      started.promise
-        .then(async (result) => {
-          if (result.overlap === true) {
-            await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
-            return;
-          }
-          if (coordinator === undefined || !coordinator.isLeader()) {
-            await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
-            return;
-          }
-          const finishedAt = currentDate();
-          if (sessionEndReason) {
-            await applySessionEndTriggerOutcome(projectKey, preActivityKey, result, finishedAt);
-          }
-          if (nightlyReason && nightlyAt !== undefined) {
-            await applyNightlyTriggerOutcome(ctx, projectKey, nightlyAt, result, finishedAt);
-          }
-          if (manualRequest !== undefined && !result.ok && result.cancelled !== true) {
-            ctx.ui.notify(
-              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-              "warning",
-            );
-          }
-        })
-        .catch(() => undefined)
-        .finally(() => {
-          if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
-        }),
-    );
-    return true;
-  };
-
-  processPendingTriggers = (ctx: ExtensionContext): Promise<void> => {
-    if (shuttingDown) return Promise.resolve();
-    if (processTriggersInFlight !== undefined) {
-      processTriggersAgain = true;
-      return processTriggersInFlight;
-    }
-    const run = (async () => {
-      try {
-        do {
-          processTriggersAgain = false;
-          const started = await runPendingTriggers(ctx);
-          if (started) break;
-        } while (processTriggersAgain);
-      } finally {
-        processTriggersInFlight = undefined;
-      }
-    })().catch(() => undefined);
-    processTriggersInFlight = run;
-    trackBackground(run);
-    return run;
-  };
-  const stopSchedulerLeadership = (interruptActive: boolean): void => {
-    nightlyContext = undefined;
-    sessionEndScheduler.stop();
-    nightlyScheduler.stop();
-    if (!interruptActive) return;
-    const run = activeDreamRun;
-    if (run === undefined || run.finished) return;
-    run.interrupted = true;
-    run.controller.abort();
-  };
-  const ensureCoordinator = async (
-    ctx: ExtensionContext,
-    projectKey: string,
-  ): Promise<DreamCoordinator> => {
-    if (coordinator !== undefined && coordinatorProjectKey === projectKey) return coordinator;
-    if (coordinator !== undefined) {
-      const previous = coordinator;
-      coordinator = undefined;
-      coordinatorProjectKey = undefined;
-      await previous.stop();
-    }
-    const created = new DreamCoordinator({
-      store: coordinatorStore,
-      projectKey,
-      sessionId: ctx.sessionManager.getSessionId(),
-      ...(options.now === undefined ? {} : { now: options.now }),
-      ttlMs: options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS,
-      heartbeatMs: options.coordinatorHeartbeatMs ?? DREAM_COORDINATOR_HEARTBEAT_MS,
-      retryMs: options.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS,
-      onBecomeLeader: async () => {
-        nightlyContext = ctx;
-        nightlyScheduler.start(ctx);
-        void sharedState.load(projectKey).catch(() => undefined);
-        await sessionEndScheduler.prepare(ctx).catch(() => undefined);
-        void processPendingTriggers(ctx).catch(() => undefined);
-      },
-      onHeartbeat: () => {
-        const run = activeDreamRun;
-        if (run !== undefined && run.latestProgress !== undefined) {
-          sharedState.enqueueActive(run, run.latestProgress);
-        }
-        void processPendingTriggers(ctx).catch(() => undefined);
-      },
-      onLeadershipEnded: (reason) => {
-        stopSchedulerLeadership(reason === "lost");
-      },
-    });
-    coordinator = created;
-    coordinatorProjectKey = projectKey;
-    return created;
-  };
-
-  const nightlyScheduler = new NightlyDreamScheduler({
-    store: nightlyStore,
-    getConfig: () => ensureConfig(),
-    getContext: () => nightlyContext,
-    getProject: resolveCurrentProject,
-    analyze: readNightlyStats,
-    isBusy: () => dreamRunning,
-    canWriteState: () => coordinator?.isLeader() === true,
-    rerunStore,
-    onTrigger: () => {
-      const ctx = nightlyContext;
-      if (ctx !== undefined) void processPendingTriggers(ctx).catch(() => undefined);
-    },
-    run: (ctx, input) => runLockedDream(ctx, input),
-    ...(options.now === undefined ? {} : { now: options.now }),
-    ...(options.nightlyPollMs === undefined ? {} : { pollMs: options.nightlyPollMs }),
+  const runtime = createDreamRuntime({
+    agentDir,
+    ...(options.openDreamRuntime === undefined
+      ? {}
+      : { openDreamRuntime: options.openDreamRuntime }),
+    gate,
+    sharedState,
+    projectStateStore,
+    captureStore,
+    provisionalStore,
+    pendingWrites,
+    changeLog,
+    provenance,
+    quarantine,
+    usage,
+    domainStores,
+    refreshStatus,
+    showProgress: showDreamProgress,
+    clearProgress: clearDreamProgress,
+    now: currentDate,
   });
-  const sessionEndScheduler = new SessionEndDreamScheduler({
-    store: sessionEndStore,
-    getConfig: () => ensureConfig(),
-    getProject: resolveCurrentProject,
-    analyze: readSessionEndActivity,
-    isBusy: () => dreamRunning,
-    canWriteState: () => coordinator?.isLeader() === true,
+  triggers = createDreamTriggers({
+    gate,
+    runtime,
+    sharedState,
+    coordinatorStore,
+    projectStateStore,
+    manualRequestStore,
+    nightlyStore,
+    sessionEndStore,
     activityStore,
     rerunStore,
-    onTrigger: () => {
-      const ctx = nightlyContext;
-      if (ctx !== undefined) void processPendingTriggers(ctx).catch(() => undefined);
-    },
-    run: (ctx, input) => runLockedDream(ctx, input),
+    agentDir,
+    ensureConfig,
+    sessionDomains: () => sessionDomains,
+    resolveCurrentProject,
+    readNightlyStats,
+    readSessionEndActivity,
+    trackBackground,
     ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.coordinatorTtlMs === undefined
+      ? {}
+      : { coordinatorTtlMs: options.coordinatorTtlMs }),
+    ...(options.coordinatorHeartbeatMs === undefined
+      ? {}
+      : { coordinatorHeartbeatMs: options.coordinatorHeartbeatMs }),
+    ...(options.coordinatorRetryMs === undefined
+      ? {}
+      : { coordinatorRetryMs: options.coordinatorRetryMs }),
     ...(options.sessionEndDebounceMs === undefined
       ? {}
-      : { debounceMs: options.sessionEndDebounceMs }),
+      : { sessionEndDebounceMs: options.sessionEndDebounceMs }),
     ...(options.sessionEndMinIntervalMs === undefined
       ? {}
-      : { minIntervalMs: options.sessionEndMinIntervalMs }),
-    ...(options.sessionEndPollMs === undefined ? {} : { pollMs: options.sessionEndPollMs }),
+      : { sessionEndMinIntervalMs: options.sessionEndMinIntervalMs }),
+    ...(options.sessionEndPollMs === undefined
+      ? {}
+      : { sessionEndPollMs: options.sessionEndPollMs }),
+    ...(options.nightlyPollMs === undefined ? {} : { nightlyPollMs: options.nightlyPollMs }),
   });
   pi.on("session_start", async (_event, ctx) => {
     sessionDomains = readSessionDomains(
@@ -1267,7 +624,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     if (legacyTools.length > 0) {
       ctx.ui.notify(`[pi-dual-mem] ${legacyMemoryWarning(legacyTools)}`, "warning");
     }
-    shuttingDown = false;
     snapshots.reset();
     clearRecallQuery();
     domainLayout.clear();
@@ -1275,7 +631,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     captureWarningShown = false;
     clearToolStarts();
     sharedState.reset();
-    sessionEndScheduler.stop();
+    triggers.stopSchedulers();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: activeConfig.projectKey,
       aliases: activeConfig.projectAliases,
@@ -1286,46 +642,23 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const activeCoordinator =
       projectKeyForCoordinator === undefined
         ? undefined
-        : await ensureCoordinator(ctx, projectKeyForCoordinator);
+        : await triggers.ensureCoordinator(ctx, projectKeyForCoordinator);
     const leader = activeCoordinator === undefined ? false : await activeCoordinator.start();
-    if (leader) {
-      nightlyContext = ctx;
-      nightlyScheduler.start(ctx);
-      await sessionEndScheduler.prepare(ctx).catch(() => undefined);
-      void processPendingTriggers(ctx).catch(() => undefined);
-    } else {
-      nightlyContext = undefined;
-      nightlyScheduler.stop();
-      sessionEndScheduler.stop();
-    }
+    if (leader) await triggers.beginLeadership(ctx);
+    else triggers.stopSchedulers();
     await debugLog("session", "session_start", ctx, {
       pending: pendingWrites.list().length,
       capture: await readCaptureStatus(ctx).catch(() => undefined),
     });
   });
   pi.on("session_shutdown", async () => {
-    shuttingDown = true;
-    sessionEndScheduler.stop();
     sharedState.stopPoll();
-    nightlyScheduler.stop();
-    nightlyContext = undefined;
-    const run = activeDreamRun;
-    if (run !== undefined) {
-      if (!run.finished) {
-        run.interrupted = true;
-        run.controller.abort();
-      }
-      await run.promise?.catch(() => undefined);
-    }
-    await sessionEndScheduler.drain();
-    await nightlyScheduler.drain();
-    const current = coordinator;
-    coordinator = undefined;
-    coordinatorProjectKey = undefined;
-    if (current !== undefined) await current.stop();
+    runtime.interruptActive();
+    await runtime.stop();
+    await triggers.stopSchedulersAndDrain();
+    await triggers.stopCoordinator();
     for (let round = 0; round < 10; round += 1) {
       const pending = new Set<Promise<unknown>>(backgroundTasks);
-      if (processTriggersInFlight !== undefined) pending.add(processTriggersInFlight);
       if (pending.size === 0) break;
       await Promise.allSettled([...pending]);
     }
@@ -1414,10 +747,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     }
     recallCache = undefined;
     recallCardKey = undefined;
-    if (coordinator?.isLeader() === true) {
-      sessionEndScheduler.cancel();
-      await sessionEndScheduler.prepare(ctx).catch(() => undefined);
-    }
+    await triggers.beforeAgentStart(ctx);
     const snapshot = await snapshots.ensure(ctx);
     const sections = memorySections(snapshot);
     if (debugLogger.isEnabled()) {
@@ -1510,7 +840,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     clearRecallQuery();
     captureWarningShown = false;
     clearToolStarts();
-    if (coordinator?.isLeader() === true) sessionEndScheduler.cancel();
+    triggers.cancelSessionEnd();
     await debugLog("session", "session_tree", ctx, { pending: pendingWrites.list().length });
     await refreshStatus(ctx).catch(() => {});
   });
@@ -1603,7 +933,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           .catch(() => undefined);
       }
     }
-    if (coordinator?.isLeader() === true) sessionEndScheduler.noteSettled(ctx);
+    triggers.noteAgentSettled(ctx);
     await debugLog("session", "agent_settled", ctx, { pending: pendingWrites.list().length });
   });
 
@@ -1650,127 +980,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(createListDomainsTool({ layout: domainLayout, ensureConfig }));
   pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig, usage, provenance }));
   pi.registerTool(createListPendingTool({ ensureConfig }));
-  const startManualDream = async (
-    ctx: ExtensionContext,
-    runOptions: { readonly previousError?: string; readonly request?: string } = {},
-  ): Promise<void> => {
-    const active = ensureConfig();
-    const captureProject = await resolveCaptureProject(ctx.cwd, {
-      projectKey: active.projectKey,
-      aliases: active.projectAliases,
-    }).catch(() => undefined);
-    if (captureProject === undefined) {
-      ctx.ui.notify(
-        "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
-        "warning",
-      );
-      return;
-    }
-    const model = active.dream?.model ?? null;
-    if (model === null) {
-      ctx.ui.notify(
-        `[pi-dual-mem] Dream is disabled. Set "dream.model": {"provider":"...","id":"..."} in ${userConfigPath(agentDir)} to enable it.`,
-        "info",
-      );
-      return;
-    }
-    const activeCoordinator = await ensureCoordinator(ctx, captureProject.projectKey);
-    if (!activeCoordinator.isLeader()) await activeCoordinator.start();
-    const domainSnapshot = resolveActiveDomains(active, sessionDomains);
-    const sessionId = ctx.sessionManager.getSessionId();
-    const previousError = runOptions.previousError;
-    const request = runOptions.request;
-    if (!activeCoordinator.isLeader()) {
-      const queued = await manualRequestStore
-        .enqueue({
-          projectKey: captureProject.projectKey,
-          sessionId,
-          domains: domainSnapshot,
-          ...(previousError === undefined ? {} : { previousError }),
-          ...(request === undefined ? {} : { request }),
-        })
-        .catch(() => false);
-      const state = await projectStateStore.load(captureProject.projectKey).catch(() => undefined);
-      const activeState = state?.active;
-      const ttl = options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS;
-      const fresh =
-        activeState !== undefined &&
-        Date.parse(activeState.heartbeatAt) + ttl >= currentDate().getTime();
-      const running =
-        fresh && activeState !== undefined
-          ? ` Dream is running in session ${activeState.sessionId}${
-              activeState.stage === undefined ? "" : ` (${activeState.stage})`
-            }.`
-          : "";
-      ctx.ui.notify(
-        `[pi-dual-mem] Dream is coordinated by another session.${running}${
-          queued ? " Manual request queued." : " Manual request already queued."
-        }`,
-        "info",
-      );
-      return;
-    }
-    if (dreamRunning) {
-      const queued = await manualRequestStore
-        .enqueue({
-          projectKey: captureProject.projectKey,
-          sessionId,
-          domains: domainSnapshot,
-          ...(previousError === undefined ? {} : { previousError }),
-          ...(request === undefined ? {} : { request }),
-        })
-        .catch(() => false);
-      ctx.ui.notify(
-        `[pi-dual-mem] Dream is already running.${
-          queued ? " Manual rerun request queued." : " Manual rerun request already queued."
-        }`,
-        "info",
-      );
-      return;
-    }
-    await manualRequestStore.take(captureProject.projectKey).catch(() => undefined);
-    const started = startDreamLocked(ctx, {
-      projectKey: captureProject.projectKey,
-      projectRoot: captureProject.root,
-      config: active,
-      sessionDomains: domainSnapshot,
-      ...(previousError === undefined ? {} : { previousError }),
-      ...(request === undefined ? {} : { request }),
-    });
-    if (!started.started) {
-      const queued = await manualRequestStore
-        .enqueue({
-          projectKey: captureProject.projectKey,
-          sessionId,
-          domains: domainSnapshot,
-          ...(previousError === undefined ? {} : { previousError }),
-          ...(request === undefined ? {} : { request }),
-        })
-        .catch(() => false);
-      ctx.ui.notify(
-        `[pi-dual-mem] ${started.result.error ?? "Dream could not start."}${
-          queued ? " Manual request queued." : ""
-        }`,
-        "info",
-      );
-      return;
-    }
-    ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
-    trackBackground(
-      started.promise
-        .then((result) => {
-          if (!result.ok && result.cancelled !== true && result.overlap !== true) {
-            ctx.ui.notify(
-              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-              "warning",
-            );
-          }
-        })
-        .finally(() => {
-          if (coordinator?.isLeader() === true) void processPendingTriggers(ctx);
-        }),
-    );
-  };
 
   registerMemoryCommand(pi, {
     domainStores,
@@ -1808,7 +1017,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       applyConfig(config);
     },
     dream: async (ctx, runOptions) => {
-      await startManualDream(ctx, runOptions);
+      await triggers.startManualDream(ctx, runOptions);
     },
     dreamSay: async (ctx, text) => {
       const active = ensureConfig();
@@ -1817,15 +1026,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         aliases: active.projectAliases,
       }).catch(() => undefined);
       if (captureProject === undefined) return undefined;
-      if (liveDreamSteer === undefined || liveDreamSteer.projectKey !== captureProject.projectKey)
-        return undefined;
-      try {
-        await liveDreamSteer.steer(text);
-        return "steered";
-      } catch (error) {
-        if (error instanceof Error && error.name === "ConversationIdle") return "idle";
-        throw error;
-      }
+      return await runtime.steer(captureProject.projectKey, text);
     },
     dreamRetry: async (ctx) => {
       const active = ensureConfig();
@@ -1855,7 +1056,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         );
         return;
       }
-      await startManualDream(ctx, {
+      await triggers.startManualDream(ctx, {
         previousError: lastRun.error ?? "previous dream failed",
       });
     },
@@ -1872,7 +1073,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         );
         return;
       }
-      if (dreamRunning) {
+      if (runtime.isRunning()) {
         ctx.ui.notify(
           "[pi-dual-mem] A dream run is active for this project; wait for it to finish before /dual-mem dream-reset.",
           "warning",
@@ -1887,8 +1088,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         );
         return;
       }
-      const activeCoordinator = await ensureCoordinator(ctx, captureProject.projectKey);
-      if (!activeCoordinator.isLeader()) await activeCoordinator.start();
+      const activeCoordinator = await triggers.ensureCoordinator(ctx, captureProject.projectKey);
+      if (!gate.holdsLease()) await activeCoordinator.start();
       const state = await projectStateStore.load(captureProject.projectKey).catch(() => undefined);
       const activeState = state?.active;
       const ttl = options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS;
@@ -1896,7 +1097,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         activeState !== undefined &&
         activeState.sessionId !== ctx.sessionManager.getSessionId() &&
         Date.parse(activeState.heartbeatAt) + ttl >= currentDate().getTime();
-      if (!activeCoordinator.isLeader() || fresh) {
+      if (!gate.holdsLease() || fresh) {
         ctx.ui.notify(
           `[pi-dual-mem] Dream is active or coordinated by another session${
             fresh ? ` (${activeState.sessionId})` : ""
@@ -1905,21 +1106,21 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         );
         return;
       }
-      let runtime: DreamRunRuntime | undefined;
+      let openedRuntime: DreamRunRuntime | undefined;
       try {
-        runtime = await openDreamRuntime(ctx, {
+        openedRuntime = await runtime.open(ctx, {
           config: active,
           projectKey: captureProject.projectKey,
           model,
         });
-        if (runtime.resetConversation === undefined) {
+        if (openedRuntime === undefined || openedRuntime.resetConversation === undefined) {
           ctx.ui.notify(
             "[pi-dual-mem] Dream runtime does not support conversation reset.",
             "warning",
           );
           return;
         }
-        const hadConversation = await runtime.resetConversation();
+        const hadConversation = await openedRuntime.resetConversation();
         ctx.ui.notify(
           hadConversation
             ? "[pi-dual-mem] Dream conversation reset for this project. The next dream run starts in a clean conversation."
@@ -1932,10 +1133,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
           "warning",
         );
       } finally {
-        if (runtime?.close !== undefined) await runtime.close().catch(() => undefined);
+        if (openedRuntime?.close !== undefined) await openedRuntime.close().catch(() => undefined);
       }
     },
-    isDreamRunning: () => dreamRunning,
+    isDreamRunning: () => runtime.isRunning(),
     now: currentDate,
     dreamStateTtlMs: options.coordinatorTtlMs ?? DREAM_PROJECT_STATE_TTL_MS,
   });

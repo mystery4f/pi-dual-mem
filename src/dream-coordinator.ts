@@ -16,6 +16,8 @@ export const DREAM_COORDINATOR_VERSION = 1 as const;
 export const DREAM_COORDINATOR_TTL_MS = 60_000;
 export const DREAM_COORDINATOR_HEARTBEAT_MS = 15_000;
 export const DREAM_COORDINATOR_RETRY_MS = 5_000;
+export const DREAM_LEASE_LOST_MESSAGE =
+  "Dream coordinator lease was lost; another session owns this project.";
 
 export interface DreamCoordinatorLease {
   readonly version: 1;
@@ -406,7 +408,7 @@ export class DreamCoordinator {
 
   async assertLeadership(): Promise<void> {
     if (await this.verify()) return;
-    throw new Error("Dream coordinator lease was lost; another session owns this project.");
+    throw new Error(DREAM_LEASE_LOST_MESSAGE);
   }
 
   async stop(): Promise<void> {

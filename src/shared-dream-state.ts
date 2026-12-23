@@ -39,6 +39,7 @@ export interface ActiveDreamRun {
 export interface SharedDreamStateDeps {
   readonly projectStateStore: DreamProjectStateStore;
   readonly getCoordinator: () => DreamCoordinator | undefined;
+  readonly isLeader: () => boolean;
   readonly getCoordinatorProjectKey: () => string | undefined;
   readonly now: () => Date;
   readonly ttlMs?: number;
@@ -103,14 +104,12 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     loaded: DreamProjectState | undefined,
   ): Promise<DreamProjectState | undefined> => {
     if (loaded?.active === undefined) return loaded;
-    const coordinator = deps.getCoordinator();
-    if (coordinator === undefined || !coordinator.isLeader()) return loaded;
+    if (!deps.isLeader()) return loaded;
     const now = deps.now();
     if (projectStateProgress(loaded, { now, ttlMs })?.outcome !== "interrupted") return loaded;
     let settled: DreamProjectState | undefined;
     await enqueueWrite(async () => {
-      const current = deps.getCoordinator();
-      if (current === undefined || !current.isLeader()) return;
+      if (!deps.isLeader()) return;
       settled = await deps.projectStateStore.settleStale(targetKey, { now, ttlMs });
     });
     return settled ?? loaded;
@@ -172,14 +171,12 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
   });
 
   const enqueueActive = (run: ActiveDreamRun, progress: DreamProgress): void => {
-    const coordinator = deps.getCoordinator();
     if (
       !run.ownsLock ||
       progress.outcome !== "running" ||
       run.interrupted ||
       run.finished ||
-      coordinator === undefined ||
-      !coordinator.isLeader()
+      !deps.isLeader()
     ) {
       return;
     }
@@ -208,8 +205,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       ...(previousLast === undefined ? {} : { last: previousLast }),
     };
     void enqueueWrite(async () => {
-      const current = deps.getCoordinator();
-      if (current === undefined || !current.isLeader()) return;
+      if (!deps.isLeader()) return;
       await deps.projectStateStore.updateActive(run.projectKey, active);
     });
   };
@@ -235,7 +231,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       ...((error ?? progress?.error) === undefined ? {} : { error: error ?? progress?.error }),
     };
     const owningCoordinator = deps.getCoordinator();
-    if (owningCoordinator === undefined || !owningCoordinator.isLeader()) return;
+    if (owningCoordinator === undefined || !deps.isLeader()) return;
     projectKey = run.projectKey;
     cacheKey = run.projectKey;
     cache = {
@@ -244,8 +240,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       last,
     };
     await enqueueWrite(async () => {
-      const current = deps.getCoordinator();
-      if (current !== owningCoordinator || !owningCoordinator.isLeader()) return;
+      if (deps.getCoordinator() !== owningCoordinator || !deps.isLeader()) return;
       await deps.projectStateStore.finish(run.projectKey, last);
     });
   };
