@@ -25,7 +25,7 @@
 
 | 文档 | 内容 |
 | --- | --- |
-| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0069。 |
+| [`docs/adr/`](docs/adr/) | 架构决策记录，ADR-0001 至 ADR-0070。 |
 | [`docs/semantic-search.md`](docs/semantic-search.md) | 可选语义检索的 provider、排序和隐私说明。 |
 | [`docs/eval-semantic.md`](docs/eval-semantic.md) | 语义检索 holdout 评估及局限。 |
 | [`docs/handoff-2026-12-17.md`](docs/handoff-2026-12-17.md) | dream 周期和 UI 后续工作的交接。 |
@@ -33,7 +33,7 @@
 
 ## 功能概览
 
-- **Profile 库**：保存用户是谁、希望事情怎么做（偏好、习惯、工作方式、好恶、对工作方式的要求、语言与阅读限制、希望被怎样对待），首次出现即收录（ADR-0068），跨项目全局共享，拥有独立注入段与 `writePolicy.profile`（默认 `confirm`）。
+- **Profile 库**：保存用户是谁、希望事情怎么做（偏好、习惯、工作方式、好恶、对工作方式的要求、语言与阅读限制、希望被怎样对待），首次出现即收录（ADR-0068）。该库只保存一份名为 `user-persona` 的用户画像文档（ADR-0070），含五个基于证据的章节（核心定位与关注领域、思维与工作方式、沟通与表达风格、优势/盲区与潜在摩擦点、给 Agent 的协作指南），由 agent 用用户阅读的语言渲染；注入段每章显示一行摘要，并给出 `dual_mem_read` 读取全文的提示。直接 upsert profile 必须使用该固定名称（其他名称会被拒绝）；来自实时会话或 dream bundle 的画像文档写入直接生效、不进待审复核，除非 `writePolicy.profile` 为 `off`；删除与移出仍允许。
 - **全局库**：保存任何项目、任何机器上都成立的事实。
 - **自身域**：每个项目自动激活的专属记忆库。
 - **共享域**：按名字复用的库，例如 `pi-plugin`（开发 pi 扩展与插件：扩展 API、工具与卡片渲染、设置键与包布局坑）、`git`（git 工作流与仓库约定：分支、提交与 PR 卫生、发布习惯）、`java`（Java 项目中的代码约定、构建工具与坑）、`typescript`（TypeScript 项目中的代码约定、模式与坑）；可显式声明，也可由内置识别器自动激活。内置域会在 Active domains 索引里显示这些说明；同名用户定义会覆盖它。

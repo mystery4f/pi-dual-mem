@@ -1,6 +1,8 @@
 # ADR-0063 — A separate profile memory library
 
 > Admission wording revised by ADR-0068: profile admission is eager (a preference is a candidate the first time it appears); the guidance text below is kept as the historical decision.
+>
+> Entry shape narrowed by ADR-0070: the profile library holds ONE persona document entry (fixed name `user-persona`), not a list of atomic profile entries; the typed entry format line below applies to that single entry, document writes apply directly, and all other decisions here stay in force.
 
 ## Background
 
