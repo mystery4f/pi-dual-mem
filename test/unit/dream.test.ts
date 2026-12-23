@@ -20,6 +20,8 @@ import {
 import { MEMORY_GUIDANCE } from "../../src/injection.js";
 import {
   PROFILE_ADMISSION_RULE,
+  PROFILE_DOCUMENT_NAME,
+  PROFILE_DOCUMENT_SECTIONS,
   PROFILE_LIBRARY_DESCRIPTION,
 } from "../../src/library-descriptions.js";
 import type { RejectionFeedback } from "../../src/review-store.js";
@@ -251,6 +253,24 @@ describe("dream instructions and run prompt", () => {
       expect(prompt).not.toContain("distillation");
       expect(prompt).not.toContain("durable facts about the person");
     }
+  });
+
+  it("carries the profile persona document rule block", () => {
+    const instructions = buildDreamInstructions();
+    expect(instructions).toContain("## Profile document");
+    expect(instructions).toContain(`ONE persona document entry named "${PROFILE_DOCUMENT_NAME}"`);
+    for (const section of PROFILE_DOCUMENT_SECTIONS) expect(instructions).toContain(section);
+    expect(instructions).toContain("body <= 4000 characters");
+    expect(instructions).toContain("Strictly evidence-based");
+    expect(instructions).toContain("insufficient evidence / to be added");
+    expect(instructions).toContain("stated group");
+    expect(instructions).toContain("inferred group");
+    expect(instructions).toContain("kind: user");
+    expect(instructions).toContain("What happened in a session is still never a profile fact");
+    expect(instructions).toContain("never create a second profile entry");
+    expect(instructions).toContain("applied directly");
+    expect(instructions).toContain("fold their durable facts");
+    expect(instructions).toContain("dream_propose_delete");
   });
 
   it("states the documented-fact rule and dream withdrawal contract", () => {
