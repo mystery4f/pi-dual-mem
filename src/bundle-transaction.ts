@@ -6,7 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import {
@@ -51,6 +51,7 @@ import {
   renderEntryIndexBlock,
   sortEntryRecords,
 } from "./entry-store.js";
+import { atomicWrite } from "./file-lock.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   describeMemoryAdmissionViolation,
@@ -746,7 +747,7 @@ async function restoreSnapshots(snapshots: readonly BundleSnapshot[]): Promise<v
     if (snapshot.kind === "file") {
       if (snapshot.existed) {
         await mkdir(dirname(snapshot.path), { recursive: true });
-        await writeFile(snapshot.path, snapshot.content ?? "", "utf8");
+        await atomicWrite(snapshot.path, snapshot.content ?? "");
       } else {
         await rm(snapshot.path, { force: true });
       }
@@ -758,7 +759,7 @@ async function restoreSnapshots(snapshots: readonly BundleSnapshot[]): Promise<v
     for (const file of snapshot.files) {
       const target = join(snapshot.path, file.path);
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, file.content, "utf8");
+      await atomicWrite(target, file.content);
     }
   }
 }

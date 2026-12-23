@@ -9,11 +9,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { DomainDefinition } from "./config.js";
 import { firstSentence, parseEntryFile, slugForName } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
+import { atomicWrite } from "./file-lock.js";
 import { isMemoryCategory, normalizeLineEndings, parseMemory, stripBom } from "./memory.js";
 import {
   encodeProjectKey,
@@ -226,7 +227,7 @@ export async function convertLegacyMemoryFile(
       "",
     ].join("\n");
     try {
-      await writeFile(file, text, "utf8");
+      await atomicWrite(file, text);
     } catch (error) {
       throw new MemoryUnavailableError(file, error);
     }

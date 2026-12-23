@@ -6,7 +6,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
@@ -22,6 +22,7 @@ import {
   slugForName,
   trimTrailingBreaks,
 } from "./entry-file.js";
+import { atomicWrite } from "./file-lock.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import { entryMatchesSubstring } from "./search.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
@@ -280,7 +281,7 @@ export class EntryStore {
     }
     try {
       await mkdir(this.dir, { recursive: true });
-      await writeFile(file, serializeEntryFile(record), "utf8");
+      await atomicWrite(file, serializeEntryFile(record));
     } catch (error) {
       throw new MemoryUnavailableError(file, error);
     }

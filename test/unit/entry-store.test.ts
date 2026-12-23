@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { EntryStore } from "../../src/entry-store.js";
+import { atomicWrite } from "../../src/file-lock.js";
 
 let root: string;
 let dir: string;
@@ -37,6 +38,21 @@ describe("EntryStore.upsert", () => {
     const state = await store.read();
     expect(state.indexUsage).toBe("workflow:\n- rtk lint 分两步 — 先 lint:check 再 eslint".length);
     expect(state.entries[0]?.body ?? "").toContain("先 lint:check");
+  });
+
+  it("keeps the previous entry file when an atomic replace fails", async () => {
+    const added = await store.upsert({ name: "fact", type: "gotcha", body: "old body" });
+    if (!added.ok) throw new Error("expected ok");
+    const before = await readFile(added.value.file, "utf8");
+    await expect(
+      atomicWrite(added.value.file, "replacement", {
+        rename: async () => {
+          throw new Error("rename failed");
+        },
+      }),
+    ).rejects.toThrow("rename failed");
+    expect(await readFile(added.value.file, "utf8")).toBe(before);
+    expect((await readdir(dir)).filter((name) => name.includes(".tmp-"))).toEqual([]);
   });
 
   it("replaces by exact name and keeps the creation timestamp", async () => {

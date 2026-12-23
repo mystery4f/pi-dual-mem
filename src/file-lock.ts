@@ -5,7 +5,9 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, rename, rm, stat } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 
 export interface FileLockOptions {
   readonly timeoutMs?: number;
@@ -61,6 +63,31 @@ export async function renameWithRetry(
   const runRename = options.rename ?? rename;
   const delayMs = options.delayMs ?? TRANSIENT_FS_RETRY_MS;
   await retryTransientFs(() => runRename(from, to), { delayMs });
+}
+
+/**
+ * Write a file through a temporary file in the same directory and a
+ * `renameWithRetry` onto the target, so a failed write leaves the previous
+ * file complete.
+ */
+export interface AtomicWriteOptions {
+  /** Test seam for a failing or observable rename. */
+  readonly rename?: (from: string, to: string) => Promise<void>;
+}
+
+export async function atomicWrite(
+  path: string,
+  content: string,
+  options: AtomicWriteOptions = {},
+): Promise<void> {
+  await mkdir(dirname(path), { recursive: true });
+  const temp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    await writeFile(temp, content, "utf8");
+    await renameWithRetry(temp, path, { rename: options.rename });
+  } finally {
+    await rm(temp, { force: true }).catch(() => undefined);
+  }
 }
 
 async function mkdirWithRetry(

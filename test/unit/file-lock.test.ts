@@ -5,10 +5,11 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { renameWithRetry, withFileLock } from "../../src/file-lock.js";
+import { atomicWrite, renameWithRetry, withFileLock } from "../../src/file-lock.js";
 
 function fsError(code: string): NodeJS.ErrnoException {
   const error = new Error(code) as NodeJS.ErrnoException;
@@ -128,5 +129,40 @@ describe("withFileLock mkdir retries", () => {
       }),
     ).rejects.toBe(error);
     expect(calls).toBe(10);
+  });
+});
+
+describe("atomicWrite", () => {
+  it("keeps the previous file and removes the temporary file when the rename fails", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-atomic-"));
+    try {
+      const path = join(root, "target.txt");
+      await writeFile(path, "old content", "utf8");
+      const failure = new Error("rename failed");
+      await expect(
+        atomicWrite(path, "new content", {
+          rename: async () => {
+            throw failure;
+          },
+        }),
+      ).rejects.toBe(failure);
+      expect(await readFile(path, "utf8")).toBe("old content");
+      expect((await readdir(root)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("replaces the target and leaves no temporary file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-atomic-"));
+    try {
+      const path = join(root, "target.txt");
+      await writeFile(path, "old content", "utf8");
+      await atomicWrite(path, "new content");
+      expect(await readFile(path, "utf8")).toBe("new content");
+      expect((await readdir(root)).filter((name) => name.includes(".tmp-"))).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
