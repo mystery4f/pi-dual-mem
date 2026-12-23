@@ -646,6 +646,8 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     const leader = activeCoordinator === undefined ? false : await activeCoordinator.start();
     if (leader) await triggers.beginLeadership(ctx);
     else triggers.stopSchedulers();
+    // Leadership is decided: one immediate poll, then the regular schedule.
+    await sharedState.pollNow(ctx).catch(() => undefined);
     await debugLog("session", "session_start", ctx, {
       pending: pendingWrites.list().length,
       capture: await readCaptureStatus(ctx).catch(() => undefined),
@@ -934,6 +936,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       }
     }
     triggers.noteAgentSettled(ctx);
+    await sharedState.pollNow(ctx).catch(() => undefined);
     await debugLog("session", "agent_settled", ctx, { pending: pendingWrites.list().length });
   });
 

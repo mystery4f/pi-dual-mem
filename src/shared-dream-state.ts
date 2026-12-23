@@ -21,6 +21,9 @@ import {
   projectStateProgress,
 } from "./dream-state.js";
 
+/** Idle poll ceiling: one shared-state check a minute once the backoff has ramped. */
+const IDLE_POLL_CAP_MS = 60_000;
+
 export interface ActiveDreamRun {
   readonly runId: string;
   readonly projectKey: string;
@@ -55,6 +58,7 @@ export interface SharedDreamState {
   progress(): DreamProgress | undefined;
   load(projectKey?: string): Promise<void>;
   poll(ctx: ExtensionContext): Promise<void>;
+  pollNow(ctx: ExtensionContext): Promise<void>;
   startPoll(ctx: ExtensionContext): void;
   stopPoll(): void;
   settleLoaded(
@@ -76,7 +80,12 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
   let projectKey: string | undefined;
   let cacheKey: string | undefined;
   let cache: DreamProjectState | undefined;
-  let pollTimer: ReturnType<typeof setInterval> | undefined;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollStarted = false;
+  let pollGeneration = 0;
+  let pollDelay = 0;
+  let lastCoordinator: DreamCoordinator | undefined;
+  let lastLeader = false;
   let writeQueue: Promise<void> = Promise.resolve();
 
   const progressForPanel = (): DreamProgress | undefined => {
@@ -138,20 +147,73 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     cache = settled;
     if (JSON.stringify(progressForPanel()) !== before) deps.onPanelChange(ctx);
   };
+  const hasActiveDream = (): boolean => {
+    const activeProjectKey = deps.getCoordinatorProjectKey() ?? projectKey;
+    if (activeProjectKey === undefined || cacheKey !== activeProjectKey) return false;
+    return projectStateProgress(cache, { now: deps.now(), ttlMs })?.outcome === "running";
+  };
+
+  const leadershipChanged = (): boolean => {
+    const coordinator = deps.getCoordinator();
+    const leader = deps.isLeader();
+    if (coordinator === lastCoordinator && leader === lastLeader) return false;
+    lastCoordinator = coordinator;
+    lastLeader = leader;
+    return true;
+  };
+
+  const armPoll = (ctx: ExtensionContext, delay: number): void => {
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void runPollTick(ctx);
+    }, delay);
+    pollTimer.unref?.();
+  };
 
   const stopPoll = (): void => {
+    pollStarted = false;
+    pollGeneration += 1;
     if (pollTimer === undefined) return;
-    clearInterval(pollTimer);
+    clearTimeout(pollTimer);
     pollTimer = undefined;
   };
 
   const startPoll = (ctx: ExtensionContext): void => {
     stopPoll();
     if (deps.pollMs <= 0) return;
-    pollTimer = setInterval(() => {
-      void poll(ctx).catch(() => undefined);
-    }, deps.pollMs);
-    pollTimer.unref?.();
+    pollStarted = true;
+    pollDelay = deps.pollMs;
+    lastCoordinator = deps.getCoordinator();
+    lastLeader = deps.isLeader();
+    armPoll(ctx, pollDelay);
+  };
+
+  const runPollTick = async (ctx: ExtensionContext): Promise<void> => {
+    if (!pollStarted) return;
+    const generation = pollGeneration;
+    const changed = leadershipChanged();
+    await poll(ctx).catch(() => undefined);
+    if (generation !== pollGeneration || !pollStarted) return;
+    if (changed || hasActiveDream()) pollDelay = deps.pollMs;
+    else pollDelay = Math.min(pollDelay * 2, Math.max(deps.pollMs, IDLE_POLL_CAP_MS));
+    armPoll(ctx, pollDelay);
+  };
+
+  const pollNow = async (ctx: ExtensionContext): Promise<void> => {
+    if (!pollStarted) return;
+    pollGeneration += 1;
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+    const generation = pollGeneration;
+    pollDelay = deps.pollMs;
+    lastCoordinator = deps.getCoordinator();
+    lastLeader = deps.isLeader();
+    await poll(ctx).catch(() => undefined);
+    if (generation !== pollGeneration || !pollStarted) return;
+    pollDelay = deps.pollMs;
+    armPoll(ctx, pollDelay);
   };
 
   const projectCountsFromProgress = (progress: DreamProgress | undefined): DreamProjectCounts => ({
@@ -257,6 +319,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     progress: progressForPanel,
     load,
     poll,
+    pollNow,
     startPoll,
     stopPoll,
     settleLoaded,
