@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T15:45:35.763Z",
+  "last_updated": "2026-12-23T15:57:42.940Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1126,6 +1126,25 @@
       "relevance": "medium",
       "observed_at": "2026-12-23T12:09:46.419Z",
       "source_context": "re-dispatching the pi-dual-mem phase-2 delivery worker with a different model",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-issue-93-merged-instruction-file-duplicate-gate-profile-admi": {
+      "type": "source",
+      "title": "Observation: Issue #93 merged: instruction-file duplicate gate, profile admission, profile path injection",
+      "tags": [
+        "pi-dual-mem",
+        "issue-93",
+        "profile",
+        "dream",
+        "duplicate-gate",
+        "adr"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-issue-93-merged-instruction-file-duplicate-gate-profile-admi",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T15:57:42.916Z",
+      "source_context": "issue #93 implementation and merge",
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },

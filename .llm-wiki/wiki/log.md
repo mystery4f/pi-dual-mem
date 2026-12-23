@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-issue-93-merged-instruction-file-duplicate-gate-profile-admi","title":"Issue #93 merged: instruction-file duplicate gate, profile admission, profile path injection"}
 - **retro**: {"category":"design","slug":"profile-library-describes-person-not-workflow","title":"Profile library describes the person, not operational workflow"}
 - **retro**: {"category":"design","slug":"dream-duplicate-gate-blind-to-user-instruction-files","title":"Dream duplicate gate blind to user instruction files"}
 - **retro**: {"category":"pi-plugin","slug":"pi-core-section-tags-no-attributes","title":"pi core builds custom section tags itself; no tag attributes"}

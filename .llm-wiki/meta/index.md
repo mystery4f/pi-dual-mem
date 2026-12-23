@@ -74,6 +74,7 @@
 - [[sources/obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92]] — Observation: ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92） *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree]] — Observation: aihead core work has no worktree flag; create a git worktree and pass --cwd *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r]] — Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-issue-93-merged-instruction-file-duplicate-gate-profile-admi]] — Observation: Issue #93 merged: instruction-file duplicate gate, profile admission, profile path injection *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t]] — Observation: Persona document rewritten to plain words; style rule added to prompts *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat]] — Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修]] — Observation: pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修 *(created: 2026-12-23)*
@@ -110,4 +111,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T15:45:35.763Z* | *Total pages: 101*
+*Last updated: 2026-12-23T15:57:42.940Z* | *Total pages: 102*

@@ -308,3 +308,6 @@
 ## [2026-12-23T15:45:35.735Z] retro
 - slug: "profile-library-describes-person-not-workflow", title: "Profile library describes the person, not operational workflow", category: "design"
 
+## [2026-12-23T15:57:42.918Z] observe
+- slug: "obs-2026-12-23-issue-93-merged-instruction-file-duplicate-gate-profile-admi", title: "Issue #93 merged: instruction-file duplicate gate, profile admission, profile path injection", relevance: "medium"
+
