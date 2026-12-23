@@ -19,6 +19,7 @@ import {
 
 export const ENTRY_NAME_LIMIT = 120;
 export const DEFAULT_ENTRY_BODY_LIMIT = 4_000;
+export const PROFILE_DOCUMENT_CHAR_LIMIT = 2_000;
 export const DEFAULT_DESCRIPTION_LIMIT = 200;
 /** Entry file names are cut to this many UTF-8 bytes; truncation adds a hash. */
 export const SLUG_BYTE_LIMIT = 80;

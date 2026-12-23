@@ -262,7 +262,7 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("## Profile document");
     expect(instructions).toContain(`ONE persona document entry named "${PROFILE_DOCUMENT_NAME}"`);
     for (const section of PROFILE_DOCUMENT_SECTIONS) expect(instructions).toContain(section);
-    expect(instructions).toContain("body <= 4000 characters");
+    expect(instructions).toContain("body <= 2000 characters");
     expect(instructions).toContain("Strictly evidence-based");
     expect(instructions).toContain("insufficient evidence / to be added");
     expect(instructions).toContain(PROFILE_DOCUMENT_STYLE_RULE);
@@ -441,6 +441,45 @@ describe("dream output validation", () => {
       validationOptions,
     );
     expect(missingDelete.ok).toBe(false);
+  });
+
+  it("caps profile-scope proposal content at 2,000 characters", () => {
+    const profile = validateDreamOutput(
+      JSON.stringify({
+        report: "r",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "profile",
+            category: "preference",
+            name: "user-persona",
+            description: "d",
+            content: "x".repeat(2001),
+          },
+        ],
+      }),
+      validationOptions,
+    );
+    expect(profile.ok).toBe(false);
+    if (!profile.ok) expect(profile.error).toContain("2000");
+
+    const global = validateDreamOutput(
+      JSON.stringify({
+        report: "r",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "preference",
+            name: "long-entry",
+            description: "d",
+            content: "x".repeat(2001),
+          },
+        ],
+      }),
+      validationOptions,
+    );
+    expect(global.ok).toBe(true);
   });
 
   it("rejects more than ten candidates", () => {

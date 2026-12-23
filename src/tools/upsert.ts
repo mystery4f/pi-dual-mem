@@ -14,6 +14,7 @@ import { type ChangeLog, changeOriginFor } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import { findDocumentedDuplicate } from "../documentation-duplicates.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import { PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
 import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
 import { PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
 import { resolveLocation } from "../location.js";
@@ -75,8 +76,7 @@ const DOMAIN_DESCRIPTION =
 const UpsertParameters = Type.Object({
   scope: Type.Optional(
     Type.Union([Type.Literal("global"), Type.Literal("domain"), Type.Literal("profile")], {
-      description:
-        '"global" only for personal preferences and standards that hold in every project on every machine; "profile" for the person profile library (who the user is and how the user wants things done; admission is eager, see the dual-mem guidance); "domain" (default) for domain memory — the current project\'s own domain or a shared domain picked by the domain parameter.',
+      description: `"global" only for personal preferences and standards that hold in every project on every machine; "profile" for the person profile library (who the user is and how the user wants things done; admission is eager, see the dual-mem guidance; the profile persona document body is capped at ${PROFILE_DOCUMENT_CHAR_LIMIT} characters); "domain" (default) for domain memory — the current project's own domain or a shared domain picked by the domain parameter.`,
     }),
   ),
   domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),

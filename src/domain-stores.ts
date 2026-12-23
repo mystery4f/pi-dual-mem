@@ -9,6 +9,7 @@
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DomainLayout } from "./domain-store.js";
+import { PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
 import { type EntryStore, EntryStore as EntryStoreClass } from "./entry-store.js";
 import { failure, type MemoryResult } from "./store.js";
 
@@ -135,7 +136,7 @@ export class DomainStores {
     if (this.profileCache === undefined) {
       this.profileCache = new EntryStoreClass({
         dir: this.profileDir,
-        bodyLimit: this.bodyLimit,
+        bodyLimit: Math.min(this.bodyLimit, PROFILE_DOCUMENT_CHAR_LIMIT),
         descriptionLimit: this.descriptionLimit,
         indexLimit: this.indexLimit,
       });

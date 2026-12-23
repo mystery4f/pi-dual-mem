@@ -5,6 +5,8 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+import { PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
+
 /** What the profile library holds; reads correctly after "holds" and after "propose profile for". */
 export const PROFILE_LIBRARY_DESCRIPTION =
   "who the user is and how the user wants things done (preferences, habits, working style, likes and dislikes, instructions about how work should be done, language and reading constraints, how the user wants to be talked to)";
@@ -32,4 +34,4 @@ export const PROFILE_DOCUMENT_SECTIONS = [
 export const PROFILE_SUMMARY_LINE_LIMIT = 120;
 
 /** Writing-style rule for the persona document (ADR-0070, ADR-0071): plain words, short summaries. */
-export const PROFILE_DOCUMENT_STYLE_RULE = `Write the document in plain everyday words in the language the user reads, the way a coworker would describe the person: short sentences, blunt or snarky wording welcome, no formal or pretty prose. Keep each heading to a few words and each \`summary:\` line about 20 characters (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters): the full document is injected into the system prompt every turn, so every line spends tokens; keep it tight within the 4,000-character budget.`;
+export const PROFILE_DOCUMENT_STYLE_RULE = `Write the document in plain everyday words in the language the user reads, the way a coworker would describe the person: short sentences, blunt or snarky wording welcome, no formal or pretty prose. Keep each heading to a few words and each \`summary:\` line about 20 characters (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters): the full document is injected into the system prompt every turn, so every line spends tokens; keep it tight within the ${PROFILE_DOCUMENT_CHAR_LIMIT.toLocaleString("en-US")}-character budget.`;

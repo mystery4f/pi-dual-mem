@@ -2,7 +2,7 @@
 
 ## Background
 
-ADR-0070 made the profile library one persona document and injected a compact rendering of it into `<dual-mem-profile>`: one `summary:` line per section plus a `full text: dual_mem_read name="user-persona" scope=profile` read hint. The user asked for the injected section to hold the document body itself: five summary lines lose the wording, the evidence and the collaboration guide the document exists for, and the agent has to spend a `dual_mem_read` round trip to see what the user actually wrote about themselves. The persona document is capped at the 4,000-character entry body limit, so injecting it whole is bounded.
+ADR-0070 made the profile library one persona document and injected a compact rendering of it into `<dual-mem-profile>`: one `summary:` line per section plus a `full text: dual_mem_read name="user-persona" scope=profile` read hint. The user asked for the injected section to hold the document body itself: five summary lines lose the wording, the evidence and the collaboration guide the document exists for, and the agent has to spend a `dual_mem_read` round trip to see what the user actually wrote about themselves. The persona document is capped at the 4,000-character entry body limit, so injecting it whole is bounded. ADR-0072 lowers the profile cap to 2,000 characters.
 
 ## Decision
 

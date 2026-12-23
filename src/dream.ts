@@ -32,6 +32,7 @@ import {
   DEFAULT_DESCRIPTION_LIMIT,
   DEFAULT_ENTRY_BODY_LIMIT,
   ENTRY_NAME_LIMIT,
+  PROFILE_DOCUMENT_CHAR_LIMIT,
 } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
 import {
@@ -656,7 +657,7 @@ export function buildDreamInstructions(): string {
     "",
     "## Admission and curation rules",
     `- category must be one of: ${MEMORY_CATEGORIES.join(", ")}.`,
-    `- name must be non-empty and <=${ENTRY_NAME_LIMIT} characters; description non-empty and <=${DEFAULT_DESCRIPTION_LIMIT} characters; content non-empty and <=${DEFAULT_ENTRY_BODY_LIMIT} characters.`,
+    `- name must be non-empty and <=${ENTRY_NAME_LIMIT} characters; description non-empty and <=${DEFAULT_DESCRIPTION_LIMIT} characters; content non-empty and <=${DEFAULT_ENTRY_BODY_LIMIT} characters (the profile document body is <=${PROFILE_DOCUMENT_CHAR_LIMIT} characters).`,
     '- scope "profile" targets the profile library and must not set domain; scope "global" targets the global library and must not set domain; scope "domain" without domain targets this project\'s self library; scope "domain" with domain targets an active shared domain named exactly from the active list.',
     "- delete name must exactly match an existing entry in the target library.",
     `- reason is optional, <=${DREAM_MAX_REASON_CHARS} characters, and is never stored in an entry.`,
@@ -677,7 +678,7 @@ export function buildDreamInstructions(): string {
     "- Recent user rejections and policy refusals are visible through dream_list_candidates as negative examples: user-rejected means the user declined the proposal; policy-refused means validation or safety blocked it. Do not repeat their signatures or near-identical proposals; only adjust when the rejection note names a specific fix.",
     "",
     "## Profile document",
-    `- The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}", category preference, description a one-line summary, body <= ${DEFAULT_ENTRY_BODY_LIMIT} characters; it is not a list of atomic facts.`,
+    `- The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}", category preference, description a one-line summary, body <= ${PROFILE_DOCUMENT_CHAR_LIMIT} characters; it is not a list of atomic facts.`,
     `- The document is one Markdown document with five sections in this order, each under a short heading of a few words in the language the user reads, covering: ${PROFILE_DOCUMENT_SECTIONS.join("; ")}.`,
     `- Under each heading start with a \`summary: <short line>\` line of a sentence or less (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters) that opens the section, then the section body as short bullets. The whole document is injected into the system prompt every turn, so every line spends tokens.`,
     `- ${PROFILE_DOCUMENT_STYLE_RULE}`,
@@ -929,8 +930,10 @@ export function validateDreamOutput(
       return { ok: false, error: `${label} content must be a non-empty string` };
     }
     const content = candidate.content.trim();
-    if (content.length > bodyLimit) {
-      return { ok: false, error: `${label} content must be <=${bodyLimit} characters` };
+    const scopeBodyLimit =
+      scope === "profile" ? Math.min(bodyLimit, PROFILE_DOCUMENT_CHAR_LIMIT) : bodyLimit;
+    if (content.length > scopeBodyLimit) {
+      return { ok: false, error: `${label} content must be <=${scopeBodyLimit} characters` };
     }
     proposals.push({
       action: "upsert",

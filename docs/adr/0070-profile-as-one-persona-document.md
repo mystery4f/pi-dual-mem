@@ -1,6 +1,8 @@
 # ADR-0070 — The profile library is one user-persona document
 
 > Injection shape superseded by ADR-0071: `<dual-mem-profile>` injects the full persona document body every turn; the per-section summary lines and the read hint described below are removed.
+>
+> Body cap lowered by ADR-0072: the profile document body limit is now 2,000 characters (a fixed constant), not the 4,000-character entry body limit described below.
 
 ## Background
 

@@ -173,17 +173,50 @@ describe("profile persona document", () => {
     expect(resultText(result)).toContain("disabled");
   });
 
-  it("refuses an oversized document body through the existing entry body limit", async () => {
+  it("enforces the 2,000-character profile limit independently of the 4,000 default", async () => {
     const { fake } = await setupExtension();
-    const result = await callUpsert(fake, {
+    const accepted = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "At limit body fixture check",
+      content: "x".repeat(2000),
+    });
+    expect(accepted?.isError).toBeFalsy();
+    const refused = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
       name: PROFILE_DOCUMENT_NAME,
       description: "Oversized body fixture check",
-      content: "x".repeat(4001),
+      content: "x".repeat(2001),
+    });
+    expect(refused?.isError).toBe(true);
+    expect(resultText(refused)).toContain("2000");
+  });
+
+  it("leaves non-profile entries on the 4,000-character default", async () => {
+    const { fake } = await setupExtension();
+    const result = await callUpsert(fake, {
+      scope: "global",
+      category: "convention",
+      name: "long global entry",
+      description: "Long entry fixture",
+      content: "x".repeat(2001),
+    });
+    expect(result?.isError).toBeFalsy();
+  });
+
+  it("applies a lower configured entryBodyCharLimit to the profile document", async () => {
+    const { fake } = await setupExtension({ limits: { entryBody: 1500 } });
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "Configured lower limit fixture",
+      content: "x".repeat(1600),
     });
     expect(result?.isError).toBe(true);
-    expect(resultText(result)).toContain("4000");
+    expect(resultText(result)).toContain("1500");
   });
 });
 
@@ -300,5 +333,35 @@ describe("profile persona document in dream proposals", () => {
     const entryText = await readFile(join(env.profileEntriesDir, files[0] as string), "utf8");
     expect(entryText).toContain(PROFILE_DOCUMENT_NAME);
     expect(entryText).toContain("核心定位与关注领域");
+  });
+  it("rejects an oversized profile document proposal while accepting a same-sized non-profile one", async () => {
+    const env = await setupDreamEnv();
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+
+    const refused = await proposeUpsert({
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: "x".repeat(2001),
+      reason: "User statement in captures",
+      bundle: "too-long-profile",
+      summary: "Oversized persona document",
+    });
+    expect(refused.isError).toBe(true);
+    expect(resultText(refused)).toContain("2000");
+
+    const accepted = await proposeUpsert({
+      scope: "global",
+      category: "convention",
+      name: "long global entry",
+      description: "Long entry fixture",
+      content: "x".repeat(2001),
+      reason: "Repeated preference",
+      bundle: "long-global",
+      summary: "Long global entry",
+    });
+    expect(accepted.isError).toBeUndefined();
   });
 });
