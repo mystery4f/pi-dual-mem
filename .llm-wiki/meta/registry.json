@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T14:35:07.131Z",
+  "last_updated": "2026-12-23T15:06:05.459Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1248,6 +1248,23 @@
       "relevance": "high",
       "observed_at": "2026-12-23T12:09:38.709Z",
       "source_context": "diagnosing a worker worktree reset in pi-dual-mem",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071": {
+      "type": "source",
+      "title": "Observation: Profile injection renders full persona document (ADR-0071)",
+      "tags": [
+        "pi-dual-mem",
+        "profile",
+        "injection",
+        "adr-0071"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071",
+      "relevance": "high",
+      "observed_at": "2026-12-23T15:06:05.427Z",
+      "source_context": "Profile injection renders full persona document",
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },

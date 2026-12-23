@@ -290,3 +290,6 @@
 ## [2026-12-23T14:35:07.100Z] observe
 - slug: "obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files", title: "pi-dual-mem host-scoped sidecar files", relevance: "high"
 
+## [2026-12-23T15:06:05.431Z] observe
+- slug: "obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071", title: "Profile injection renders full persona document (ADR-0071)", relevance: "high"
+

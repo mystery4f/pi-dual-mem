@@ -2,6 +2,7 @@
 
 ## 2026-12-23
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071","title":"Profile injection renders full persona document (ADR-0071)"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files","title":"pi-dual-mem host-scoped sidecar files"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t","title":"Persona document rewritten to plain words; style rule added to prompts"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符","title":"user-persona 画像文档改为白话短摘要（注入 206 字符）"}

@@ -115,6 +115,7 @@
   "sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat": [],
   "sources/obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修": [],
   "sources/obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev": [],
+  "sources/obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071": [],
   "sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem": [],
   "sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符": [],
   "sources/old-memory-plugins-background-not-daemon": [],
