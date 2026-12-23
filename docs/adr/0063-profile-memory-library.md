@@ -15,7 +15,7 @@ The plugin already has a built-in global library and a per-project self domain; 
 - Remove `user-profile` from `MEMORY_CATEGORIES`. Entries carrying it are invalid, reported by the existing validation paths; no silent migration is added because the environment has no such entries and the category is being withdrawn.
 - Add a canonical write-policy key `profile` with `auto`, `confirm` and `off`. Its default is `confirm`, so new profile facts are proposed for review rather than written silently.
 - Tools accept `scope: "profile"` for upsert, read, delete, list and move. A read or list with no scope includes the profile library. Pending confirmation, the change log and undo carry profile scope.
-- Dream stays global/domain-only: it neither reads profile entries into its catalog nor proposes profile writes.
+- Dream reads the profile library into its catalog and may stage profile upserts and deletes as pending bundle proposals under the normal confirmation flow. The host prompt and dream prompt share one built-in description of the profile library (`src/library-descriptions.ts`) so both agents select it the same way.
 - ADR-0020 is superseded: the persona distillation rule moves to the profile library's guidance, and the `user-profile` category is withdrawn.
 
 ## Rejected options
@@ -24,7 +24,7 @@ The plugin already has a built-in global library and a per-project self domain; 
 - **Make profile an untyped library**: the entry file, index renderer, change log and undo all rely on a category; a second format would add branches across every layer for no user-visible gain.
 - **Default profile writes to `auto`**: profile content describes the user and must be reviewable; `confirm` matches that risk while still allowing `auto` per user choice.
 - **Migrate old `user-profile` entries automatically**: no live entries exist and the category is withdrawn; a migration path would preserve a concept we are deleting.
-- **Let dream propose profile changes now**: dream proposals are scoped to global and shared domains; extending them is a separate design.
+- **Keep dream profile-blind**: the dream agent curates every memory library; leaving profile out made stale people facts invisible and forced profile writes through host-only upserts, so profile is included in the same read/propose path.
 
 ## Consequences
 
@@ -32,3 +32,4 @@ The plugin already has a built-in global library and a per-project self domain; 
 - Snapshots written before this change lack a profile section; readers treat a missing profile section as empty, and a new snapshot carries it.
 - The profile cannot be per-project by design; projects that need project-specific preferences keep using their self domain.
 - `/dual-mem` status, show, log, search, config and doctor label the profile library explicitly; the existing pending/undo flows work without a new queue.
+- Dream investigations, proposal tools, bundle transactions and pending review accept profile scope; profile proposals still require explicit user confirmation.

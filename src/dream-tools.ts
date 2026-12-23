@@ -241,6 +241,8 @@ function selectedLibraries(
   const domainName = typeof domain === "string" && domain.trim() !== "" ? domain.trim() : undefined;
   let libraries = input.libraries;
   if (scope === "global") libraries = libraries.filter((library) => library.location === "global");
+  else if (scope === "profile")
+    libraries = libraries.filter((library) => library.location === "profile");
   else if (scope === "self") libraries = libraries.filter((library) => library.location === "self");
   else if (scope === "domain") {
     if (domainName === undefined) return [];
@@ -264,7 +266,9 @@ function entryUsage(entry: DreamEntrySnapshot): { used: boolean; stale: boolean;
 }
 
 function domainLabel(location: string): string {
-  return location === "global" || location === "self" ? location : `domain ${location}`;
+  return location === "global" || location === "self" || location === "profile"
+    ? location
+    : `domain ${location}`;
 }
 
 function domainDefaults(input: DreamRunInput): {
@@ -512,7 +516,9 @@ function listCandidates(input: DreamRunInput, args: Record<string, unknown>) {
     for (const candidate of candidates) {
       if (status !== "all" && candidate.status !== status) continue;
       const target =
-        candidate.scope === "global" ? "global" : domainLabel(candidate.domain ?? "self");
+        candidate.scope === "global" || candidate.scope === "profile"
+          ? candidate.scope
+          : domainLabel(candidate.domain ?? "self");
       rows.push(
         `- ${candidate.id} [${candidate.status}] action=${candidate.action} target=${target}${candidate.category === undefined ? "" : ` category=${candidate.category}`} name=${JSON.stringify(candidate.name)} description=${JSON.stringify(candidate.description)}${candidate.reason === undefined ? "" : ` reason=${JSON.stringify(candidate.reason)}`} updated=${candidate.updatedAt}`,
       );
@@ -573,8 +579,8 @@ export function compactOperationRow(operation: BundleOperation): string {
   const location =
     operation.action === "create_domain" || operation.action === "update_domain"
       ? operation.name
-      : operation.scope === "global"
-        ? "global"
+      : operation.scope === "global" || operation.scope === "profile"
+        ? operation.scope
         : domainLabel(operation.domain ?? "self");
   const target = isDomain ? location : `${location}:${operation.name}`;
   const category =
@@ -1000,7 +1006,7 @@ function parseWorkModeComplaints(value: unknown): readonly string[] | { error: s
 }
 
 interface EntryScopeArgs {
-  readonly scope: "global" | "domain";
+  readonly scope: "global" | "domain" | "profile";
   readonly domain?: string;
   readonly location: string;
 }
@@ -1011,17 +1017,17 @@ function readEntryScope(
   domainKey: string,
 ): EntryScopeArgs | { error: string } {
   const rawScope = args[scopeKey];
-  if (rawScope !== "global" && rawScope !== "domain") {
-    return { error: `${scopeKey} must be "global" or "domain".` };
+  if (rawScope !== "global" && rawScope !== "domain" && rawScope !== "profile") {
+    return { error: `${scopeKey} must be "global", "domain", or "profile".` };
   }
-  const scope: "global" | "domain" = rawScope;
+  const scope: "global" | "domain" | "profile" = rawScope;
   const rawDomain = args[domainKey];
   if (rawDomain !== undefined && rawDomain !== null && typeof rawDomain !== "string") {
     return { error: `${domainKey} must be a string when present.` };
   }
   const trimmedDomain = typeof rawDomain === "string" ? rawDomain.trim() : "";
-  if (scope === "global" && trimmedDomain !== "") {
-    return { error: `${scopeKey} "global" must not set ${domainKey}.` };
+  if ((scope === "global" || scope === "profile") && trimmedDomain !== "") {
+    return { error: `${scopeKey} "${scope}" must not set ${domainKey}.` };
   }
   if (scope === "domain" && (trimmedDomain === "global" || trimmedDomain === "profile")) {
     return {
@@ -1035,7 +1041,7 @@ function readEntryScope(
   return {
     scope,
     ...(domain === undefined ? {} : { domain }),
-    location: scope === "global" ? "global" : (domain ?? "self"),
+    location: scope === "global" || scope === "profile" ? scope : (domain ?? "self"),
   };
 }
 
@@ -1044,7 +1050,10 @@ function describeBundleOperation(operation: BundleOperation, index: number): str
   if (operation.action === "create_domain" || operation.action === "update_domain") {
     return `${label} ${operation.action} "${operation.name}"`;
   }
-  const location = operation.scope === "global" ? "global" : (operation.domain ?? "self");
+  const location =
+    operation.scope === "global" || operation.scope === "profile"
+      ? operation.scope
+      : (operation.domain ?? "self");
   if (operation.action === "upsert") {
     return `${label} upsert ${location}:${operation.name} [${operation.category}]`;
   }
@@ -1626,10 +1635,12 @@ async function proposeMerge(
   const scopeFields =
     scope.scope === "global"
       ? { scope: "global" as const }
-      : {
-          scope: "domain" as const,
-          ...(scope.domain === undefined ? {} : { domain: scope.domain }),
-        };
+      : scope.scope === "profile"
+        ? { scope: "profile" as const }
+        : {
+            scope: "domain" as const,
+            ...(scope.domain === undefined ? {} : { domain: scope.domain }),
+          };
   const operations: BundleOperationInput[] = [
     {
       action: "upsert",
@@ -1861,7 +1872,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.readMemory,
-      "Read one accessible memory entry by exact name and location (global, self, or an active shared domain), returning full body and metadata. Read-only.",
+      "Read one accessible memory entry by exact name and location (profile, global, self, or an active shared domain), returning full body and metadata. Read-only.",
       Type.Object({ location: Type.String(), name: Type.String() }),
       withInput(state, (input, args) => readMemory(input, args)),
     ),

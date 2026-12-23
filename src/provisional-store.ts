@@ -21,7 +21,7 @@ export interface ProvisionalCandidate {
   readonly id: string;
   readonly projectKey: string;
   readonly action: ProvisionalAction;
-  readonly scope: "global" | "domain";
+  readonly scope: "global" | "domain" | "profile";
   readonly domain?: string;
   readonly category?: string;
   readonly name: string;
@@ -85,7 +85,7 @@ function isCandidate(value: unknown): value is ProvisionalCandidate {
     typeof shape.id === "string" &&
     typeof shape.projectKey === "string" &&
     (shape.action === "upsert" || shape.action === "delete") &&
-    (shape.scope === "global" || shape.scope === "domain") &&
+    (shape.scope === "global" || shape.scope === "domain" || shape.scope === "profile") &&
     typeof shape.name === "string" &&
     typeof shape.description === "string" &&
     (shape.status === "pending" || shape.status === "refused") &&

@@ -302,7 +302,8 @@ function operationSignature(raw: {
 
 function pendingTarget(op: SanitizedOperation): string {
   if (op.action === "create_domain" || op.action === "update_domain") return op.name;
-  const location = op.scope === "global" ? "global" : (op.domain ?? "self");
+  const location =
+    op.scope === "global" || op.scope === "profile" ? op.scope : (op.domain ?? "self");
   return `${location}:${op.name}`;
 }
 

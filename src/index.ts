@@ -621,9 +621,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     sharedStatePollTimer.unref?.();
   };
   const readDreamFingerprintLibraries = async (ctx: ExtensionContext) => {
-    const libraries = (await domainStores.resolveAll(ctx)).filter(
-      (library) => library.location !== "profile",
-    );
+    const libraries = await domainStores.resolveAll(ctx);
     const states = await Promise.all(libraries.map((library) => library.store.read()));
     return libraries.map((library, index) => ({
       location: library.location,

@@ -27,7 +27,9 @@ export interface SharedPendingDeps {
 }
 
 function candidateLocationLabel(candidate: ProvisionalCandidate): string {
-  return candidate.scope === "global" ? "global" : (candidate.domain ?? "self");
+  return candidate.scope === "global" || candidate.scope === "profile"
+    ? candidate.scope
+    : (candidate.domain ?? "self");
 }
 
 function candidateDescription(candidate: ProvisionalCandidate): string {

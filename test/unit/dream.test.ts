@@ -216,6 +216,10 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("llm-wiki");
     expect(instructions).toContain("reason argument");
     expect(instructions).toContain("Scope sweep every round");
+    expect(instructions).toContain("preferences, habits and stable patterns");
+    expect(instructions).toContain(
+      "all four destinations — profile, global, each active shared domain, and self",
+    );
     expect(instructions).toContain("Never fabricate or pad a proposal");
     expect(instructions).toContain("Never invent a proposal to fill a scope");
     expect(instructions).toContain(

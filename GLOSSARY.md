@@ -27,7 +27,7 @@ _避免_: 用户记忆、user memory、通用库。
 
 ## 人物画像（profile memory）
 
-独立的全局记忆库，保存与模型聊天的人的习惯、偏好与长期要求：一个用户只有一份，不分项目与领域，不参与域激活，也不能按域拆分。存储在 `profile/entries/`，条目沿用其余分类，注入为独立的 `dual-mem-profile` section（排在 global 之前），容量单独计算，不占全局库预算。写入策略由 `writePolicy.profile` 控制，默认 `confirm`（ADR-0063）。
+独立的全局记忆库，保存与模型聊天的人的习惯、偏好与长期要求：一个用户只有一份，不分项目与领域，不参与域激活，也不能按域拆分。存储在 `profile/entries/`，条目沿用其余分类，注入为独立的 `dual-mem-profile` section（排在 global 之前），容量单独计算，不占全局库预算。写入策略由 `writePolicy.profile` 控制，默认 `confirm`。做梦周期也会读取它并通过待确认提案修改；宿主 agent 与做梦 agent 共用同一份内置描述（ADR-0063）。
 
 _避免_: 用户画像分类、user-profile、global-人物画像。
 

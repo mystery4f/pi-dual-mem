@@ -183,10 +183,11 @@ function mapException(error: unknown): MemoryFailure {
 }
 
 function entryLocation(op: {
-  readonly scope: "global" | "domain";
+  readonly scope: "global" | "domain" | "profile";
   readonly domain?: string;
 }): string {
   if (op.scope === "global") return "global";
+  if (op.scope === "profile") return "profile";
   const domain = (op.domain ?? "").trim();
   return domain === "" || domain === "self" ? "self" : domain;
 }
@@ -443,13 +444,13 @@ async function simulateBundle(
       continue;
     }
 
-    if (operation.scope === "global" && (operation.domain ?? "").trim() !== "") {
+    const entryDomain = (operation.domain ?? "").trim();
+    if ((operation.scope === "global" || operation.scope === "profile") && entryDomain !== "") {
       return failure(
         "E_INVALID",
-        `Operation ${label}: scope "global" must not name a domain. Omit domain or use scope "domain". Nothing was applied.`,
+        `Operation ${label}: scope "${operation.scope}" must not name a domain. Omit domain or use scope "domain". Nothing was applied.`,
       );
     }
-    const entryDomain = (operation.domain ?? "").trim();
     if (operation.scope === "domain" && (entryDomain === "global" || entryDomain === "profile")) {
       return failure(
         "E_INVALID",

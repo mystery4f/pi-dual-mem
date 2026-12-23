@@ -361,8 +361,8 @@ export function reviewOperationTarget(operation: ReviewOperation): string {
     return operation.name;
   }
   const location =
-    operation.scope === "global"
-      ? "global"
+    operation.scope === "global" || operation.scope === "profile"
+      ? operation.scope
       : (operation.domain ?? "").trim() === "" || operation.domain === "self"
         ? "self"
         : (operation.domain as string);
@@ -371,7 +371,7 @@ export function reviewOperationTarget(operation: ReviewOperation): string {
 
 export function reviewOperationDomain(operation: ReviewOperation): string {
   if (operation.action === "create_domain" || operation.action === "update_domain") return "shared";
-  if (operation.scope === "global") return "global";
+  if (operation.scope === "global" || operation.scope === "profile") return operation.scope;
   const domain = (operation.domain ?? "").trim();
   return domain === "" ? "self" : domain;
 }
@@ -455,7 +455,7 @@ function isLegacyCandidate(value: unknown): value is ProvisionalCandidate {
     typeof value.id === "string" &&
     typeof value.projectKey === "string" &&
     (value.action === "upsert" || value.action === "delete") &&
-    (value.scope === "global" || value.scope === "domain") &&
+    (value.scope === "global" || value.scope === "domain" || value.scope === "profile") &&
     typeof value.name === "string" &&
     typeof value.description === "string" &&
     (value.status === "pending" || value.status === "refused") &&

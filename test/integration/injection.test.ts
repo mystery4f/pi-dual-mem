@@ -147,6 +147,7 @@ describe("global memory injection", () => {
     await fake.emit("before_agent_start", event, ctx);
     const sections = event.systemPromptOptions.sections as Record<string, string>;
     expect(sections["dual-mem-profile"]).toContain("concise replies");
+    expect(sections["dual-mem-guidance"]).toContain("preferences, habits and stable patterns");
     expect(Object.keys(sections).indexOf("dual-mem-profile")).toBeLessThan(
       Object.keys(sections).indexOf("dual-mem-global"),
     );

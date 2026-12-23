@@ -196,6 +196,33 @@ describe("bundle transactions", () => {
     const staged = await env.bundleStore.listActive(env.projectKey);
     expect(staged).toHaveLength(0);
   });
+
+  it("stages and confirms a profile proposal", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Profile preference",
+      reason: "observed preference",
+      operations: [
+        {
+          action: "upsert",
+          scope: "profile",
+          category: "preference",
+          name: "concise replies",
+          description: "prefer short answers",
+          content: "Prefers concise replies.",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(true);
+    const profile = await env.domainStores.resolve(env.options.ctx, "profile");
+    expect(profile.ok).toBe(true);
+    if (!profile.ok) return;
+    const state = await profile.value.store.read();
+    expect(state.entries.map((entry) => entry.name)).toEqual(["concise replies"]);
+  });
   it("creates a pending bundle with execution order and baseline fingerprints", async () => {
     const env = await setup();
     await env.selfStore.upsert({ name: "old", type: "convention", body: "old body" });

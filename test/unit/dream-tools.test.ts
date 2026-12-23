@@ -365,6 +365,69 @@ describe("dream investigation tools", () => {
     expect(missing.isError).toBe(true);
   });
 
+  it("searches, reads and proposes profile entries", async () => {
+    const profileLibrary = library({
+      location: "profile",
+      label: "profile",
+      entries: [
+        entry({
+          location: "profile",
+          label: "profile",
+          name: "concise replies",
+          description: "prefer short answers",
+          body: "Prefers concise replies.",
+        }),
+      ],
+    });
+    const current = input({ libraries: [...input().libraries, profileLibrary] });
+    const search = await runTool(DREAM_TOOL_NAMES.searchMemories, { query: "concise" }, current);
+    expect(textOf(search)).toContain("[profile] concise replies");
+    const read = await runTool(
+      DREAM_TOOL_NAMES.readMemory,
+      { location: "profile", name: "concise replies" },
+      current,
+    );
+    expect(textOf(read)).toContain("Prefers concise replies.");
+
+    const fake = fakeProposalService();
+    const state: DreamToolState = { current, proposals: fake.service };
+    const run = toolRunner(state);
+    const staged = await run(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "profile",
+      category: "preference",
+      name: "concise replies",
+      description: "prefer short answers",
+      content: "Prefers concise replies.",
+      bundle: "profile",
+      summary: "Update profile preference",
+    });
+    expect(staged.isError).toBeUndefined();
+    const validated = await run(DREAM_PROPOSAL_TOOL_NAMES.validateProposal, {});
+    expect(textOf(validated)).toContain("#1 upsert profile:concise replies [preference]");
+    const finished = await run(DREAM_PROPOSAL_TOOL_NAMES.finishDream, {
+      report: "Profile preference proposed.",
+    });
+    expect(finished.isError).toBeUndefined();
+    expect(fake.created[0]?.operations).toMatchObject([
+      { action: "upsert", scope: "profile", name: "concise replies" },
+    ]);
+
+    const withDomainFake = fakeProposalService();
+    const badRun = toolRunner({ current, proposals: withDomainFake.service });
+    const badStaged = await badRun(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert, {
+      scope: "profile",
+      domain: "self",
+      category: "preference",
+      name: "bad",
+      description: "bad",
+      content: "bad",
+      bundle: "bad",
+      summary: "Bad profile proposal",
+    });
+    expect(badStaged.isError).toBe(true);
+    expect(textOf(badStaged)).toContain('scope "profile" must not set domain');
+  });
+
   it("searches captures with status filters and reads one capture", async () => {
     const archived = record({
       id: "cap-2",

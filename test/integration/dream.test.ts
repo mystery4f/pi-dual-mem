@@ -223,9 +223,9 @@ describe("manual dream integration", () => {
     expect(status.message).not.toContain("dream upsert");
   });
 
-  it("excludes profile entries from the dream memory catalog", async () => {
+  it("includes profile entries in the dream memory catalog", async () => {
     const inputs: DreamRunInput[] = [];
-    const base = fakeDreamRuntimeOpener(async () => '{"report":"Profile stays private."}');
+    const base = fakeDreamRuntimeOpener(async () => '{"report":"Profile visible to dream."}');
     const { fake, ctx } = await setup(
       { ...DREAM_MODEL, writePolicy: { profile: "auto" } },
       {
@@ -254,7 +254,10 @@ describe("manual dream integration", () => {
     const result = await waitForDream(ctx);
     expect(result.type).toBe("info");
     expect(inputs).toHaveLength(1);
-    expect(inputs[0]?.libraries.some((library) => library.location === "profile")).toBe(false);
+    const profileLibrary = inputs[0]?.libraries.find((library) => library.location === "profile");
+    expect(profileLibrary?.entries.some((entry) => entry.name === "private profile fact")).toBe(
+      true,
+    );
   });
 
   it("writes a report, queues a candidate and confirms it through the normal write path", async () => {

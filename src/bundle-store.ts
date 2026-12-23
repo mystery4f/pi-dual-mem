@@ -12,7 +12,7 @@ import { encodeProjectKey } from "./project-key.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
 export type BundleOperationAction = "upsert" | "delete" | "create_domain" | "update_domain";
-export type BundleEntryScope = "global" | "domain";
+export type BundleEntryScope = "global" | "domain" | "profile";
 
 export interface BundleUpsertOperation {
   readonly action: "upsert";
@@ -266,7 +266,8 @@ function isBundleOperation(value: unknown): value is BundleOperation {
     return typeof value.name === "string" && typeof value.description === "string";
   }
   if (value.action !== "upsert" && value.action !== "delete") return false;
-  if (value.scope !== "global" && value.scope !== "domain") return false;
+  if (value.scope !== "global" && value.scope !== "domain" && value.scope !== "profile")
+    return false;
   if (value.scope === "domain" && value.domain !== undefined && typeof value.domain !== "string")
     return false;
   if (typeof value.name !== "string") return false;
