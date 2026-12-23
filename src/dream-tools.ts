@@ -1117,6 +1117,19 @@ async function findDocumentedProposalDuplicate(
   }
   return undefined;
 }
+
+async function documentedProposalFailure(
+  input: DreamRunInput,
+  operations: readonly BundleOperation[],
+  context: { readonly mode: "stage" | "report"; readonly key: string },
+): Promise<string | undefined> {
+  const documented = await findDocumentedProposalDuplicate(input.projectRoot, operations);
+  if (documented === undefined) return undefined;
+  return context.mode === "stage"
+    ? `Proposal refused [E_INVALID] in bundle "${context.key}": ${documented} Nothing was staged.`
+    : `[E_INVALID] bundle "${context.key}": ${documented}`;
+}
+
 function revertStagedGroup(
   run: DreamToolRunState,
   group: StagedProposalGroup,
@@ -1208,16 +1221,13 @@ async function stageProposal(
       true,
     );
   }
-  const documented = await findDocumentedProposalDuplicate(
-    input.projectRoot,
-    validation.value.operations,
-  );
-  if (documented !== undefined) {
+  const documentedFailure = await documentedProposalFailure(input, validation.value.operations, {
+    mode: "stage",
+    key: group.key,
+  });
+  if (documentedFailure !== undefined) {
     revert();
-    return textResult(
-      `Proposal refused [E_INVALID] in bundle "${group.key}": ${documented} Nothing was staged.`,
-      true,
-    );
+    return textResult(documentedFailure, true);
   }
   const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
   if (conflict !== undefined) {
@@ -1277,12 +1287,12 @@ async function validateProposal(
       failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
       continue;
     }
-    const documented = await findDocumentedProposalDuplicate(
-      input.projectRoot,
-      validation.value.operations,
-    );
-    if (documented !== undefined) {
-      failures.push(`[E_INVALID] bundle "${key}": ${documented}`);
+    const documentedFailure = await documentedProposalFailure(input, validation.value.operations, {
+      mode: "report",
+      key,
+    });
+    if (documentedFailure !== undefined) {
+      failures.push(documentedFailure);
       continue;
     }
     const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
@@ -1342,12 +1352,12 @@ async function finishDream(
       failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
       continue;
     }
-    const documented = await findDocumentedProposalDuplicate(
-      input.projectRoot,
-      validation.value.operations,
-    );
-    if (documented !== undefined) {
-      failures.push(`[E_INVALID] bundle "${key}": ${documented}`);
+    const documentedFailure = await documentedProposalFailure(input, validation.value.operations, {
+      mode: "report",
+      key,
+    });
+    if (documentedFailure !== undefined) {
+      failures.push(documentedFailure);
       continue;
     }
     const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);

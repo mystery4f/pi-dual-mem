@@ -9,7 +9,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BundleStore } from "../../src/bundle-store.js";
-import { type BundleTransactionOptions, rejectBundle } from "../../src/bundle-transaction.js";
+import {
+  type BundleTransactionOptions,
+  rejectBundle,
+  withdrawBundle,
+} from "../../src/bundle-transaction.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig } from "../../src/config.js";
 import { DomainLayout } from "../../src/domain-store.js";
@@ -389,6 +393,45 @@ describe("dream proposal tools with bundle backend", () => {
     const refusedList = await listCandidates({ status: "refused" });
     expect(textOf(refusedList)).toContain("[refused bundle] signature=");
     expect(textOf(refusedList)).toContain('summary="Refuse once"');
+  });
+
+  it("records withdrawn bundles so the same signature is refused as previously withdrawn", async () => {
+    const env = await setup();
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+    const listCandidates = env.tool(DREAM_TOOL_NAMES.listCandidates);
+    const inputArgs = {
+      scope: "global",
+      category: "convention",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs.",
+      summary: "Withdraw once",
+    };
+    const staged = await proposeUpsert(inputArgs);
+    expect(staged.isError).toBeUndefined();
+    const finished = await finish({ report: "Withdraw once after review." });
+    expect(finished.isError).toBeUndefined();
+    const pending = await env.bundleStore.listPending("project-a");
+    expect(pending).toHaveLength(1);
+    const target = pending[0];
+    if (target === undefined) return;
+    const withdrawn = await withdrawBundle(env.options, target.id, {
+      reason: "documented in docs/adr-doc.md",
+    });
+    expect(withdrawn.ok).toBe(true);
+
+    env.state.current = runInput({
+      proposalBundles: await env.bundleStore.listActive("project-a"),
+    });
+    const again = await proposeUpsert(inputArgs);
+    expect(again.isError).toBe(true);
+    const againText = textOf(again);
+    expect(againText).toContain("E_STALE");
+    expect(againText).toContain("previously withdrawn");
+    const list = await listCandidates({ status: "pending" });
+    expect(textOf(list)).not.toContain("Withdraw once");
   });
   it("saves a modified-content proposal as a separate bundle instead of reusing a pending one", async () => {
     const env = await setup();

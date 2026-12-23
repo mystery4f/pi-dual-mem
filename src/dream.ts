@@ -1929,9 +1929,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       candidateSummaryWindow,
     );
     const candidates = await provisionalStore.listActive(options.projectKey);
-    const proposalBundles: readonly ProposalBundle[] = (
-      await new BundleStore(config.dataDir).listActive(options.projectKey).catch(() => [])
-    ).filter((bundle) => bundle.status !== "withdrawn");
+    const proposalBundles: readonly ProposalBundle[] = await new BundleStore(config.dataDir)
+      .listActive(options.projectKey)
+      .catch(() => []);
     let recentRejections: readonly RejectionFeedback[] = [];
     try {
       recentRejections = await new ReviewStore(config.dataDir).recentRejections(options.projectKey);
