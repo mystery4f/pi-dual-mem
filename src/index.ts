@@ -11,7 +11,6 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BundleStore } from "./bundle-store.js";
-import { indexCapacity } from "./capacity.js";
 import {
   type CaptureAppendInput,
   CaptureStore,
@@ -87,13 +86,7 @@ import type { EntryRecord } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
-import {
-  formatPendingSummary,
-  type PendingSummary,
-  PendingWrites,
-  pendingCounts,
-  reconcileSharedPending,
-} from "./pending.js";
+import { PendingWrites, pendingCounts, reconcileSharedPending } from "./pending.js";
 import { createSharedPendingWrite } from "./pending-reconcile.js";
 import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
@@ -109,6 +102,7 @@ import { readPendingSummary } from "./recall-pending.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { SnapshotService } from "./snapshot.js";
+import { buildStatus, configSnapshot, type StatusLines } from "./status.js";
 import { createCreateDomainTool } from "./tools/create-domain.js";
 import { createDeleteTool } from "./tools/delete.js";
 import { createListDomainsTool } from "./tools/list-domains.js";
@@ -124,7 +118,6 @@ import {
   type RecallCardData,
   renderRecallCard,
 } from "./ui/recall-card.js";
-import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 import { type UsageEntryTarget, UsageStore } from "./usage.js";
 import { WorkModeFeedbackStore } from "./work-mode-feedback.js";
 
@@ -2130,148 +2123,4 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     now: currentDate,
     dreamStateTtlMs: options.coordinatorTtlMs ?? DREAM_PROJECT_STATE_TTL_MS,
   });
-}
-
-interface CaptureCounts {
-  readonly active: number;
-  readonly outsideWindow: number;
-  readonly refused: number;
-}
-
-interface StatusLines {
-  readonly folded: FoldedStatus;
-  readonly expanded: ExpandedStatus;
-}
-
-function configSnapshot(config: DualMemConfig): Record<string, unknown> {
-  return {
-    dataDir: config.dataDir,
-    limits: {
-      indexCharLimit: config.indexCharLimit,
-      injectionCharLimit: config.injectionCharLimit,
-      entryBodyCharLimit: config.entryBodyCharLimit,
-      descriptionCharLimit: config.descriptionCharLimit,
-    },
-    writePolicy: config.writePolicy,
-    debug: { enabled: config.debug.enabled, path: config.debug.path },
-    domains: {
-      active: config.activeDomains,
-      defaults: config.defaultDomains,
-      defined: Object.keys(config.domainDefinitions).sort(),
-      detected: config.detectedDomains.map((domain) => domain.name),
-    },
-    warnings: config.warnings.length,
-  };
-}
-
-async function buildStatus(
-  domainStores: DomainStores,
-  ctx: ExtensionContext,
-  indexLimit: number,
-  pendingSummary: PendingSummary,
-  capture?: CaptureCounts,
-): Promise<StatusLines> {
-  try {
-    const libraries = await domainStores.resolveAll(ctx);
-    const states = await Promise.all(libraries.map(async (library) => library.store.read()));
-    const usageByLocation = new Map(
-      libraries.map((library, index) => [library.location, states[index]?.indexUsage ?? 0]),
-    );
-    const profile = indexCapacity(usageByLocation.get("profile") ?? 0, indexLimit).percent;
-    const global = indexCapacity(usageByLocation.get("global") ?? 0, indexLimit).percent;
-    const self = indexCapacity(usageByLocation.get("self") ?? 0, indexLimit).percent;
-    const sharedLocations = [...usageByLocation.keys()].filter(
-      (location) => location !== "profile" && location !== "global" && location !== "self",
-    );
-    const shared = sharedLocations.map((location) => usageByLocation.get(location) ?? 0);
-    const parts = [styleUsage("P", profile), styleUsage("mem G", global), styleUsage("S", self)];
-    if (shared.length > 0) {
-      const usageSum = shared.reduce((sum, value) => sum + value, 0);
-      parts.push(styleUsage("D", indexCapacity(usageSum, indexLimit * shared.length).percent));
-    }
-    const dot = `\x1b[${MUTED_COLOR}m·\x1b[0m`;
-    const domainCount = libraries.filter(
-      (library) => library.location !== "profile" && library.location !== "global",
-    ).length;
-    const usage = parts.join(` ${dot} `);
-    const domainCountStyled = styleCount("domains", domainCount);
-    const domainsLabel = `\x1b[${MUTED_COLOR}mdomains\x1b[0m`;
-    const badges = renderDomainBadges(libraries.map((library) => library.location));
-    const actions: string[] = [];
-    actions.push(`\x1b[${MUTED_COLOR}m${formatPendingSummary(pendingSummary)}\x1b[0m`);
-    const captureDetail = formatCaptureDetail(capture);
-    const expanded: ExpandedStatus = {
-      usage,
-      ...(actions.length === 0 ? {} : { actions }),
-      domainsLabel,
-      domains: badges,
-      domainsCompact: domainCountStyled,
-    };
-    const folded: FoldedStatus = {
-      usage,
-      domains: domainCountStyled,
-      ...(pendingSummary.total === 0
-        ? {}
-        : { pending: stylePending("pending", pendingSummary.total) }),
-      ...(captureDetail === undefined ? {} : { capture: captureDetail }),
-    };
-    return { folded, expanded };
-  } catch {
-    return {
-      folded: { usage: "memory unavailable" },
-      expanded: {
-        usage: "memory unavailable",
-        domainsLabel: "",
-        domains: [],
-        domainsCompact: "",
-      },
-    };
-  }
-}
-
-function formatCaptureDetail(capture: CaptureCounts | undefined): string | undefined {
-  if (capture === undefined) return undefined;
-  const fields: string[] = [];
-  if (capture.active > 0) fields.push(`${capture.active} active`);
-  if (capture.outsideWindow > 0) fields.push(`${capture.outsideWindow} outside`);
-  return fields.length === 0
-    ? undefined
-    : `\x1b[${MUTED_COLOR}mcapture ${fields.join(" · ")}\x1b[0m`;
-}
-
-/** Muted label with a usage percentage colored green, amber or red at 70% and 90%. */
-function styleUsage(label: string, percent: number): string {
-  const color =
-    percent >= 90 ? "38;2;224;108;108" : percent >= 70 ? "38;2;222;141;90" : "38;2;104;183;141";
-  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[${color}m${percent}%\x1b[0m`;
-}
-
-/** Muted label with a green entry count. */
-function styleCount(label: string, count: number): string {
-  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;104;183;141m${count}\x1b[0m`;
-}
-
-/** Muted label with an amber count for pending candidates awaiting review. */
-function stylePending(label: string, count: number): string {
-  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;222;141;90m${count}\x1b[0m`;
-}
-
-const DOMAIN_BADGE_COLORS = [
-  "38;2;167;152;215",
-  "38;2;105;173;208",
-  "38;2;222;141;90",
-  "38;2;93;179;186",
-];
-
-/** Colored badges naming the profile library, this session's self and active shared domains. */
-function renderDomainBadges(locations: readonly string[]): string[] {
-  const badges = ["\x1b[38;2;167;152;215m● profile\x1b[0m", "\x1b[38;2;104;183;141m● self\x1b[0m"];
-  const shared = locations.filter(
-    (location) => location !== "profile" && location !== "global" && location !== "self",
-  );
-  shared.forEach((name, index) => {
-    const color = DOMAIN_BADGE_COLORS[index % DOMAIN_BADGE_COLORS.length] ?? "38;2;167;152;215";
-    badges.push(`\x1b[${color}m● ${name}\x1b[0m`);
-  });
-  return badges;
 }
