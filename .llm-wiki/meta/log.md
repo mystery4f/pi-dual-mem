@@ -260,3 +260,27 @@
 ## [2026-12-23T07:26:53.877Z] observe
 - slug: "obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem", title: "Profile memory library implemented, user-profile category removed", relevance: "medium"
 
+## [2026-12-23T12:09:38.713Z] observe
+- slug: "obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev", title: "pi update hard-resets a registered git package checkout (dev repo wiped)", relevance: "high"
+
+## [2026-12-23T12:09:46.419Z] observe
+- slug: "obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r", title: "aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works", relevance: "medium"
+
+## [2026-12-23T12:15:39.665Z] observe
+- slug: "obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修", title: "pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修", relevance: "high"
+
+## [2026-12-23T12:30:35.613Z] observe
+- slug: "obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92", title: "ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92）", relevance: "high"
+
+## [2026-12-23T12:49:50.973Z] observe
+- slug: "obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat", title: "pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat", relevance: "medium"
+
+## [2026-12-23T13:21:31.475Z] observe
+- slug: "obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6", title: "pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1", relevance: "medium"
+
+## [2026-12-23T13:26:36.178Z] observe
+- slug: "obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371", title: "pi-dual-mem profile user-persona document merged to main 3715b7c", relevance: "medium"
+
+## [2026-12-23T13:55:28.335Z] observe
+- slug: "obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符", title: "user-persona 画像文档改为白话短摘要（注入 206 字符）", relevance: "medium"
+

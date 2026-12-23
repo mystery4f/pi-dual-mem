@@ -70,8 +70,16 @@
 - [[sources/obs-2026-12-22-pending-面板单色样式定案]] — Observation: pending 面板单色样式定案 *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi]] — Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line]] — Observation: Status widget capture stats moved to folded line *(created: 2026-12-22)*
+- [[sources/obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92]] — Observation: ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92） *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r]] — Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat]] — Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修]] — Observation: pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修 *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged]] — Observation: pi-dual-mem dream withdrawal and documented-fact gate merged *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6]] — Observation: pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1 *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371]] — Observation: pi-dual-mem profile user-persona document merged to main 3715b7c *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev]] — Observation: pi update hard-resets a registered git package checkout (dev repo wiped) *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem]] — Observation: Profile memory library implemented, user-profile category removed *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符]] — Observation: user-persona 画像文档改为白话短摘要（注入 206 字符） *(created: 2026-12-23)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -94,4 +102,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T07:26:53.929Z* | *Total pages: 85*
+*Last updated: 2026-12-23T13:55:28.365Z* | *Total pages: 93*

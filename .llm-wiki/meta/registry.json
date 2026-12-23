@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T07:26:53.929Z",
+  "last_updated": "2026-12-23T13:55:28.365Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1065,6 +1065,44 @@
       "created": "2026-12-22",
       "updated": "2026-12-22"
     },
+    "sources/obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92": {
+      "type": "source",
+      "title": "Observation: ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92）",
+      "tags": [
+        "dream",
+        "rejection-feedback",
+        "adr",
+        "issue-92",
+        "pi-dual-mem"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92",
+      "relevance": "high",
+      "observed_at": "2026-12-23T12:30:35.611Z",
+      "source_context": "设计拒绝反馈注入 dream prompt 方案并派工",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r": {
+      "type": "source",
+      "title": "Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works",
+      "tags": [
+        "aihead",
+        "herdr-core",
+        "hc-run",
+        "pi",
+        "worker",
+        "dispatch",
+        "mise-shim"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T12:09:46.419Z",
+      "source_context": "re-dispatching the pi-dual-mem phase-2 delivery worker with a different model",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
     "sources/obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged": {
       "type": "source",
       "title": "Observation: pi-dual-mem dream withdrawal and documented-fact gate merged",
@@ -1081,6 +1119,105 @@
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },
+    "sources/obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1",
+      "tags": [
+        "pi-dual-mem",
+        "refactor",
+        "phase4",
+        "dream",
+        "shared-state",
+        "poll",
+        "backoff",
+        "ADR-0069"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T13:21:31.474Z",
+      "source_context": "Accepting the phase-4 worker report and merging into main",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem profile user-persona document merged to main 3715b7c",
+      "tags": [
+        "pi-dual-mem",
+        "profile",
+        "user-persona",
+        "ADR-0070",
+        "dream",
+        "direct-write"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T13:26:36.176Z",
+      "source_context": "Accepting the profile-document worker report and merging into main before shutdown",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat",
+      "tags": [
+        "pi-dual-mem",
+        "git",
+        "worktree",
+        "patch-id",
+        "stale-branch",
+        "merge-detection"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T12:49:50.971Z",
+      "source_context": "清理 pi-dual-mem 残留 worktree，为 profile 画像准入改造腾出干净基线",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修",
+      "tags": [
+        "pi-dual-mem",
+        "phase-2",
+        "file-lock",
+        "atomicWrite",
+        "owner-token",
+        "review",
+        "merged"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修",
+      "relevance": "high",
+      "observed_at": "2026-12-23T12:15:39.662Z",
+      "source_context": "验收 pi-dual-mem 阶段 2 交付",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev": {
+      "type": "source",
+      "title": "Observation: pi update hard-resets a registered git package checkout (dev repo wiped)",
+      "tags": [
+        "pi",
+        "package-manager",
+        "git",
+        "reset",
+        "pitfall",
+        "pi-dual-mem",
+        "workers"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev",
+      "relevance": "high",
+      "observed_at": "2026-12-23T12:09:38.709Z",
+      "source_context": "diagnosing a worker worktree reset in pi-dual-mem",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
     "sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem": {
       "type": "source",
       "title": "Observation: Profile memory library implemented, user-profile category removed",
@@ -1094,6 +1231,24 @@
       "relevance": "medium",
       "observed_at": "2026-12-23T07:26:53.874Z",
       "source_context": "pi-dual-mem profile memory library implementation",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符": {
+      "type": "source",
+      "title": "Observation: user-persona 画像文档改为白话短摘要（注入 206 字符）",
+      "tags": [
+        "pi-dual-mem",
+        "profile",
+        "persona",
+        "injection",
+        "token"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T13:55:28.330Z",
+      "source_context": "用户批评 profile 画像文档写得漂亮没用，要求白话可吐槽，并抱怨每轮浪费 token",
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },

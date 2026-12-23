@@ -2,6 +2,14 @@
 
 ## 2026-12-23
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符","title":"user-persona 画像文档改为白话短摘要（注入 206 字符）"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371","title":"pi-dual-mem profile user-persona document merged to main 3715b7c"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6","title":"pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat","title":"pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92","title":"ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92）"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修","title":"pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r","title":"aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works"}
+- **observe**: {"relevance":"high","slug":"obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev","title":"pi update hard-resets a registered git package checkout (dev repo wiped)"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem","title":"Profile memory library implemented, user-profile category removed"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged","title":"pi-dual-mem dream withdrawal and documented-fact gate merged"}
 
