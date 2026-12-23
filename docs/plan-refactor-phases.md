@@ -2,7 +2,7 @@ English | [简体中文](plan-refactor-phases.zh-CN.md)
 
 # Plan: phased refactor of pi-dual-mem
 
-Status: proposal written 2026-12-23 at the user's request. Nothing here is implemented or scheduled. A phase starts only on the user's go, and its first step is to re-check every cited line against that day's source.
+Status: proposal written 2026-12-23 at the user's request. Phases 1 to 4 were approved and landed the same day; phase 5 is not scheduled. A phase starts only on the user's go, and its first step is to re-check every cited line against that day's source.
 
 Baseline: `main` at `13fec1c`. Sizes are `wc -l` on that commit: `src/` holds 66 modules and 38,852 lines; `test/` holds 112 files and 38,778 lines.
 
@@ -93,6 +93,8 @@ Acceptance:
 | `npm run verify` passes on Windows without symlink privilege | The run on this machine |
 | The symlink cases still run where the platform allows symlinks | The CI run for the commit |
 | A repeated ADR number or an unbalanced document pair fails `npm run check:docs` | `test/unit/acceptance-links.test.ts` |
+
+Phase 1 landed: `6bcce23` (symlink capability probe; the four symlink tests in `test/unit/capture-clean.test.ts` skip with a stated reason when the platform refuses symlinks), `b0fbd57` (ADR 0049 renumbered to 0064), `90046b7` (ADR-number and bilingual heading-pair checks in `npm run check:docs`).
 
 ## Phase 2 — One write path
 
@@ -189,6 +191,8 @@ Acceptance:
 | The 8 `dual_mem_*` tools, the prompt sections, `/dual-mem` and its subcommands keep their names | `test/integration/loader.test.ts`, `test/integration/command.test.ts`; optional: `node scripts/probe-wire.mjs` prints the same summary before and after |
 | No module of this phase is over 1,000 lines | `wc -l` on the new files, noted in the handoff |
 
+Phase 3 landed: `dbf8d50` (step 3.1, `src/status.ts`), `f939fc7` (step 3.2, `src/shared-dream-state.ts`), `4fdd27c` (step 3.3, `src/dream-runtime.ts` and `src/dream-triggers.ts`); recorded in `docs/handoff-2026-12-23-phase3.md`.
+
 ## Phase 4 — Idle cost
 
 Measure first; change only what the measurement shows. Decision to record: the poll schedule changes how soon the panel shows another session's dream, and ADR-0032 and ADR-0036 hold today's promise, so the schedule gets a short ADR.
@@ -207,6 +211,8 @@ Acceptance:
 | While a dream is active, another session's progress shows within one 1 s interval | Same test |
 | A leadership change or `agent_settled` triggers one immediate poll | Same test |
 | No per-round change lands without a before and after number | The ADR |
+
+Phase 4 landed: `9d8aef5` (step 4.2 poll backoff, `IDLE_POLL_CAP_MS = 60_000`; idle reads 60/min fall to 1/min) and `da9dfd0` ([ADR-0069](adr/0069-shared-state-poll-backoff.md), with the step 4.1 numbers and the reason step 4.3 was skipped); recorded in `docs/handoff-2026-12-23-phase4.md`.
 
 ## Phase 5 — Deferred splits
 
@@ -228,8 +234,8 @@ Not scheduled. Finding 10 names the six files; the scope table gives the unlock 
 
 ## Open questions
 
-| # | Question |
-| --- | --- |
-| 1 | Which phases get the go |
-| 2 | Phase 2 lock: owner token with refresh (proposed), or only a longer stale window (cheaper, still unsafe past the window) |
-| 3 | Whether phase 5 is wanted at all |
+| # | Question | Resolved |
+| --- | --- | --- |
+| 1 | Which phases get the go | Phases 1 to 4 approved and landed 2026-12-23; phase 5 not scheduled |
+| 2 | Phase 2 lock: owner token with refresh (proposed), or only a longer stale window (cheaper, still unsafe past the window) | Owner token with heartbeat and token-checked stale-lock takeover (ADR-0065) |
+| 3 | Whether phase 5 is wanted at all | Not scheduled; it stays "never on its own" |
