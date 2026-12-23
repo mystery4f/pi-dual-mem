@@ -41,7 +41,7 @@
 - **写入安全**：可配置 `writePolicy`（`auto`、`confirm`、`off`）、带可选拒绝原因的待确认写入、配置备份、变更日志和撤销。
 - **自动召回（默认关闭）**：开启后每个用户提示可追加一段有界只读的当前项目待审提案；只有把 `recall.auto.maxConfirmed` 设为大于 0（默认 0）才会附带已匹配的已确认条目，因为常驻索引已经包含已确认条目。召回成功时在会话记录显示一张仅界面可见的召回卡片（不发给模型），不写记忆文件、不改系统提示词。
 - **信任与审计**：来源标签、注入/读取/列表计数，以及被隔离的不安全候选。
-- **可选检索与 dreaming**：通过外部命令实现本地语义检索；dream 周期由配置模型用只读 `dream_*` 工具调查并整理已有记忆（合并重复、重写、删除），通过 `dream_propose_*`、`dream_validate_proposal`、`dream_withdraw_proposal`、`dream_finish_dream` 只暂存待确认的提案 bundle，不直接写入记忆或配置；同时兼容旧的严格候选 JSON。可选的夜间调度和会话结束调度会在会话打开时由项目协调者 leader 运行同一周期。最近的用户/策略拒绝仅以脱敏摘要（不含被拒全文）注入 dream 提示词和 `dream_list_candidates`，提醒后续提案不要重复。
+- **可选检索与 dreaming**：通过外部命令实现本地语义检索；dream 周期由配置模型用只读 `dream_*` 工具调查并整理已有记忆（合并重复、重写、删除），通过 `dream_propose_*`、`dream_validate_proposal`、`dream_withdraw_proposal`、`dream_finish_dream` 只暂存待确认的提案 bundle，不直接写入记忆或配置；同时兼容旧的严格候选 JSON。可选的夜间调度和会话结束调度会在会话打开时由项目协调者 leader 运行同一周期。最近的用户/策略拒绝仅以脱敏摘要（不含被拒全文）注入 dream 提示词和 `dream_list_candidates`，提醒后续提案不要重复。最近拒绝原因还会以 `<rejection-feedback>` 数据块进入 dream prompt（最多 10 条、1,200 字符）。
 
 ## 安装
 

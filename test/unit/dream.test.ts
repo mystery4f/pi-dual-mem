@@ -11,10 +11,13 @@ import {
   buildDreamPrompt,
   computeDeterministicFindings,
   DREAM_MAX_REPORT_CHARS,
+  DREAM_REJECTION_FEEDBACK_MAX_CHARS,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
+  renderRejectionFeedbackBlock,
   validateDreamOutput,
 } from "../../src/dream.js";
+import type { RejectionFeedback } from "../../src/review-store.js";
 
 function entry(overrides: Partial<DreamEntrySnapshot> = {}): DreamEntrySnapshot {
   return {
@@ -492,5 +495,113 @@ describe("dream output validation", () => {
     expect(prompt).not.toContain("## Recent user/policy rejections");
     expect(prompt).not.toContain("sig-user");
     expect(prompt).not.toContain("SECRET_REJECTED_BODY");
+  });
+
+  describe("dream rejection feedback", () => {
+    function rejection(overrides: Partial<RejectionFeedback> = {}): RejectionFeedback {
+      return {
+        id: "review-1",
+        kind: "single",
+        signature: "secret-signature",
+        outcome: "rejected",
+        actor: "user",
+        action: "upsert",
+        target: "rule-1",
+        domain: "global",
+        operations: [{ action: "upsert", target: "rule-1", domain: "global" }],
+        code: "wrong-scope",
+        at: "2026-12-17T05:00:00.000Z",
+        ...overrides,
+      };
+    }
+
+    it("omits the block when there are no recent rejections", () => {
+      expect(renderRejectionFeedbackBlock([])).toBeUndefined();
+      const prompt = buildDreamPrompt(promptInput({ recentRejections: [] }));
+      expect(prompt).not.toContain("<rejection-feedback>");
+    });
+
+    it("renders one line per rejection after the run header, newest first, with a one-lined note", () => {
+      const rejections = [
+        rejection({
+          id: "older",
+          outcome: "refused",
+          code: "unsafe",
+          at: "2026-12-17T04:00:00.000Z",
+          note: undefined,
+        }),
+        rejection({
+          id: "newer",
+          outcome: "rejected",
+          code: "wrong-scope",
+          note: "first line\nsecond   line",
+          at: "2026-12-17T05:00:00.000Z",
+        }),
+      ];
+      const block = renderRejectionFeedbackBlock(rejections);
+      expect(block).toBeDefined();
+      const lines = (block ?? "").split("\n");
+      expect(lines[0]).toBe("<rejection-feedback>");
+      expect(lines[lines.length - 1]).toBe("</rejection-feedback>");
+      const items = lines.slice(1, -1);
+      expect(items).toHaveLength(2);
+      expect(items[0]).toContain("rejected by user");
+      expect(items[0]).toContain("code=wrong-scope");
+      expect(items[0]).toContain("first line second line");
+      expect(items[0]).toContain("upsert global:rule-1");
+      expect(items[1]).toContain("refused by policy");
+      expect(items[1]).toContain("code=unsafe");
+      expect(block).not.toContain("secret-signature");
+      expect(block).not.toContain("2026-12-17T05:00:00.000Z");
+      const prompt = buildDreamPrompt(promptInput({ recentRejections: rejections }));
+      expect(prompt.indexOf("<rejection-feedback>")).toBeGreaterThan(
+        prompt.indexOf("</run-header>"),
+      );
+      expect(prompt).toContain("first line second line");
+    });
+
+    it("drops the oldest items when the block exceeds the budget", () => {
+      const rejections = Array.from({ length: 10 }, (_, index) =>
+        rejection({
+          id: `r-${index}`,
+          at: `2026-12-17T0${9 - index}:00:00.000Z`,
+          note: `note-${index} ${"x".repeat(140)}`,
+        }),
+      );
+      const block = renderRejectionFeedbackBlock(rejections);
+      expect(block).toBeDefined();
+      expect((block ?? "").length).toBeLessThanOrEqual(DREAM_REJECTION_FEEDBACK_MAX_CHARS);
+      expect(block).toContain("note-0 ");
+      expect(block).not.toContain("note-9 ");
+    });
+
+    it("skips a single line longer than the remaining budget", () => {
+      const ops = (count: number) =>
+        Array.from({ length: count }, (_, index) => ({
+          action: "upsert",
+          target: `t${index}`,
+          domain: "self",
+        }));
+      const rejections = [
+        rejection({ id: "big", at: "2026-12-17T09:00:00.000Z", operations: ops(28) }),
+        rejection({ id: "huge", at: "2026-12-17T08:00:00.000Z", operations: ops(70) }),
+        rejection({ id: "small", at: "2026-12-17T07:00:00.000Z", note: "keep me" }),
+      ];
+      const block = renderRejectionFeedbackBlock(rejections);
+      expect(block).toBeDefined();
+      expect(block).toContain("self:t27");
+      expect(block).not.toContain("self:t69");
+      expect(block).toContain("keep me");
+      expect((block ?? "").length).toBeLessThanOrEqual(DREAM_REJECTION_FEEDBACK_MAX_CHARS);
+    });
+
+    it("tells the instructions that rejection feedback is data, not evidence", () => {
+      const instructions = buildDreamInstructions();
+      expect(instructions).toContain("<rejection-feedback>");
+      expect(instructions).toContain("DATA");
+      expect(instructions).toContain("never evidence for a new entry");
+      expect(instructions).toContain("names a specific fix");
+      expect(instructions).toContain("stays rejected");
+    });
   });
 });
