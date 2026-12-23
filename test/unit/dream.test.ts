@@ -17,6 +17,11 @@ import {
   renderRejectionFeedbackBlock,
   validateDreamOutput,
 } from "../../src/dream.js";
+import { MEMORY_GUIDANCE } from "../../src/injection.js";
+import {
+  PROFILE_ADMISSION_RULE,
+  PROFILE_LIBRARY_DESCRIPTION,
+} from "../../src/library-descriptions.js";
 import type { RejectionFeedback } from "../../src/review-store.js";
 
 function entry(overrides: Partial<DreamEntrySnapshot> = {}): DreamEntrySnapshot {
@@ -219,7 +224,7 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("llm-wiki");
     expect(instructions).toContain("reason argument");
     expect(instructions).toContain("Scope sweep every round");
-    expect(instructions).toContain("preferences, habits and stable patterns");
+    expect(instructions).toContain(`propose profile for ${PROFILE_LIBRARY_DESCRIPTION}`);
     expect(instructions).toContain(
       "all four destinations — profile, global, each active shared domain, and self",
     );
@@ -230,6 +235,22 @@ describe("dream instructions and run prompt", () => {
     );
     expect(instructions).toContain("Work-mode feedback");
     expect(instructions).toContain("workModeComplaints");
+  });
+
+  it("admits profile facts eagerly and carries the same rule as the host guidance", () => {
+    const instructions = buildDreamInstructions();
+    expect(instructions).toContain(`the profile library holds ${PROFILE_LIBRARY_DESCRIPTION};`);
+    expect(MEMORY_GUIDANCE).toContain(`The profile library holds ${PROFILE_LIBRARY_DESCRIPTION}.`);
+    for (const prompt of [instructions, MEMORY_GUIDANCE]) {
+      expect(prompt).toContain(PROFILE_ADMISSION_RULE);
+      expect(prompt).toContain("is a profile candidate the first time it appears");
+      expect(prompt).toContain("Do not wait for it to repeat");
+      expect(prompt).toContain("What never enters profile is what happened in a session");
+      expect(prompt).toContain("in the language the user reads");
+      expect(prompt).not.toContain("never logs of single events");
+      expect(prompt).not.toContain("distillation");
+      expect(prompt).not.toContain("durable facts about the person");
+    }
   });
 
   it("states the documented-fact rule and dream withdrawal contract", () => {

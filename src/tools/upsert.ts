@@ -75,7 +75,7 @@ const UpsertParameters = Type.Object({
   scope: Type.Optional(
     Type.Union([Type.Literal("global"), Type.Literal("domain"), Type.Literal("profile")], {
       description:
-        '"global" only for personal preferences and standards that hold in every project on every machine; "profile" for the person profile library (the user\'s own preferences, habits and stable patterns); "domain" (default) for domain memory — the current project\'s own domain or a shared domain picked by the domain parameter.',
+        '"global" only for personal preferences and standards that hold in every project on every machine; "profile" for the person profile library (who the user is and how the user wants things done; admission is eager, see the dual-mem guidance); "domain" (default) for domain memory — the current project\'s own domain or a shared domain picked by the domain parameter.',
     }),
   ),
   domain: Type.Optional(Type.String({ description: DOMAIN_DESCRIPTION })),

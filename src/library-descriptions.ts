@@ -5,5 +5,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+/** What the profile library holds; reads correctly after "holds" and after "propose profile for". */
 export const PROFILE_LIBRARY_DESCRIPTION =
-  "durable facts about the person chatting with the model: preferences, habits and stable patterns, never logs of single events";
+  "who the user is and how the user wants things done (preferences, habits, working style, likes and dislikes, instructions about how work should be done, language and reading constraints, how the user wants to be talked to)";
+
+/** Profile admission rule (ADR-0068); both prompts carry it verbatim. */
+export const PROFILE_ADMISSION_RULE =
+  'Profile admission is eager: a user statement that reveals a preference, a habit, a working style, a like or dislike, an instruction about how work should be done, a language or reading constraint, or how the user wants to be talked to is a profile candidate the first time it appears, however small or casual it looks. Do not wait for it to repeat: a fresh session that reads the preference already acts on it, so it passes the new-session test at first sight, and a later repetition only sharpens the existing entry by name. What never enters profile is what happened in a session (a bug fixed, a commit, a measurement, a task status); a preference stated once is a fact about the person, not a single event to wait out. State the rule about the person ("prefers short answers"), never a narration of what the user said. Write profile entries in the language the user reads (Chinese for this user).';
