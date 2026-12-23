@@ -73,7 +73,7 @@ export interface BundleProposalInput {
   readonly evidence?: BundleEvidence;
 }
 
-export type BundleStatus = "pending" | "refused";
+export type BundleStatus = "pending" | "refused" | "withdrawn";
 export type BundleSource = "dream";
 
 export interface ProposalBundle {
@@ -287,7 +287,7 @@ export function isProposalBundle(value: unknown): value is ProposalBundle {
     typeof value.id === "string" &&
     typeof value.projectKey === "string" &&
     typeof value.summary === "string" &&
-    (value.status === "pending" || value.status === "refused") &&
+    (value.status === "pending" || value.status === "refused" || value.status === "withdrawn") &&
     value.source === "dream" &&
     typeof value.createdAt === "string" &&
     typeof value.updatedAt === "string" &&
@@ -382,6 +382,12 @@ export class BundleStore {
           return failure(
             "E_STALE",
             `Proposal bundle "${existing.id}" was previously refused and cannot be proposed again. Change the bundle summary or operations (including content) so it forms a different bundle.`,
+          );
+        }
+        if (existing.status === "withdrawn") {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${existing.id}" was withdrawn and cannot be proposed again. Change the summary, operations, or their content so it forms a different bundle.`,
           );
         }
         return { ok: true, value: existing };
@@ -486,6 +492,32 @@ export class BundleStore {
       `${JSON.stringify(refused, null, 2)}\n`,
     );
     return refused;
+  }
+
+  async markWithdrawn(
+    projectKey: string,
+    id: string,
+    now = new Date().toISOString(),
+  ): Promise<ProposalBundle | undefined> {
+    return this.withTransactionLock(projectKey, async () =>
+      this.markWithdrawnLocked(projectKey, id, now),
+    );
+  }
+
+  /** Withdraw a pending bundle while the caller already holds the bundle lock. */
+  async markWithdrawnLocked(
+    projectKey: string,
+    id: string,
+    now = new Date().toISOString(),
+  ): Promise<ProposalBundle | undefined> {
+    const existing = await this.readActivePath(this.activePath(projectKey, id));
+    if (existing === undefined || existing.status !== "pending") return undefined;
+    const withdrawn: ProposalBundle = { ...existing, status: "withdrawn", updatedAt: now };
+    await this.writeAtomic(
+      this.activePath(projectKey, id),
+      `${JSON.stringify(withdrawn, null, 2)}\n`,
+    );
+    return withdrawn;
   }
 
   async archive(projectKey: string, id: string): Promise<boolean> {

@@ -444,6 +444,9 @@ function defaultProposalService(): DreamProposalService {
         updatedAt: "2026-12-17T00:00:00.000Z",
       } satisfies ProposalBundle,
     }),
+    withdraw: async () => {
+      throw new Error("unexpected withdraw in dream-durable seed");
+    },
   };
 }
 
@@ -1700,6 +1703,9 @@ describe("pi-durable dream adapter", () => {
         };
         return { ok: true, value: bundle };
       },
+      withdraw: async () => {
+        throw new Error("unexpected withdraw in dream tool steps");
+      },
     };
     const steps = [
       { name: "dream_project_context", args: {} },
@@ -1787,6 +1793,9 @@ describe("pi-durable dream adapter", () => {
       }),
       create: async () => {
         throw new Error("create should not be called for legacy JSON output");
+      },
+      withdraw: async () => {
+        throw new Error("withdraw should not be called for legacy JSON output");
       },
     };
     const base = fakeModels(() => validReply);

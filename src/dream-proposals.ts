@@ -9,7 +9,9 @@ import {
   type BundleTransactionOptions,
   createBundleProposal,
   validateBundleProposal,
+  withdrawBundle,
 } from "./bundle-transaction.js";
+import type { ReviewItem } from "./review-store.js";
 import type { MemoryResult } from "./store.js";
 
 export interface DreamProposalValidation {
@@ -23,6 +25,7 @@ export interface DreamProposalValidation {
 export interface DreamProposalService {
   validate(input: BundleProposalInput): Promise<MemoryResult<DreamProposalValidation>>;
   create(input: BundleProposalInput): Promise<MemoryResult<ProposalBundle>>;
+  withdraw(id: string, options?: { readonly reason?: string }): Promise<MemoryResult<ReviewItem>>;
 }
 
 export function createBundleDreamProposalService(
@@ -31,5 +34,6 @@ export function createBundleDreamProposalService(
   return {
     validate: (input) => validateBundleProposal(options, input),
     create: (input) => createBundleProposal(options, input),
+    withdraw: (id, withdrawOptions) => withdrawBundle(options, id, withdrawOptions),
   };
 }

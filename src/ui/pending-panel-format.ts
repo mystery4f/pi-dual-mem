@@ -99,11 +99,14 @@ export const STATE_ORDER: readonly PendingBundleState[] = [
   "applied",
   "rejected",
   "refused",
+  "withdrawn",
   "pending",
 ];
 
 export function isHistoryState(state: PendingBundleState): boolean {
-  return state === "applied" || state === "rejected" || state === "refused";
+  return (
+    state === "applied" || state === "rejected" || state === "refused" || state === "withdrawn"
+  );
 }
 
 /** Strip terminal control sequences while preserving explicit line breaks. */

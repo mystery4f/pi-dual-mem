@@ -15,6 +15,7 @@ export type PendingBundleState =
   | "applied"
   | "rejected"
   | "refused"
+  | "withdrawn"
   | "stale"
   | "invalid"
   | "quarantine"
@@ -82,6 +83,7 @@ const STATE_RANK: Record<PendingBundleState, number> = {
   quarantine: 1,
   rejected: 2,
   refused: 3,
+  withdrawn: 4,
   applied: 4,
   stale: 5,
   invalid: 6,

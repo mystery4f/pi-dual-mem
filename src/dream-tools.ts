@@ -5,8 +5,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { basename, relative, resolve } from "node:path";
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import {
@@ -18,6 +18,13 @@ import {
 import type { CaptureRecord } from "./capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
+import {
+  allowedDocRelative,
+  collectDocFiles,
+  DOC_MAX_FILE_BYTES,
+  findDocumentedDuplicate,
+  insideRoot,
+} from "./documentation-duplicates.js";
 import {
   DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
   DREAM_MAX_REASON_CHARS,
@@ -52,7 +59,7 @@ const DOC_MAX_LIMIT = 20;
 const DOC_READ_DEFAULT_LINES = 200;
 const DOC_READ_MAX_LINES = 400;
 const DOC_READ_MAX_CHARS = 40_000;
-const DOC_MAX_FILE_BYTES = 512 * 1024;
+
 const DEFAULT_DUPLICATE_THRESHOLD = DREAM_DUPLICATE_THRESHOLD;
 const MAX_DUPLICATE_CLUSTERS = DREAM_DUPLICATE_MAX_CLUSTERS;
 const STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
@@ -511,6 +518,7 @@ function listCandidates(input: DreamRunInput, args: Record<string, unknown>) {
       );
     }
     for (const bundle of bundles) {
+      if (bundle.status === "withdrawn") continue;
       if (status !== "all" && bundle.status !== status) continue;
       const signature = bundleSignature(bundle.projectKey, bundle.summary, bundle.operations);
       rows.push(
@@ -759,70 +767,6 @@ function projectContext(input: DreamRunInput) {
     `lastDream: ${formatLastDream(input)}`,
   ];
   return textResult(lines.join("\n"));
-}
-async function insideRoot(root: string, filePath: string): Promise<string | undefined> {
-  try {
-    const realRoot = await realpath(root);
-    const realFile = await realpath(filePath);
-    if (realFile === realRoot) return undefined;
-    if (!realFile.startsWith(`${realRoot}${sep}`)) return undefined;
-    return realFile;
-  } catch {
-    return undefined;
-  }
-}
-
-function allowedDocRelative(rel: string): boolean {
-  const normalized = rel.split("\\").join("/");
-  if (
-    normalized === "" ||
-    normalized.startsWith("../") ||
-    normalized === ".." ||
-    isAbsolute(normalized)
-  ) {
-    return false;
-  }
-  if (normalized === "AGENTS.md" || /^README[^/]*\.md$/i.test(normalized)) return true;
-  return normalized.startsWith("docs/") && normalized.toLowerCase().endsWith(".md");
-}
-
-async function collectDocFiles(root: string): Promise<string[]> {
-  const files: string[] = [];
-  let rootNames: string[] = [];
-  try {
-    rootNames = await readdir(root);
-  } catch {
-    return files;
-  }
-  for (const name of rootNames) {
-    if (name === "AGENTS.md" || /^README[^/]*\.md$/i.test(name)) {
-      const full = join(root, name);
-      const info = await stat(full).catch(() => undefined);
-      if (info?.isFile() && (await insideRoot(root, full)) !== undefined) files.push(full);
-    }
-  }
-  const walk = async (dir: string): Promise<void> => {
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
-    for (const entry of entries) {
-      if (entry.name.startsWith(".")) continue;
-      const full = join(dir, entry.name);
-      if (entry.isDirectory()) {
-        const realDir = await insideRoot(root, full);
-        if (realDir !== undefined) await walk(realDir);
-      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
-        files.push(full);
-      }
-    }
-  };
-  const docsDir = join(root, "docs");
-  const docsInfo = await lstat(docsDir).catch(() => undefined);
-  if (docsInfo !== undefined && !docsInfo.isSymbolicLink() && docsInfo.isDirectory()) {
-    const realDocs = await insideRoot(root, docsDir);
-    if (realDocs !== undefined) await walk(realDocs);
-  }
-  return files
-    .map((full) => full)
-    .sort((left, right) => relative(root, left).localeCompare(relative(root, right)));
 }
 
 async function searchDocs(input: DreamRunInput, args: Record<string, unknown>) {
@@ -1149,10 +1093,29 @@ function proposalBundleConflictReason(conflict: {
         : "was previously refused"
       : conflict.status === "rejected"
         ? "was previously rejected by the user"
-        : conflict.status === "applied"
-          ? "was already applied"
-          : "is already pending";
-  return `it matches proposal "${conflict.id}" which ${state} (signature ${conflict.signature}); do not re-propose a rejected or refused proposal. Change the summary, operations, or their content, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
+        : conflict.status === "withdrawn"
+          ? "was previously withdrawn"
+          : conflict.status === "applied"
+            ? "was already applied"
+            : "is already pending";
+  return `it matches proposal "${conflict.id}" which ${state} (signature ${conflict.signature}); do not re-propose a rejected, refused or withdrawn proposal. Change the summary, operations, or their content, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
+}
+
+async function findDocumentedProposalDuplicate(
+  projectRoot: string,
+  operations: readonly BundleOperation[],
+): Promise<string | undefined> {
+  for (const [index, operation] of operations.entries()) {
+    if (operation.action !== "upsert") continue;
+    const duplicate = await findDocumentedDuplicate(projectRoot, {
+      name: operation.name,
+      ...(operation.description === undefined ? {} : { description: operation.description }),
+      content: operation.content,
+    });
+    if (duplicate === undefined) continue;
+    return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs already state this fact; memory must not repeat documented content. Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
+  }
+  return undefined;
 }
 function revertStagedGroup(
   run: DreamToolRunState,
@@ -1245,6 +1208,17 @@ async function stageProposal(
       true,
     );
   }
+  const documented = await findDocumentedProposalDuplicate(
+    input.projectRoot,
+    validation.value.operations,
+  );
+  if (documented !== undefined) {
+    revert();
+    return textResult(
+      `Proposal refused [E_INVALID] in bundle "${group.key}": ${documented} Nothing was staged.`,
+      true,
+    );
+  }
   const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
   if (conflict !== undefined) {
     revert();
@@ -1301,6 +1275,14 @@ async function validateProposal(
     });
     if (!validation.ok) {
       failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
+      continue;
+    }
+    const documented = await findDocumentedProposalDuplicate(
+      input.projectRoot,
+      validation.value.operations,
+    );
+    if (documented !== undefined) {
+      failures.push(`[E_INVALID] bundle "${key}": ${documented}`);
       continue;
     }
     const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
@@ -1360,6 +1342,14 @@ async function finishDream(
       failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
       continue;
     }
+    const documented = await findDocumentedProposalDuplicate(
+      input.projectRoot,
+      validation.value.operations,
+    );
+    if (documented !== undefined) {
+      failures.push(`[E_INVALID] bundle "${key}": ${documented}`);
+      continue;
+    }
     const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
     if (conflict !== undefined) {
       failures.push(`[E_STALE] bundle "${key}": ${proposalBundleConflictReason(conflict)}.`);
@@ -1414,6 +1404,66 @@ async function finishDream(
     ].join("\n"),
     false,
     { terminate: true },
+  );
+}
+
+async function withdrawProposal(
+  state: DreamToolState,
+  _input: DreamRunInput,
+  args: Record<string, unknown>,
+  run: DreamToolRunState,
+): Promise<string | TextToolResult> {
+  if (run.finished !== undefined) {
+    return textResult(
+      "Dream already finished in this run; no staged bundles remain to withdraw.",
+      true,
+    );
+  }
+  const bundleArg = optionalBundleArg(args.bundle);
+  if (isErrorBox(bundleArg)) return textResult(bundleArg.error, true);
+  let idArg: string | undefined;
+  if (args.id !== undefined && args.id !== null) {
+    if (typeof args.id !== "string") {
+      return textResult("id must be a string when present.", true);
+    }
+    const trimmed = args.id.trim();
+    if (trimmed === "") return textResult("id must be non-empty when provided.", true);
+    idArg = trimmed;
+  }
+  if ((bundleArg === undefined) === (idArg === undefined)) {
+    return textResult(
+      "Withdrawal requires exactly one of bundle (a staged bundle name) or id (a persisted pending bundle id).",
+      true,
+    );
+  }
+  const reasonArg = optionalReasonArg(args.reason, "withdrawal");
+  if (isErrorBox(reasonArg)) return textResult(reasonArg.error, true);
+  if (bundleArg !== undefined) {
+    const group = run.groups.get(bundleArg);
+    if (group === undefined) {
+      return textResult(
+        `No staged bundle named "${bundleArg}". Staged bundles: ${run.groupOrder.length === 0 ? "(none)" : run.groupOrder.join(", ")}. Use id=<pending bundle id> to withdraw a persisted pending bundle.`,
+        true,
+      );
+    }
+    run.groups.delete(bundleArg);
+    const index = run.groupOrder.indexOf(bundleArg);
+    if (index >= 0) run.groupOrder.splice(index, 1);
+    return textResult(
+      `Withdrew staged proposal bundle "${bundleArg}" (${group.operations.length} operation(s)); nothing was staged or saved.`,
+    );
+  }
+  const service = state.proposals;
+  if (service === undefined) return proposalServiceError();
+  const withdrawn = await service.withdraw(
+    idArg as string,
+    reasonArg === undefined ? undefined : { reason: reasonArg },
+  );
+  if (!withdrawn.ok) {
+    return textResult(`Withdraw refused [${withdrawn.code}]: ${withdrawn.message}`, true);
+  }
+  return textResult(
+    `Withdrew pending proposal bundle "${withdrawn.value.id}" (${withdrawn.value.operations.length} operation(s)); it is no longer pending and nothing was applied.`,
   );
 }
 
@@ -1853,7 +1903,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.searchDocs,
-      "Search the current project's README*.md, AGENTS.md and docs/**/*.md files (including ADRs) read-only by keyword, with paginated line hits.",
+      "Search the current project's README*.md, AGENTS.md and docs/**/*.md files (including ADRs) read-only by keyword, with paginated line hits. This tool reads repository docs only, not the LLM wiki vault; check it before proposing documented facts.",
       Type.Object({
         query: Type.String(),
         limit: Type.Optional(Type.Number()),
@@ -1863,7 +1913,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.readDoc,
-      "Read a project-root README*.md, AGENTS.md or docs/**/*.md file read-only with line numbers and offset/limit paging.",
+      "Read a project-root README*.md, AGENTS.md or docs/**/*.md file read-only with line numbers and offset/limit paging. This tool reads repository docs only, not the LLM wiki vault.",
       Type.Object({
         path: Type.String(),
         offset: Type.Optional(Type.Number()),
@@ -1980,6 +2030,20 @@ export function createDreamToolExtension(state: DreamToolState): {
       withInput(
         state,
         (input, args, run) => proposeUpdateDomain(state, input, args, run),
+        PROPOSAL_TOOL_OPTIONS,
+      ),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal,
+      "Withdraw one whole dream-owned proposal: pass bundle=<staged bundle name> to drop a staged bundle before finish, or id=<pending bundle id> to withdraw a persisted pending bundle from an earlier round. Whole-bundle only; records the decision as withdrawn (distinct from user rejection or policy refusal) and never applies memory or config. Optional reason is stored as the decision note.",
+      Type.Object({
+        bundle: Type.Optional(Type.String()),
+        id: Type.Optional(Type.String()),
+        reason: Type.Optional(Type.String()),
+      }),
+      withInput(
+        state,
+        (input, args, run) => withdrawProposal(state, input, args, run),
         PROPOSAL_TOOL_OPTIONS,
       ),
     ),

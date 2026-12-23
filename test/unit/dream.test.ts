@@ -225,6 +225,18 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("workModeComplaints");
   });
 
+  it("states the documented-fact rule and dream withdrawal contract", () => {
+    const instructions = buildDreamInstructions();
+    expect(instructions).toContain("must not be kept or created as memory");
+    expect(instructions).toContain("LLM wiki");
+    expect(instructions).toContain("dream cannot read LLM wiki content");
+    expect(instructions).toContain("T0 tool captures record only tool name, outcome and path");
+    expect(instructions).toContain("dream_withdraw_proposal");
+    expect(instructions).toContain("bundle=<staged bundle name>");
+    expect(instructions).toContain("id=<pending bundle id>");
+    expect(instructions).toContain("never feeds rejection fingerprints");
+  });
+
   it("prepends a round request outside the run header and is stable without one", () => {
     const base = buildDreamPrompt(promptInput());
     const requested = buildDreamPrompt(promptInput({ request: "focus on auth docs" }));

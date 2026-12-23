@@ -209,6 +209,9 @@ async function seedDurableTranscript(dataDir: string): Promise<string> {
           create: async () => {
             throw new Error("unexpected create in report-only integration seed");
           },
+          withdraw: async () => {
+            throw new Error("unexpected withdraw in report-only integration seed");
+          },
         },
       },
       createExtension: createDreamToolExtension,

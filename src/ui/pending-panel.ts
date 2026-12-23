@@ -1126,7 +1126,10 @@ export class PendingPanel implements Component {
       const card = sanitizeCard(this.cardFromReview(source));
       if (
         this.options.includeHistory !== true &&
-        (card.state === "applied" || card.state === "rejected" || card.state === "refused")
+        (card.state === "applied" ||
+          card.state === "rejected" ||
+          card.state === "refused" ||
+          card.state === "withdrawn")
       )
         continue;
       cards.push(card);
@@ -1137,7 +1140,10 @@ export class PendingPanel implements Component {
       const card = sanitizeCard(this.cardFromBundleEntry(entry));
       if (
         this.options.includeHistory !== true &&
-        (card.state === "applied" || card.state === "rejected" || card.state === "refused")
+        (card.state === "applied" ||
+          card.state === "rejected" ||
+          card.state === "refused" ||
+          card.state === "withdrawn")
       )
         continue;
       cards.push(card);
@@ -1350,6 +1356,7 @@ export class PendingPanel implements Component {
     }
     if (item.status === "rejected") return "rejected";
     if (item.status === "refused") return "refused";
+    if (item.status === "withdrawn") return "withdrawn";
     return "applied";
   }
 
@@ -1389,6 +1396,9 @@ export class PendingPanel implements Component {
     }
     if (display.state === "rejected") {
       return `${label} ${card.id} was already rejected; there is nothing to ${action}.`;
+    }
+    if (display.state === "withdrawn") {
+      return `${label} ${card.id} was already withdrawn; there is nothing to ${action}.`;
     }
     if (display.state === "applied") {
       return `${label} ${card.id} was already applied; there is nothing to ${action}.`;
