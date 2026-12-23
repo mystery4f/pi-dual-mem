@@ -72,6 +72,7 @@
 - [Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works](obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r.md)
 - [Observation: Persona document rewritten to plain words; style rule added to prompts](obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t.md)
 - [Observation: pi-dual-mem dream withdrawal and documented-fact gate merged](obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged.md)
+- [Observation: pi-dual-mem host-scoped sidecar files](obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files.md)
 - [Observation: pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1](obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6.md)
 - [Observation: pi-dual-mem profile user-persona document merged to main 3715b7c](obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371.md)
 - [Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat](obs-2026-12-23-pi-dual-mem-%E6%AE%8B%E7%95%99-worktree-%E5%88%A4%E5%B7%B2%E5%90%88%E5%B9%B6-%E7%94%A8-patch-id-%E5%AF%B9%E6%AF%94%E8%80%8C%E9%9D%9E-log-diff-stat.md)

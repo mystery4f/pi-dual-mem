@@ -76,6 +76,7 @@
 - [[sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat]] — Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-阶段-2-单写入路径合入-main-head-9b0c35e-过期锁接管竞态已修]] — Observation: pi-dual-mem 阶段 2 单写入路径合入 main（HEAD 9b0c35e），过期锁接管竞态已修 *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged]] — Observation: pi-dual-mem dream withdrawal and documented-fact gate merged *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files]] — Observation: pi-dual-mem host-scoped sidecar files *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6]] — Observation: pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1 *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371]] — Observation: pi-dual-mem profile user-persona document merged to main 3715b7c *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev]] — Observation: pi update hard-resets a registered git package checkout (dev repo wiped) *(created: 2026-12-23)*
@@ -103,4 +104,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T14:17:30.046Z* | *Total pages: 94*
+*Last updated: 2026-12-23T14:35:07.131Z* | *Total pages: 95*

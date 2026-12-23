@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T14:17:30.046Z",
+  "last_updated": "2026-12-23T14:35:07.131Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1133,6 +1133,22 @@
       "relevance": "medium",
       "observed_at": "2026-12-23T04:55:29.425Z",
       "source_context": "pi-dual-mem dream proposal withdrawal and documented-fact gate",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem host-scoped sidecar files",
+      "tags": [
+        "pi-dual-mem",
+        "sync",
+        "host-scoped-files"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files",
+      "relevance": "high",
+      "observed_at": "2026-12-23T14:35:07.095Z",
+      "source_context": "Host-scoped sidecar files for pi-dual-mem",
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },

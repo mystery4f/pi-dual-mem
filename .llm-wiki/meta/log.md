@@ -287,3 +287,6 @@
 ## [2026-12-23T14:17:30.021Z] observe
 - slug: "obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t", title: "Persona document rewritten to plain words; style rule added to prompts", relevance: "medium"
 
+## [2026-12-23T14:35:07.100Z] observe
+- slug: "obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files", title: "pi-dual-mem host-scoped sidecar files", relevance: "high"
+
