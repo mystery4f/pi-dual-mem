@@ -9,7 +9,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { atomicWrite, renameWithRetry, withFileLock } from "../../src/file-lock.js";
+import {
+  atomicWrite,
+  reclaimStaleLock,
+  renameWithRetry,
+  withFileLock,
+} from "../../src/file-lock.js";
 import { MemoryLockTimeoutError, withLock } from "../../src/store.js";
 
 function fsError(code: string): NodeJS.ErrnoException {
@@ -403,6 +408,76 @@ describe("withFileLock owner token", () => {
         withFileLock(lockPath, async () => "ran", { staleMs: 60_000, timeoutMs: 80 }),
       ).rejects.toThrow("Timed out waiting for file lock");
       expect(await readFile(join(lockPath, "owner.json"), "utf8")).toBe("other-process\n");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("stale lock takeover", () => {
+  it("removes a stale file lock and leaves no quarantine file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-stale-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      await writeFile(lockPath, '{"token":"dead"}\n', "utf8");
+      const past = new Date(Date.now() - 60_000);
+      await utimes(lockPath, past, past);
+      expect(await reclaimStaleLock(lockPath, "file", 50)).toBe(true);
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a fresh file lock that appeared after the stale check", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-stale-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      await writeFile(lockPath, '{"token":"fresh"}\n', "utf8");
+      expect(await reclaimStaleLock(lockPath, "file", 1_000)).toBe(false);
+      expect(await readFile(lockPath, "utf8")).toBe('{"token":"fresh"}\n');
+      expect(await readdir(root)).toEqual(["entries.lock"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("restores a fresh directory lock that appeared after the stale check", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-stale-"));
+    try {
+      const lockPath = join(root, "dream.lock");
+      await mkdir(lockPath, { recursive: true });
+      await writeFile(join(lockPath, "owner.json"), '{"token":"fresh"}\n', "utf8");
+      expect(await reclaimStaleLock(lockPath, "directory", 1_000)).toBe(false);
+      expect(await readFile(join(lockPath, "owner.json"), "utf8")).toBe('{"token":"fresh"}\n');
+      expect(await readdir(root)).toEqual(["dream.lock"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lets only one of two waiters enter after one stale lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-stale-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      await writeFile(lockPath, '{"token":"dead"}\n', "utf8");
+      const past = new Date(Date.now() - 60_000);
+      await utimes(lockPath, past, past);
+      let active = 0;
+      let maxActive = 0;
+      const enter = () =>
+        withLock(
+          lockPath,
+          async () => {
+            active += 1;
+            maxActive = Math.max(maxActive, active);
+            await sleep(20);
+            active -= 1;
+          },
+          { staleMs: 50, waitMs: 1_000, heartbeatMs: 10 },
+        );
+      await Promise.all([enter(), enter()]);
+      expect(maxActive).toBe(1);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

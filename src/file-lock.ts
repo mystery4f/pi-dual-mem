@@ -1,12 +1,12 @@
 /**
- * Cross-process file lock based on exclusive directory creation. Used for
- * small project-level dream state files that must never be read-modify-written
- * by two sessions at once.
+ * Cross-process locks and atomic file writes shared by the stores: file and
+ * directory locks with an owner token, a heartbeat and stale-window takeover,
+ * rename-with-retry for transient Windows sharing errors, and `atomicWrite`.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 export interface FileLockOptions {
@@ -169,6 +169,52 @@ async function tryCreateOwnerLock(
 }
 
 /**
+ * Move a lock out of the way before deleting it, so two waiters that both saw
+ * one stale lock cannot delete each other's freshly created lock. A lock that
+ * turns out to be fresh after the move is put back.
+ */
+export async function reclaimStaleLock(
+  lockPath: string,
+  kind: "file" | "directory",
+  staleMs: number,
+): Promise<boolean> {
+  const quarantine = `${lockPath}.stale-${process.pid}-${randomUUID()}`;
+  try {
+    await rename(lockPath, quarantine);
+  } catch {
+    return false;
+  }
+  const moved = await stat(quarantine).catch(() => undefined);
+  if (moved !== undefined && Date.now() - moved.mtimeMs <= staleMs) {
+    await restoreQuarantinedLock(lockPath, quarantine, kind);
+    return false;
+  }
+  await rm(quarantine, { recursive: kind === "directory", force: true }).catch(() => undefined);
+  return true;
+}
+
+async function restoreQuarantinedLock(
+  lockPath: string,
+  quarantine: string,
+  kind: "file" | "directory",
+): Promise<void> {
+  if (kind === "file") {
+    try {
+      await link(quarantine, lockPath);
+    } catch {
+      // Another waiter already created a new lock; keep that owner in place.
+    }
+    await rm(quarantine, { force: true }).catch(() => undefined);
+    return;
+  }
+  try {
+    await rename(quarantine, lockPath);
+  } catch {
+    await rm(quarantine, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
  * Cross-process lock with an owner token. A waiter may only take over a lock
  * older than the stale window, the holder refreshes the mtime while it works,
  * and release deletes the lock only when the token still belongs to us.
@@ -200,9 +246,7 @@ export async function withOwnerTokenLock<T>(
     if (acquired) break;
     const info = await stat(lockPath).catch(() => undefined);
     if (info !== undefined && Date.now() - info.mtimeMs > options.staleMs) {
-      await rm(lockPath, { recursive: options.kind === "directory", force: true }).catch(
-        () => undefined,
-      );
+      await reclaimStaleLock(lockPath, options.kind, options.staleMs);
       continue;
     }
     if (Date.now() >= deadline) throw options.onTimeout(lockPath);
