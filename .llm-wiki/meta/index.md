@@ -71,6 +71,7 @@
 - [[sources/obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi]] — Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending *(created: 2026-12-22)*
 - [[sources/obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line]] — Observation: Status widget capture stats moved to folded line *(created: 2026-12-22)*
 - [[sources/obs-2026-12-23-adr-0067-拒绝反馈注入-dream-prompt-的设计与派工-issue-92]] — Observation: ADR-0067 拒绝反馈注入 dream prompt 的设计与派工（issue #92） *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree]] — Observation: aihead core work has no worktree flag; create a git worktree and pass --cwd *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r]] — Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t]] — Observation: Persona document rewritten to plain words; style rule added to prompts *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-残留-worktree-判已合并-用-patch-id-对比而非-log-diff-stat]] — Observation: pi-dual-mem 残留 worktree 判已合并：用 patch-id 对比而非 log/diff --stat *(created: 2026-12-23)*
@@ -80,6 +81,7 @@
 - [[sources/obs-2026-12-23-pi-dual-mem-phase-4-idle-cost-poll-backoff-merged-to-main-f6]] — Observation: pi-dual-mem phase 4 idle-cost poll backoff merged to main f653fa1 *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-dual-mem-profile-user-persona-document-merged-to-main-371]] — Observation: pi-dual-mem profile user-persona document merged to main 3715b7c *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-pi-update-hard-resets-a-registered-git-package-checkout-dev]] — Observation: pi update hard-resets a registered git package checkout (dev repo wiped) *(created: 2026-12-23)*
+- [[sources/obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072]] — Observation: Profile document capped at 2,000 characters (ADR-0072) *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071]] — Observation: Profile injection renders full persona document (ADR-0071) *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem]] — Observation: Profile memory library implemented, user-profile category removed *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符]] — Observation: user-persona 画像文档改为白话短摘要（注入 206 字符） *(created: 2026-12-23)*
@@ -105,4 +107,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T15:06:05.459Z* | *Total pages: 96*
+*Last updated: 2026-12-23T15:23:43.421Z* | *Total pages: 98*

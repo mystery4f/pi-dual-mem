@@ -2,6 +2,8 @@
 
 ## 2026-12-23
 
+- **observe**: {"relevance":"high","slug":"obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072","title":"Profile document capped at 2,000 characters (ADR-0072)"}
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree","title":"aihead core work has no worktree flag; create a git worktree and pass --cwd"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071","title":"Profile injection renders full persona document (ADR-0071)"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-23-pi-dual-mem-host-scoped-sidecar-files","title":"pi-dual-mem host-scoped sidecar files"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-23-persona-document-rewritten-to-plain-words-style-rule-added-t","title":"Persona document rewritten to plain words; style rule added to prompts"}

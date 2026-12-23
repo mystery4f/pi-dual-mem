@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T15:06:05.459Z",
+  "last_updated": "2026-12-23T15:23:43.421Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1083,6 +1083,23 @@
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },
+    "sources/obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree": {
+      "type": "source",
+      "title": "Observation: aihead core work has no worktree flag; create a git worktree and pass --cwd",
+      "tags": [
+        "aihead",
+        "worktree",
+        "dispatch",
+        "worker"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T15:18:45.295Z",
+      "source_context": "Dispatching aihead core work without a worktree",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
     "sources/obs-2026-12-23-aihead-core-work-pi-route-dies-on-the-mise-shim-herdr-core-r": {
       "type": "source",
       "title": "Observation: aihead core work pi route dies on the mise shim; herdr-core run with the node-bin pi path works",
@@ -1248,6 +1265,23 @@
       "relevance": "high",
       "observed_at": "2026-12-23T12:09:38.709Z",
       "source_context": "diagnosing a worker worktree reset in pi-dual-mem",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
+    },
+    "sources/obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072": {
+      "type": "source",
+      "title": "Observation: Profile document capped at 2,000 characters (ADR-0072)",
+      "tags": [
+        "pi-dual-mem",
+        "profile",
+        "limit",
+        "adr-0072"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072",
+      "relevance": "high",
+      "observed_at": "2026-12-23T15:23:43.393Z",
+      "source_context": "Profile document capped at 2,000 characters",
       "created": "2026-12-23",
       "updated": "2026-12-23"
     },

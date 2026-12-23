@@ -293,3 +293,9 @@
 ## [2026-12-23T15:06:05.431Z] observe
 - slug: "obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071", title: "Profile injection renders full persona document (ADR-0071)", relevance: "high"
 
+## [2026-12-23T15:18:45.297Z] observe
+- slug: "obs-2026-12-23-aihead-core-work-has-no-worktree-flag-create-a-git-worktree", title: "aihead core work has no worktree flag; create a git worktree and pass --cwd", relevance: "medium"
+
+## [2026-12-23T15:23:43.394Z] observe
+- slug: "obs-2026-12-23-profile-document-capped-at-2-000-characters-adr-0072", title: "Profile document capped at 2,000 characters (ADR-0072)", relevance: "high"
+
