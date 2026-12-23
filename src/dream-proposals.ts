@@ -6,6 +6,7 @@
  */
 import type { BundleOperation, BundleProposalInput, ProposalBundle } from "./bundle-store.js";
 import {
+  applyBundleImmediately,
   type BundleTransactionOptions,
   createBundleProposal,
   validateBundleProposal,
@@ -26,6 +27,8 @@ export interface DreamProposalService {
   validate(input: BundleProposalInput): Promise<MemoryResult<DreamProposalValidation>>;
   create(input: BundleProposalInput): Promise<MemoryResult<ProposalBundle>>;
   withdraw(id: string, options?: { readonly reason?: string }): Promise<MemoryResult<ReviewItem>>;
+  /** Apply immediately without staging for review; reserved for the profile document (ADR-0070). */
+  apply?(input: BundleProposalInput): Promise<MemoryResult<ProposalBundle>>;
 }
 
 export function createBundleDreamProposalService(
@@ -35,5 +38,6 @@ export function createBundleDreamProposalService(
     validate: (input) => validateBundleProposal(options, input),
     create: (input) => createBundleProposal(options, input),
     withdraw: (id, withdrawOptions) => withdrawBundle(options, id, withdrawOptions),
+    apply: (input) => applyBundleImmediately(options, input),
   };
 }

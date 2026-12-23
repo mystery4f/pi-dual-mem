@@ -47,6 +47,7 @@ import {
   DREAM_DUPLICATE_THRESHOLD,
 } from "./dream-duplicates.js";
 import type { DreamProposalService } from "./dream-proposals.js";
+import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
@@ -1329,6 +1330,21 @@ async function validateProposal(
   );
 }
 
+/** A profile-only bundle whose single upsert is the persona document applies directly (ADR-0070). */
+function isProfileDocumentAutoApplyBundle(operations: readonly BundleOperationInput[]): boolean {
+  if (operations.length === 0) return false;
+  let upserts = 0;
+  for (const operation of operations) {
+    if (operation.action !== "upsert" && operation.action !== "delete") return false;
+    if (operation.scope !== "profile") return false;
+    if (operation.action === "upsert") {
+      upserts += 1;
+      if (operation.name.trim() !== PROFILE_DOCUMENT_NAME) return false;
+    }
+  }
+  return upserts === 1;
+}
+
 async function finishDream(
   state: DreamToolState,
   input: DreamRunInput,
@@ -1386,9 +1402,25 @@ async function finishDream(
     );
   }
   const bundles: ProposalBundle[] = [];
+  const appliedDirect: Array<{ summary: string; operationCount: number }> = [];
   for (const key of [...run.groupOrder]) {
     const group = run.groups.get(key);
     if (group === undefined) continue;
+    if (isProfileDocumentAutoApplyBundle(group.operations) && service.apply !== undefined) {
+      const applied = await service.apply({
+        summary: group.summary,
+        ...(group.reason === undefined ? {} : { reason: group.reason }),
+        operations: group.operations,
+      });
+      if (!applied.ok) {
+        return textResult(
+          `Could not apply profile document bundle "${key}" [${applied.code}]: ${applied.message}`,
+          true,
+        );
+      }
+      appliedDirect.push({ summary: group.summary, operationCount: group.operations.length });
+      continue;
+    }
     const saved = await service.create({
       summary: group.summary,
       ...(group.reason === undefined ? {} : { reason: group.reason }),
@@ -1410,12 +1442,21 @@ async function finishDream(
   run.groupOrder.splice(0, run.groupOrder.length);
   run.finished = { report, bundles, workModeComplaints };
   const bundleLines =
-    bundles.length === 0
+    bundles.length === 0 && appliedDirect.length === 0
       ? ["No proposal bundles were staged."]
       : bundles.map(
           (bundle) =>
             `- ${bundle.id}: ${bundle.summary} (${bundle.operations.length} operation(s))`,
         );
+  const appliedLines = appliedDirect.map(
+    (entry) => `- ${entry.summary} (${entry.operationCount} operation(s))`,
+  );
+  const closingLine =
+    appliedDirect.length === 0
+      ? "These bundles stay pending until the user confirms them; nothing was applied."
+      : bundles.length === 0
+        ? "The profile document bundle was applied directly; nothing is waiting for review."
+        : "The profile document bundle was applied directly; the other bundles stay pending until the user confirms them.";
   return textResult(
     [
       `Dream finished. Final report recorded (${report.length} characters).`,
@@ -1424,7 +1465,10 @@ async function finishDream(
         : [`Work-mode complaints recorded (${workModeComplaints.length}).`]),
       `Pending proposal bundles (${bundles.length}):`,
       ...bundleLines,
-      "These bundles stay pending until the user confirms them; nothing was applied.",
+      ...(appliedDirect.length === 0
+        ? []
+        : ["Applied directly (profile document):", ...appliedLines]),
+      closingLine,
     ].join("\n"),
     false,
     { terminate: true },

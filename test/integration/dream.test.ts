@@ -13,6 +13,7 @@ import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DreamRunInput } from "../../src/dream.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
+import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { seedUserConfig } from "../support/config.js";
 import { fakeDreamRuntimeOpener, memoryDreamJournalStore } from "../support/dream-runtime.js";
 import { createFakeContext, createFakePi, createMouseEvent } from "../support/fake-pi.js";
@@ -246,7 +247,7 @@ describe("manual dream integration", () => {
     await upsertEntry(fake, ctx, "profile-seed", {
       scope: "profile",
       category: "preference",
-      name: "private profile fact",
+      name: PROFILE_DOCUMENT_NAME,
       content: "Prefers concise replies.",
     });
     const started = await runCommand(fake, ctx, "dream-run");
@@ -255,7 +256,7 @@ describe("manual dream integration", () => {
     expect(result.type).toBe("info");
     expect(inputs).toHaveLength(1);
     const profileLibrary = inputs[0]?.libraries.find((library) => library.location === "profile");
-    expect(profileLibrary?.entries.some((entry) => entry.name === "private profile fact")).toBe(
+    expect(profileLibrary?.entries.some((entry) => entry.name === PROFILE_DOCUMENT_NAME)).toBe(
       true,
     );
   });

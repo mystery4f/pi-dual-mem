@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { encodeProjectKey, resolveProjectIdentity } from "../../src/project-key.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
@@ -859,7 +860,7 @@ describe("profile library", () => {
       {
         scope: "profile",
         category: "preference",
-        name: "prefers short replies",
+        name: PROFILE_DOCUMENT_NAME,
         content: "The user prefers short replies.",
       },
       undefined,
@@ -882,7 +883,7 @@ describe("profile library", () => {
     );
     const readText = textOf(readResult as { content: Array<{ type: string; text?: string }> });
     expect(readText).toContain("Profile memory");
-    expect(readText).toContain("[preference] prefers short replies");
+    expect(readText).toContain(`[preference] ${PROFILE_DOCUMENT_NAME}`);
 
     const list = fake.tools.get("dual_mem_list_memories");
     const listResult = await list?.execute(
@@ -894,12 +895,12 @@ describe("profile library", () => {
     );
     const listText = textOf(listResult as { content: Array<{ type: string; text?: string }> });
     expect(listText).toContain("## profile");
-    expect(listText).toContain("prefers short replies");
+    expect(listText).toContain(PROFILE_DOCUMENT_NAME);
 
     const remove = fake.tools.get("dual_mem_delete");
     const removed = await remove?.execute(
       "profile-4",
-      { scope: "profile", name: "prefers short replies" },
+      { scope: "profile", name: PROFILE_DOCUMENT_NAME },
       undefined,
       undefined,
       ctx,
@@ -924,7 +925,7 @@ describe("profile library", () => {
       {
         scope: "profile",
         category: "preference",
-        name: "uses tabs",
+        name: PROFILE_DOCUMENT_NAME,
         content: "The user uses tabs.",
       },
       undefined,
@@ -932,10 +933,8 @@ describe("profile library", () => {
       ctx,
     );
     expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      "Pending confirmation",
+      "Saved",
     );
-    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
-    expect(confirmed.message).toContain("Saved");
     expect(
       (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
     ).toHaveLength(1);
@@ -964,7 +963,7 @@ describe("profile library", () => {
       {
         scope: "profile",
         category: "preference",
-        name: "likes tea",
+        name: PROFILE_DOCUMENT_NAME,
         content: "The user likes tea.",
       },
       undefined,
@@ -974,7 +973,7 @@ describe("profile library", () => {
     const move = fake.tools.get("dual_mem_move");
     const out = await move?.execute(
       "profile-move-2",
-      { from: "profile", to: "global", name: "likes tea" },
+      { from: "profile", to: "global", name: PROFILE_DOCUMENT_NAME },
       undefined,
       undefined,
       ctx,
@@ -985,7 +984,7 @@ describe("profile library", () => {
     ).toHaveLength(1);
     const back = await move?.execute(
       "profile-move-3",
-      { from: "global", to: "profile", name: "likes tea" },
+      { from: "global", to: "profile", name: PROFILE_DOCUMENT_NAME },
       undefined,
       undefined,
       ctx,
@@ -1009,7 +1008,7 @@ describe("profile library", () => {
       {
         scope: "profile",
         category: "preference",
-        name: "likes coffee",
+        name: PROFILE_DOCUMENT_NAME,
         content: "The user likes coffee.",
       },
       undefined,

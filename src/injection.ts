@@ -10,9 +10,18 @@
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
 import { neutralizeInjectedText } from "./content-safety.js";
 import { renderDomainHeading } from "./domain-heading.js";
-import { DEFAULT_DESCRIPTION_LIMIT, type EntryRecord } from "./entry-file.js";
+import {
+  DEFAULT_DESCRIPTION_LIMIT,
+  DEFAULT_ENTRY_BODY_LIMIT,
+  type EntryRecord,
+} from "./entry-file.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
-import { PROFILE_ADMISSION_RULE, PROFILE_LIBRARY_DESCRIPTION } from "./library-descriptions.js";
+import {
+  PROFILE_ADMISSION_RULE,
+  PROFILE_DOCUMENT_NAME,
+  PROFILE_DOCUMENT_SECTIONS,
+  PROFILE_LIBRARY_DESCRIPTION,
+} from "./library-descriptions.js";
 
 const builtInDomainExamples = BUILT_IN_DOMAINS.map((domain) => domain.name).join(", ");
 
@@ -20,7 +29,7 @@ export const MEMORY_GUIDANCE = [
   "Long-term memory rules:",
   "- Save only durable, reusable facts: a stable preference, decision, convention, gotcha, workflow or architecture fact. Never save what the repository already states (README, AGENTS.md, ADRs, code) or what the LLM wiki already records, and never save a log entry (a date, commit, measurement, fixed bug or machine state).",
   '- Memory admission (new-session test): before saving or updating, imagine a fresh session that never saw this conversation or repository history. Write only when reading the entry would make that session act correctly or avoid a known pitfall; if it mainly records what happened, what the user said, what was verified or what changed in this session, skip the write. Session logs, work notes, timelines, changelogs and evidence narratives belong in llm-wiki or another note store, never in memory. State the timeless rule or fact itself in name, description and content: keep calendar dates, capture, commit or issue ids, session narration (for example "User confirmed...", "This round...", "Evidence:"), note-taking labels ("Record...", "Note:", "Log:") and provenance out of entry fields. The same test applies when updating an existing entry: strip stale dates and session narration while keeping every durable fact.',
-  `- The profile library holds ${PROFILE_LIBRARY_DESCRIPTION}. ${PROFILE_ADMISSION_RULE} A later statement that adds to or changes a preference updates the existing entry by name instead of opening a duplicate; profile entries still use the normal categories.`,
+  `- The profile library holds ${PROFILE_LIBRARY_DESCRIPTION}. ${PROFILE_ADMISSION_RULE} Storage shape: ONE persona document entry, named ${PROFILE_DOCUMENT_NAME} (category preference, description a one-line summary, body <= ${DEFAULT_ENTRY_BODY_LIMIT} characters), with five sections in the language the user reads: ${PROFILE_DOCUMENT_SECTIONS.join("; ")}. A direct dual_mem_upsert with scope=profile updates that document by the exact name ${PROFILE_DOCUMENT_NAME} and applies directly (no pending confirmation); any other name for scope profile is refused with a teaching error, and writePolicy.profile="off" still refuses document writes. Direct delete and move out of profile stay allowed.`,
   `- Route by library: this repository's own code, paths, history or commands go to its self domain; preferences and habits about the person chatting with the model go to the profile library; a working standard that holds in every project and machine goes to global; otherwise use an existing shared domain such as ${builtInDomainExamples} when it is active in this project. Pick the shared domain whose description in the Active domains index matches the fact, and ask the user when none does. Subject knowledge never goes to global or profile. Only shared domains active for this project can be read or written (see the Active domains index or dual_mem_list_domains); a declared but inactive domain is rejected. To activate a shared domain, add its name to the "domains" array in the project's .pi/pi-dual-mem.json, then start a new session or run /dual-mem refresh. If no shared domain matches, ask the user before calling dual_mem_create_domain. When two stores could hold a fact, self wins over shared and shared wins over global; if still unclear, ask.`,
   "- To change an existing entry, read its body with dual_mem_read using its name, then update it with dual_mem_upsert using the same name and library (scope and domain); a different name adds a new entry.",
   "- Browse with dual_mem_list_memories (scope, domain, category, query, sort, limit, offset, includeBody) and read one body with dual_mem_read; when a task may depend on existing decisions, preferences, project facts or history beyond the active instruction files and directory listing, search with a short query first.",
@@ -29,7 +38,7 @@ export const MEMORY_GUIDANCE = [
   "- Move a fact between domains with dual_mem_move instead of upserting into the target and deleting the source.",
   "- Locate, read and edit memory entries only through the dual_mem_* tools (dual_mem_list_memories, dual_mem_read, dual_mem_upsert, dual_mem_move, dual_mem_delete); never grep, find or hand-edit files under the data directory. Tool results already include each entry's file path.",
   '- If a write returns a pending id, tell the user it waits for review in /dual-mem pending; if the scope policy is off, report that writes are disabled. Do not say "according to my memory"; use remembered facts naturally.',
-  "v3 has no separate memory-detail or notes layer: one entry is one atomic fact — the index carries `name — description`, and the body holds up to 4,000 characters; keep long details (commands, logs, tables, design reasons) in repository docs, not memory.",
+  "v3 has no separate memory-detail or notes layer: one entry is one atomic fact (the profile library is the one exception: its single entry is the persona document) — the index carries `name — description`, and the body holds up to 4,000 characters; keep long details (commands, logs, tables, design reasons) in repository docs, not memory.",
 ].join("\n");
 
 /** The two sections that carry entries; a closing tag inside an entry must not end the block. */

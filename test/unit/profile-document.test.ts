@@ -1,0 +1,302 @@
+/**
+ * Profile persona document contract: rendering, fixed-name upsert enforcement,
+ * direct-apply of document writes, body limit, and dream bundle auto-apply.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { BundleStore } from "../../src/bundle-store.js";
+import { ChangeLog } from "../../src/changes.js";
+import { loadConfig } from "../../src/config.js";
+import { DomainLayout } from "../../src/domain-store.js";
+import { DomainStores } from "../../src/domain-stores.js";
+import { DREAM_PROPOSAL_TOOL_NAMES, type DreamRunInput } from "../../src/dream.js";
+import { createBundleDreamProposalService } from "../../src/dream-proposals.js";
+import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
+import piDualMemExtension from "../../src/index.js";
+import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
+import { seedProjectConfig, seedUserConfig } from "../support/config.js";
+import {
+  createBeforeAgentStartEvent,
+  createFakeContext,
+  createFakePi,
+} from "../support/fake-pi.js";
+
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+const PERSONA_SECTIONS = [
+  "核心定位与关注领域",
+  "思维与工作方式",
+  "沟通与表达风格",
+  "优势、盲区与潜在摩擦点",
+  "给 Agent 的协作指南",
+];
+
+function personaBody(): string {
+  return [
+    "# 用户画像",
+    "",
+    ...PERSONA_SECTIONS.flatMap((heading, index) => [
+      `## ${heading}`,
+      `summary: Section summary ${index + 1}.`,
+      "",
+      "**明确表达过的偏好**",
+      "- Evidence item.",
+      "",
+      "**从行为中推断出的习惯**",
+      "- Inferred item.",
+      "",
+    ]),
+  ].join("\n");
+}
+
+async function setupExtension(settings: Record<string, unknown> = {}) {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-profile-doc-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const { agentDir } = await seedUserConfig(root, { dataDir, ...settings });
+  const fake = createFakePi();
+  piDualMemExtension(fake.api, { agentDir, cwd: root });
+  return { root, dataDir, agentDir, fake };
+}
+
+async function callUpsert(fake: ReturnType<typeof createFakePi>, args: Record<string, unknown>) {
+  const tool = fake.tools.get("dual_mem_upsert");
+  if (tool === undefined) throw new Error("missing dual_mem_upsert");
+  return tool.execute(
+    "profile-call",
+    args,
+    undefined,
+    undefined,
+    createFakeContext({ sessionId: "profile-session" }),
+  );
+}
+
+function resultText(result: unknown): string {
+  const shaped = result as
+    | {
+        content?: Array<{ type: string; text?: string }>;
+        output?: Array<{ type: string; text?: string }>;
+      }
+    | undefined;
+  const content = shaped?.content ?? shaped?.output;
+  return content?.map((item) => item.text ?? "").join("\n") ?? "";
+}
+
+describe("profile persona document", () => {
+  it("renders one summary line per section and the read hint in dual-mem-profile", async () => {
+    const { fake } = await setupExtension();
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+    });
+    expect(result?.isError).toBeFalsy();
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ sessionId: "session-render" }),
+    );
+    const sections = event.systemPromptOptions.sections as Record<string, string>;
+    const profile = sections["dual-mem-profile"] ?? "";
+    for (const [index, heading] of PERSONA_SECTIONS.entries()) {
+      expect(profile).toContain(`- ${heading}: Section summary ${index + 1}.`);
+    }
+    expect(profile).toContain(
+      `full text: dual_mem_read name="${PROFILE_DOCUMENT_NAME}" scope=profile`,
+    );
+  });
+
+  it("refuses a direct profile upsert with any name other than the document name", async () => {
+    const { fake } = await setupExtension();
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: "some other preference",
+      description: "other",
+      content: "Atomic fact that must not become a second profile entry.",
+    });
+    expect(result?.isError).toBe(true);
+    expect(resultText(result)).toContain("E_PROFILE_DOCUMENT_NAME");
+    expect(resultText(result)).toContain(PROFILE_DOCUMENT_NAME);
+  });
+
+  it("applies a document upsert directly even when writePolicy.profile is confirm", async () => {
+    const { fake } = await setupExtension({ writePolicy: { profile: "confirm" } });
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+    });
+    expect(result?.isError).toBeFalsy();
+    const details = result?.details as { pendingId?: string; action?: string } | undefined;
+    expect(details?.pendingId).toBeUndefined();
+    expect(details?.action).not.toBe("pending");
+    expect(resultText(result)).not.toContain("Pending confirmation");
+
+    const event = createBeforeAgentStartEvent();
+    await fake.emit(
+      "before_agent_start",
+      event,
+      createFakeContext({ sessionId: "session-confirm" }),
+    );
+    const sections = event.systemPromptOptions.sections as Record<string, string>;
+    expect(sections["dual-mem-profile"]).toContain("- 核心定位与关注领域: Section summary 1.");
+  });
+
+  it("refuses a document upsert when writePolicy.profile is off", async () => {
+    const { fake } = await setupExtension({ writePolicy: { profile: "off" } });
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+    });
+    expect(result?.isError).toBe(true);
+    expect(resultText(result)).toContain("disabled");
+  });
+
+  it("refuses an oversized document body through the existing entry body limit", async () => {
+    const { fake } = await setupExtension();
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "Oversized body fixture check",
+      content: "x".repeat(4001),
+    });
+    expect(result?.isError).toBe(true);
+    expect(resultText(result)).toContain("4000");
+  });
+});
+
+function runInput(overrides: Partial<DreamRunInput> = {}): DreamRunInput {
+  return {
+    projectKey: "project-a",
+    projectRoot: "/repo",
+    history: [],
+    window: [],
+    windowIds: new Set(),
+    total: 0,
+    outsideWindow: 0,
+    unreadable: 0,
+    libraries: [],
+    findings: { duplicates: [], nearDuplicates: [], neverUsed: [], stale: [], overBudget: [] },
+    activeDomains: [],
+    definedDomains: [],
+    candidateSummaries: [],
+    checkpoint: {
+      version: 1,
+      projectKey: "project-a",
+      rounds: 0,
+      lastScannedIds: [],
+      pendingArchive: [],
+      updatedAt: "2026-12-17T00:00:00.000Z",
+    },
+    ...overrides,
+  };
+}
+
+async function setupDreamEnv() {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-profile-dream-"));
+  roots.push(root);
+  const projectDir = join(root, "project");
+  await mkdir(projectDir, { recursive: true });
+  const dataDir = join(root, "data");
+  const { agentDir, configPath: userConfigPath } = await seedUserConfig(root, { dataDir });
+  const projectConfigPath = await seedProjectConfig(projectDir, {});
+  const config = loadConfig({ agentDir, cwd: projectDir });
+  const layout = new DomainLayout({
+    dataDir: config.dataDir,
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+    keyOptions: {},
+    activeDomains: config.activeDomains,
+    definedDomains: config.domainDefinitions,
+  });
+  const domainStores = new DomainStores({
+    layout,
+    globalEntriesDir: join(config.dataDir, "global", "entries"),
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+  });
+  const bundleStore = new BundleStore(config.dataDir);
+  const changeLog = new ChangeLog(config.dataDir);
+  const options = {
+    ctx: createFakeContext({ cwd: projectDir }) as never,
+    projectKey: "project-a",
+    dataDir: config.dataDir,
+    bundleStore,
+    userConfigPath,
+    projectConfigPath,
+    domainStores,
+    changeLog,
+  };
+  const state: DreamToolState = { proposals: createBundleDreamProposalService(options) };
+  const { tools } = createDreamToolExtension(state);
+  const tool = (name: string) => {
+    const found = tools.find((candidate) => candidate.name === name);
+    if (found === undefined) throw new Error(`missing tool ${name}`);
+    return (args: Record<string, unknown>) =>
+      found.execute(args, undefined as never, undefined as never);
+  };
+  return {
+    dataDir,
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
+    bundleStore,
+    state,
+    tool,
+  };
+}
+
+describe("profile persona document in dream proposals", () => {
+  it("applies a profile document bundle directly without entering the review store", async () => {
+    const env = await setupDreamEnv();
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+
+    const staged = await proposeUpsert({
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+      reason: "User statement in captures",
+      bundle: "profile-doc",
+      summary: "Update persona document",
+    });
+    expect(staged.isError).toBeUndefined();
+    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+
+    const finished = await finish({ report: "Updated persona document from captures." });
+    expect(finished.isError).toBeUndefined();
+    expect(resultText(finished)).toContain("Applied directly (profile document)");
+    expect(resultText(finished)).toContain("Pending proposal bundles (0)");
+    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+
+    const files = (await readdir(env.profileEntriesDir)).filter((file) => file.endsWith(".md"));
+    expect(files).toHaveLength(1);
+    const entryText = await readFile(join(env.profileEntriesDir, files[0] as string), "utf8");
+    expect(entryText).toContain(PROFILE_DOCUMENT_NAME);
+    expect(entryText).toContain("核心定位与关注领域");
+  });
+});

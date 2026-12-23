@@ -34,7 +34,13 @@ import {
   ENTRY_NAME_LIMIT,
 } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
-import { PROFILE_ADMISSION_RULE, PROFILE_LIBRARY_DESCRIPTION } from "./library-descriptions.js";
+import {
+  PROFILE_ADMISSION_RULE,
+  PROFILE_DOCUMENT_NAME,
+  PROFILE_DOCUMENT_SECTIONS,
+  PROFILE_LIBRARY_DESCRIPTION,
+  PROFILE_SUMMARY_LINE_LIMIT,
+} from "./library-descriptions.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import {
   formatPendingBacklogWarningForCount,
@@ -669,13 +675,23 @@ export function buildDreamInstructions(): string {
     "- Provisional candidates already in the pool (pending or refused) are visible through dream_list_candidates; do not propose the same signature again. Refused candidates are negative examples: do not propose the same or a near-identical update again, especially status or changelog updates.",
     "- Recent user rejections and policy refusals are visible through dream_list_candidates as negative examples: user-rejected means the user declined the proposal; policy-refused means validation or safety blocked it. Do not repeat their signatures or near-identical proposals; only adjust when the rejection note names a specific fix.",
     "",
+    "## Profile document",
+    `- The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}", category preference, description a one-line summary, body <= ${DEFAULT_ENTRY_BODY_LIMIT} characters; it is not a list of atomic facts.`,
+    `- The document is one Markdown document with five fixed sections in this order, with headings rendered in the language the user reads: ${PROFILE_DOCUMENT_SECTIONS.join("; ")}.`,
+    `- Under each heading start with a \`summary: <one sentence>\` line (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters) that injection shows in place of the full document, then the section body. Inside each section write the stated group (explicitly stated preferences) and the inferred group (habits inferred from behaviour) as distinct labelled groups; never mix them.`,
+    "- Strictly evidence-based: admit only traits, preferences and behaviour patterns with explicit evidence from profile entries, user statements in captures (kind: user records) or observable behaviour. Mark the basis (stated or inferred) for every item. When evidence is missing, mark the area as insufficient evidence / to be added (rendered in the document's language) together with the inference basis or an example; never invent.",
+    "- Mine evidence with dream_search_captures scope=history filtered to kind: user records for past user statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person.",
+    '- If the material is thin or contradictory, end the document with at most five "material/questions" bullet lines worth supplementing.',
+    `- On every dream run that finds new evidence about the person, rewrite the whole document with dream_propose_upsert scope "profile" using the exact name "${PROFILE_DOCUMENT_NAME}" (update by name; never create a second profile entry). A bundle whose operations are all scope profile with this single document upsert is applied directly when you call dream_finish_dream (not staged for review): the user leaves the persona document to agents. Compress the prose to stay within the body limit; never overflow it.`,
+    `- When the profile library holds entries other than the document, fold their durable facts into the document rewrite and stage dream_propose_delete for them in the same bundle (still all scope profile, so the bundle applies directly), so the library holds one entry over time.`,
+    "",
     "## Work-mode feedback",
     "- You have a channel to complain about your own working mode: pass workModeComplaints (an optional array of up to 5 short strings) to dream_finish_dream alongside report.",
     "- Use it for concrete obstacles you hit during this run: misleading or missing instructions, tool schemas or limits, truncated results or budgets, context or turn constraints, confusing data layout, or steps that made good proposals harder. Name the obstacle and what would make the job easier.",
     "- Work-mode complaints are written only to the run report and shown to the user for plugin maintenance; they are never stored as memory and never replace proposals. Do not include memory text, user content, captures or secrets; omit the field when the run went smoothly.",
     "",
     "## Output contract",
-    "- Finish by calling dream_finish_dream({ report }) with the final markdown report; it records the report and persists every staged bundle as pending.",
+    "- Finish by calling dream_finish_dream({ report }) with the final markdown report; it records the report and persists every staged bundle as pending, except a profile document bundle which is applied directly.",
     `- report must be a non-empty markdown string of at most ${DREAM_MAX_REPORT_CHARS} characters.`,
     "- Pass optional workModeComplaints alongside report when you hit workflow friction; it does not change the proposal path.",
     "- If nothing qualifies, still call dream_finish_dream with a report stating what you checked and why nothing qualified.",

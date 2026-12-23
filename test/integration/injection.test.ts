@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
-import { PROFILE_ADMISSION_RULE } from "../../src/library-descriptions.js";
+import { PROFILE_ADMISSION_RULE, PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { ProvenanceStore } from "../../src/provenance.js";
 import { seedUserConfig } from "../support/config.js";
 import {
@@ -132,9 +132,9 @@ describe("global memory injection", () => {
       {
         scope: "profile",
         category: "preference",
-        name: "concise replies",
+        name: PROFILE_DOCUMENT_NAME,
         description: "prefers short answers",
-        content: "Prefers short answers.",
+        content: "# Persona\n\n## Core\nsummary: Prefers short answers.\n\nBody.",
       },
       undefined,
       undefined,
@@ -142,12 +142,15 @@ describe("global memory injection", () => {
     );
     expect(result?.isError).toBeFalsy();
     expect(
-      await readFile(join(dataDir, "profile", "entries", "concise replies.md"), "utf8"),
-    ).toContain("name: concise replies");
+      await readFile(join(dataDir, "profile", "entries", `${PROFILE_DOCUMENT_NAME}.md`), "utf8"),
+    ).toContain(`name: ${PROFILE_DOCUMENT_NAME}`);
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
     const sections = event.systemPromptOptions.sections as Record<string, string>;
-    expect(sections["dual-mem-profile"]).toContain("concise replies");
+    expect(sections["dual-mem-profile"]).toContain("- Core: Prefers short answers.");
+    expect(sections["dual-mem-profile"]).toContain(
+      `full text: dual_mem_read name="${PROFILE_DOCUMENT_NAME}" scope=profile`,
+    );
     expect(sections["dual-mem-guidance"]).toContain(PROFILE_ADMISSION_RULE);
     expect(sections["dual-mem-guidance"]).not.toContain("never logs of single events");
     expect(Object.keys(sections).indexOf("dual-mem-profile")).toBeLessThan(
@@ -155,7 +158,7 @@ describe("global memory injection", () => {
     );
     const snapshot = fake.entries.find((entry) => entry.customType === "pi-dual-mem:snapshot");
     expect((snapshot?.data as { profile?: string } | undefined)?.profile).toContain(
-      "concise replies",
+      "- Core: Prefers short answers.",
     );
   });
 

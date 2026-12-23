@@ -15,6 +15,7 @@ import type { WritePolicyConfig } from "../config.js";
 import { findDocumentedDuplicate } from "../documentation-duplicates.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
+import { PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
 import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import {
@@ -226,7 +227,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         };
       }
 
-      const policy = writePolicyFor(
+      let policy = writePolicyFor(
         typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy,
         location,
       );
@@ -239,6 +240,25 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           params.name,
           params.content,
         );
+      }
+      if (location === "profile") {
+        const profileName = normalizeEntryFields({
+          name: params.name,
+          description: params.description,
+          body: params.content,
+        }).name;
+        if (profileName !== PROFILE_DOCUMENT_NAME) {
+          return failureResult(
+            location,
+            params.category,
+            `Memory refused [E_PROFILE_DOCUMENT_NAME]: The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}". Upsert scope=profile using the exact name "${PROFILE_DOCUMENT_NAME}" to update that document; any other name for scope profile is refused.`,
+            undefined,
+            params.name,
+            params.content,
+          );
+        }
+        // The profile persona document applies directly (ADR-0070); writePolicy=off already returned above.
+        if (policy === "confirm") policy = "auto";
       }
       let admission = findMemoryAdmissionViolation(params);
       if (admission?.field === "name") {

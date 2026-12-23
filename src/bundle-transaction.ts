@@ -1208,6 +1208,86 @@ export async function confirmBundle(
   }
 }
 
+/**
+ * Validate and apply a proposal bundle immediately without staging it for review.
+ * Reserved for the profile persona document bundle (ADR-0070).
+ */
+export async function applyBundleImmediately(
+  options: BundleTransactionOptions,
+  input: BundleProposalInput,
+): Promise<MemoryResult<ProposalBundle>> {
+  try {
+    const summary = input.summary.trim();
+    if (summary === "") {
+      return failure("E_INVALID", "A proposal bundle needs a non-empty summary.");
+    }
+    if (input.operations.length === 0) {
+      return failure("E_INVALID", "A proposal bundle needs at least one operation.");
+    }
+    const unsafeFields = await scanProposalBundleFields(options, summary, input.reason);
+    if (unsafeFields !== undefined) return unsafeFields;
+    const ordered = orderBundleOperations(input.operations);
+    const store = storeFor(options);
+    return await store.withTransactionLock(options.projectKey, async () => {
+      const recovery = await recoverUnlocked(options, store);
+      if (!recovery.ok) return recovery;
+      const simulated = await simulateBundle(options, "propose", ordered);
+      if (!simulated.ok) return simulated;
+      const now = (options.now ?? (() => new Date()))().toISOString();
+      const operations = simulated.value.operations;
+      const bundle: ProposalBundle = {
+        version: 1,
+        id: bundleId(options.projectKey, summary, operations),
+        projectKey: options.projectKey,
+        summary,
+        ...(input.reason === undefined ? {} : { reason: input.reason }),
+        ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+        operations,
+        status: "pending",
+        source: "dream",
+        createdAt: now,
+        updatedAt: now,
+      };
+      const extras = operations
+        .filter((operation) => operation.action === "create_domain")
+        .map((operation) => operation.name.trim());
+      const stores = new Map<string, EntryStore>();
+      for (const operation of operations) {
+        if (operation.action !== "upsert" && operation.action !== "delete") continue;
+        const location = entryLocation(operation);
+        const resolved = await options.domainStores.resolveWithExtras(
+          options.ctx,
+          location,
+          extras,
+        );
+        if (!resolved.ok) {
+          return failure(
+            resolved.code,
+            `Cannot apply proposal bundle "${bundle.id}": ${resolved.message}`,
+          );
+        }
+        stores.set(resolved.value.store.dir, resolved.value.store);
+      }
+      return withResourceLocks(
+        transactionResourceLockPaths(options, [...stores.values()]),
+        async () => {
+          const preflight = await simulateBundle(options, "preflight", operations);
+          if (!preflight.ok) return preflight;
+          const saved = await store.saveLocked(options.projectKey, bundle);
+          if (!saved.ok) return saved;
+          const applied = await applyBundle(options, store, bundle, preflight.value);
+          if (!applied.ok) {
+            await store.removeActive(options.projectKey, bundle.id).catch(() => undefined);
+            return applied;
+          }
+          return { ok: true as const, value: bundle };
+        },
+      );
+    });
+  } catch (error) {
+    return mapException(error);
+  }
+}
 /** Refuse a whole pending proposal bundle; nothing in memory is changed. */
 export async function rejectBundle(
   options: BundleTransactionOptions,

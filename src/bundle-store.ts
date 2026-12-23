@@ -361,7 +361,15 @@ export class BundleStore {
   }
 
   async save(projectKey: string, proposal: ProposalBundle): Promise<MemoryResult<ProposalBundle>> {
-    return this.withTransactionLock(projectKey, async () => {
+    return this.withTransactionLock(projectKey, () => this.saveLocked(projectKey, proposal));
+  }
+
+  /** Save while the caller already holds the transaction lock. */
+  async saveLocked(
+    projectKey: string,
+    proposal: ProposalBundle,
+  ): Promise<MemoryResult<ProposalBundle>> {
+    {
       const existing = await this.readActivePath(this.activePath(projectKey, proposal.id));
       if (existing !== undefined) {
         const existingSignature = bundleSignature(
@@ -406,7 +414,7 @@ export class BundleStore {
         `${JSON.stringify(record, null, 2)}\n`,
       );
       return { ok: true, value: record };
-    });
+    }
   }
 
   async get(projectKey: string, id: string): Promise<ProposalBundle | undefined> {
