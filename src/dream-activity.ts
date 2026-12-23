@@ -6,9 +6,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWrite, renameWithRetry, withFileLock } from "./file-lock.js";
+import { hostScopedName, isSyncConflictName } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export const DREAM_PROJECT_ACTIVITY_VERSION = 1 as const;
@@ -106,15 +107,36 @@ export class DreamProjectActivityStore {
   }
 
   pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "activity", `${encodeProjectKey(projectKey)}.json`);
+    return join(
+      this.dataDir,
+      "dreams",
+      "activity",
+      hostScopedName(encodeProjectKey(projectKey), ".json"),
+    );
   }
 
+  /** Merge all hosts' markers for the project and keep the newest one. */
   async load(projectKey: string): Promise<DreamProjectActivity | undefined> {
+    const dir = join(this.dataDir, "dreams", "activity");
+    let names: string[];
     try {
-      return parseActivity(await readFile(this.pathFor(projectKey), "utf8"), projectKey);
+      names = await readdir(dir);
     } catch {
       return undefined;
     }
+    let latest: DreamProjectActivity | undefined;
+    for (const name of names) {
+      if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
+      let activity: DreamProjectActivity | undefined;
+      try {
+        activity = parseActivity(await readFile(join(dir, name), "utf8"), projectKey);
+      } catch {
+        continue;
+      }
+      if (activity === undefined) continue;
+      if (latest === undefined || isNewerActivity(activity, latest)) latest = activity;
+    }
+    return latest;
   }
 
   async recordSettled(options: RecordSettledOptions): Promise<DreamProjectActivity> {
@@ -142,6 +164,19 @@ export class DreamProjectActivityStore {
       return next;
     });
   }
+}
+
+function isNewerActivity(candidate: DreamProjectActivity, current: DreamProjectActivity): boolean {
+  const candidateTime = Date.parse(candidate.updatedAt);
+  const currentTime = Date.parse(current.updatedAt);
+  if (
+    Number.isFinite(candidateTime) &&
+    Number.isFinite(currentTime) &&
+    candidateTime !== currentTime
+  ) {
+    return candidateTime > currentTime;
+  }
+  return candidate.observedAtMs > current.observedAtMs;
 }
 
 function parseRerunRequest(raw: string, projectKey: string): DreamRerunRequest | undefined {

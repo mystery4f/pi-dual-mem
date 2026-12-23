@@ -33,8 +33,8 @@ Common options:
 
 ## Snapshot freeze and reuse
 
-A snapshot copies only `global/entries`, `domains`, `provenance.json`, and
-`usage.json` from the source data directory. Captures, provisional/dream output,
+A snapshot copies only `global/entries`, `domains`, and every host-scoped
+`provenance-*.json` and `usage-*.json` file (skipping `.sync-conflict-*`) from the source data directory. Captures, provisional/dream output,
 reports, and other state are not copied. Each run restores that snapshot into a
 fresh temporary data directory, then applies the task's seeds with manual
 provenance (`source: confirm`). Both modes use write policy `off`; the `off` run

@@ -1,14 +1,15 @@
 /**
  * Sidecar usage counters for memory entries. Counters live outside entry files
- * and snapshots in `<dataDir>/usage.json`, guarded by the shared file lock and
+ * and snapshots in `<dataDir>/usage-<host>.json`, guarded by the shared file lock and
  * written with an atomic rename. Counter writes are best-effort: lock conflicts,
  * write failures and a damaged file never block memory reads or writes.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { mkdir, readFile, rm } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, relative, sep } from "node:path";
 import { atomicWrite } from "./file-lock.js";
+import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import { withLock } from "./store.js";
 
 export interface UsageEntry {
@@ -98,6 +99,30 @@ function parseUsage(text: string): Record<string, UsageEntry> | undefined {
   return entries;
 }
 
+/** Add one host's counts into the merged map: counters sum, `lastUsedAt` keeps the latest. */
+function mergeUsage(
+  target: Record<string, UsageEntry>,
+  incoming: Record<string, UsageEntry>,
+): void {
+  for (const [key, entry] of Object.entries(incoming)) {
+    const current = target[key];
+    if (current === undefined) {
+      target[key] = { ...entry };
+      continue;
+    }
+    const lastUsedAt = [current.lastUsedAt, entry.lastUsedAt]
+      .filter((value): value is string => value !== undefined)
+      .sort()
+      .at(-1);
+    target[key] = {
+      injections: current.injections + entry.injections,
+      reads: current.reads + entry.reads,
+      lists: current.lists + entry.lists,
+      ...(lastUsedAt === undefined ? {} : { lastUsedAt }),
+    };
+  }
+}
+
 export class UsageStore implements UsageTracker {
   private dataDir: string;
 
@@ -110,14 +135,14 @@ export class UsageStore implements UsageTracker {
   }
 
   get path(): string {
-    return join(this.dataDir, "usage.json");
+    return hostScopedPath(this.dataDir, "usage", ".json");
   }
 
   keyFor(entriesDir: string, name: string): string {
     return usageKey(this.dataDir, entriesDir, name);
   }
 
-  private async readCounts(): Promise<Record<string, UsageEntry>> {
+  private async readLocalCounts(): Promise<Record<string, UsageEntry>> {
     let text: string;
     try {
       text = await readFile(this.path, "utf8");
@@ -125,6 +150,23 @@ export class UsageStore implements UsageTracker {
       return {};
     }
     return parseUsage(text) ?? {};
+  }
+
+  private async readMergedCounts(): Promise<Record<string, UsageEntry>> {
+    const entries: Record<string, UsageEntry> = {};
+    const paths = await listHostScopedFiles(this.dataDir, "usage", ".json");
+    for (const path of paths) {
+      let text: string;
+      try {
+        text = await readFile(path, "utf8");
+      } catch {
+        continue;
+      }
+      const parsed = parseUsage(text);
+      if (parsed === undefined) continue;
+      mergeUsage(entries, parsed);
+    }
+    return entries;
   }
 
   private async writeCounts(entries: Record<string, UsageEntry>): Promise<void> {
@@ -138,7 +180,7 @@ export class UsageStore implements UsageTracker {
   ): Promise<void> {
     try {
       await withLock(`${this.path}.lock`, async () => {
-        const entries = await this.readCounts();
+        const entries = await this.readLocalCounts();
         if (!work(entries, new Date().toISOString())) return;
         await this.writeCounts(entries);
       });
@@ -231,12 +273,14 @@ export class UsageStore implements UsageTracker {
   }
 
   async read(): Promise<UsageSummary> {
-    return { path: this.path, entries: await this.readCounts() };
+    return { path: this.path, entries: await this.readMergedCounts() };
   }
 
   async reset(): Promise<void> {
     await withLock(`${this.path}.lock`, async () => {
-      await rm(this.path, { force: true });
+      for (const file of await listHostScopedFiles(this.dataDir, "usage", ".json")) {
+        await rm(file, { force: true });
+      }
     });
   }
 }

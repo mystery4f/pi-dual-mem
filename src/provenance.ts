@@ -1,5 +1,5 @@
 /**
- * Provenance sidecar for memory entries: `<dataDir>/provenance.json` (version 1)
+ * Provenance sidecar for memory entries: `<dataDir>/provenance-<host>.json` (version 1)
  * stores trust level and source per store-relative entry key. A missing or
  * damaged sidecar fails closed (entries resolve to capture); mutations use the
  * shared file lock and atomic replacement and are best-effort at memory write
@@ -8,8 +8,9 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { readFile } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { relative, sep } from "node:path";
 import { atomicWrite } from "./file-lock.js";
+import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import { withLock } from "./store.js";
 
 export const PROVENANCE_VERSION = 1;
@@ -181,35 +182,59 @@ export class ProvenanceStore {
   }
 
   get path(): string {
-    return join(this.dataDir, "provenance.json");
+    return hostScopedPath(this.dataDir, "provenance", ".json");
   }
 
   keyFor(entriesDir: string, name: string): string {
     return provenanceKey(this.dataDir, entriesDir, name);
   }
 
-  /** Read the sidecar without creating it; missing or damaged files fail closed. */
+  /** Read every host's sidecar and merge it; missing or damaged files fail closed. */
   async read(): Promise<ProvenanceReadState> {
-    let text: string;
-    try {
-      text = await readFile(this.path, "utf8");
-    } catch (error) {
-      const message =
-        errorCode(error) === "ENOENT"
-          ? `Provenance sidecar is missing at ${this.path}.`
-          : `Cannot read the provenance sidecar at ${this.path}: ${error instanceof Error ? error.message : String(error)}`;
-      return { path: this.path, ok: false, records: {}, message };
-    }
-    const records = parseProvenance(text);
-    if (records === undefined) {
+    const files = await listHostScopedFiles(this.dataDir, "provenance", ".json");
+    if (files.length === 0) {
       return {
         path: this.path,
         ok: false,
         records: {},
-        message: `Provenance sidecar is damaged at ${this.path}.`,
+        message: `Provenance sidecar is missing at ${this.path}.`,
       };
     }
-    return { path: this.path, ok: true, records };
+    const merged: Record<string, ProvenanceRecord> = {};
+    for (const file of files) {
+      let text: string;
+      try {
+        text = await readFile(file, "utf8");
+      } catch (error) {
+        const message =
+          errorCode(error) === "ENOENT"
+            ? `Provenance sidecar is missing at ${file}.`
+            : `Cannot read the provenance sidecar at ${file}: ${error instanceof Error ? error.message : String(error)}`;
+        return { path: this.path, ok: false, records: {}, message };
+      }
+      const records = parseProvenance(text);
+      if (records === undefined) {
+        return {
+          path: this.path,
+          ok: false,
+          records: {},
+          message: `Provenance sidecar is damaged at ${file}.`,
+        };
+      }
+      for (const [key, record] of Object.entries(records)) {
+        const current = merged[key];
+        if (current === undefined || record.createdAt >= current.createdAt) merged[key] = record;
+      }
+    }
+    if (Object.keys(merged).length === 0) {
+      return {
+        path: this.path,
+        ok: false,
+        records: {},
+        message: `Provenance sidecar at ${this.path} contains no records.`,
+      };
+    }
+    return { path: this.path, ok: true, records: merged };
   }
 
   private async loadForWrite(): Promise<

@@ -6,7 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { BundleStore } from "./bundle-store.js";
 import { CAPTURE_MAX_ACTIVE_PER_PROJECT, type CaptureStore } from "./capture-store.js";
 import type { ChangeLog } from "./changes.js";
@@ -19,6 +19,7 @@ import type { SessionEndDreamStateStore } from "./dream-session-end.js";
 import type { DreamManualRequestStore, DreamProjectStateStore } from "./dream-state.js";
 import { loadDreamViewProject } from "./dream-view.js";
 import { EntryStore } from "./entry-store.js";
+import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import type { PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
@@ -265,29 +266,31 @@ async function checkSidecars(options: DoctorOptions, add: AddFinding): Promise<v
   }
 
   if (options.usage !== undefined) {
-    const read = await readTextIfExists(options.usage.path);
-    if (read.exists) {
+    const paths = await listHostScopedFiles(dirname(options.usage.path), "usage", ".json");
+    for (const path of paths) {
+      const read = await readTextIfExists(path);
+      if (!read.exists) continue;
       if (read.error !== undefined) {
         issues.push({
           message: `cannot read usage sidecar: ${oneLine(read.error)}`,
-          path: options.usage.path,
+          path,
           next: "/dual-mem status reset",
         });
-      } else {
-        let valid = false;
-        try {
-          const parsed: unknown = JSON.parse(read.text ?? "");
-          valid = isRecord(parsed) && parsed.version === 1 && isRecord(parsed.entries);
-        } catch {
-          valid = false;
-        }
-        if (!valid) {
-          issues.push({
-            message: "usage sidecar is damaged",
-            path: options.usage.path,
-            next: "/dual-mem status reset",
-          });
-        }
+        continue;
+      }
+      let valid = false;
+      try {
+        const parsed: unknown = JSON.parse(read.text ?? "");
+        valid = isRecord(parsed) && parsed.version === 1 && isRecord(parsed.entries);
+      } catch {
+        valid = false;
+      }
+      if (!valid) {
+        issues.push({
+          message: "usage sidecar is damaged",
+          path,
+          next: "/dual-mem status reset",
+        });
       }
     }
   }
@@ -358,28 +361,41 @@ async function checkSidecars(options: DoctorOptions, add: AddFinding): Promise<v
 }
 
 async function checkChangeLog(options: DoctorOptions, add: AddFinding): Promise<void> {
-  const path = options.changeLog?.filePath ?? join(options.config.dataDir, "changes.jsonl");
-  const read = await readTextIfExists(path);
-  if (!read.exists) {
-    add("change-log", "OK", "no change log yet", { path });
-    return;
-  }
-  if (read.error !== undefined || read.text === undefined) {
-    add("change-log", "FAIL", `cannot read change log: ${oneLine(read.error ?? "unreadable")}`, {
-      path,
-      next: "/dual-mem log",
-    });
+  const local =
+    options.changeLog?.filePath ?? hostScopedPath(options.config.dataDir, "changes", ".jsonl");
+  const paths = await listHostScopedFiles(dirname(local), "changes", ".jsonl");
+  if (paths.length === 0) {
+    add("change-log", "OK", "no change log yet", { path: local });
     return;
   }
   let valid = 0;
   let malformed = 0;
-  for (const line of read.text.split(/\r?\n/)) {
-    if (line.trim() === "") continue;
-    try {
-      if (isChangeRecord(JSON.parse(line))) valid += 1;
-      else malformed += 1;
-    } catch {
-      malformed += 1;
+  let malformedPath: string | undefined;
+  for (const path of paths) {
+    const read = await readTextIfExists(path);
+    if (!read.exists) {
+      add("change-log", "FAIL", "cannot read change log: missing", { path, next: "/dual-mem log" });
+      return;
+    }
+    if (read.error !== undefined || read.text === undefined) {
+      add("change-log", "FAIL", `cannot read change log: ${oneLine(read.error ?? "unreadable")}`, {
+        path,
+        next: "/dual-mem log",
+      });
+      return;
+    }
+    for (const line of read.text.split(/\r?\n/)) {
+      if (line.trim() === "") continue;
+      try {
+        if (isChangeRecord(JSON.parse(line))) valid += 1;
+        else {
+          malformed += 1;
+          malformedPath ??= path;
+        }
+      } catch {
+        malformed += 1;
+        malformedPath ??= path;
+      }
     }
   }
   if (malformed > 0) {
@@ -387,11 +403,13 @@ async function checkChangeLog(options: DoctorOptions, add: AddFinding): Promise<
       "change-log",
       "WARN",
       `${malformed} malformed line(s) in change log (${valid} valid record(s))`,
-      { path, next: "/dual-mem log" },
+      { path: malformedPath ?? local, next: "/dual-mem log" },
     );
     return;
   }
-  add("change-log", "OK", `${valid} change-log record(s) readable`, { path });
+  add("change-log", "OK", `${valid} change-log record(s) readable`, {
+    path: paths[0] ?? local,
+  });
 }
 
 async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<void> {

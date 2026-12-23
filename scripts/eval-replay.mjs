@@ -29,13 +29,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SNAPSHOT_VERSION = 1;
-const MEMORY_STORE_PATHS = [
-  "profile/entries",
-  "global/entries",
-  "domains",
-  "provenance.json",
-  "usage.json",
-];
+const MEMORY_STORE_PATHS = ["profile/entries", "global/entries", "domains"];
+const HOST_SCOPED_SIDECAR_PATTERN = /^(?:provenance|usage)(?:-[a-z0-9-]+)?\.json$/;
 const MEMORY_CATEGORIES = new Set([
   "preference",
   "architecture",
@@ -67,7 +62,7 @@ Options:
   --timeout <ms>              Per-task timeout (default: 180000)
   --help                      Show this help
 
-Snapshot format: <dir>/manifest.json + <dir>/data/{global/entries,domains,provenance.json,usage.json}
+Snapshot format: <dir>/manifest.json + <dir>/data/{global/entries,domains,provenance-*.json,usage-*.json}
 Report format: Markdown with per-task memory on/off results, token usage, and retrieval hits.`;
 
 function fail(message, code = 2) {
@@ -462,6 +457,13 @@ async function createSnapshot(sourceDataDir, snapshotDir, meta) {
       await mkdir(dirname(destination), { recursive: true });
       await cp(source, destination, { recursive: true });
     }
+  }
+  const sourceEntries = await readdir(sourceDataDir, { withFileTypes: true }).catch(() => []);
+  for (const entry of sourceEntries) {
+    if (!entry.isFile()) continue;
+    if (entry.name.includes(".sync-conflict-")) continue;
+    if (!HOST_SCOPED_SIDECAR_PATTERN.test(entry.name)) continue;
+    await cp(join(sourceDataDir, entry.name), join(dataDir, entry.name), { recursive: true });
   }
   const { hash, files } = await hashSnapshotData(dataDir);
   const manifest = {

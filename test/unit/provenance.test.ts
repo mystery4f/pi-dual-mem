@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedPath } from "../../src/host-file.js";
 import {
   ProvenanceStore,
   provenanceKey,
@@ -48,7 +49,7 @@ describe("ProvenanceStore", () => {
 
     const state = await store.read();
     expect(state.ok).toBe(true);
-    expect(state.path).toBe(join(dataDir, "provenance.json"));
+    expect(state.path).toBe(hostScopedPath(dataDir, "provenance", ".json"));
     expect(state.records["global/entries/alpha"]).toMatchObject({
       level: "manual",
       source: "upsert",

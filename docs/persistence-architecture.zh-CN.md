@@ -9,7 +9,7 @@
 ## 摘要
 
 - 权威记忆是每条一个 Markdown 文件，位于 `<dataDir>/profile/entries/`、`<dataDir>/global/entries/`、`<dataDir>/domains/self/<encoded-project-key>/entries/` 或 `<dataDir>/domains/shared/<domain>/entries/`。没有保存的索引文件；索引在加载时派生。
-- `provenance.json`、`usage.json`、`changes.jsonl` 和 `quarantine/` 是条目周围的旁路状态和审计状态。它们不替代条目，可以与条目内容分开处理。
+- `provenance-<host>.json`、`usage-<host>.json`、`changes-<host>.jsonl` 和 `quarantine/` 是条目周围的旁路状态和审计状态。它们不替代条目，可以与条目内容分开处理。
 - 快照和会话域选择以自定义条目的形式存放在 Pi 的会话 JSONL 中，不是 `<dataDir>` 下的文件。
 - ADR-0028 的 capture/dream 管线已在当前源码中实现，在 `<dataDir>` 下增加 `captures/`、`provisional/` 和 `dreams/`。issue #39 最初把这些路径称为“计划中”；这里把它们当作已实现的实时存储来记录。
 - 用户配置备份在用户配置旁边的 `pi-dual-mem.json.bak`；条目文件不做自动备份。
@@ -23,7 +23,7 @@
 
 Windows 与 POSIX 的差异：
 
-- 实际文件系统使用宿主分隔符（Windows 是 `\`，POSIX 是 `/`）。`provenance.json` 和 `usage.json` 内部的 JSON 键路径在所有平台上都归一化为 `/`。
+- 实际文件系统使用宿主分隔符（Windows 是 `\`，POSIX 是 `/`）。`provenance-<host>.json` 和 `usage-<host>.json` 内部的 JSON 键路径在所有平台上都归一化为 `/`。
 - 条目文件解析时会归一化 BOM 和 CRLF/CR 行尾为 LF，写入时使用 LF 和一个结尾换行。
 - dream 报告文件名中的 `:` 和 `.` 会替换为 `-`，避免 Windows 非法字符。
 - 编码后的项目键和条目 slug 规则的存在，是为了让名字在 Windows 和 POSIX 上都合法。
@@ -36,9 +36,9 @@ Windows 与 POSIX 的差异：
 | 项目配置 | `<project>/.pi/pi-dual-mem.json` | JSON | 只允许 `domains`、`writePolicy`，以及被容忍的 `$schema`；插件通过 `activateProjectDomain()` 写入 `domains.active` |
 | Schema | 仓库根 `pi-dual-mem.schema.json` | JSON Schema draft-07 | 静态包文件；通过 `$schema` URL 引用，运行时从不写入 |
 | 条目 | `<dataDir>/{profile,global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + 行式 frontmatter | 权威记忆内容 |
-| 来源 | `<dataDir>/provenance.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
-| 使用计数 | `<dataDir>/usage.json` | JSON v1 | 观察性计数；尽力而为 |
-| 变更日志 | `<dataDir>/changes.jsonl` | JSON Lines | 只追加的写入/撤销日志 |
+| 来源 | `<dataDir>/provenance-<host>.json` | JSON v1 | 条目的信任标签；旁路状态，失败关闭 |
+| 使用计数 | `<dataDir>/usage-<host>.json` | JSON v1 | 观察性计数；尽力而为 |
+| 变更日志 | `<dataDir>/changes-<host>.jsonl` | JSON Lines | 只追加的写入/撤销日志 |
 | 调试日志 | `<dataDir>/debug.log`（或 `debug.path`） | 只追加的文本行 | 仅用于诊断；默认关闭、尽力而为、永不作为记忆来源 |
 | 隔离区 | `<dataDir>/quarantine/<id>.json` | JSON | 被拒绝的不安全候选；只保存脱敏预览和哈希 |
 | 快照 | Pi 会话 JSONL 自定义条目 `pi-dual-mem:snapshot` | 会话条目中的 JSON | 按分支冻结的注入缓存；从条目派生 |
@@ -170,7 +170,9 @@ Run `git --no-pager status -sb` before editing files.
 
 ## 旁路状态和审计存储
 
-### 来源：`<dataDir>/provenance.json`
+跨机同步的旁路文件带主机后缀：来源、使用计数和变更日志写成 `<name>-<host>.<ext>`（例如 `changes-<host>.jsonl`），其中 `<host>` 是 `os.hostname()` 转小写后把 `[a-z0-9-]` 之外的连续字符合并替换为 `-`。写入永远写本机文件；读取时（`src/host-file.ts` 的 `listHostScopedFiles()`）合并所有主机文件以及旧的无后缀文件，并跳过 `.sync-conflict-*` 副本。使用计数的修改只对本机文件做读-改-写，避免把其他机器的计数重复累加进来；合并读时每个键的 `injections`、`reads`、`lists` 相加、`lastUsedAt` 取最晚。来源合并读每个键保留 `createdAt` 最新的记录，只有至少存在一个文件且至少有一条记录时才返回 `ok: true`。变更日志合并读按 `id` 去重并按 `timestamp` 排序。dream 项目活动文件同样带后缀（`dreams/activity/<encoded-project-key>-<host>.json`），合并读取最新的 `updatedAt`/`observedAtMs`。
+
+### 来源：`<dataDir>/provenance-<host>.json`
 
 用途：记住每个条目的信任等级和来源，而不修改条目 Markdown。`src/provenance.ts` 用 `<path>.lock` 和临时文件+重命名保护它；来源操作是尽力而为，从记忆写入路径中永不抛错。
 
@@ -191,9 +193,9 @@ Run `git --no-pager status -sb` before editing files.
 
 等级是 `manual`、`model`、`capture`；来源是 `upsert`、`confirm`、`curate-heuristic`、`curate-model`、`legacy`。直接工具写入记录 `manual`/`upsert`；确认的待确认工具写入记录 `manual`/`confirm`；确认的启发式整理记录 `manual`/`curate-heuristic`；确认的 dream 候选记录 `manual`/`curate-model`（写入本身仍标记为 manual，因为由人确认）；reset 会把所有现有目标重建为 `manual`/`legacy`。搬移保留源记录的等级/来源/创建时间；删除会移除记录。`model` 和 `capture` 标签永远不会通过当前注入门，注入门只接受 `manual`。
 
-缺失、不可读或无效的旁路文件失败关闭：`read()` 返回 `ok: false`，每个条目解析为 `capture`，因此在旁路文件修复前没有任何条目能通过 `manual` 注入门。只要任一记录或顶层形状无效，校验就拒绝整个旁路文件，不会挽救单条记录。`src/provenance.ts` 中存在 reset 辅助函数 `ProvenanceStore.reset()`，但当前源码中没有 `/dual-mem` 命令或工具调用它；今天的恢复方式是手动修复/替换或代码级调用，UI 会警告旁路文件不可用。删除旁路文件不是无操作：它会移除信任标签并抑制注入，直到重新创建。
+缺失、不可读或无效的旁路文件失败关闭：当没有任何来源文件、任一文件不可读或无效、或合并后没有任何记录时，`read()` 返回 `ok: false`，每个条目解析为 `capture`，因此在旁路文件修复前没有任何条目能通过 `manual` 注入门。只要任一记录或顶层形状无效，校验就拒绝整个旁路文件，不会挽救单条记录。`src/provenance.ts` 中存在 reset 辅助函数 `ProvenanceStore.reset()`，但当前源码中没有 `/dual-mem` 命令或工具调用它；今天的恢复方式是手动修复/替换或代码级调用，UI 会警告旁路文件不可用。`reset()` 只重写本机文件并写入新的 `createdAt`，因此其记录在合并读中胜出，其他主机的文件会一直保留到被改写。删除旁路文件不是无操作：它会移除信任标签并抑制注入，直到重新创建。
 
-### 使用计数：`<dataDir>/usage.json`
+### 使用计数：`<dataDir>/usage-<host>.json`
 
 用途：记录注入、读取和列表的观察性计数。`src/usage.ts` 使用 `<path>.lock` 和临时文件+重命名；所有修改都吞掉锁/写错误，因为使用计数绝不能导致记忆操作失败。
 
@@ -213,11 +215,11 @@ Run `git --no-pager status -sb` before editing files.
 }
 ```
 
-写入者在捕获新冻结快照时调用 `recordInjections()`（复用现有快照时不调用，status 的查看会传 `recordUsage: false`），唯一成功的按名读取调用 `recordRead()`，列表页实际返回的每个条目调用 `recordLists()`，成功删除调用 `deleteEntry()`，成功搬移调用 `moveEntry()`。`/dual-mem status reset` 调用 `reset()`，在同一把锁下删除文件。文件缺失或损坏会在下一次读/写时按空处理；插件绝不会因为它而让记忆操作失败。计数没有自动保留或迁移，撤销也不会回滚计数。`status`、audit、确定性 dream 发现和报告会读取它；删除文件只会重置计数。
+写入者在捕获新冻结快照时调用 `recordInjections()`（复用现有快照时不调用，status 的查看会传 `recordUsage: false`），唯一成功的按名读取调用 `recordRead()`，列表页实际返回的每个条目调用 `recordLists()`，成功删除调用 `deleteEntry()`，成功搬移调用 `moveEntry()`。`/dual-mem status reset` 调用 `reset()`，在同一把锁下删除所有主机的 `usage-*.json` 和旧的 `usage.json`。修改只对本机文件读-改-写；`read()` 合并所有主机文件并相加计数。文件缺失或损坏会在下一次读/写时按空处理；插件绝不会因为它而让记忆操作失败。计数没有自动保留或迁移，撤销也不会回滚计数。`status`、audit、确定性 dream 发现和报告会读取它；删除文件只会重置计数。
 
-### 变更日志：`<dataDir>/changes.jsonl`
+### 变更日志：`<dataDir>/changes-<host>.jsonl`
 
-用途：供 `/dual-mem log` 和 `/dual-mem undo` 使用的只追加历史。`src/changes.ts` 中的 `ChangeLog` 用 `appendFile` 追加一个 JSON 对象加换行；没有锁、轮转或保留上限。`read()` 跳过空行、格式错误的 JSON 和形状校验失败的记录；文件缺失按空列表读取。
+用途：供 `/dual-mem log` 和 `/dual-mem undo` 使用的只追加历史。`src/changes.ts` 中的 `ChangeLog` 用 `appendFile` 把 JSON 对象加换行追加到本机文件（`changes-<host>.jsonl`）；没有锁、轮转或保留上限。`read()` 合并所有 `changes-*.jsonl` 和旧的 `changes.jsonl`，按 `id` 去重、按 `timestamp` 排序，并跳过空行、格式错误的 JSON 和形状校验失败的记录；文件缺失按空列表读取。
 
 示例记录（字段随操作变化；旧记录会省略可选字段）：
 
@@ -370,7 +372,7 @@ Run `git --no-pager status -sb` before editing files.
 
 `src/bundle-store.ts` 中的 `BundleStore` 把相关的 dream 操作按顺序保存为一个 bundle，与单条临时候选分开存放。`active/<bundle-id>.json` 保存待处理、已拒绝和已撤回的 bundle，`archive/<bundle-id>.json` 保存已确认的 bundle，`bundles.lock` 串行化 bundle 写入。bundle id 为 `bundle-<sha256(projectKey + "\n" + summary + "\n" + 操作标识) 的前 8 个十六进制字符>`。操作支持 `upsert`、`delete`、`create_domain` 和 `update_domain`；移动在同一个 bundle 中用 `delete` 加 `upsert` 表示。每个操作携带基线指纹：条目为 `absent` 或基于 name、type、description、body 的 SHA-256；共享域为定义描述与激活状态的 SHA-256。
 
-`src/bundle-transaction.ts` 负责整体校验：`createBundleProposal()` 生成提案并记录基线，`confirmBundle()` / `rejectBundle()` 整体确认或拒绝。执行顺序是域操作、删除、写入。确认时持有 `bundles.lock` 以及所有受影响条目库的锁（`<entries-dir>.lock`，按路径排序），先按当前状态预检全部操作，基线不一致时在任何写入前返回 `E_STALE`。写入前把受影响的条目目录、bundle 目录、用户与项目配置文件及其 `.bak`、`changes.jsonl` 快照保存到 `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json`。任一操作失败会回滚快照并删除事务文件；崩溃留下的文件由 `recoverBundleTransactions()` 处理：`prepared` 回滚，`committed` 归档 bundle。损坏的事务文件会失败关闭并留在磁盘上供检查。应用的条目变更仍写入普通 `changes.jsonl` 记录；`/dual-mem undo` 仍按最新单条记录撤销。
+`src/bundle-transaction.ts` 负责整体校验：`createBundleProposal()` 生成提案并记录基线，`confirmBundle()` / `rejectBundle()` 整体确认或拒绝。执行顺序是域操作、删除、写入。确认时持有 `bundles.lock` 以及所有受影响条目库的锁（`<entries-dir>.lock`，按路径排序），先按当前状态预检全部操作，基线不一致时在任何写入前返回 `E_STALE`。写入前把受影响的条目目录、bundle 目录、用户与项目配置文件及其 `.bak`、`changes-<host>.jsonl` 快照保存到 `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json`。任一操作失败会回滚快照并删除事务文件；崩溃留下的文件由 `recoverBundleTransactions()` 处理：`prepared` 回滚，`committed` 归档 bundle。损坏的事务文件会失败关闭并留在磁盘上供检查。应用的条目变更仍写入普通 `changes-<host>.jsonl` 记录；`/dual-mem undo` 仍按最新单条记录撤销。
 
 ### Canonical 复核存储与拒绝反馈：`<dataDir>/reviews/<encoded-key>/`
 
@@ -434,9 +436,9 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存在项目 pi
 ```text
 配置文件 ──► DomainLayout / DomainStores ──► entries/<slug>.md（权威）
                                                    │
-                                                   ├─► provenance.json（信任标签）
-                                                   ├─► usage.json（计数：读/列表/注入）
-                                                   ├─► changes.jsonl（写入/撤销日志）
+                                                   ├─► provenance-<host>.json（信任标签）
+                                                   ├─► usage-<host>.json（计数：读/列表/注入）
+                                                   ├─► changes-<host>.jsonl（写入/撤销日志）
                                                    └─► 派生快照（会话 JSONL）──► 注入提示词
 
 captures/records（T0）──► dream 运行 + 历史 + checkpoint
@@ -462,9 +464,9 @@ provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + prov
 - `entries/` 是唯一权威内容。其他东西都可以重建、重置或作为状态展示；任何旁路文件都不应被手工编辑成另一份记忆来源。
 - 来源控制条目是否通过注入门；来源缺失/损坏时失败关闭为 `capture`，因此在恢复前不会注入任何条目。
 - 使用计数是观察性、尽力而为的；它绝不阻止记忆操作，重置它也不改变条目。
-- `changes.jsonl` 是只追加的审计/撤销日志；删除它只丢失撤销历史，不丢失记忆内容。
+- `changes-<host>.jsonl` 是只追加的审计/撤销日志；删除它只丢失撤销历史，不丢失记忆内容。
 - 待审队列本身是临时进程状态；dream 候选和 bundle 决定是持久的：旧文件保留在 `provisional/`，canonical ReviewItem v2 记录（含拒绝原因和不可覆盖的决定审计）存放在 `reviews/<key>/pending|history/`。
-- Capture/dream 状态是上游草稿材料。确认之前，它永远不会进入 `entries/`、注入、`provenance.json` 或正式记忆工具。
+- Capture/dream 状态是上游草稿材料。确认之前，它永远不会进入 `entries/`、注入、`provenance-<host>.json` 或正式记忆工具。
 - 快照和会话域覆盖是派生/会话本地的；它们持久化在 Pi 会话 JSONL 中，而不是 `<dataDir>`。
 
 ## Doctor（只读健康检查）
@@ -480,9 +482,9 @@ provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + prov
 | 路径 | 安全的手动操作 | 影响 |
 | --- | --- | --- |
 | `entries/<slug>.md` | 只在你确实想删除该记忆时删除 | 权威内容被移除；索引重新计算 |
-| `provenance.json` | 有意识地修复/重置；避免随意删除 | 缺失/损坏会把所有条目标记为 `capture` 并阻止注入（失败关闭） |
-| `usage.json` 或 `/dual-mem status reset` | 删除/重置计数 | 计数从零开始；条目不受影响 |
-| `changes.jsonl` | 归档/删除旧行或整个文件 | `undo`/`log` 历史丢失；条目不变 |
+| `provenance-<host>.json` | 有意识地修复/重置；避免随意删除 | 缺失/损坏会把所有条目标记为 `capture` 并阻止注入（失败关闭） |
+| `usage-<host>.json` 或 `/dual-mem status reset` | 删除/重置计数 | 计数从零开始；条目不受影响 |
+| `changes-<host>.jsonl` | 归档/删除旧行或整个文件 | `undo`/`log` 历史丢失；条目不变 |
 | `debug.log`（或 `debug.path`） | 任何时候都可删除或清空 | 轨迹历史丢失；条目和其他所有状态不受影响 |
 | `quarantine/*.json` | 用 `/dual-mem quarantine delete <id>` 删除 | 证据记录被移除；条目不受影响 |
 | `captures/<key>/archive/*.json` | 审查后手动归档/删除 | 从未来 dream 上下文中移除历史；活动扫描不受影响 |

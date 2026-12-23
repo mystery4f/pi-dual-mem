@@ -57,6 +57,7 @@ import { deleteEntryFromStore } from "../entry-delete.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
+import { hostScopedPath } from "../host-file.js";
 import { formatMemorySearchReport, searchMemories } from "../memory-search.js";
 import {
   formatPendingBacklogWarningForCount,
@@ -931,7 +932,9 @@ async function showStatus(
       `budget: legacy snapshot (${used} characters; hidden and over-limit state unavailable)`,
     );
   }
-  lines.push(`usage file: ${options.usage?.path ?? join(config?.dataDir ?? "", "usage.json")}`);
+  lines.push(
+    `usage file: ${options.usage?.path ?? hostScopedPath(config?.dataDir ?? "", "usage", ".json")}`,
+  );
   if (options.provenance !== undefined) {
     const provenanceState = await options.provenance.read();
     lines.push(`provenance file: ${provenanceState.path}`);

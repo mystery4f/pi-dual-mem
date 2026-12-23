@@ -28,7 +28,7 @@ npm run eval:replay -- --project-root /path/to/project --model provider/id --thi
 
 ## 快照冻结与复用
 
-快照只复制源数据目录中的 `global/entries`、`domains`、`provenance.json` 和 `usage.json`，不复制 captures、provisional/dream 产物、报告等状态。每次运行把快照恢复到全新的临时数据目录，再通过手工来源（`source: confirm`）写入该任务的 seed。两种模式的写入策略都是 `off`；`off` 运行完全不加载扩展。
+快照只复制源数据目录中的 `global/entries`、`domains`，以及所有主机的 `provenance-*.json` 和 `usage-*.json` 文件（跳过 `.sync-conflict-*`），不复制 captures、provisional/dream 产物、报告等状态。每次运行把快照恢复到全新的临时数据目录，再通过手工来源（`source: confirm`）写入该任务的 seed。两种模式的写入策略都是 `off`；`off` 运行完全不加载扩展。
 
 ```bash
 # 只打印冻结快照的 manifest。

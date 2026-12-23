@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedName, hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import {
@@ -68,7 +69,9 @@ async function listFiles(dir: string): Promise<string[]> {
 }
 
 async function readProvenance(dataDir: string): Promise<Array<{ level: string; source: string }>> {
-  const parsed = JSON.parse(await readFile(join(dataDir, "provenance.json"), "utf8")) as {
+  const parsed = JSON.parse(
+    await readFile(hostScopedPath(dataDir, "provenance", ".json"), "utf8"),
+  ) as {
     entries: Record<string, { level: string; source: string }>;
   };
   return Object.values(parsed.entries);
@@ -110,7 +113,7 @@ describe("curation provenance and quarantine integration", () => {
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
     const files = await listFiles(dataDir);
     expect(files.some((file) => file.endsWith(".md"))).toBe(false);
-    expect(files.some((file) => file.endsWith("changes.jsonl"))).toBe(false);
+    expect(files.some((file) => file.endsWith(hostScopedName("changes", ".jsonl")))).toBe(false);
     const quarantineFiles = files.filter((file) => file.split(sep).includes("quarantine"));
     const record = JSON.parse(await readFile(quarantineFiles[0] ?? "", "utf8")) as Record<
       string,

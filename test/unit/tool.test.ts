@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension from "../../src/index.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { encodeProjectKey, resolveProjectIdentity } from "../../src/project-key.js";
@@ -436,7 +437,7 @@ describe("dual_mem_upsert", () => {
         undefined,
         ctx,
       );
-    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+    const records = (await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { scope?: string; domain?: string; operation?: string });
@@ -635,7 +636,7 @@ describe("dual_mem_delete", () => {
       file.endsWith(".md"),
     );
     expect(files).toHaveLength(0);
-    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+    const records = (await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { scope?: string; domain?: string; operation?: string });
@@ -718,7 +719,7 @@ describe("dual_mem_move", () => {
       file.endsWith(".md"),
     );
     expect(globalFiles).toHaveLength(1);
-    const log = await readFile(join(dataDir, "changes.jsonl"), "utf8");
+    const log = await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8");
     expect(log).toContain('"operation":"move"');
     expect(log).toContain('"targetScope":"global"');
   });
@@ -909,7 +910,7 @@ describe("profile library", () => {
     expect(
       (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
     ).toHaveLength(0);
-    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+    const records = (await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { scope?: string; operation?: string });
@@ -993,7 +994,7 @@ describe("profile library", () => {
     expect(
       (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
     ).toHaveLength(1);
-    const records = (await readFile(join(dataDir, "changes.jsonl"), "utf8"))
+    const records = (await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { targetScope?: string });

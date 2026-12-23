@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import {
@@ -205,7 +206,7 @@ describe("curation deterministic replay evaluation", () => {
           expect(joined, `${replay.id} written content`).toContain(fragment);
         }
       }
-      const changesPath = join(dataDir, "changes.jsonl");
+      const changesPath = hostScopedPath(dataDir, "changes", ".jsonl");
       const changesExists = files.some((file) => resolve(file) === resolve(changesPath));
       if (replay.expect.changesExists !== undefined) {
         expect(changesExists, `${replay.id} changes exists`).toBe(replay.expect.changesExists);

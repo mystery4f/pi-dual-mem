@@ -7,7 +7,8 @@
  */
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
+import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import type { MemoryCategory, MemoryScope } from "./memory.js";
 import { withLock } from "./store.js";
 
@@ -71,12 +72,12 @@ export class ChangeLog {
   filePath: string;
 
   constructor(dataDir: string) {
-    this.filePath = join(dataDir, "changes.jsonl");
+    this.filePath = hostScopedPath(dataDir, "changes", ".jsonl");
   }
 
   /** Re-point the log after settings are resolved or refreshed. */
   configure(dataDir: string): void {
-    this.filePath = join(dataDir, "changes.jsonl");
+    this.filePath = hostScopedPath(dataDir, "changes", ".jsonl");
   }
 
   async append(input: ChangeInput): Promise<ChangeRecord> {
@@ -96,24 +97,27 @@ export class ChangeLog {
   }
 
   async read(): Promise<ChangeRecord[]> {
-    let text: string;
-    try {
-      text = await readFile(this.filePath, "utf8");
-    } catch (error) {
-      if (errorCode(error) === "ENOENT") return [];
-      throw error;
-    }
-    const records: ChangeRecord[] = [];
-    for (const line of text.split("\n")) {
-      if (line.trim() === "") continue;
+    const paths = await listHostScopedFiles(dirname(this.filePath), "changes", ".jsonl");
+    const byId = new Map<string, ChangeRecord>();
+    for (const path of paths) {
+      let text: string;
       try {
-        const parsed: unknown = JSON.parse(line);
-        if (isChangeRecord(parsed)) records.push(parsed);
-      } catch {
-        // A partially written or hand-edited line must not block the rest.
+        text = await readFile(path, "utf8");
+      } catch (error) {
+        if (errorCode(error) === "ENOENT") continue;
+        throw error;
+      }
+      for (const line of text.split("\n")) {
+        if (line.trim() === "") continue;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (isChangeRecord(parsed) && !byId.has(parsed.id)) byId.set(parsed.id, parsed);
+        } catch {
+          // A partially written or hand-edited line must not block the rest.
+        }
       }
     }
-    return records;
+    return [...byId.values()].sort((left, right) => left.timestamp.localeCompare(right.timestamp));
   }
 
   async recent(limit: number): Promise<ChangeRecord[]> {

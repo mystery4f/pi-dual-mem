@@ -12,6 +12,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DreamRunInput } from "../../src/dream.js";
+import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { seedUserConfig } from "../support/config.js";
@@ -319,7 +320,7 @@ describe("manual dream integration", () => {
       (file) => file.endsWith(".md") && !file.includes("dreams"),
     );
     expect(entryFiles.some((file) => file.includes("pnpm-preference"))).toBe(true);
-    const provenance = await readFile(join(dataDir, "provenance.json"), "utf8");
+    const provenance = await readFile(hostScopedPath(dataDir, "provenance", ".json"), "utf8");
     expect(provenance).toContain('"source": "curate-model"');
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
   });

@@ -8,7 +8,7 @@ Verified against the current source on 2026-12-18. Paths under the data director
 ## TL;DR
 
 - The canonical memory is one Markdown file per entry under `<dataDir>/profile/entries/`, `<dataDir>/global/entries/`, `<dataDir>/domains/self/<encoded-project-key>/entries/`, or `<dataDir>/domains/shared/<domain>/entries/`. There is no stored index file; the index is derived on load.
-- `provenance.json`, `usage.json`, `changes.jsonl`, and `quarantine/` are sidecars and audit state around entries. They do not replace entries and can be separated from entry content.
+- `provenance-<host>.json`, `usage-<host>.json`, `changes-<host>.jsonl`, and `quarantine/` are sidecars and audit state around entries. They do not replace entries and can be separated from entry content.
 - Snapshots and session domain selections are stored as custom entries inside Pi's session JSONL, not as files under `<dataDir>`.
 - The ADR-0028 capture/dream pipeline is implemented in the current source and adds `captures/`, `provisional/`, and `dreams/` under `<dataDir>`. The original issue #39 text called these paths planned; they are live stores documented here as implemented.
 - User-config backups live next to the user config as `pi-dual-mem.json.bak`; entry files have no automatic backup copies.
@@ -22,7 +22,7 @@ The project bucket name is derived by `encodeProjectKey()` in `src/project-key.t
 
 Windows/POSIX differences:
 
-- The actual filesystem uses the host separator (`\` on Windows, `/` on POSIX). JSON key paths inside `provenance.json` and `usage.json` are normalized to `/` on every platform.
+- The actual filesystem uses the host separator (`\` on Windows, `/` on POSIX). JSON key paths inside `provenance-<host>.json` and `usage-<host>.json` are normalized to `/` on every platform.
 - Entry files normalize BOM and CRLF/CR line endings to LF when parsed and are written with LF and one trailing newline.
 - Timestamped dream report filenames replace `:` and `.` with `-`, avoiding Windows-invalid characters.
 - The encoded project key and entry slug rules exist to keep names legal on Windows and POSIX.
@@ -35,9 +35,9 @@ Windows/POSIX differences:
 | Project config | `<project>/.pi/pi-dual-mem.json` | JSON | Only `domains`, `writePolicy`, and tolerated `$schema`; the plugin writes `domains.active` through `activateProjectDomain()` |
 | Schema | repo root `pi-dual-mem.schema.json` | JSON Schema draft-07 | Static package file; referenced by `$schema` URL, never written at runtime |
 | Entries | `<dataDir>/{profile,global,domains/self/<key>,domains/shared/<domain>}/entries/<slug>.md` | Markdown + line frontmatter | Canonical memory content |
-| Provenance | `<dataDir>/provenance.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
-| Usage | `<dataDir>/usage.json` | JSON v1 | Observational counters; best effort |
-| Change log | `<dataDir>/changes.jsonl` | JSON Lines | Append-only write/undo journal |
+| Provenance | `<dataDir>/provenance-<host>.json` | JSON v1 | Trust labels for entries; sidecar, fail closed |
+| Usage | `<dataDir>/usage-<host>.json` | JSON v1 | Observational counters; best effort |
+| Change log | `<dataDir>/changes-<host>.jsonl` | JSON Lines | Append-only write/undo journal |
 | Debug log | `<dataDir>/debug.log` (or `debug.path`) | Append-only text lines | Diagnostics only; off by default, best effort, never a memory source |
 | Quarantine | `<dataDir>/quarantine/<id>.json` | JSON | Rejected unsafe candidates; stores only redacted preview and hash |
 | Snapshots | Pi session JSONL custom entry `pi-dual-mem:snapshot` | JSON in session entry | Per-branch frozen injection cache; derived from entries |
@@ -168,7 +168,9 @@ There is no stored index or capacity counter other than reading the entry files.
 
 ## Sidecar and audit stores
 
-### Provenance: `<dataDir>/provenance.json`
+Cross-machine sidecars carry a host suffix: provenance, usage, and change-log files are written as `<name>-<host>.<ext>` (for example `changes-<host>.jsonl`), where `<host>` is the lowercased `os.hostname()` with runs of characters outside `[a-z0-9-]` replaced by `-`. Writes always go to the local host file; reads merge every host file (`listHostScopedFiles()` in `src/host-file.ts`) together with the legacy unsuffixed file when present, and skip `.sync-conflict-*` copies. Usage mutations read-modify-write only the local file so remote counters are never duplicated into it; merged reads sum `injections`, `reads`, and `lists` per key and keep the latest `lastUsedAt`. Provenance merged reads keep the newest `createdAt` per key and return `ok: true` only when at least one file exists with at least one record. Change-log merged reads dedupe by `id` and sort by `timestamp`. Dream project activity files also carry the suffix (`dreams/activity/<encoded-project-key>-<host>.json`) and merged reads take the newest `updatedAt`/`observedAtMs`.
+
+### Provenance: `<dataDir>/provenance-<host>.json`
 
 Purpose: remember the trust level and origin of each entry without modifying entry Markdown. `src/provenance.ts` guards it with `<path>.lock` and atomic temp+rename; provenance operations are best effort and never throw from memory write paths.
 
@@ -189,9 +191,9 @@ Format: JSON object with `version: 1` and `entries`, keyed by store-relative ent
 
 Levels are `manual`, `model`, and `capture`; sources are `upsert`, `confirm`, `curate-heuristic`, `curate-model`, and `legacy`. Direct tool writes record `manual`/`upsert`; confirmed pending tool writes record `manual`/`confirm`; confirmed heuristic curation records `manual`/`curate-heuristic`; confirmed dream candidates record `manual`/`curate-model` (the write itself is still marked manual because a person confirmed it); a reset rebuilds all existing targets as `manual`/`legacy`. Moves preserve the source record's level/source/createdAt; deletes remove it. `model` and `capture` labels never pass the current injection gate, which accepts only `manual`.
 
-Missing, unreadable, or invalid sidecars fail closed: `read()` returns `ok: false`, every entry resolves to `capture`, and therefore none passes the `manual` injection gate until the sidecar is repaired. Validation rejects the whole sidecar if any record or the top-level shape is invalid; it does not salvage individual records. A reset helper exists as `ProvenanceStore.reset()` in `src/provenance.ts`, but no `/dual-mem` command or tool in the current source calls it; recovery today is manual repair/replacement or a code-level call, and the UI warns about the unavailable sidecar. Deleting the sidecar is not a no-op: it removes trust labels and suppresses injection until recreated.
+Missing, unreadable, or invalid sidecars fail closed: `read()` returns `ok: false` when no provenance file exists, when any file is unreadable or invalid, or when the merged records are empty; every entry resolves to `capture`, and therefore none passes the `manual` injection gate until the sidecar is repaired. Validation rejects the whole sidecar if any record or the top-level shape is invalid; it does not salvage individual records. A reset helper exists as `ProvenanceStore.reset()` in `src/provenance.ts`, but no `/dual-mem` command or tool in the current source calls it; recovery today is manual repair/replacement or a code-level call, and the UI warns about the unavailable sidecar. `reset()` rewrites only the local host file with fresh `createdAt` timestamps, so its records win the merged read while other hosts' files remain until rewritten. Deleting the sidecar is not a no-op: it removes trust labels and suppresses injection until recreated.
 
-### Usage: `<dataDir>/usage.json`
+### Usage: `<dataDir>/usage-<host>.json`
 
 Purpose: observational counters for injected, read, and listed entries. `src/usage.ts` uses `<path>.lock` and temp+rename; all mutations swallow lock/write errors because usage must never fail a memory operation.
 
@@ -211,11 +213,11 @@ Format: version 1 with store-relative entry-directory keys, the same normalizati
 }
 ```
 
-Writers call `recordInjections()` when a new frozen snapshot is captured (not when an existing snapshot is reused, and status peeks pass `recordUsage: false`), `recordRead()` for a unique successful named read, `recordLists()` for each entry actually returned by a list page, `deleteEntry()` on a successful delete, and `moveEntry()` on a successful move. `/dual-mem status reset` calls `reset()`, which deletes the file under the same lock. A missing or damaged file is treated as empty on the next read/write; the plugin never fails memory operations because of it. Counters have no automatic retention or migration and undo does not roll them back. `status`, audit, deterministic dream findings, and reports read them; deleting the file merely resets counters.
+Writers call `recordInjections()` when a new frozen snapshot is captured (not when an existing snapshot is reused, and status peeks pass `recordUsage: false`), `recordRead()` for a unique successful named read, `recordLists()` for each entry actually returned by a list page, `deleteEntry()` on a successful delete, and `moveEntry()` on a successful move. `/dual-mem status reset` calls `reset()`, which deletes every host's `usage-*.json` and the legacy `usage.json` under the same lock. Mutations read-modify-write only the local host file; `read()` merges all host files and sums counters. A missing or damaged file is treated as empty on the next read/write; the plugin never fails memory operations because of it. Counters have no automatic retention or migration and undo does not roll them back. `status`, audit, deterministic dream findings, and reports read them; deleting the file merely resets counters.
 
-### Change log: `<dataDir>/changes.jsonl`
+### Change log: `<dataDir>/changes-<host>.jsonl`
 
-Purpose: append-only history used by `/dual-mem log` and `/dual-mem undo`. `ChangeLog` in `src/changes.ts` appends one JSON object followed by a newline with `appendFile`; there is no lock, rotation, or retention limit. `read()` skips blank lines, malformed JSON, and records failing shape validation; a missing file reads as an empty list.
+Purpose: append-only history used by `/dual-mem log` and `/dual-mem undo`. `ChangeLog` in `src/changes.ts` appends one JSON object followed by a newline with `appendFile` to the local host file (`changes-<host>.jsonl`); there is no lock, rotation, or retention limit. `read()` merges every `changes-*.jsonl` and the legacy `changes.jsonl`, dedupes by `id`, sorts by `timestamp`, and skips blank lines, malformed JSON, and records failing shape validation; a missing file reads as an empty list.
 
 Example record (fields vary by operation; optional fields are omitted on older records):
 
@@ -369,7 +371,7 @@ Lifecycle: save writes `<id>.json` through temp+rename; existing ids keep their 
 
 `BundleStore` in `src/bundle-store.ts` persists ordered groups of related dream operations separately from singleton provisional candidates. `active/<bundle-id>.json` holds pending, refused and withdrawn bundles, `archive/<bundle-id>.json` receives confirmed bundles, and `bundles.lock` serializes bundle writes. A bundle's id is `bundle-<first 8 hex of sha256(projectKey + "\n" + summary + "\n" + operation identities)>`. Operations support `upsert`, `delete`, `create_domain`, and `update_domain`; moves are expressed as a `delete` plus an `upsert` in one bundle. Each operation carries a baseline fingerprint: `absent` or a SHA-256 hash for an entry (name, type, description, body), and a SHA-256 hash for a shared domain definition plus activation state.
 
-`src/bundle-transaction.ts` validates the whole bundle, captures baselines at proposal time with `createBundleProposal()`, and confirms or refuses it with `confirmBundle()` / `rejectBundle()`. Execution order is domain operations, then deletes, then upserts. Confirmation holds `bundles.lock` and every affected library lock (`<entries-dir>.lock`, sorted by path), preflights all operations against live state, and rejects changed baselines with `E_STALE` before writing anything. It snapshots affected entry directories, bundle directories, user and project config files plus their `.bak` files, and `changes.jsonl` into `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json` before applying operations. A failure rolls the snapshots back and removes the journal; a crash leaves the journal for `recoverBundleTransactions()`, which rolls back `prepared` journals and finalizes `committed` journals by archiving the bundle. A corrupt journal fails closed and stays on disk for inspection. Applied entry changes append normal `changes.jsonl` records; `/dual-mem undo` still reverses the latest individual record.
+`src/bundle-transaction.ts` validates the whole bundle, captures baselines at proposal time with `createBundleProposal()`, and confirms or refuses it with `confirmBundle()` / `rejectBundle()`. Execution order is domain operations, then deletes, then upserts. Confirmation holds `bundles.lock` and every affected library lock (`<entries-dir>.lock`, sorted by path), preflights all operations against live state, and rejects changed baselines with `E_STALE` before writing anything. It snapshots affected entry directories, bundle directories, user and project config files plus their `.bak` files, and `changes-<host>.jsonl` into `<dataDir>/transactions/<encoded-key>/<bundle-id>-<transaction-id>.json` before applying operations. A failure rolls the snapshots back and removes the journal; a crash leaves the journal for `recoverBundleTransactions()`, which rolls back `prepared` journals and finalizes `committed` journals by archiving the bundle. A corrupt journal fails closed and stays on disk for inspection. Applied entry changes append normal `changes-<host>.jsonl` records; `/dual-mem undo` still reverses the latest individual record.
 
 ### Canonical review store and rejection feedback: `<dataDir>/reviews/<encoded-key>/`
 
@@ -437,9 +439,9 @@ When `dream.model` is valid, `openDurableDreamRuntime()` in `src/dream-durable.t
 ```
 config files ──► DomainLayout / DomainStores ──► entries/<slug>.md (canonical)
                                                    │
-                                                   ├─► provenance.json (trust labels)
-                                                   ├─► usage.json (counters; reads/lists/injections)
-                                                   ├─► changes.jsonl (write/undo journal)
+                                                   ├─► provenance-<host>.json (trust labels)
+                                                   ├─► usage-<host>.json (counters; reads/lists/injections)
+                                                   ├─► changes-<host>.jsonl (write/undo journal)
                                                    └─► derived snapshot (session JSONL) ──► injected prompt
 
 captures/records (T0) ──► dream run + history + checkpoint
@@ -466,9 +468,9 @@ Authority rules:
 - `entries/` is the only authoritative content. Everything else can be rebuilt, reset, or presented as status; none of the sidecars should be hand-edited into an alternative memory source.
 - Provenance controls whether an entry passes the injection gate; missing/damaged provenance fails closed to `capture`, so no entry is injected until it is restored.
 - Usage is observational and best effort; it never blocks memory operations, and resetting it does not change entries.
-- `changes.jsonl` is an append-only audit/undo log; deleting it loses undo history, not memory content.
+- `changes-<host>.jsonl` is an append-only audit/undo log; deleting it loses undo history, not memory content.
 - Pending review alone is ephemeral process state; dream candidates and bundle decisions are durable: legacy files remain in `provisional/` while canonical ReviewItem v2 records (including rejection reasons and immutable decision audit) live in `reviews/<key>/pending|history/`.
-- Capture/dream state is upstream draft material. Until confirmation it never enters `entries/`, injection, `provenance.json`, or formal memory tools.
+- Capture/dream state is upstream draft material. Until confirmation it never enters `entries/`, injection, `provenance-<host>.json`, or formal memory tools.
 - Snapshots and session domain overrides are derived/session-local; they are persisted inside Pi's session JSONL rather than `<dataDir>`.
 
 ## Doctor (read-only)
@@ -486,9 +488,9 @@ Authority rules:
 | Path | Safe manual action | Effect |
 | --- | --- | --- |
 | `entries/<slug>.md` | Delete only when you intend to delete that memory | Authoritative content removed; index recalculates |
-| `provenance.json` | Repair/reset deliberately; avoid casual deletion | Missing/damaged file marks everything `capture` and blocks injection (fail closed) |
-| `usage.json` or `/dual-mem status reset` | Delete/reset counters | Counters restart at zero; entries unaffected |
-| `changes.jsonl` | Archive/delete old lines or file | `undo`/`log` history is lost; entries unchanged |
+| `provenance-<host>.json` | Repair/reset deliberately; avoid casual deletion | Missing/damaged file marks everything `capture` and blocks injection (fail closed) |
+| `usage-<host>.json` or `/dual-mem status reset` | Delete/reset counters | Counters restart at zero; entries unaffected |
+| `changes-<host>.jsonl` | Archive/delete old lines or file | `undo`/`log` history is lost; entries unchanged |
 | `debug.log` (or `debug.path`) | Delete or truncate at any time | Trace history lost; entries and all other state unaffected |
 | `quarantine/*.json` | Delete via `/dual-mem quarantine delete <id>` | Evidence record removed; entries unaffected |
 | `captures/<key>/archive/*.json` | Archive/delete manually after review | Removes history from future dream context; active scan unaffected |

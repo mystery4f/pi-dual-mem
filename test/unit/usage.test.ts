@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedPath } from "../../src/host-file.js";
 import { UsageStore, usageKey } from "../../src/usage.js";
 
 const roots: string[] = [];
@@ -39,7 +40,7 @@ describe("UsageStore", () => {
     await store.recordRead(entriesDir, "alpha");
     await store.recordLists(entriesDir, ["alpha", "gamma", "gamma"]);
     const summary = await store.read();
-    expect(summary.path).toBe(join(dataDir, "usage.json"));
+    expect(summary.path).toBe(hostScopedPath(dataDir, "usage", ".json"));
     expect(Object.keys(summary.entries).sort()).toEqual([
       "domains/self/local__project/entries/beta",
       "global/entries/alpha",

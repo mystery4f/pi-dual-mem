@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedName, hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import {
@@ -98,10 +99,10 @@ describe("heuristic curation integration", () => {
 
     const files = await listFiles(dataDir);
     expect(files.some((file) => file.endsWith(".md"))).toBe(true);
-    expect(files.some((file) => file.endsWith("changes.jsonl"))).toBe(true);
+    expect(files.some((file) => file.endsWith(hostScopedName("changes", ".jsonl")))).toBe(true);
     const entry = files.find((file) => file.endsWith(".md")) ?? "";
     expect(await readFile(entry, "utf8")).toContain("以后都别用 pnpm");
-    const log = await readFile(join(dataDir, "changes.jsonl"), "utf8");
+    const log = await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8");
     expect(log).toContain('"operation":"upsert"');
     expect(log).toContain('"scope":"domain"');
     const status = await runCommand(fake, ctx, "status");

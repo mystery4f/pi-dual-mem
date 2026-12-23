@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
 import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
@@ -412,7 +413,7 @@ describe("capture and scan integration", () => {
       file.includes("archive"),
     );
     expect(provisionalArchive).toHaveLength(1);
-    const provenance = await readFile(join(dataDir, "provenance.json"), "utf8");
+    const provenance = await readFile(hostScopedPath(dataDir, "provenance", ".json"), "utf8");
     expect(provenance).toContain('"source": "curate-model"');
   });
   it("shows compact capture stats on the folded status widget", async () => {
