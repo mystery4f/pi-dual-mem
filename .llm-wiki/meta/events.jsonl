@@ -82,3 +82,4 @@
 {"slug":"obs-2026-12-22-expanded-panel-cards-draw-an-inner-border","title":"Expanded panel cards draw an inner border","relevance":"medium","timestamp":"2026-12-22T13:53:55.864Z","kind":"observe"}
 {"slug":"context-mode-folds-codemode-large-output","title":"context-mode folds bash and codemode output over ~4KB","category":"tooling","timestamp":"2026-12-22T13:55:18.563Z","kind":"retro"}
 {"slug":"pi-dual-mem-widget-layout-capture-folded-inner-border","title":"pi-dual-mem widget layout: capture on folded line, inner border on expanded cards","category":"ui","timestamp":"2026-12-22T13:55:23.897Z","kind":"retro"}
+{"slug":"obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged","title":"pi-dual-mem dream withdrawal and documented-fact gate merged","relevance":"medium","timestamp":"2026-12-23T04:55:29.430Z","kind":"observe"}

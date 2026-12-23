@@ -68,6 +68,7 @@
 - [Observation: pending 面板单色样式定案](obs-2026-12-22-pending-%E9%9D%A2%E6%9D%BF%E5%8D%95%E8%89%B2%E6%A0%B7%E5%BC%8F%E5%AE%9A%E6%A1%88.md)
 - [Observation: pi-dual-mem review findings 1-6 merged; feedback ledger pending](obs-2026-12-22-pi-dual-mem-review-findings-1-6-merged-feedback-ledger-pendi.md)
 - [Observation: Status widget capture stats moved to folded line](obs-2026-12-22-status-widget-capture-stats-moved-to-folded-line.md)
+- [Observation: pi-dual-mem dream withdrawal and documented-fact gate merged](obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi-dual-mem 四个预算键中三个从未生效](pi-dual-mem-budget-keys-truth.md)

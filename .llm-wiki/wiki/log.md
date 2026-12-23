@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-23
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged","title":"pi-dual-mem dream withdrawal and documented-fact gate merged"}
+
 ## 2026-12-22
 
 - **retro**: {"category":"ui","slug":"pi-dual-mem-widget-layout-capture-folded-inner-border","title":"pi-dual-mem widget layout: capture on folded line, inner border on expanded cards"}

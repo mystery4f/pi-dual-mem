@@ -254,3 +254,6 @@
 ## [2026-12-22T13:55:23.897Z] retro
 - slug: "pi-dual-mem-widget-layout-capture-folded-inner-border", title: "pi-dual-mem widget layout: capture on folded line, inner border on expanded cards", category: "ui"
 
+## [2026-12-23T04:55:29.430Z] observe
+- slug: "obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged", title: "pi-dual-mem dream withdrawal and documented-fact gate merged", relevance: "medium"
+

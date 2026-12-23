@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-23T03:21:14.294Z",
+  "last_updated": "2026-12-23T04:55:29.486Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1064,6 +1064,22 @@
       "source_context": "pi-dual-mem status widget layout change",
       "created": "2026-12-22",
       "updated": "2026-12-22"
+    },
+    "sources/obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem dream withdrawal and documented-fact gate merged",
+      "tags": [
+        "pi-dual-mem",
+        "dream",
+        "adr"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-23-pi-dual-mem-dream-withdrawal-and-documented-fact-gate-merged",
+      "relevance": "medium",
+      "observed_at": "2026-12-23T04:55:29.425Z",
+      "source_context": "pi-dual-mem dream proposal withdrawal and documented-fact gate",
+      "created": "2026-12-23",
+      "updated": "2026-12-23"
     },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",
