@@ -1370,7 +1370,11 @@ describe("dream investigation tools", () => {
     await mkdir(join(root, "docs"), { recursive: true });
     const documentedFact =
       "Pending review cards must show one accent color and never color-code scopes or actions.";
-    await writeFile(join(root, "docs", "adr-doc.md"), `# ADR\n\n${documentedFact}\n`, "utf8");
+    await writeFile(
+      join(root, "docs", "adr-doc.md"),
+      `# ADR\n\n😀 café\n\n${documentedFact}\n`,
+      "utf8",
+    );
     const fake = fakeProposalService();
     const state: DreamToolState = {
       current: input({ projectRoot: root }),
@@ -1388,7 +1392,7 @@ describe("dream investigation tools", () => {
     expect(duplicate.isError).toBe(true);
     const duplicateText = textOf(duplicate);
     expect(duplicateText).toContain("duplicates documented content");
-    expect(duplicateText).toContain("docs/adr-doc.md:3");
+    expect(duplicateText).toContain("docs/adr-doc.md:5");
     expect(duplicateText).toContain("dream_withdraw_proposal");
     expect(duplicateText).toContain("Nothing was staged");
     expect(fake.created).toHaveLength(0);
