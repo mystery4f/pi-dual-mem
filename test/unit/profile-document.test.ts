@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -116,6 +116,40 @@ describe("profile persona document", () => {
       expect(profile).toContain(line);
     }
     expect(profile).not.toContain("full text: dual_mem_read");
+  });
+
+  it("refreshes the injected profile after the persona document is edited on disk", async () => {
+    const { fake, dataDir } = await setupExtension();
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+    });
+    expect(result?.isError).toBeFalsy();
+    const ctx = createFakeContext({ sessionId: "session-file-edit" });
+    const first = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", first, ctx);
+    const firstProfile =
+      (first.systemPromptOptions.sections as Record<string, string>)["dual-mem-profile"] ?? "";
+    expect(firstProfile).toContain("## 核心定位与关注领域");
+    expect(firstProfile.startsWith("path: profile/entries/user-persona.md\n\n")).toBe(true);
+
+    const personaFile = join(dataDir, "profile", "entries", "user-persona.md");
+    const existing = await readFile(personaFile, "utf8");
+    const frontmatter = existing.slice(0, existing.indexOf("\n---", 3) + 4);
+    await writeFile(
+      personaFile,
+      `${frontmatter}\n\n# Persona\n\n## Core\nsummary: Edited on disk.\nBody edited directly.`,
+      "utf8",
+    );
+    const second = createBeforeAgentStartEvent();
+    await fake.emit("before_agent_start", second, ctx);
+    const secondProfile =
+      (second.systemPromptOptions.sections as Record<string, string>)["dual-mem-profile"] ?? "";
+    expect(secondProfile).toContain("Edited on disk.");
+    expect(secondProfile.startsWith("path: profile/entries/user-persona.md\n\n")).toBe(true);
   });
 
   it("refuses a direct profile upsert with any name other than the document name", async () => {

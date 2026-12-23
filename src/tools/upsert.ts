@@ -53,6 +53,8 @@ export interface UpsertToolOptions {
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly provenance?: ProvenanceStore;
+  /** Pi agent directory whose user instruction files are scanned for documented duplicates. */
+  readonly agentDir?: string;
 }
 
 type UpsertParams = {
@@ -283,16 +285,20 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         );
       }
 
-      const documented = await findDocumentedDuplicate(ctx.cwd, {
-        name: params.name,
-        ...(params.description === undefined ? {} : { description: params.description }),
-        content: params.content,
-      });
+      const documented = await findDocumentedDuplicate(
+        ctx.cwd,
+        {
+          name: params.name,
+          ...(params.description === undefined ? {} : { description: params.description }),
+          content: params.content,
+        },
+        options.agentDir === undefined ? {} : { agentDir: options.agentDir },
+      );
       if (documented !== undefined) {
         return failureResult(
           location,
           params.category,
-          `Memory refused [E_ADMISSION]: content duplicates repository docs at ${documented.path}:${documented.line} (similarity ${documented.similarity.toFixed(2)}). Facts already documented in README, AGENTS.md or docs must not be repeated in memory; keep the fact in repository docs or the LLM wiki instead.`,
+          `Memory refused [E_ADMISSION]: content duplicates repository docs at ${documented.path}:${documented.line} (similarity ${documented.similarity.toFixed(2)}). Facts already documented in README, AGENTS.md, docs, user instruction files or the LLM wiki must not be repeated in memory; keep the fact in repository docs, user instruction files or the LLM wiki instead.`,
           undefined,
           params.name,
           params.content,

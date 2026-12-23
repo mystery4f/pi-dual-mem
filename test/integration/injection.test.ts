@@ -194,7 +194,11 @@ describe("global memory injection", () => {
     expect(guidance).toContain(
       "Locate, read and edit memory entries only through the dual_mem_* tools",
     );
-    expect(guidance).toContain("never grep, find or hand-edit files under the data directory");
+    expect(guidance).toContain(
+      "Never grep, find or hand-edit other files under the data directory",
+    );
+    expect(guidance).toContain("ordinary file tools");
+    expect(guidance).toContain("assistant's first-person perspective");
     expect(guidance).toContain("Tool results already include each entry's file path");
   });
 });

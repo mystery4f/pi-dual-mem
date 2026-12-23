@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { stat } from "node:fs/promises";
+import { join, relative, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BundleStore } from "./bundle-store.js";
@@ -36,10 +37,11 @@ import {
 } from "./dream-state.js";
 import { createDreamTriggers, createLeaderGate, type DreamTriggers } from "./dream-triggers.js";
 import { loadDurableDreamJournal } from "./dream-view.js";
-import type { EntryRecord } from "./entry-file.js";
+import { type EntryRecord, slugForName } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
+import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 import { PendingWrites, pendingCounts, reconcileSharedPending } from "./pending.js";
 import { createSharedPendingWrite } from "./pending-reconcile.js";
 import { ProvenanceStore } from "./provenance.js";
@@ -326,11 +328,23 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       refused: provisional.refused,
     };
   };
+  let profileDocumentStamp: string | undefined;
   const snapshots = new SnapshotService(
     pi,
     async (ctx: ExtensionContext) => {
       const activeConfig = ensureConfig();
-      const sections = await collectSections(domainLayout, domainStores, ctx, provenance);
+      const collected = await collectSections(domainLayout, domainStores, ctx, provenance);
+      const profileDocumentPath =
+        collected.profilePath === undefined
+          ? undefined
+          : relative(
+              resolve(activeConfig.dataDir),
+              join(resolve(collected.profilePath), `${slugForName(PROFILE_DOCUMENT_NAME)}.md`),
+            )
+              .split("\\")
+              .join("/");
+      const sections =
+        profileDocumentPath === undefined ? collected : { ...collected, profileDocumentPath };
       const budgeted = applyInjectionBudgetWithKept(
         sections,
         activeConfig.injectionCharLimit,
@@ -750,7 +764,28 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     recallCache = undefined;
     recallCardKey = undefined;
     await triggers.beforeAgentStart(ctx);
-    const snapshot = await snapshots.ensure(ctx);
+    const currentSessionId = ctx.sessionManager.getSessionId();
+    const hadCurrentSnapshot = snapshots.getCurrent()?.sessionId === currentSessionId;
+    let snapshot = await snapshots.ensure(ctx);
+    const profileResolved = await domainStores.resolve(ctx, "profile").catch(() => undefined);
+    let profileStamp: string | undefined;
+    if (profileResolved?.ok === true) {
+      const profileFile = join(
+        resolve(profileResolved.value.store.dir),
+        `${slugForName(PROFILE_DOCUMENT_NAME)}.md`,
+      );
+      const info = await stat(profileFile).catch(() => undefined);
+      profileStamp = `${profileFile}|${info?.mtimeMs ?? 0}|${info?.size ?? -1}`;
+    }
+    if (
+      hadCurrentSnapshot &&
+      profileDocumentStamp !== undefined &&
+      profileStamp !== undefined &&
+      profileStamp !== profileDocumentStamp
+    ) {
+      snapshot = await snapshots.refresh(ctx, { recordUsage: false });
+    }
+    profileDocumentStamp = profileStamp;
     const sections = memorySections(snapshot);
     if (debugLogger.isEnabled()) {
       debugLogger.log("inject", "before_agent_start", {
@@ -949,6 +984,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(
     createUpsertTool({
       domainStores,
+      agentDir,
       provenance,
       onChanged: refreshStatus,
       ...writeOptions,

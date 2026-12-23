@@ -194,6 +194,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         ...(input.sessionDomains === undefined ? {} : { sessionDomains: input.sessionDomains }),
         projectKey: input.projectKey,
         projectRoot: input.projectRoot,
+        agentDir: deps.agentDir,
         domainStores: deps.domainStores,
         captureStore: deps.captureStore,
         provisionalStore: deps.provisionalStore,

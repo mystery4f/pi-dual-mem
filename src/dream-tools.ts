@@ -5,8 +5,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { readFile, realpath, stat } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
+import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
 import {
@@ -19,9 +19,9 @@ import type { CaptureRecord } from "./capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import {
-  allowedDocRelative,
-  collectDocFiles,
+  collectDocumentationSources,
   DOC_MAX_FILE_BYTES,
+  type DocumentationSource,
   findDocumentedDuplicate,
   insideRoot,
 } from "./documentation-duplicates.js";
@@ -781,70 +781,89 @@ async function searchDocs(input: DreamRunInput, args: Record<string, unknown>) {
   if (query === "") return textResult("dream_search_docs requires a non-empty query.", true);
   const limit = clampLimit(args.limit, DOC_DEFAULT_LIMIT, DOC_MAX_LIMIT);
   const offset = clampOffset(args.offset);
-  const root = await realpath(resolve(input.projectRoot)).catch(() => resolve(input.projectRoot));
-  const files = await collectDocFiles(root);
+  const sources = await collectDocumentationSources(input.projectRoot, input.agentDir);
   const terms = query.split(/\s+/).filter((term) => term.length > 0);
-  const matches: { rel: string; line: number; text: string }[] = [];
-  for (const file of files) {
-    const real = await insideRoot(root, file);
-    if (real === undefined) continue;
-    const info = await stat(real).catch(() => undefined);
+  const matches: { path: string; line: number; text: string }[] = [];
+  for (const source of sources) {
+    const info = await stat(source.file).catch(() => undefined);
     if (info === undefined || info.size > DOC_MAX_FILE_BYTES) continue;
-    const content = await readFile(real, "utf8").catch(() => undefined);
+    const content = await readFile(source.file, "utf8").catch(() => undefined);
     if (content === undefined) continue;
-    const rel = relative(root, real).split("\\").join("/");
-    if (!allowedDocRelative(rel)) continue;
     const lines = content.split(/\r?\n/);
     for (const [index, line] of lines.entries()) {
       const lowered = line.toLowerCase();
       if (!terms.every((term) => lowered.includes(term))) continue;
-      matches.push({ rel, line: index + 1, text: line.trim().slice(0, 300) });
+      matches.push({ path: source.path, line: index + 1, text: line.trim().slice(0, 300) });
     }
   }
   const page = matches.slice(offset, offset + limit);
   const lines = [
-    `doc matches: total=${matches.length} offset=${offset} limit=${limit} returned=${page.length} (read-only: README, AGENTS.md, docs/**)`,
-    ...page.map((match) => `- ${match.rel}:${match.line}: ${match.text}`),
+    `doc matches: total=${matches.length} offset=${offset} limit=${limit} returned=${page.length} (read-only: repository docs and user instruction files)`,
+    ...page.map((match) => `- ${match.path}:${match.line}: ${match.text}`),
   ];
-  if (matches.length === 0) lines.push("(no matching project docs)");
+  if (matches.length === 0) lines.push("(no matching project docs or user instruction files)");
   return textResult(lines.join("\n"));
+}
+
+function refusedDocRead(requested: string, input: DreamRunInput): string {
+  const instructionRoot = input.agentDir === undefined ? "(agentDir unavailable)" : input.agentDir;
+  return `Refused path "${requested}". dream_read_doc reads only project-relative README*.md, AGENTS.md and docs/**/*.md, or absolute user instruction files under ${instructionRoot} (AGENTS.md, its parent AGENTS.md and the extra context directory loaded from settings.json, default context/).`;
 }
 
 async function readDoc(input: DreamRunInput, args: Record<string, unknown>) {
   const requested = typeof args.path === "string" ? args.path.trim() : "";
-  if (requested === "") return textResult("dream_read_doc requires a project-relative path.", true);
-  const rel = requested.split("\\").join("/");
-  if (!allowedDocRelative(rel)) {
+  if (requested === "")
     return textResult(
-      `Refused path "${requested}". dream_read_doc only reads project-root README*.md, AGENTS.md and docs/**/*.md files.`,
+      "dream_read_doc requires a project-relative or instruction-file absolute path.",
       true,
     );
+  const sources = await collectDocumentationSources(input.projectRoot, input.agentDir);
+  let source: DocumentationSource | undefined;
+  if (isAbsolute(requested)) {
+    const candidate = resolve(requested);
+    const info = await lstat(candidate).catch(() => undefined);
+    if (info === undefined) {
+      return textResult(`Document "${requested}" does not exist.`, true);
+    }
+    if (info.isSymbolicLink()) return textResult(refusedDocRead(requested, input), true);
+    const real = await realpath(candidate).catch(() => undefined);
+    if (real !== undefined) {
+      source = sources.find((item) => item.kind === "instruction" && item.file === real);
+    }
+    if (source === undefined) return textResult(refusedDocRead(requested, input), true);
+  } else {
+    const rel = requested.split("\\").join("/");
+    if (rel === "" || rel.startsWith("/") || rel.split("/").includes("..")) {
+      return textResult(refusedDocRead(requested, input), true);
+    }
+    const root = await realpath(resolve(input.projectRoot)).catch(() => resolve(input.projectRoot));
+    const candidate = resolve(root, rel);
+    const info = await lstat(candidate).catch(() => undefined);
+    if (info === undefined) {
+      return textResult(
+        `Document "${requested}" does not exist or is outside the project root.`,
+        true,
+      );
+    }
+    if (info.isSymbolicLink()) return textResult(refusedDocRead(requested, input), true);
+    const real = await insideRoot(root, candidate);
+    if (real === undefined) return textResult(refusedDocRead(requested, input), true);
+    source = sources.find((item) => item.kind === "project" && item.file === real);
+    if (source === undefined) return textResult(refusedDocRead(requested, input), true);
   }
-  const root = await realpath(resolve(input.projectRoot)).catch(() => resolve(input.projectRoot));
-  const candidate = resolve(root, rel);
-  const real = await insideRoot(root, candidate);
-  if (real === undefined) {
-    return textResult(
-      `Document "${requested}" does not exist or is outside the project root.`,
-      true,
-    );
-  }
-  const actualRel = relative(root, real).split("\\").join("/");
-  if (!allowedDocRelative(actualRel) || basename(real) !== basename(candidate)) {
-    return textResult(`Refused path "${requested}" after resolving the project root.`, true);
-  }
-  const info = await stat(real).catch(() => undefined);
+  const actualPath = source.path;
+  const info = await stat(source.file).catch(() => undefined);
   if (info === undefined || !info.isFile()) {
-    return textResult(`Document "${requested}" is not a readable file.`, true);
+    return textResult(`Document "${actualPath}" is not a readable file.`, true);
   }
   if (info.size > DOC_MAX_FILE_BYTES) {
     return textResult(
-      `Document "${actualRel}" is too large to read here (${info.size} bytes, limit ${DOC_MAX_FILE_BYTES}).`,
+      `Document "${actualPath}" is too large to read here (${info.size} bytes, limit ${DOC_MAX_FILE_BYTES}).`,
       true,
     );
   }
-  const content = await readFile(real, "utf8").catch(() => undefined);
-  if (content === undefined) return textResult(`Cannot read document "${actualRel}".`, true);
+  const content = await readFile(source.file, "utf8").catch(() => undefined);
+  if (content === undefined) return textResult(`Cannot read document "${actualPath}".`, true);
   const allLines = content.split(/\r?\n/);
   const offset =
     typeof args.offset === "number" && Number.isFinite(args.offset)
@@ -852,7 +871,7 @@ async function readDoc(input: DreamRunInput, args: Record<string, unknown>) {
       : 1;
   if (offset > allLines.length) {
     return textResult(
-      `document: ${actualRel} has ${allLines.length} line(s); offset ${offset} is past the end. Use offset 1-${allLines.length} or omit offset.`,
+      `document: ${actualPath} has ${allLines.length} line(s); offset ${offset} is past the end. Use offset 1-${allLines.length} or omit offset.`,
       true,
     );
   }
@@ -863,7 +882,7 @@ async function readDoc(input: DreamRunInput, args: Record<string, unknown>) {
     text = `${text.slice(0, DOC_READ_MAX_CHARS)}\n... (truncated at ${DOC_READ_MAX_CHARS} characters; narrow with offset/limit)`;
   }
   return textResult(
-    `document: ${actualRel} (lines ${offset}-${offset + slice.length - 1} of ${allLines.length})\n${text}`,
+    `document: ${actualPath} (lines ${offset}-${offset + slice.length - 1} of ${allLines.length})\n${text}`,
   );
 }
 
@@ -1119,6 +1138,7 @@ function proposalBundleConflictReason(conflict: {
 async function findDocumentedProposalDuplicate(
   projectRoot: string,
   operations: readonly BundleOperation[],
+  agentDir?: string,
 ): Promise<string | undefined> {
   for (const [index, operation] of operations.entries()) {
     if (operation.action !== "upsert") continue;
@@ -1126,9 +1146,10 @@ async function findDocumentedProposalDuplicate(
       name: operation.name,
       ...(operation.description === undefined ? {} : { description: operation.description }),
       content: operation.content,
+      ...(agentDir === undefined ? {} : { agentDir }),
     });
     if (duplicate === undefined) continue;
-    return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs already state this fact; memory must not repeat documented content. Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
+    return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs, user instruction files or the LLM wiki already state this fact; memory must not repeat documented content. Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
   }
   return undefined;
 }
@@ -1138,7 +1159,11 @@ async function documentedProposalFailure(
   operations: readonly BundleOperation[],
   context: { readonly mode: "stage" | "report"; readonly key: string },
 ): Promise<string | undefined> {
-  const documented = await findDocumentedProposalDuplicate(input.projectRoot, operations);
+  const documented = await findDocumentedProposalDuplicate(
+    input.projectRoot,
+    operations,
+    input.agentDir,
+  );
   if (documented === undefined) return undefined;
   return context.mode === "stage"
     ? `Proposal refused [E_INVALID] in bundle "${context.key}": ${documented} Nothing was staged.`
@@ -1973,7 +1998,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.searchDocs,
-      "Search the current project's README*.md, AGENTS.md and docs/**/*.md files (including ADRs) read-only by keyword, with paginated line hits. This tool reads repository docs only, not the LLM wiki vault; check it before proposing documented facts.",
+      "Search the current project's README*.md, AGENTS.md and docs/**/*.md files (including ADRs) and the user's instruction files (agent AGENTS.md, its parent AGENTS.md and the extra context directory) read-only by keyword, with paginated line hits. This tool does not read the LLM wiki vault; check it, repository docs and user instruction files before proposing documented facts.",
       Type.Object({
         query: Type.String(),
         limit: Type.Optional(Type.Number()),
@@ -1983,7 +2008,7 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_TOOL_NAMES.readDoc,
-      "Read a project-root README*.md, AGENTS.md or docs/**/*.md file read-only with line numbers and offset/limit paging. This tool reads repository docs only, not the LLM wiki vault.",
+      "Read a project-root README*.md, AGENTS.md or docs/**/*.md file, or a user instruction file the search tool lists (absolute path under the agent instruction roots), read-only with line numbers and offset/limit paging. This tool does not read the LLM wiki vault.",
       Type.Object({
         path: Type.String(),
         offset: Type.Optional(Type.Number()),

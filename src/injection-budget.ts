@@ -27,6 +27,8 @@ export interface PendingSections {
   readonly warnings?: readonly string[];
   readonly profile: EntryRecord[];
   readonly profilePath?: string;
+  /** Path of the profile persona document relative to the data directory; shown on the first injected line. */
+  readonly profileDocumentPath?: string;
   readonly global: EntryRecord[];
   readonly globalPath?: string;
   readonly self: EntryRecord[];
@@ -61,6 +63,7 @@ function sectionSize(
 export function renderProfileSection(
   entries: readonly EntryRecord[],
   descriptionLimit = DEFAULT_DESCRIPTION_LIMIT,
+  profileDocumentPath?: string,
 ): string {
   if (entries.length === 0) return "";
   const blocks: string[] = [];
@@ -68,7 +71,9 @@ export function renderProfileSection(
     const body = entry.body.trim();
     blocks.push(body === "" ? `- ${indexDetail(entry, descriptionLimit)}` : body);
   }
-  return neutralizeInjectedText(blocks.join("\n\n"));
+  const content = neutralizeInjectedText(blocks.join("\n\n"));
+  if (profileDocumentPath === undefined || profileDocumentPath === "") return content;
+  return `path: ${neutralizeInjectedText(profileDocumentPath)}\n\n${content}`;
 }
 
 export interface BudgetedInjection {
@@ -93,7 +98,7 @@ export function applyInjectionBudgetWithKept(
       (sum, list, index) =>
         sum +
         (index === 0
-          ? renderProfileSection(list, descriptionLimit).length
+          ? renderProfileSection(list, descriptionLimit, state.profileDocumentPath).length
           : sectionSize(list, dropped[index] ?? 0, descriptionLimit)),
       0,
     );
@@ -158,7 +163,7 @@ export function applyInjectionBudgetWithKept(
   const domains = neutralizeInjectedText(
     [renderedDomains, ...notices].filter((part) => part !== "").join("\n\n"),
   );
-  const profile = renderProfileSection(kept[0] ?? [], descriptionLimit);
+  const profile = renderProfileSection(kept[0] ?? [], descriptionLimit, state.profileDocumentPath);
   const global = renderEntryIndexBlock(kept[1] ?? [], descriptionLimit);
   const budget: InjectionBudgetState = {
     limit,

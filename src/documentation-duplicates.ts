@@ -1,18 +1,20 @@
 /**
- * Project documentation discovery and documented-fact duplicate checks. Scans
- * only project-root README*.md, AGENTS.md and docs/**\/*.md with the same
- * symlink and root-escape rules as the dream docs tools; the LLM wiki vault is
- * not read here (see ADR-0062 known limits).
+ * Documentation discovery and documented-fact duplicate checks. Project docs
+ * cover README*.md, AGENTS.md and docs/**\/*.md; when given a pi agent
+ * directory, user instruction files are also scanned: the agent AGENTS.md, the
+ * parent AGENTS.md and the extra context directory configured by
+ * `extraContext.dir` (default `context`). The LLM wiki vault is not read here.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { searchTerms } from "./search.js";
 
 export const DOC_MAX_FILE_BYTES = 512 * 1024;
 export const DOCUMENTED_DUPLICATE_THRESHOLD = 0.7;
 export const DOCUMENTED_DUPLICATE_MIN_SHARED_TOKENS = 4;
+export const DEFAULT_EXTRA_CONTEXT_DIR = "context";
 const MAX_DOCUMENT_CHUNK_CHARS = 1_000;
 const MIN_EXACT_PHRASE_CHARS = 12;
 
@@ -26,6 +28,19 @@ export interface DocumentationEntryInput {
   readonly name: string;
   readonly description?: string;
   readonly content: string;
+}
+
+export interface DocumentedDuplicateOptions {
+  /** Pi agent directory whose instruction files are part of the docs scope. */
+  readonly agentDir?: string;
+}
+
+export interface DocumentationSource {
+  /** Real absolute file path. */
+  readonly file: string;
+  /** Display path: project-relative for project docs, absolute for instruction files. */
+  readonly path: string;
+  readonly kind: "project" | "instruction";
 }
 
 interface DocumentationChunk {
@@ -132,6 +147,113 @@ export async function collectDocFiles(root: string): Promise<string[]> {
   return files.sort((left, right) => relative(root, left).localeCompare(relative(root, right)));
 }
 
+function normalizeExtraContextDir(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+  if (normalized === "" || normalized === "." || normalized === "..") return undefined;
+  if (isAbsolute(normalized) || /^[A-Za-z]:/.test(normalized)) return undefined;
+  const parts = normalized.split("/");
+  if (parts.some((part) => part === "" || part === "." || part === "..")) return undefined;
+  return normalized;
+}
+
+async function readExtraContextDir(realAgentDir: string): Promise<string> {
+  try {
+    const raw = await readFile(join(realAgentDir, "settings.json"), "utf8");
+    const parsed = JSON.parse(raw) as { extraContext?: { dir?: unknown } };
+    const configured = normalizeExtraContextDir(parsed?.extraContext?.dir);
+    if (configured !== undefined) return configured;
+  } catch {
+    // Missing or invalid settings falls back to the default context directory.
+  }
+  return DEFAULT_EXTRA_CONTEXT_DIR;
+}
+
+async function collectInstructionSources(agentDir: string): Promise<DocumentationSource[]> {
+  const sources: DocumentationSource[] = [];
+  const realAgentDir = await realpath(resolve(agentDir)).catch(() => undefined);
+  if (realAgentDir === undefined) return sources;
+  const agentInfo = await lstat(realAgentDir).catch(() => undefined);
+  if (agentInfo === undefined || !agentInfo.isDirectory()) return sources;
+
+  const addFile = async (file: string, root: string): Promise<void> => {
+    const info = await lstat(file).catch(() => undefined);
+    if (info === undefined || info.isSymbolicLink() || !info.isFile()) return;
+    if (info.size > DOC_MAX_FILE_BYTES) return;
+    const real = await insideRoot(root, file);
+    if (real === undefined) return;
+    sources.push({ file: real, path: real, kind: "instruction" });
+  };
+
+  await addFile(join(realAgentDir, "AGENTS.md"), realAgentDir);
+  const parentDir = dirname(realAgentDir);
+  if (parentDir !== realAgentDir) {
+    const parentReal = await realpath(parentDir).catch(() => undefined);
+    if (parentReal !== undefined) {
+      await addFile(join(parentReal, "AGENTS.md"), parentReal);
+    }
+  }
+
+  const extraContextDir = await readExtraContextDir(realAgentDir);
+  const contextDir = join(realAgentDir, extraContextDir);
+  const contextInfo = await lstat(contextDir).catch(() => undefined);
+  if (contextInfo === undefined || contextInfo.isSymbolicLink() || !contextInfo.isDirectory()) {
+    return sources;
+  }
+  const realContextDir = await insideRoot(realAgentDir, contextDir);
+  if (realContextDir === undefined) return sources;
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        const realDir = await insideRoot(realContextDir, full);
+        if (realDir !== undefined) await walk(realDir);
+      } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md")) {
+        const info = await lstat(full).catch(() => undefined);
+        if (info === undefined || info.isSymbolicLink() || info.size > DOC_MAX_FILE_BYTES) continue;
+        const real = await insideRoot(realContextDir, full);
+        if (real === undefined) continue;
+        sources.push({ file: real, path: real, kind: "instruction" });
+      }
+    }
+  };
+  await walk(realContextDir);
+  return sources;
+}
+
+/**
+ * Collect every documentation source in scope: project docs first, then user
+ * instruction files when `agentDir` is provided. Paths are real and deduped.
+ */
+export async function collectDocumentationSources(
+  projectRoot: string,
+  agentDir?: string,
+): Promise<DocumentationSource[]> {
+  const sources: DocumentationSource[] = [];
+  const seen = new Set<string>();
+  const add = (source: DocumentationSource): void => {
+    if (seen.has(source.file)) return;
+    seen.add(source.file);
+    sources.push(source);
+  };
+  const realRoot = await realpath(resolve(projectRoot)).catch(() => undefined);
+  if (realRoot !== undefined) {
+    for (const file of await collectDocFiles(realRoot)) {
+      const real = await insideRoot(realRoot, file);
+      if (real === undefined) continue;
+      const rel = relative(realRoot, real).split("\\").join("/");
+      if (!allowedDocRelative(rel)) continue;
+      add({ file: real, path: rel, kind: "project" });
+    }
+  }
+  if (agentDir !== undefined && agentDir.trim() !== "") {
+    for (const source of await collectInstructionSources(agentDir)) add(source);
+  }
+  return sources.sort((left, right) => left.path.localeCompare(right.path));
+}
+
 function blockChunks(
   rel: string,
   startLine: number,
@@ -196,35 +318,29 @@ function similarityFor(entryTokens: ReadonlySet<string>, chunkTokens: ReadonlySe
 }
 
 /**
- * Find the strongest project-doc chunk that already documents a proposed entry.
- * Returns undefined when no doc file matches or the project root is unreadable.
+ * Find the strongest project-doc or user-instruction chunk that already
+ * documents a proposed entry. Returns undefined when no allowed doc matches.
  */
 export async function findDocumentedDuplicate(
   projectRoot: string,
   entry: DocumentationEntryInput,
+  options: DocumentedDuplicateOptions = {},
 ): Promise<DocumentedDuplicateMatch | undefined> {
-  const realRoot = await realpath(resolve(projectRoot)).catch(() => undefined);
-  if (realRoot === undefined) return undefined;
   const entryText = `${entry.name} ${entry.description ?? ""} ${entry.content}`;
   const entryTokens = new Set(searchTerms(entryText));
   if (entryTokens.size < DOCUMENTED_DUPLICATE_MIN_SHARED_TOKENS) return undefined;
   const normalizedContent = normalizeForMatch(entry.content);
   let best: DocumentedDuplicateMatch | undefined;
-  for (const file of await collectDocFiles(realRoot)) {
-    const real = await insideRoot(realRoot, file);
-    if (real === undefined) continue;
-    const info = await stat(real).catch(() => undefined);
+  for (const source of await collectDocumentationSources(projectRoot, options.agentDir)) {
+    const info = await stat(source.file).catch(() => undefined);
     if (info === undefined || info.size > DOC_MAX_FILE_BYTES) continue;
-    const rel = relative(realRoot, real).split("\\").join("/");
-    if (!allowedDocRelative(rel)) continue;
-    const content = await readFile(real, "utf8").catch(() => undefined);
+    const content = await readFile(source.file, "utf8").catch(() => undefined);
     if (content === undefined) continue;
-    const chunks = documentationChunks(rel, content);
     if (normalizedContent.length >= MIN_EXACT_PHRASE_CHARS) {
       const exactLine = locateNormalizedPhrase(content, normalizedContent);
-      if (exactLine !== undefined) return { path: rel, line: exactLine, similarity: 1 };
+      if (exactLine !== undefined) return { path: source.path, line: exactLine, similarity: 1 };
     }
-    for (const chunk of chunks) {
+    for (const chunk of documentationChunks(source.path, content)) {
       const similarity = similarityFor(entryTokens, chunk.tokens);
       if (similarity < DOCUMENTED_DUPLICATE_THRESHOLD) continue;
       if (
