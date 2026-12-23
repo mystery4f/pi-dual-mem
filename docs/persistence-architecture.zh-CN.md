@@ -170,7 +170,7 @@ Run `git --no-pager status -sb` before editing files.
 
 ## 旁路状态和审计存储
 
-跨机同步的旁路文件带主机后缀：来源、使用计数和变更日志写成 `<name>-<host>.<ext>`（例如 `changes-<host>.jsonl`），其中 `<host>` 是 `os.hostname()` 转小写后把 `[a-z0-9-]` 之外的连续字符合并替换为 `-`。写入永远写本机文件；读取时（`src/host-file.ts` 的 `listHostScopedFiles()`）合并所有主机文件以及旧的无后缀文件，并跳过 `.sync-conflict-*` 副本。使用计数的修改只对本机文件做读-改-写，避免把其他机器的计数重复累加进来；合并读时每个键的 `injections`、`reads`、`lists` 相加、`lastUsedAt` 取最晚。来源合并读每个键保留 `createdAt` 最新的记录，只有至少存在一个文件且至少有一条记录时才返回 `ok: true`。变更日志合并读按 `id` 去重并按 `timestamp` 排序。dream 项目活动文件同样带后缀（`dreams/activity/<encoded-project-key>-<host>.json`），合并读取最新的 `updatedAt`/`observedAtMs`。
+跨机同步的旁路文件带主机后缀：来源、使用计数和变更日志写成 `<name>-<host>.<ext>`（例如 `changes-<host>.jsonl`），其中 `<host>` 是 `os.hostname()` 转小写后把 `[a-z0-9-]` 之外的连续字符合并替换为 `-`。写入永远写本机文件；读取时（`src/host-file.ts` 的 `listHostScopedFiles()`）合并所有主机文件以及旧的无后缀文件，并跳过 `.sync-conflict-*` 副本。使用计数的修改只对本机文件做读-改-写，避免把其他机器的计数重复累加进来；合并读时每个键的 `injections`、`reads`、`lists` 相加、`lastUsedAt` 取最晚。来源合并读每个键保留 `createdAt` 最新的记录；只要至少存在一个能正常解析的来源文件就返回 `ok: true`（`entries` 为空对象也算有效），没有文件或任一文件不可读/无效则失败关闭。变更日志合并读按 `id` 去重并按 `timestamp` 排序。dream 项目活动文件同样带后缀（`dreams/activity/<encoded-project-key>-<host>.json`），合并读取最新的 `updatedAt`/`observedAtMs`。
 
 ### 来源：`<dataDir>/provenance-<host>.json`
 
@@ -193,7 +193,7 @@ Run `git --no-pager status -sb` before editing files.
 
 等级是 `manual`、`model`、`capture`；来源是 `upsert`、`confirm`、`curate-heuristic`、`curate-model`、`legacy`。直接工具写入记录 `manual`/`upsert`；确认的待确认工具写入记录 `manual`/`confirm`；确认的启发式整理记录 `manual`/`curate-heuristic`；确认的 dream 候选记录 `manual`/`curate-model`（写入本身仍标记为 manual，因为由人确认）；reset 会把所有现有目标重建为 `manual`/`legacy`。搬移保留源记录的等级/来源/创建时间；删除会移除记录。`model` 和 `capture` 标签永远不会通过当前注入门，注入门只接受 `manual`。
 
-缺失、不可读或无效的旁路文件失败关闭：当没有任何来源文件、任一文件不可读或无效、或合并后没有任何记录时，`read()` 返回 `ok: false`，每个条目解析为 `capture`，因此在旁路文件修复前没有任何条目能通过 `manual` 注入门。只要任一记录或顶层形状无效，校验就拒绝整个旁路文件，不会挽救单条记录。`src/provenance.ts` 中存在 reset 辅助函数 `ProvenanceStore.reset()`，但当前源码中没有 `/dual-mem` 命令或工具调用它；今天的恢复方式是手动修复/替换或代码级调用，UI 会警告旁路文件不可用。`reset()` 只重写本机文件并写入新的 `createdAt`，因此其记录在合并读中胜出，其他主机的文件会一直保留到被改写。删除旁路文件不是无操作：它会移除信任标签并抑制注入，直到重新创建。
+缺失、不可读或无效的旁路文件失败关闭：当没有任何来源文件或任一文件不可读或无效时，`read()` 返回 `ok: false`；存在文件但 `entries` 为空对象时仍返回 `ok: true` 且记录为空，每个条目解析为 `capture`，因此在旁路文件修复前没有任何条目能通过 `manual` 注入门。只要任一记录或顶层形状无效，校验就拒绝整个旁路文件，不会挽救单条记录。`src/provenance.ts` 中存在 reset 辅助函数 `ProvenanceStore.reset()`，但当前源码中没有 `/dual-mem` 命令或工具调用它；今天的恢复方式是手动修复/替换或代码级调用，UI 会警告旁路文件不可用。`reset()` 只重写本机文件并写入新的 `createdAt`，因此其记录在合并读中胜出，其他主机的文件会一直保留到被改写。删除旁路文件不是无操作：它会移除信任标签并抑制注入，直到重新创建。
 
 ### 使用计数：`<dataDir>/usage-<host>.json`
 

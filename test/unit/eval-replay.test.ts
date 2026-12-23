@@ -20,6 +20,7 @@ import {
   scanInjectedMemory,
   validateTasksDocument,
 } from "../../scripts/eval-replay.mjs";
+import { hostScopedPath } from "../../src/host-file.js";
 
 const roots: string[] = [];
 const SCRIPT = resolve(process.cwd(), "scripts/eval-replay.mjs");
@@ -86,7 +87,7 @@ async function writeFakeRunner(root: string): Promise<string> {
       ");",
       'const config = JSON.parse(readFileSync(join(request.agentDir, "pi-dual-mem.json"), "utf8"));',
       'const configOff = Object.values(config.writePolicy).every((value) => value === "off");',
-      'const provenance = JSON.parse(readFileSync(join(request.dataDir, "provenance.json"), "utf8"));',
+      'const provenance = JSON.parse(readFileSync(files.find((file) => /(^|\\/)provenance(-[a-z0-9-]+)?\\.json$/.test(file)), "utf8"));',
       "const seeded = Object.values(provenance.entries ?? {}).some(",
       '  (entry) => entry.source === "confirm" && entry.level === "manual" && entry.createdAt,',
       ");",
@@ -233,8 +234,8 @@ describe("replay CLI isolation and reporting", () => {
       join(dataDir, "global", "entries", "keep.md"),
       "---\nname: keep\n type: preference\n---\n\nKeep this.\n",
     );
-    await write(join(dataDir, "provenance.json"), '{"version":1,"entries":{}}\n');
-    await write(join(dataDir, "usage.json"), '{"version":1,"entries":{}}\n');
+    await write(hostScopedPath(dataDir, "provenance", ".json"), '{"version":1,"entries":{}}\n');
+    await write(hostScopedPath(dataDir, "usage", ".json"), '{"version":1,"entries":{}}\n');
     await write(join(dataDir, "captures", "secret.jsonl"), '{"prompt":"private"}\n');
     await write(join(dataDir, "dreams", "old.md"), "old dream\n");
     const result = spawnSync(
@@ -282,7 +283,7 @@ describe("replay CLI isolation and reporting", () => {
       join(dataDir, "global", "entries", "live.md"),
       "---\nname: live\n type: preference\n---\n\nLive entry.\n",
     );
-    await write(join(dataDir, "provenance.json"), '{"version":1,"entries":{}}\n');
+    await write(hostScopedPath(dataDir, "provenance", ".json"), '{"version":1,"entries":{}}\n');
     const reportPath = join(root, "report.md");
     const result = spawnSync(
       process.execPath,

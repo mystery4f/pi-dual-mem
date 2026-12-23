@@ -23,7 +23,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -31,6 +31,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SNAPSHOT_VERSION = 1;
 const MEMORY_STORE_PATHS = ["profile/entries", "global/entries", "domains"];
 const HOST_SCOPED_SIDECAR_PATTERN = /^(?:provenance|usage)(?:-[a-z0-9-]+)?\.json$/;
+const hostSlug = (host = hostname()) => host.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+const hostScopedName = (base, ext, host = hostname()) => `${base}-${hostSlug(host)}${ext}`;
 const MEMORY_CATEGORIES = new Set([
   "preference",
   "architecture",
@@ -510,7 +512,7 @@ async function restoreSnapshot(snapshotDir, destinationDataDir) {
 
 async function applyTaskSeeds(dataDir, task, projectKey) {
   if (task.seed.length === 0) return;
-  const provenancePath = join(dataDir, "provenance.json");
+  const provenancePath = join(dataDir, hostScopedName("provenance", ".json"));
   let provenance = { version: 1, entries: {} };
   if (await pathExists(provenancePath)) {
     const parsed = await readJson(provenancePath, "provenance sidecar");

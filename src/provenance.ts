@@ -226,14 +226,6 @@ export class ProvenanceStore {
         if (current === undefined || record.createdAt >= current.createdAt) merged[key] = record;
       }
     }
-    if (Object.keys(merged).length === 0) {
-      return {
-        path: this.path,
-        ok: false,
-        records: {},
-        message: `Provenance sidecar at ${this.path} contains no records.`,
-      };
-    }
     return { path: this.path, ok: true, records: merged };
   }
 

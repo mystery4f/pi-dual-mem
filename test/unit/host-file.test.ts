@@ -274,6 +274,17 @@ describe("ProvenanceStore cross-host merge", () => {
     );
   });
 
+  it("accepts sidecars whose entries object is empty", async () => {
+    const { dataDir } = await setup();
+    await writeFile(
+      join(dataDir, hostScopedName("provenance", ".json")),
+      JSON.stringify({ version: 1, entries: {} }),
+    );
+    const state = await new ProvenanceStore(dataDir).read();
+    expect(state.ok).toBe(true);
+    expect(state.records).toEqual({});
+  });
+
   it("fails closed when only conflict files exist", async () => {
     const { dataDir } = await setup();
     await writeFile(
