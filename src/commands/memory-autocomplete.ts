@@ -1,0 +1,154 @@
+/**
+ * Argument completion and subcommand help items for `/dual-mem`.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+
+import type { AutocompleteItem } from "@earendil-works/pi-tui";
+import type { MemoryCommandOptions } from "./memory-options.js";
+
+export function completeMemoryArgs(
+  prefix: string,
+  options: MemoryCommandOptions,
+): AutocompleteItem[] | null {
+  const parts = prefix.split(/\s+/);
+  const trailing = /\s$/.test(prefix);
+  const head = (trailing ? parts : parts.slice(0, -1)).filter(Boolean);
+  const current = trailing ? "" : (parts.at(-1) ?? "");
+  const pick = (items: AutocompleteItem[]): AutocompleteItem[] | null => {
+    const matched = items.filter((item) => item.value.startsWith(current));
+    return matched.length > 0 ? matched : null;
+  };
+  if (head.length === 0) return pick(SUBCOMMAND_ITEMS);
+  if (head[0] === "show" && head.length === 1) return pick(showTargetItems(options));
+  if (head[0] === "domain" && head.length === 1)
+    return pick([{ value: "new", label: "new", description: "Define a shared domain" }]);
+  if (head[0] === "captures" && head.length === 1)
+    return pick([
+      {
+        value: "clear",
+        label: "clear",
+        description: "Clear active capture records after confirmation",
+      },
+    ]);
+  if (head[0] === "captures" && head.length === 2 && head[1] === "clear")
+    return pick([
+      {
+        value: "archive",
+        label: "archive",
+        description: "Also clear archived capture records",
+      },
+    ]);
+  return null;
+}
+
+export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
+  {
+    value: "status",
+    label: "status",
+    description: "Per-library characters, tokens and entry counts",
+  },
+  {
+    value: "show",
+    label: "show",
+    description: "Show injected prompt text: all | profile | global | self | <domain>",
+  },
+  {
+    value: "domains",
+    label: "domains",
+    description: "Choose active shared domains for this session",
+  },
+  { value: "audit", label: "audit", description: "Check stores for inconsistent files" },
+  {
+    value: "doctor",
+    label: "doctor",
+    description: "Read-only health check: OK/WARN/FAIL findings with next steps",
+  },
+  {
+    value: "search",
+    label: "search",
+    description: "Read-only search of global, active shared and self entries",
+  },
+  {
+    value: "captures",
+    label: "captures",
+    description: "Read-only capture view: captures | captures clear [archive]",
+  },
+  { value: "refresh", label: "refresh", description: "Rebuild the injected snapshot now" },
+  { value: "log", label: "log", description: "Recent change-log records" },
+  { value: "undo", label: "undo", description: "Undo the latest change in this workspace" },
+  {
+    value: "memory",
+    label: "memory",
+    description: "Browse and delete memories in an interactive panel",
+  },
+  {
+    value: "pending",
+    label: "pending",
+    description: "Review pending writes in an interactive panel",
+  },
+  {
+    value: "dream-run",
+    label: "dream-run",
+    description: "Run one manual dream cycle [request...]: report and pending candidates",
+  },
+  {
+    value: "dream-say",
+    label: "dream-say",
+    description:
+      "Append a message to the running dream; start a round with it when none is running",
+  },
+  {
+    value: "dream-retry",
+    label: "dream-retry",
+    description: "Retry the last failed dream for this project",
+  },
+  {
+    value: "dream-reset",
+    label: "dream-reset",
+    description:
+      "Start a clean dream conversation for this project without a handoff; refuses while a dream run is active",
+  },
+  {
+    value: "dream-view",
+    label: "dream-view",
+    description: "Browse durable dream transcripts read-only",
+  },
+  {
+    value: "domain",
+    label: "domain",
+    description: "Manage domains: domain new <name> <description>",
+  },
+  {
+    value: "config",
+    label: "config",
+    description: "Open the config panel",
+  },
+  {
+    value: "config-fill",
+    label: "config-fill",
+    description: "Fill missing default values into the user config",
+  },
+  {
+    value: "quarantine",
+    label: "quarantine",
+    description: "Review quarantined candidates: list | show <id> | delete <id>",
+  },
+  {
+    value: "feedback",
+    label: "feedback",
+    description: "Read recent dream work-mode feedback",
+  },
+];
+
+function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
+  const config = options.ensureConfig?.();
+  const names = Object.keys(config?.domainDefinitions ?? {});
+  return [
+    { value: "all", label: "all", description: "Every library" },
+    { value: "profile", label: "profile", description: "Profile memory" },
+    { value: "global", label: "global", description: "Global memory" },
+    { value: "self", label: "self", description: "This project's self domain" },
+    ...names.map((name) => ({ value: name, label: name, description: "Shared domain" })),
+  ];
+}

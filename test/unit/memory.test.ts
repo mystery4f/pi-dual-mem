@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayMemoryPath } from "../../src/commands/memory.js";
+import { displayMemoryPath } from "../../src/display-path.js";
 import {
   memorySections,
   neutralizeInjectedText,

@@ -2,7 +2,7 @@
 
 # 计划：pi-dual-mem 分阶段重构
 
-状态：2026-12-23 应用户要求写的提案。阶段 1 到 4 已获批并于同日落地；阶段 5 的 `src/dream.ts` 拆分已在 ADR-0077 落地，其余拆分没有排期。一个阶段只有用户点头才开始，开始后的第一步是把引用的每一行重新对照当天的源码。
+状态：2026-12-23 应用户要求写的提案。阶段 1 到 4 已获批并于同日落地；阶段 5 的 `src/dream.ts` 拆分已在 ADR-0077 落地，`src/commands/memory.ts` 拆分已在 ADR-0087 落地，其余拆分没有排期。一个阶段只有用户点头才开始，开始后的第一步是把引用的每一行重新对照当天的源码。
 
 基线：`main` 的 `13fec1c`。行数是该提交上的 `wc -l`：`src/` 有 66 个模块、38,852 行；`test/` 有 112 个文件、38,778 行。
 
@@ -25,7 +25,7 @@
 | 7 | leader 判断抄了十遍，结尾有两种 | `coordinator` 为空或 `!coordinator.isLeader()` 出现在 `src/index.ts:711`、`717`、`729`、`759`、`805`、`919`、`956`、`1202`、`1270`、`1303`；805 和 919 两处抛错，其余静默返回 | 维护成本 | 3 |
 | 8 | 会话开着就每秒轮询一次共享 dream 状态，不管是不是 leader | `pollSharedDreamState` 在 `src/index.ts:596-609`；`src/index.ts:618` 的定时器用 `dreamStatePollMs ?? 1_000` | 清单 C 组第 4 条 | 4 |
 | 9 | 每一轮都从各个库重建状态 | `before_agent_start`（`src/index.ts:1598-1683`）调 `refreshStatus`，后者调 `buildStatus`（`src/index.ts:580`、`src/index.ts:2167`）。清单的 C1（capture 计数）和 C3（embedding）这里没有重新量 | 清单 C 组第 1 到 3 条 | 4，先量再改 |
-| 10 | 六个文件超过 1,600 行 | `src/dream.ts` 2,553；`src/index.ts` 2,277；`src/dream-tools.ts` 2,104；`src/commands/memory.ts` 2,002；`src/ui/pending-panel.ts` 1,639；`src/ui/config-panel.ts` 1,621。它们承载的功能都是定过的（ADR-0026 到 ADR-0063） | 已定的代价；只有拆不拆还没定 | 5；`src/dream.ts` 已拆分（ADR-0077），其余暂缓 |
+| 10 | 六个文件超过 1,600 行 | `src/dream.ts` 2,553；`src/index.ts` 2,277；`src/dream-tools.ts` 2,104；`src/commands/memory.ts` 2,002；`src/ui/pending-panel.ts` 1,639；`src/ui/config-panel.ts` 1,621。它们承载的功能都是定过的（ADR-0026 到 ADR-0063） | 已定的代价；只有拆不拆还没定 | 5；`src/dream.ts` 已拆分（ADR-0077），`src/commands/memory.ts` 已拆分（ADR-0087），其余暂缓 |
 
 ## 本计划保留的决定
 
@@ -45,7 +45,7 @@
 | 2 | 一个原子写助手、一个锁原语；存储布局不变 | 唯一会丢数据的几条发现 |
 | 3 | 入口拆成装配、状态、共享状态、触发四块；一个 leader 判断 | 纯重构；让阶段 4、5 更便宜 |
 | 4 | 轮询退避，再按实测修每轮读取 | 空闲成本 |
-| 5 | `src/dream.ts` 的拆分已落地（ADR-0077）；其余 `src/dream-tools.ts`、`src/commands/memory.ts`、`src/ui/pending-panel.ts`、`src/ui/config-panel.ts` 的拆分仍暂缓 | 只有别的改动非动那个文件时才做 |
+| 5 | `src/dream.ts` 的拆分已落地（ADR-0077），`src/commands/memory.ts` 的拆分已落地（ADR-0087）；其余 `src/dream-tools.ts`、`src/ui/pending-panel.ts`、`src/ui/config-panel.ts` 的拆分仍暂缓 | 只有别的改动非动那个文件时才做 |
 
 不做的，附原因：
 
@@ -60,7 +60,7 @@
 
 | 暂缓项 | 什么时候解锁 |
 | --- | --- |
-| 拆 `src/dream-tools.ts`、`src/commands/memory.ts`、`src/ui/pending-panel.ts`、`src/ui/config-panel.ts`（`src/dream.ts` 的拆分已在 ADR-0077 落地） | 已排期的改动正好要动那个文件 |
+| 拆 `src/dream-tools.ts`、`src/ui/pending-panel.ts`、`src/ui/config-panel.ts`（`src/dream.ts` 的拆分已在 ADR-0077 落地，`src/commands/memory.ts` 的拆分已在 ADR-0087 落地） | 已排期的改动正好要动那个文件 |
 | 清单 C 组第 1、3 条 | 阶段 4 的实测显示成本确实存在 |
 | 测试夹具去重（清单 C 组第 8 条说有 928 个用例） | 有脚本能复现这个数字 |
 | 用文件监听代替轮询 | 阶段 4 的退避被证明不够 |
@@ -216,7 +216,7 @@
 
 ## 阶段 5 — 暂缓的拆分
 
-其余文件不排期。发现 10 列了那六个文件；范围表给了解锁条件。第一刀已落地：`src/dream.ts` 拆成提示词（`src/dream-prompt.ts`）、校验（`src/dream-validation.ts`）、日志（`src/dream-journal.ts`）和运行（`src/dream-run.ts`），不保留兼容 barrel，记录在 [ADR-0077](adr/0077-dream-module-split.md)。下一刀仍是 `src/dream-tools.ts`、`src/commands/memory.ts` 按子命令分组，以及两个 UI 面板。纯搬动，证明方式同阶段 3。
+其余文件不排期。发现 10 列了那六个文件；范围表给了解锁条件。第一刀已落地：`src/dream.ts` 拆成提示词（`src/dream-prompt.ts`）、校验（`src/dream-validation.ts`）、日志（`src/dream-journal.ts`）和运行（`src/dream-run.ts`），不保留兼容 barrel，记录在 [ADR-0077](adr/0077-dream-module-split.md)。第二刀已落地：`src/commands/memory.ts` 变成薄分发器，加上 `src/commands/` 下的语法、补全、格式化、库加载和各组处理器模块，记录在 [ADR-0087](adr/0087-command-module-split.md)。下一刀仍是 `src/dream-tools.ts` 以及两个 UI 面板。纯搬动，证明方式同阶段 3。
 
 ## 顺序
 
