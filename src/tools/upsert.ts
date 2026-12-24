@@ -9,13 +9,13 @@
  */
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { formatIndexCapacity } from "../capacity.js";
-import { type ChangeLog, changeOriginFor } from "../changes.js";
+import type { ChangeLog } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import { findDocumentedDuplicate } from "../documentation-duplicates.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
 import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
+import { describeLocation, upsertEntry } from "../entry-write.js";
 import { PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
 import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
@@ -352,16 +352,6 @@ function cardScope(params: {
   return resolveLocation(params);
 }
 
-function describeLocation(location: MemoryLocation): string {
-  return location === "profile"
-    ? "profile"
-    : location === "global"
-      ? "global"
-      : location === "self"
-        ? "domain self"
-        : `domain ${location}`;
-}
-
 async function performUpsert(
   store: EntryStore,
   location: MemoryLocation,
@@ -371,82 +361,48 @@ async function performUpsert(
   source: "upsert" | "confirm",
 ): Promise<UpsertResult> {
   const category = params.category as MemoryCategory;
-  try {
-    const result = await store.upsert({
+  const outcome = await upsertEntry(
+    store,
+    location,
+    {
       name: params.name,
       description: params.description,
-      type: category,
-      body: params.content,
-    });
-    if (!result.ok) {
-      return failureResult(
-        location,
-        params.category,
-        result.message,
-        result.candidates,
-        params.name,
-        params.content,
-      );
-    }
-    await options.provenance?.record(
-      { dir: store.dir, name: result.value.entry.name },
-      "manual",
+      category,
+      content: params.content,
+    },
+    {
+      ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+      ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
       source,
+      onChanged: async () => {
+        await options.onChanged?.(ctx);
+      },
+    },
+  );
+  if (!outcome.ok) {
+    return failureResult(
+      location,
+      params.category,
+      outcome.message,
+      outcome.candidates,
+      params.name,
+      params.content,
     );
-    let logNote = "";
-    if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
-      try {
-        await options.changeLog.append({
-          ...changeOriginFor(location),
-          operation: "upsert",
-          oldContent: result.value.previous?.body ?? null,
-          newContent: result.value.entry.body,
-          oldCategory: result.value.previous?.type ?? null,
-          newCategory: result.value.entry.type,
-          name: result.value.entry.name,
-          oldDescription: result.value.previous?.description ?? null,
-          newDescription: result.value.entry.description ?? null,
-          storePath: store.dir,
-        });
-      } catch {
-        logNote = " The change log could not be written.";
-      }
-    }
-    const suffix =
-      result.value.action === "unchanged"
-        ? "Already saved; no changes written."
-        : "This change takes effect in a new session or after compaction.";
-    const message = `${result.value.action === "unchanged" ? "Unchanged" : result.value.action === "added" ? "Saved" : "Updated"} in ${describeLocation(location)} (${params.category}). Index usage ${formatIndexCapacity(result.value.indexUsage, store.indexLimit)}. ${suffix}${logNote}`;
-    await options.onChanged?.(ctx).catch(() => {});
-    return {
-      content: [{ type: "text", text: message }],
-      details: {
-        ok: true,
-        location,
-        category: params.category,
-        name: result.value.entry.name,
-        description: result.value.entry.description,
-        action: result.value.action,
-        message,
-        content: result.value.entry.body,
-        usage: result.value.indexUsage,
-      },
-    };
-  } catch (error) {
-    const message = `Unexpected error while saving memory: ${String(error)}`;
-    return {
-      content: [{ type: "text", text: message }],
-      details: {
-        ok: false,
-        location,
-        category: params.category,
-        name: params.name,
-        message,
-        content: params.content,
-      },
-      isError: true,
-    };
   }
+  return {
+    content: [{ type: "text", text: outcome.message }],
+    details: {
+      ok: true,
+      location,
+      category: params.category,
+      name: outcome.entry.name,
+      description: outcome.entry.description,
+      action: outcome.action,
+      message: outcome.message,
+      content: outcome.entry.body,
+      usage: outcome.indexUsage,
+    },
+  };
 }
 
 function failureResult(

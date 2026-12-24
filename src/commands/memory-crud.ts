@@ -6,7 +6,7 @@
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT } from "../config.js";
-import { deleteEntryFromStore } from "../entry-delete.js";
+import { deleteEntry } from "../entry-write.js";
 import { memorySections, renderSectionsForPrompt } from "../injection.js";
 import { MemoryPanel, type MemoryPanelLibrary } from "../ui/memory-panel.js";
 import { undoLastChange } from "../undo.js";
@@ -127,15 +127,12 @@ export async function showMemoryPanel(
             message: `The library ${location} is not loaded. Close and reopen /dual-mem memory.`,
           };
         }
-        const outcome = await deleteEntryFromStore({
-          store: report.store,
-          location,
-          needle: entry.name,
+        const outcome = await deleteEntry(report.store, location, entry.name, {
           ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
           ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
           ...(options.usage === undefined ? {} : { usage: options.usage }),
           onChanged: async () => {
-            await options.onChanged?.(ctx).catch(() => {});
+            await options.onChanged?.(ctx);
           },
         });
         return { ok: outcome.ok, message: outcome.message };

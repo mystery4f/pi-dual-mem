@@ -8,7 +8,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog } from "./changes.js";
 import type { DualMemConfig } from "./config.js";
-import type { DomainStores } from "./domain-stores.js";
+import type { DomainStores, MemoryLocation } from "./domain-stores.js";
+import { describeLocation } from "./entry-write.js";
 import { type PendingToolResult, type PendingWrite, PendingWriteStaleError } from "./pending.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
@@ -44,9 +45,11 @@ export interface SharedPendingDeps {
 }
 
 function candidateLocationLabel(candidate: ProvisionalCandidate): string {
-  return candidate.scope === "global" || candidate.scope === "profile"
-    ? candidate.scope
-    : (candidate.domain ?? "self");
+  const location: MemoryLocation =
+    candidate.scope === "global" || candidate.scope === "profile"
+      ? candidate.scope
+      : (candidate.domain ?? "self");
+  return describeLocation(location);
 }
 
 function candidateDescription(candidate: ProvisionalCandidate): string {

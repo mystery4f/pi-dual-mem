@@ -12,7 +12,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
 import { BundleStore, type ProposalBundle } from "./bundle-store.js";
 import { CaptureStore } from "./capture-store.js";
-import { type ChangeLog, changeOriginFor } from "./changes.js";
+import type { ChangeLog } from "./changes.js";
 import {
   DEFAULT_CANDIDATE_SUMMARY_WINDOW,
   DEFAULT_CAPTURE_WINDOW,
@@ -20,7 +20,7 @@ import {
   type DualMemConfig,
 } from "./config.js";
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
-import { admitDreamProposals, locationLabel } from "./dream-admission.js";
+import { admitDreamProposals } from "./dream-admission.js";
 import type { DreamCheckpoint, DreamCheckpointStore, DreamJournalStore } from "./dream-journal.js";
 import {
   computeDeterministicFindings,
@@ -46,6 +46,7 @@ import type {
   DreamUpsertProposal,
 } from "./dream-validation.js";
 import { EntryStore } from "./entry-store.js";
+import { deleteEntry, describeLocation, upsertEntry } from "./entry-write.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   formatPendingBacklogWarningForCount,
@@ -197,91 +198,47 @@ export function throwIfDreamAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
 }
 
-function libraryLabel(location: MemoryLocation): string {
-  return location;
-}
-
 async function performDreamUpsert(
   store: EntryStore,
   location: MemoryLocation,
   proposal: DreamUpsertProposal,
   options: DreamCandidateOptions,
 ): Promise<PendingToolResult> {
-  const label = locationLabel(location);
-  try {
-    const result = await store.upsert({
-      name: proposal.name,
-      description: proposal.description,
-      type: proposal.category,
-      body: proposal.content,
-    });
-    if (!result.ok) {
-      const text = `Not saved in ${label} (${proposal.category}). ${result.message}`;
-      return {
-        content: [{ type: "text", text }],
-        details: {
-          ok: false,
-          location,
-          category: proposal.category,
-          name: proposal.name,
-          message: result.message,
-        },
-        isError: true,
-      };
-    }
-    await options.provenance?.record(
-      { dir: store.dir, name: result.value.entry.name },
-      "manual",
-      "curate-model",
-    );
-    let logNote = "";
-    if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
-      try {
-        await options.changeLog.append({
-          ...changeOriginFor(location),
-          operation: "upsert",
-          oldContent: result.value.previous?.body ?? null,
-          newContent: result.value.entry.body,
-          oldCategory: result.value.previous?.type ?? null,
-          newCategory: result.value.entry.type,
-          name: result.value.entry.name,
-          oldDescription: result.value.previous?.description ?? null,
-          newDescription: result.value.entry.description ?? null,
-          storePath: store.dir,
-        });
-      } catch {
-        logNote = " The change log could not be written.";
-      }
-    }
-    const actionWord =
-      result.value.action === "unchanged"
-        ? "Unchanged"
-        : result.value.action === "added"
-          ? "Saved"
-          : "Updated";
-    const message = `${actionWord} in ${label} (${proposal.category}). Index usage ${result.value.indexUsage} / ${store.indexLimit} characters. This change takes effect in a new session or after compaction.${logNote}`;
-    await options.onChanged?.(options.ctx).catch(() => {});
+  const outcome = await upsertEntry(store, location, proposal, {
+    ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+    ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+    source: "curate-model",
+    onChanged: async () => {
+      await options.onChanged?.(options.ctx);
+    },
+  });
+  if (!outcome.ok) {
     return {
-      content: [{ type: "text", text: message }],
+      content: [{ type: "text", text: outcome.message }],
       details: {
-        ok: true,
+        ok: false,
         location,
         category: proposal.category,
-        name: result.value.entry.name,
-        action: result.value.action,
-        message,
-        content: result.value.entry.body,
-        usage: result.value.indexUsage,
+        name: proposal.name,
+        message: outcome.message,
+        ...(outcome.candidates === undefined ? {} : { candidates: [...outcome.candidates] }),
       },
-    };
-  } catch (error) {
-    const message = `Unexpected error while saving memory: ${String(error)}`;
-    return {
-      content: [{ type: "text", text: message }],
-      details: { ok: false, location, category: proposal.category, name: proposal.name, message },
       isError: true,
     };
   }
+  return {
+    content: [{ type: "text", text: outcome.message }],
+    details: {
+      ok: true,
+      location,
+      category: proposal.category,
+      name: outcome.entry.name,
+      action: outcome.action,
+      message: outcome.message,
+      content: outcome.entry.body,
+      usage: outcome.indexUsage,
+    },
+  };
 }
 
 async function performDreamDelete(
@@ -290,60 +247,38 @@ async function performDreamDelete(
   proposal: DreamDeleteProposal,
   options: DreamCandidateOptions,
 ): Promise<PendingToolResult> {
-  const label = locationLabel(location);
-  try {
-    const result = await store.delete(proposal.name);
-    if (!result.ok) {
-      const text = `Not deleted from ${label}. ${result.message}`;
-      return {
-        content: [{ type: "text", text }],
-        details: { ok: false, location, name: proposal.name, message: result.message },
-        isError: true,
-      };
-    }
-    const deleted = result.value.deleted;
-    await options.provenance?.remove({ dir: store.dir, name: deleted.name });
-    let logNote = "";
-    if (options.changeLog !== undefined) {
-      try {
-        await options.changeLog.append({
-          ...changeOriginFor(location),
-          operation: "delete",
-          oldContent: deleted.body,
-          newContent: null,
-          oldCategory: deleted.type,
-          newCategory: null,
-          name: deleted.name,
-          oldDescription: deleted.description ?? null,
-          newDescription: null,
-          storePath: store.dir,
-        });
-      } catch {
-        logNote = " The change log could not be written.";
-      }
-    }
-    await options.usage?.deleteEntry(store.dir, deleted.name);
-    const message = `Deleted from ${label}: ${deleted.name}. Index usage ${result.value.indexUsage} / ${store.indexLimit} characters. This change takes effect in a new session or after compaction.${logNote}`;
-    await options.onChanged?.(options.ctx).catch(() => {});
+  const outcome = await deleteEntry(store, location, proposal.name, {
+    ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+    ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+    ...(options.usage === undefined ? {} : { usage: options.usage }),
+    onChanged: async () => {
+      await options.onChanged?.(options.ctx);
+    },
+  });
+  if (!outcome.ok) {
     return {
-      content: [{ type: "text", text: message }],
+      content: [{ type: "text", text: outcome.message }],
       details: {
-        ok: true,
+        ok: false,
         location,
-        name: deleted.name,
-        action: "deleted",
-        message,
-        usage: result.value.indexUsage,
+        name: proposal.name,
+        message: outcome.message,
+        ...(outcome.candidates === undefined ? {} : { candidates: [...outcome.candidates] }),
       },
-    };
-  } catch (error) {
-    const message = `Unexpected error while deleting memory: ${String(error)}`;
-    return {
-      content: [{ type: "text", text: message }],
-      details: { ok: false, location, name: proposal.name, message },
       isError: true,
     };
   }
+  return {
+    content: [{ type: "text", text: outcome.message }],
+    details: {
+      ok: true,
+      location,
+      name: outcome.deleted.name,
+      action: "deleted",
+      message: outcome.message,
+      usage: outcome.indexUsage,
+    },
+  };
 }
 
 /** Read every defined shared domain, active or not, with its counts, budget and detector state. */
@@ -427,7 +362,7 @@ async function readDreamLibraries(
         effectiveProvenance(provenanceState, keyFor, library.store.dir, entry.name) ?? "capture";
       return {
         location: library.location,
-        label: libraryLabel(library.location),
+        label: describeLocation(library.location),
         name: entry.name,
         description: entry.description ?? "",
         category: entry.type,
@@ -443,7 +378,7 @@ async function readDreamLibraries(
     });
     libraries.push({
       location: library.location,
-      label: libraryLabel(library.location),
+      label: describeLocation(library.location),
       indexUsage: state.indexUsage,
       indexLimit: library.store.indexLimit,
       entries,
@@ -470,7 +405,7 @@ export async function executeProvisionalCandidate(
             : (candidate.domain ?? "self");
       const resolved = await options.domainStores.resolve(options.ctx, location);
       if (!resolved.ok) {
-        const text = `Cannot resolve memory library ${locationLabel(location)}: ${resolved.message}`;
+        const text = `Cannot resolve memory library ${describeLocation(location)}: ${resolved.message}`;
         return {
           value: {
             content: [{ type: "text", text }],

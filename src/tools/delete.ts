@@ -10,7 +10,7 @@ import { Type } from "typebox";
 import type { ChangeLog } from "../changes.js";
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { deleteEntryFromStore, describeLocation } from "../entry-delete.js";
+import { deleteEntry, describeLocation } from "../entry-write.js";
 import { resolveLocation } from "../location.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
@@ -177,15 +177,12 @@ export function createDeleteTool(options: DeleteToolOptions): ToolDefinition {
       }
 
       const perform = async (): Promise<DeleteResult> => {
-        const outcome = await deleteEntryFromStore({
-          store: resolved.value.store,
-          location,
-          needle,
+        const outcome = await deleteEntry(resolved.value.store, location, needle, {
           ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
           ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
           ...(options.usage === undefined ? {} : { usage: options.usage }),
           onChanged: async () => {
-            await options.onChanged?.(ctx).catch(() => {});
+            await options.onChanged?.(ctx);
           },
         });
         if (!outcome.ok) return failure(location, outcome.message, outcome.candidates);
