@@ -5,10 +5,10 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { atomicWrite } from "./file-lock.js";
+import { acquireOwnerLock, atomicWrite } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
 export type ProvisionalStatus = "pending" | "refused";
@@ -75,10 +75,6 @@ const CANDIDATE_LOCK_TIMEOUT_MS = 5_000;
 const CANDIDATE_LOCK_STALE_MS = 30_000;
 const CANDIDATE_LOCK_RETRY_MS = 10;
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function isCandidate(value: unknown): value is ProvisionalCandidate {
   if (value === null || typeof value !== "object") return false;
   const shape = value as Record<string, unknown>;
@@ -126,73 +122,25 @@ export class ProvisionalStore {
     return `${this.pathFor(projectKey, id)}.lock`;
   }
 
-  private async clearStaleCandidateLock(lockPath: string): Promise<boolean> {
-    try {
-      const before = await readFile(lockPath, "utf8");
-      const info = await stat(lockPath);
-      if (Date.now() - info.mtimeMs <= CANDIDATE_LOCK_STALE_MS) return false;
-      const quarantine = `${lockPath}.stale-${randomUUID()}`;
-      await rename(lockPath, quarantine);
-      const moved = await readFile(quarantine, "utf8").catch(() => undefined);
-      if (moved !== undefined && moved !== before) {
-        await rename(quarantine, lockPath).catch(() => undefined);
-        return false;
-      }
-      await rm(quarantine, { force: true });
-      return true;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT";
-    }
-  }
-
-  private async acquireCandidateLock(
-    projectKey: string,
-    id: string,
-  ): Promise<{ lockPath: string; token: string }> {
-    await mkdir(this.activeDir(projectKey), { recursive: true });
-    const lockPath = this.lockPathFor(projectKey, id);
-    const token = randomUUID();
-    const payload = `${JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() })}\n`;
-    const deadline = Date.now() + CANDIDATE_LOCK_TIMEOUT_MS;
-    for (;;) {
-      try {
-        await writeFile(lockPath, payload, { encoding: "utf8", flag: "wx" });
-        return { lockPath, token };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        if (await this.clearStaleCandidateLock(lockPath)) continue;
-        if (Date.now() >= deadline)
-          throw new Error(`Provisional candidate ${id} is busy; try again.`);
-        await delay(CANDIDATE_LOCK_RETRY_MS);
-      }
-    }
-  }
-
-  private async releaseCandidateLock(lockPath: string, token: string): Promise<void> {
-    try {
-      const parsed: unknown = JSON.parse(await readFile(lockPath, "utf8"));
-      if (
-        typeof parsed === "object" &&
-        parsed !== null &&
-        (parsed as { token?: unknown }).token === token
-      ) {
-        await rm(lockPath, { force: true });
-      }
-    } catch {
-      // The lock was already removed or replaced.
-    }
-  }
-
   private async withCandidateLock<T>(
     projectKey: string,
     id: string,
     work: () => Promise<T>,
   ): Promise<T> {
-    const { lockPath, token } = await this.acquireCandidateLock(projectKey, id);
+    const lockPath = this.lockPathFor(projectKey, id);
+    await mkdir(this.activeDir(projectKey), { recursive: true });
+    const lock = await acquireOwnerLock(lockPath, {
+      kind: "file",
+      staleMs: CANDIDATE_LOCK_STALE_MS,
+      waitMs: CANDIDATE_LOCK_TIMEOUT_MS,
+      retryMs: CANDIDATE_LOCK_RETRY_MS,
+      longLived: false,
+      onTimeout: () => new Error(`Provisional candidate ${id} is busy; try again.`),
+    });
     try {
       return await work();
     } finally {
-      await this.releaseCandidateLock(lockPath, token);
+      await lock.release();
     }
   }
 

@@ -1,5 +1,7 @@
 # ADR-0065 — One write path and owner-token locks
 
+> The deferred capture and provisional lock merge is amended by ADR-0080: both stores now call `acquireOwnerLock()` in `src/file-lock.ts`. The `dream-coordinator` lease stays separate.
+
 ## Background
 
 Two data-loss paths remained after the phase-1 hooks landed. First, overwrite writes were split between direct `writeFile` calls and thirteen hand-rolled temporary-file-plus-rename helpers. A direct `writeFile` that fails midway can leave a truncated file where a complete one used to be; the stores then report that file as invalid instead of keeping the previous version. Second, both lock primitives judged a lock only by its age and removed it unconditionally in `finally`. A waiter that took over a stale lock could therefore have its own lock deleted by the original holder when that holder finished, and a holder that stayed inside a critical section longer than the stale window lost the lock to the next waiter even though it was still alive.

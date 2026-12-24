@@ -5,12 +5,14 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  acquireOwnerLock,
   atomicWrite,
+  type OwnerLockHandle,
   reclaimStaleLock,
   renameWithRetry,
   withFileLock,
@@ -408,6 +410,145 @@ describe("withFileLock owner token", () => {
         withFileLock(lockPath, async () => "ran", { staleMs: 60_000, timeoutMs: 80 }),
       ).rejects.toThrow("Timed out waiting for file lock");
       expect(await readFile(join(lockPath, "owner.json"), "utf8")).toBe("other-process\n");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("acquireOwnerLock", () => {
+  it("takes over a stale lock and writes the caller's payload fields", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "dream.lock");
+      await writeFile(
+        lockPath,
+        JSON.stringify({
+          v: 2,
+          token: "dead",
+          pid: 1,
+          hostname: "old-host",
+          sessionId: "old-session",
+          startedAt: new Date().toISOString(),
+        }),
+        "utf8",
+      );
+      const past = new Date(Date.now() - 60_000);
+      await utimes(lockPath, past, past);
+      const handle = await acquireOwnerLock(lockPath, {
+        staleMs: 50,
+        heartbeatMs: 10,
+        longLived: true,
+        payload: (token) =>
+          JSON.stringify({
+            v: 2,
+            token,
+            pid: process.pid,
+            hostname: "new-host",
+            sessionId: "new-session",
+            startedAt: new Date().toISOString(),
+          }),
+      });
+      expect(await handle.verify()).toBe(true);
+      const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
+      expect(parsed).toMatchObject({
+        v: 2,
+        pid: process.pid,
+        hostname: "new-host",
+        sessionId: "new-session",
+      });
+      expect(parsed.token).not.toBe("dead");
+      await handle.release();
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("verify turns false after takeover and release keeps the new owner's lock", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      const first = await acquireOwnerLock(lockPath, {
+        staleMs: 60_000,
+        heartbeatMs: 60_000,
+      });
+      expect(await first.verify()).toBe(true);
+      const past = new Date(Date.now() - 120_000);
+      await utimes(lockPath, past, past);
+      const second = await acquireOwnerLock(lockPath, {
+        staleMs: 50,
+        heartbeatMs: 60_000,
+      });
+      const secondToken = await tokenAt(lockPath);
+      expect(await second.verify()).toBe(true);
+      expect(await first.verify()).toBe(false);
+      await first.release();
+      expect(await tokenAt(lockPath)).toBe(secondToken);
+      expect(await second.verify()).toBe(true);
+      await second.release();
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("writes default payload fields and releases its own lock once", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      const handle = await acquireOwnerLock(lockPath, { staleMs: 60_000, longLived: false });
+      const parsed = JSON.parse(await readFile(lockPath, "utf8")) as Record<string, unknown>;
+      expect(parsed).toMatchObject({ pid: process.pid });
+      expect(typeof parsed.token).toBe("string");
+      expect(typeof parsed.createdAt).toBe("string");
+      await handle.release();
+      await expect(stat(lockPath)).rejects.toMatchObject({ code: "ENOENT" });
+      await handle.release();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("lets only one waiter take over a stale lock and leaves no quarantine file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "entries.lock");
+      await writeFile(lockPath, '{"token":"dead"}\n', "utf8");
+      const past = new Date(Date.now() - 60_000);
+      await utimes(lockPath, past, past);
+      const results = await Promise.allSettled([
+        acquireOwnerLock(lockPath, { staleMs: 50, waitMs: 0 }),
+        acquireOwnerLock(lockPath, { staleMs: 50, waitMs: 0 }),
+      ]);
+      const handles = results
+        .filter(
+          (result): result is PromiseFulfilledResult<OwnerLockHandle> =>
+            result.status === "fulfilled",
+        )
+        .map((result) => result.value);
+      expect(handles).toHaveLength(1);
+      const winner = handles[0];
+      if (winner === undefined) return;
+      expect(await winner.verify()).toBe(true);
+      expect(await readdir(root)).toEqual(["entries.lock"]);
+      await winner.release();
+      expect(await readdir(root)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("does not refresh a short-lived lease", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-owner-"));
+    try {
+      const lockPath = join(root, "candidate.lock");
+      const handle = await acquireOwnerLock(lockPath, { staleMs: 50, longLived: false });
+      const old = new Date(Date.now() - 60_000);
+      await utimes(lockPath, old, old);
+      await sleep(30);
+      expect((await stat(lockPath)).mtimeMs).toBeLessThanOrEqual(old.getTime());
+      await handle.release();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
