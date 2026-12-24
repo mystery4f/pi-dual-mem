@@ -8,7 +8,6 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BundleStore } from "../../src/bundle-store.js";
 import { CaptureStore } from "../../src/capture-store.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig, resolveConfig } from "../../src/config.js";
@@ -20,7 +19,6 @@ import { DreamManualRequestStore, DreamProjectStateStore } from "../../src/dream
 import { PendingWrites } from "../../src/pending.js";
 import { encodeProjectKey } from "../../src/project-key.js";
 import { ProvenanceStore } from "../../src/provenance.js";
-import { ProvisionalStore } from "../../src/provisional-store.js";
 import { QuarantineStore } from "../../src/quarantine.js";
 import { ReviewStore } from "../../src/review-store.js";
 import { UsageStore } from "../../src/usage.js";
@@ -39,7 +37,6 @@ async function setup(userConfig: Record<string, unknown> = {}) {
   const config = resolveConfig({ dataDir, ...userConfig });
   const projectKey = "project-a";
   const reviewStore = new ReviewStore(dataDir);
-  const bundleStore = new BundleStore(dataDir);
   const options = {
     config,
     projectKey,
@@ -49,8 +46,6 @@ async function setup(userConfig: Record<string, unknown> = {}) {
     quarantine: new QuarantineStore(dataDir),
     pendingWrites: new PendingWrites(),
     reviewStore,
-    provisionalStore: new ProvisionalStore(dataDir),
-    bundleStore,
     captureStore: new CaptureStore(dataDir),
     coordinatorStore: new DreamCoordinatorStore(dataDir),
     projectStateStore: new DreamProjectStateStore(dataDir),
@@ -58,7 +53,7 @@ async function setup(userConfig: Record<string, unknown> = {}) {
     scheduleStore: new NightlyScheduleStore(dataDir),
     sessionEndStore: new SessionEndDreamStateStore(dataDir),
   };
-  return { root, dataDir, projectKey, options, reviewStore, bundleStore };
+  return { root, dataDir, projectKey, options, reviewStore };
 }
 
 async function write(path: string, text: string): Promise<void> {
@@ -146,9 +141,9 @@ describe("runDoctor", () => {
   });
 
   it("reports FAIL findings for invalid entries and unreadable journals", async () => {
-    const { dataDir, options, bundleStore, projectKey } = await setup();
+    const { dataDir, options, reviewStore, projectKey } = await setup();
     await write(join(dataDir, "global", "entries", "broken.md"), "not frontmatter\n");
-    await write(join(bundleStore.journalDir(projectKey), "tx-1.json"), "not json");
+    await write(join(reviewStore.journalDir(projectKey), "tx-1.json"), "not json");
 
     const report = await runDoctor(options);
     expect(report.ok).toBe(false);
@@ -173,6 +168,7 @@ describe("runDoctor", () => {
     const brokenReview = join(pendingDir, "broken.json");
     const activeDir = join(dataDir, "provisional", encodeProjectKey(projectKey), "active");
     const brokenProvisional = join(activeDir, "broken.json");
+    await write(brokenProvisional, "{oops");
     const report = await runDoctor({
       ...options,
       usage: {
@@ -200,19 +196,14 @@ describe("runDoctor", () => {
       reviewStore: {
         pendingDir: () => pendingDir,
         historyDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "history"),
+        journalDir: () => join(dataDir, "transactions", encodeProjectKey(projectKey)),
+        listJournalPaths: async () => [],
         listDetailed: async () => ({
           pending: [],
           history: [],
           invalid: [{ path: brokenReview, reason: "Invalid JSON" }],
         }),
       } as unknown as ReviewStore,
-      provisionalStore: {
-        activeDir: () => activeDir,
-        listDetailed: async () => ({
-          candidates: [],
-          invalid: [{ path: brokenProvisional, reason: "Invalid JSON" }],
-        }),
-      } as unknown as ProvisionalStore,
     });
     const sidecars = report.findings.filter((finding) => finding.check === "sidecars");
     expect(sidecars.map((finding) => [finding.status, finding.message])).toEqual([
@@ -266,12 +257,10 @@ describe("runDoctor", () => {
       reviewStore: {
         pendingDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "pending"),
         historyDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "history"),
+        journalDir: () => join(dataDir, "transactions", encodeProjectKey(projectKey)),
+        listJournalPaths: async () => [],
         listDetailed: async () => ({ pending: [], history: [], invalid: [] }),
       } as unknown as ReviewStore,
-      provisionalStore: {
-        activeDir: () => join(dataDir, "provisional", encodeProjectKey(projectKey), "active"),
-        listDetailed: async () => ({ candidates: [], invalid: [] }),
-      } as unknown as ProvisionalStore,
     });
     const sidecars = report.findings.find((finding) => finding.check === "sidecars");
     expect(sidecars).toMatchObject({
@@ -288,11 +277,11 @@ describe("runDoctor", () => {
   });
 
   it("never writes to the data directory", async () => {
-    const { dataDir, options, reviewStore, bundleStore, projectKey } = await setup();
+    const { dataDir, options, reviewStore, projectKey } = await setup();
     await write(join(dataDir, "usage.json"), "{not json");
     await write(join(dataDir, "global", "entries", "broken.md"), "not frontmatter\n");
     await write(join(reviewStore.pendingDir(projectKey), "broken.json"), "{oops");
-    await write(join(bundleStore.journalDir(projectKey), "tx-1.json"), "not json");
+    await write(join(reviewStore.journalDir(projectKey), "tx-1.json"), "not json");
     const before = await snapshotData(dataDir);
 
     await runDoctor(options);

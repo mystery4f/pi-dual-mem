@@ -6,7 +6,6 @@ import type {
   ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { BundleStore } from "./bundle-store.js";
 import {
   CaptureObserver,
   type CaptureObserverContext,
@@ -50,7 +49,6 @@ import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 import { PendingWrites } from "./pending.js";
 import { PendingReviewService } from "./pending-review.js";
 import { ProvenanceStore } from "./provenance.js";
-import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
 import {
   buildRecall,
@@ -128,8 +126,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const provenance = new ProvenanceStore(config.dataDir);
   const quarantine = new QuarantineStore(config.dataDir);
   const captureStore = new CaptureStore(config.dataDir);
-  const provisionalStore = new ProvisionalStore(config.dataDir);
-  const bundleStore = new BundleStore(config.dataDir);
   const reviewStore = new ReviewStore(config.dataDir);
   const coordinatorStore = new DreamCoordinatorStore(config.dataDir);
   const projectStateStore = new DreamProjectStateStore(config.dataDir);
@@ -196,8 +192,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     provenance.configure(next.dataDir);
     quarantine.configure(next.dataDir);
     captureStore.configure(next.dataDir);
-    provisionalStore.configure(next.dataDir);
-    bundleStore.configure(next.dataDir);
     reviewStore.configure(next.dataDir);
     nightlyStore.configure(next.dataDir);
     coordinatorStore.configure(next.dataDir);
@@ -282,7 +276,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       captureStore
         .counts(project.projectKey, activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW)
         .catch(() => undefined),
-      provisionalStore.counts(project.projectKey).catch(() => undefined),
+      reviewStore.candidateCounts(project.projectKey).catch(() => undefined),
     ]);
     if (captures === undefined || provisional === undefined) return undefined;
     return {
@@ -409,8 +403,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
   const pendingReview = new PendingReviewService({
     pendingWrites,
-    provisionalStore,
-    bundleStore,
     reviewStore,
     quarantine,
     domainStores,
@@ -523,7 +515,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     sharedState,
     projectStateStore,
     captureStore,
-    provisionalStore,
+    reviewStore,
     pendingWrites,
     changeLog,
     provenance,
@@ -941,9 +933,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     snapshots,
     changeLog,
     pendingWrites,
-    bundleStore,
     reviewStore,
-    provisionalStore,
     captureStore,
     coordinatorStore,
     projectStateStore,

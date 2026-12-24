@@ -43,8 +43,6 @@ export async function runDoctorCommand(
     quarantine: options.quarantine,
     pendingWrites: options.pendingWrites,
     reviewStore: options.reviewStore,
-    provisionalStore: options.provisionalStore,
-    bundleStore: options.bundleStore,
     captureStore: options.captureStore,
     coordinatorStore: options.coordinatorStore,
     projectStateStore: options.projectStateStore,

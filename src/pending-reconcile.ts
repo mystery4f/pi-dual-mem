@@ -1,7 +1,7 @@
 /**
- * Build shared pending view items from authoritative provisional candidates.
- * The returned item's execute and reject closures act on the candidate id under
- * the provisional store's per-candidate lock, so a stale view never writes twice.
+ * Build shared pending view items from canonical pending dream candidates.
+ * The returned item's execute and reject closures act on the canonical review
+ * item, so a stale view never writes twice.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -12,7 +12,8 @@ import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import { describeLocation } from "./entry-write.js";
 import { type PendingToolResult, type PendingWrite, PendingWriteStaleError } from "./pending.js";
 import type { ProvenanceStore } from "./provenance.js";
-import type { ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
+import type { ProvisionalCandidate } from "./provisional-store.js";
+import type { RejectionInput, ReviewStore } from "./review-store.js";
 import type { UsageStore } from "./usage.js";
 
 export interface ProvisionalCandidateExecutionOptions {
@@ -29,7 +30,7 @@ export type ProvisionalCandidateExecutor = (
   projectKey: string,
   candidateId: string,
   options: ProvisionalCandidateExecutionOptions,
-  provisionalStore: ProvisionalStore,
+  reviewStore: ReviewStore,
 ) => Promise<PendingToolResult>;
 
 export interface SharedPendingDeps {
@@ -40,7 +41,7 @@ export interface SharedPendingDeps {
   readonly provenance?: ProvenanceStore;
   readonly usage?: UsageStore;
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
-  readonly provisionalStore: ProvisionalStore;
+  readonly reviewStore: ReviewStore;
   readonly executeProvisionalCandidate: ProvisionalCandidateExecutor;
 }
 
@@ -87,11 +88,23 @@ export function createSharedPendingWrite(
           usage: deps.usage,
           onChanged: deps.onChanged,
         },
-        deps.provisionalStore,
+        deps.reviewStore,
       ),
-    onReject: async () => {
-      const refused = await deps.provisionalStore.markRefused(candidate.projectKey, candidate.id);
-      if (refused === undefined) throw new PendingWriteStaleError(candidate.id);
+    onReject: async (rejection?: RejectionInput) => {
+      const note = rejection?.note?.trim();
+      const recorded = await deps.reviewStore.recordDecision(candidate.projectKey, candidate.id, {
+        outcome: "rejected",
+        ...(rejection?.code === undefined ? {} : { code: rejection.code }),
+        ...(note === undefined || note === "" ? {} : { note }),
+        at: new Date().toISOString(),
+        by: "user",
+      });
+      if (!recorded.ok) {
+        if (recorded.code === "E_STALE" || recorded.code === "E_NO_BUNDLE") {
+          throw new PendingWriteStaleError(candidate.id);
+        }
+        throw new Error(recorded.message);
+      }
       await deps.onChanged?.(deps.ctx).catch(() => undefined);
     },
   };

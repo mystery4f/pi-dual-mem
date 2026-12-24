@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import type { BundleStore, ProposalBundle } from "./bundle-store.js";
+import type { ProposalBundle } from "./bundle-store.js";
 import {
   type PendingBundleState,
   type PendingMeta,
@@ -14,8 +14,8 @@ import {
   pendingBundleQueueItems,
   pendingQueueMeta,
 } from "./pending-queue.js";
-import type { ProvisionalStore } from "./provisional-store.js";
 import type { QuarantineStore } from "./quarantine.js";
+import { ReviewStore } from "./review-store.js";
 import type { MemoryFailure } from "./store.js";
 
 export type { PendingBundleState, PendingMeta } from "./pending-queue.js";
@@ -45,8 +45,7 @@ export interface PendingBundleListing {
 export interface PendingBundleReviewInput {
   readonly projectKey: string;
   readonly dataDir?: string;
-  readonly bundleStore?: BundleStore;
-  readonly provisionalStore?: ProvisionalStore;
+  readonly reviewStore?: ReviewStore;
   readonly quarantine?: QuarantineStore;
 }
 
@@ -71,7 +70,7 @@ export function bundleFailureState(failure: MemoryFailure): PendingBundleState {
 
 function dataDirFor(input: PendingBundleReviewInput): string | undefined {
   if (input.dataDir !== undefined) return input.dataDir;
-  const store = input.bundleStore as { dataRoot?: () => string } | undefined;
+  const store = input.reviewStore as { dataRoot?: () => string } | undefined;
   return typeof store?.dataRoot === "function" ? store.dataRoot() : undefined;
 }
 
@@ -97,14 +96,20 @@ export async function loadPendingBundleReview(
   input: PendingBundleReviewInput,
 ): Promise<PendingBundleListing> {
   const dataDir = dataDirFor(input);
+  const reviewStore =
+    input.reviewStore ?? (dataDir === undefined ? undefined : new ReviewStore(dataDir));
+  let reviewItems: readonly import("./review-store.js").ReviewItem[] | undefined;
+  if (reviewStore !== undefined) {
+    const listing = await reviewStore.listDetailed(input.projectKey, { readOnly: true });
+    reviewItems = [...listing.pending, ...listing.history];
+  }
   const queue = new PendingQueue({
     ...(dataDir === undefined ? {} : { dataDir }),
-    ...(input.bundleStore === undefined ? {} : { bundleStore: input.bundleStore }),
-    ...(input.provisionalStore === undefined ? {} : { provisionalStore: input.provisionalStore }),
     ...(input.quarantine === undefined ? {} : { quarantine: input.quarantine }),
-    readLegacySources: false,
   });
-  const read = await queue.read(input.projectKey);
+  const read = await queue.read(input.projectKey, {
+    ...(reviewItems === undefined ? {} : { reviewItems }),
+  });
   return {
     entries: pendingBundleEntriesFromQueue(read.items),
     meta: pendingQueueMeta(read.summary),

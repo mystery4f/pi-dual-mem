@@ -21,11 +21,11 @@ import {
 } from "../../src/pending.js";
 import { createSharedPendingWrite } from "../../src/pending-reconcile.js";
 import { readPendingSummary } from "../../src/pending-review.js";
-import {
-  type ProvisionalCandidate,
-  type ProvisionalCandidateProposal,
-  ProvisionalStore,
+import type {
+  ProvisionalCandidate,
+  ProvisionalCandidateProposal,
 } from "../../src/provisional-store.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
@@ -57,14 +57,14 @@ async function setup() {
   roots.push(root);
   const dataDir = join(root, "data");
   const captureStore = new CaptureStore(dataDir);
-  const provisionalStore = new ProvisionalStore(dataDir);
+  const reviewStore = new ReviewStore(dataDir);
   const pendingWrites = new PendingWrites();
   const ctx = createFakeContext({ cwd: root, sessionId: "dream-concurrency" });
   return {
     root,
     dataDir,
     captureStore,
-    provisionalStore,
+    reviewStore,
     pendingWrites,
     ctx,
     config: resolveConfig({ dataDir }),
@@ -106,22 +106,26 @@ class GatedScanCaptureStore extends CaptureStore {
   }
 }
 
-class RefusingSaveProvisionalStore extends ProvisionalStore {
-  override async save(
+class RefusingSaveReviewStore extends ReviewStore {
+  override async saveCandidate(
     projectKey: string,
     candidate: ProvisionalCandidateProposal,
     scan?: ProvisionalCandidate["scan"],
   ): Promise<ProvisionalCandidate> {
-    const first = await super.save(projectKey, candidate, scan);
-    await super.markRefused(projectKey, first.id);
-    return super.save(projectKey, candidate, scan);
+    const first = await super.saveCandidate(projectKey, candidate, scan);
+    await super.recordDecision(projectKey, first.id, {
+      outcome: "rejected",
+      at: new Date().toISOString(),
+      by: "user",
+    });
+    return super.saveCandidate(projectKey, candidate, scan);
   }
 }
 
 describe("dream concurrency", () => {
   it("skips a proposal confirmed while the model is waiting", async () => {
-    const { root, captureStore, provisionalStore, pendingWrites, ctx, config } = await setup();
-    const saved = await provisionalStore.save(PROJECT_KEY, proposal);
+    const { root, captureStore, reviewStore, pendingWrites, ctx, config } = await setup();
+    const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const entered = deferred();
     const gate = deferred();
     const dream = runDream({
@@ -131,7 +135,7 @@ describe("dream concurrency", () => {
       projectRoot: root,
       domainStores,
       captureStore,
-      provisionalStore,
+      reviewStore,
       pendingWrites,
       executor: {
         async run() {
@@ -145,25 +149,25 @@ describe("dream concurrency", () => {
       onNotice: () => undefined,
     });
     await entered.promise;
-    const confirmed = await provisionalStore.withPendingCandidate(
-      PROJECT_KEY,
-      saved.id,
-      async () => ({ value: "confirmed", archive: true }),
-    );
-    expect(confirmed).toEqual({ ok: true, value: "confirmed" });
+    const confirmed = await reviewStore.recordDecision(PROJECT_KEY, saved.id, {
+      outcome: "confirmed",
+      at: new Date().toISOString(),
+      by: "user",
+    });
+    expect(confirmed.ok).toBe(true);
     gate.resolve();
     const report = await dream;
 
     expect(report.ok).toBe(true);
     expect(report.queued).toBe(0);
     expect(report.skipped).toBe(1);
-    expect(await provisionalStore.listActive(PROJECT_KEY)).toEqual([]);
+    expect(await reviewStore.listCandidates(PROJECT_KEY)).toEqual([]);
     expect(pendingWrites.list()).toEqual([]);
   });
 
   it("counts a refused-collision when a candidate is rejected while the model is waiting", async () => {
-    const { root, captureStore, provisionalStore, pendingWrites, ctx, config } = await setup();
-    const saved = await provisionalStore.save(PROJECT_KEY, proposal);
+    const { root, captureStore, reviewStore, pendingWrites, ctx, config } = await setup();
+    const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const entered = deferred();
     const gate = deferred();
     const dream = runDream({
@@ -173,7 +177,7 @@ describe("dream concurrency", () => {
       projectRoot: root,
       domainStores,
       captureStore,
-      provisionalStore,
+      reviewStore,
       pendingWrites,
       executor: {
         async run() {
@@ -187,24 +191,28 @@ describe("dream concurrency", () => {
       onNotice: () => undefined,
     });
     await entered.promise;
-    const refused = await provisionalStore.markRefused(PROJECT_KEY, saved.id);
-    expect(refused?.status).toBe("refused");
+    const refused = await reviewStore.recordDecision(PROJECT_KEY, saved.id, {
+      outcome: "rejected",
+      at: new Date().toISOString(),
+      by: "user",
+    });
+    expect(refused.ok).toBe(true);
     gate.resolve();
     const report = await dream;
 
     expect(report.ok).toBe(true);
     expect(report.queued).toBe(0);
     expect(report.refusedCollision).toBe(1);
-    expect((await provisionalStore.listActive(PROJECT_KEY)).map((item) => item.status)).toEqual([
+    expect((await reviewStore.listCandidates(PROJECT_KEY)).map((item) => item.status)).toEqual([
       "refused",
     ]);
     expect(pendingWrites.list()).toEqual([]);
   });
 
   it("skips a proposal confirmed while the capture scan is running", async () => {
-    const { root, dataDir, provisionalStore, pendingWrites, ctx, config } = await setup();
+    const { root, dataDir, reviewStore, pendingWrites, ctx, config } = await setup();
     const captureStore = new GatedScanCaptureStore(dataDir);
-    const saved = await provisionalStore.save(PROJECT_KEY, proposal);
+    const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const dream = runDream({
       ctx,
       config,
@@ -212,7 +220,7 @@ describe("dream concurrency", () => {
       projectRoot: root,
       domainStores,
       captureStore,
-      provisionalStore,
+      reviewStore,
       pendingWrites,
       executor: {
         async run() {
@@ -224,25 +232,25 @@ describe("dream concurrency", () => {
       onNotice: () => undefined,
     });
     await captureStore.scanStarted;
-    const confirmed = await provisionalStore.withPendingCandidate(
-      PROJECT_KEY,
-      saved.id,
-      async () => ({ value: "confirmed", archive: true }),
-    );
-    expect(confirmed).toEqual({ ok: true, value: "confirmed" });
+    const confirmed = await reviewStore.recordDecision(PROJECT_KEY, saved.id, {
+      outcome: "confirmed",
+      at: new Date().toISOString(),
+      by: "user",
+    });
+    expect(confirmed.ok).toBe(true);
     captureStore.release();
     const report = await dream;
 
     expect(report.ok).toBe(true);
     expect(report.queued).toBe(0);
     expect(report.skipped).toBe(1);
-    expect(await provisionalStore.listActive(PROJECT_KEY)).toEqual([]);
+    expect(await reviewStore.listCandidates(PROJECT_KEY)).toEqual([]);
     expect(pendingWrites.list()).toEqual([]);
   });
 
   it("does not queue a candidate that became refused before the save completed", async () => {
     const { root, dataDir, captureStore, pendingWrites, ctx, config } = await setup();
-    const provisionalStore = new RefusingSaveProvisionalStore(dataDir);
+    const reviewStore = new RefusingSaveReviewStore(dataDir);
     const report = await runDream({
       ctx,
       config,
@@ -250,7 +258,7 @@ describe("dream concurrency", () => {
       projectRoot: root,
       domainStores,
       captureStore,
-      provisionalStore,
+      reviewStore,
       pendingWrites,
       executor: {
         async run() {
@@ -265,7 +273,7 @@ describe("dream concurrency", () => {
     expect(report.ok).toBe(true);
     expect(report.queued).toBe(0);
     expect(report.refusedCollision).toBe(1);
-    expect((await provisionalStore.listActive(PROJECT_KEY)).map((item) => item.status)).toEqual([
+    expect((await reviewStore.listCandidates(PROJECT_KEY)).map((item) => item.status)).toEqual([
       "refused",
     ]);
     expect(pendingWrites.list()).toEqual([]);
@@ -274,7 +282,7 @@ describe("dream concurrency", () => {
 
 function makeSharedSession(args: {
   root: string;
-  provisionalStore: ProvisionalStore;
+  reviewStore: ReviewStore;
   pendingWrites: PendingWrites;
   ctx: ReturnType<typeof createFakeContext>;
   config: ReturnType<typeof resolveConfig>;
@@ -289,7 +297,7 @@ function makeSharedSession(args: {
     resolve: async () => ({ ok: true as const, value: { store } }),
   } as unknown as DomainStores;
   const reconcile = () =>
-    reconcileSharedPending(args.provisionalStore, PROJECT_KEY, args.pendingWrites, (candidate) =>
+    reconcileSharedPending(args.reviewStore, PROJECT_KEY, args.pendingWrites, (candidate) =>
       createSharedPendingWrite(candidate, {
         ctx: args.ctx,
         getConfig: () => args.config,
@@ -297,7 +305,7 @@ function makeSharedSession(args: {
         onChanged: async () => {
           changed += 1;
         },
-        provisionalStore: args.provisionalStore,
+        reviewStore: args.reviewStore,
         executeProvisionalCandidate,
       }),
     );
@@ -306,9 +314,9 @@ function makeSharedSession(args: {
 
 describe("multi-session pending reconciliation", () => {
   it("shares pending candidates across sessions and removes items handled elsewhere", async () => {
-    const { root, provisionalStore, config } = await setup();
-    const first = await provisionalStore.save(PROJECT_KEY, proposal);
-    const second = await provisionalStore.save(PROJECT_KEY, {
+    const { root, reviewStore, config } = await setup();
+    const first = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
+    const second = await reviewStore.saveCandidate(PROJECT_KEY, {
       ...proposal,
       name: "second-note",
       description: "second candidate",
@@ -319,14 +327,14 @@ describe("multi-session pending reconciliation", () => {
     const ctxB = createFakeContext({ cwd: root, sessionId: "session-b" });
     const sessionA = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites: pendingA,
       ctx: ctxA,
       config,
     });
     const sessionB = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites: pendingB,
       ctx: ctxB,
       config,
@@ -372,14 +380,14 @@ describe("multi-session pending reconciliation", () => {
       local: 1,
     });
     expect(
-      (await provisionalStore.listActive(PROJECT_KEY)).map((candidate) => candidate.status),
+      (await reviewStore.listCandidates(PROJECT_KEY)).map((candidate) => candidate.status),
     ).toEqual(["refused"]);
   });
 
   it("reports stale confirm and reject actions without re-adding the shared item", async () => {
-    const { root, provisionalStore, config } = await setup();
-    const first = await provisionalStore.save(PROJECT_KEY, proposal);
-    const second = await provisionalStore.save(PROJECT_KEY, {
+    const { root, reviewStore, config } = await setup();
+    const first = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
+    const second = await reviewStore.saveCandidate(PROJECT_KEY, {
       ...proposal,
       name: "reject-me",
       description: "second candidate",
@@ -388,7 +396,7 @@ describe("multi-session pending reconciliation", () => {
     const pendingB = new PendingWrites();
     const sessionA = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites: pendingA,
       ctx: createFakeContext({ cwd: root, sessionId: "session-a" }),
       config,
@@ -396,7 +404,7 @@ describe("multi-session pending reconciliation", () => {
     const ctxB = createFakeContext({ cwd: root, sessionId: "session-b" });
     const sessionB = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites: pendingB,
       ctx: ctxB,
       config,
@@ -421,20 +429,20 @@ describe("multi-session pending reconciliation", () => {
   });
 
   it("only one concurrent confirm or reject wins and both sessions converge", async () => {
-    const { root, provisionalStore, config } = await setup();
-    const saved = await provisionalStore.save(PROJECT_KEY, proposal);
+    const { root, reviewStore, config } = await setup();
+    const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const pendingA = new PendingWrites();
     const pendingB = new PendingWrites();
     const sessionA = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites: pendingA,
       ctx: createFakeContext({ cwd: root, sessionId: "session-a" }),
       config,
     });
     const sessionB = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites: pendingB,
       ctx: createFakeContext({ cwd: root, sessionId: "session-b" }),
       config,
@@ -478,8 +486,8 @@ describe("multi-session pending reconciliation", () => {
   });
 
   it("keeps the shared view and merged counts when the authoritative pool read fails", async () => {
-    const { root, provisionalStore, config } = await setup();
-    await provisionalStore.save(PROJECT_KEY, proposal);
+    const { root, reviewStore, config } = await setup();
+    await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const pendingWrites = new PendingWrites();
     pendingWrites.add({
       id: "local-note",
@@ -491,7 +499,7 @@ describe("multi-session pending reconciliation", () => {
     });
     const session = makeSharedSession({
       root,
-      provisionalStore,
+      reviewStore,
       pendingWrites,
       ctx: createFakeContext({ cwd: root, sessionId: "session-read-failure" }),
       config,
@@ -499,9 +507,9 @@ describe("multi-session pending reconciliation", () => {
     expect(await session.reconcile()).toBe(true);
     expect(pendingCounts(pendingWrites.list())).toEqual({ total: 2, shared: 1, local: 1 });
 
-    const activeDir = provisionalStore.activeDir(PROJECT_KEY);
-    await rm(activeDir, { recursive: true, force: true });
-    await writeFile(activeDir, "blocked", "utf8");
+    const pendingDir = reviewStore.pendingDir(PROJECT_KEY);
+    await rm(pendingDir, { recursive: true, force: true });
+    await writeFile(pendingDir, "blocked", "utf8");
 
     expect(await session.reconcile()).toBe(false);
     expect(pendingCounts(pendingWrites.list())).toEqual({ total: 2, shared: 1, local: 1 });

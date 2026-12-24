@@ -129,8 +129,8 @@ function harness(options: HarnessOptions = {}) {
     readonly scan: DreamAdmissionScan;
   }> = [];
   let idCounter = 0;
-  const provisionalStore = {
-    async save(
+  const reviewStore = {
+    async saveCandidate(
       projectKey: string,
       proposal: ProvisionalCandidateProposal,
       scan: DreamAdmissionScan,
@@ -191,7 +191,7 @@ function harness(options: HarnessOptions = {}) {
     recentRejections: options.recentRejections ?? [],
     initialActiveSignatures: options.initialActiveSignatures ?? new Set<string>(),
     resolveLocation,
-    provisionalStore,
+    reviewStore,
     pendingWrites,
     quarantine,
     scan: SCAN,
@@ -202,8 +202,10 @@ function harness(options: HarnessOptions = {}) {
         details: { candidateId },
       };
     },
-    rejectCandidate: async (candidateId: string): Promise<void> => {
-      rejected.push(candidateId);
+    rejectCandidate: async (candidateId: string, rejection?: unknown): Promise<void> => {
+      rejected.push(
+        rejection === undefined ? candidateId : `${candidateId}:${JSON.stringify(rejection)}`,
+      );
     },
     ...(options.beforeWrite === undefined ? {} : { beforeWrite: options.beforeWrite }),
   };

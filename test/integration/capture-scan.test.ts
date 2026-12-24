@@ -409,10 +409,17 @@ describe("capture and scan integration", () => {
     expect(await runCommand(fake, ctx, "status")).toMatchObject({
       message: expect.stringContaining("pending: 0"),
     });
-    const provisionalArchive = (await listFiles(join(dataDir, "provisional"))).filter((file) =>
-      file.includes("archive"),
+    const reviewFiles = await listFiles(join(dataDir, "reviews"));
+    const historyPath = reviewFiles.find((file) =>
+      file.includes(join("history", `${pendingId}.json`)),
     );
-    expect(provisionalArchive).toHaveLength(1);
+    expect(historyPath).toBeDefined();
+    const confirmedItem = JSON.parse(await readFile(historyPath ?? "", "utf8")) as {
+      status: string;
+      decision: { outcome: string; by: string };
+    };
+    expect(confirmedItem.status).toBe("applied");
+    expect(confirmedItem.decision).toMatchObject({ outcome: "confirmed", by: "user" });
     const provenance = await readFile(hostScopedPath(dataDir, "provenance", ".json"), "utf8");
     expect(provenance).toContain('"source": "curate-model"');
   });

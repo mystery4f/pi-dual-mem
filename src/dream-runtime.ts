@@ -21,8 +21,8 @@ import type { LeaderGate } from "./dream-triggers.js";
 import type { PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
-import type { ProvisionalStore } from "./provisional-store.js";
 import type { QuarantineStore } from "./quarantine.js";
+import type { ReviewStore } from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import type { ActiveDreamRun, SharedDreamState } from "./shared-dream-state.js";
 import type { UsageStore } from "./usage.js";
@@ -53,7 +53,7 @@ export interface DreamRuntimeDeps {
   readonly sharedState: SharedDreamState;
   readonly projectStateStore: DreamProjectStateStore;
   readonly captureStore: CaptureStore;
-  readonly provisionalStore: ProvisionalStore;
+  readonly reviewStore: ReviewStore;
   readonly pendingWrites: PendingWrites;
   readonly changeLog: ChangeLog;
   readonly provenance: ProvenanceStore;
@@ -122,6 +122,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         ctx,
         projectKey: input.projectKey,
         dataDir: input.config.dataDir,
+        reviewStore: deps.reviewStore,
         userConfigPath: userConfigPath(deps.agentDir),
         domainStores: deps.domainStores,
         changeLog: deps.changeLog,
@@ -198,7 +199,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         agentDir: deps.agentDir,
         domainStores: deps.domainStores,
         captureStore: deps.captureStore,
-        provisionalStore: deps.provisionalStore,
+        reviewStore: deps.reviewStore,
         pendingWrites: deps.pendingWrites,
         changeLog: deps.changeLog,
         provenance: deps.provenance,

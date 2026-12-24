@@ -8,7 +8,8 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { MemoryScope } from "./memory.js";
-import type { ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
+import type { ProvisionalCandidate } from "./provisional-store.js";
+import type { RejectionInput, ReviewStore } from "./review-store.js";
 
 export type PendingSource = "heuristic" | "model" | "dream";
 /** Origin category: shared candidates come from the project provisional pool; local items belong to this session. */
@@ -45,8 +46,8 @@ export interface PendingWrite {
   /** True for curation candidates, which are never saved until confirmed. */
   readonly proposalOnly?: boolean;
   readonly execute: () => Promise<PendingToolResult>;
-  /** Optional async reject hook (e.g. persist a refused verdict for a provisional candidate). */
-  readonly onReject?: () => Promise<void> | void;
+  /** Optional async reject hook (e.g. record a rejected decision for a dream candidate). */
+  readonly onReject?: (rejection?: RejectionInput) => Promise<void> | void;
 }
 
 export class PendingWrites {
@@ -172,14 +173,18 @@ export function formatPendingDetails(pending: readonly PendingWrite[]): string[]
  * A read failure leaves the current view untouched so the next refresh can retry.
  */
 export async function reconcileSharedPending(
-  provisionalStore: ProvisionalStore,
+  reviewStore: ReviewStore,
   projectKey: string,
   pendingWrites: PendingWrites,
   build: (candidate: ProvisionalCandidate) => PendingWrite,
 ): Promise<boolean> {
-  const read = await provisionalStore.readActive(projectKey);
-  if (!read.ok) return false;
-  const pending = read.candidates.filter((candidate) => candidate.status === "pending").map(build);
+  let candidates: ProvisionalCandidate[];
+  try {
+    candidates = await reviewStore.listCandidates(projectKey);
+  } catch {
+    return false;
+  }
+  const pending = candidates.filter((candidate) => candidate.status === "pending").map(build);
   pendingWrites.reconcileShared(pending);
   return true;
 }

@@ -5,10 +5,9 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { BundleStore } from "./bundle-store.js";
+import { listLegacyActiveBundles } from "./bundle-store.js";
 import { CAPTURE_MAX_ACTIVE_PER_PROJECT, type CaptureStore } from "./capture-store.js";
 import type { ChangeLog } from "./changes.js";
 import { isChangeRecord } from "./changes.js";
@@ -27,9 +26,9 @@ import type { PendingWrites } from "./pending.js";
 import { readPendingSummary } from "./pending-review.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
-import type { ProvisionalStore } from "./provisional-store.js";
+import { listLegacyProvisionalDetailed } from "./provisional-store.js";
 import { type QuarantineStore, redactSecrets } from "./quarantine.js";
-import type { ReviewStore } from "./review-store.js";
+import { type ReviewStore, reviewRootDir } from "./review-store.js";
 import type { UsageStore } from "./usage.js";
 
 export type DoctorStatus = "OK" | "WARN" | "FAIL";
@@ -61,8 +60,6 @@ export interface DoctorOptions {
   readonly quarantine?: QuarantineStore;
   readonly pendingWrites?: PendingWrites;
   readonly reviewStore?: ReviewStore;
-  readonly provisionalStore?: ProvisionalStore;
-  readonly bundleStore?: BundleStore;
   readonly captureStore?: CaptureStore;
   readonly coordinatorStore?: DreamCoordinatorStore;
   readonly projectStateStore?: DreamProjectStateStore;
@@ -340,6 +337,15 @@ async function checkChangeLog(options: DoctorOptions, add: AddFinding): Promise<
   });
 }
 
+async function reviewMigrationDone(dataDir: string, projectKey: string): Promise<boolean> {
+  try {
+    await access(join(reviewRootDir(dataDir, projectKey), "migrated-v2.json"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<void> {
   let damaged = 0;
   let firstDamaged: string | undefined;
@@ -351,10 +357,15 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
     damaged += listing.invalid.length;
     if (listing.invalid.length > 0) firstDamaged ??= listing.invalid[0]?.path;
   }
-  if (options.provisionalStore !== undefined) {
-    const listing = await options.provisionalStore.listDetailed(options.projectKey);
-    damaged += listing.invalid.length;
-    if (listing.invalid.length > 0) firstDamaged ??= listing.invalid[0]?.path;
+  if (!(await reviewMigrationDone(options.config.dataDir, options.projectKey))) {
+    const legacy = await listLegacyProvisionalDetailed(
+      options.config.dataDir,
+      options.projectKey,
+    ).catch(() => undefined);
+    if (legacy !== undefined) {
+      damaged += legacy.invalid.length;
+      if (legacy.invalid.length > 0) firstDamaged ??= legacy.invalid[0]?.path;
+    }
   }
   const totalPending = (
     await readPendingSummary(options.config, options.projectKey, options.pendingWrites)
@@ -379,28 +390,41 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
 }
 
 async function checkBundles(options: DoctorOptions, add: AddFinding): Promise<void> {
-  const store = options.bundleStore;
+  const store = options.reviewStore;
   if (store === undefined) {
     add("bundles", "OK", "proposal bundle store unavailable; nothing to check");
     return;
   }
-  const activeDir = store.activeDir(options.projectKey);
+  const activeDir = store.pendingDir(options.projectKey);
   try {
-    const listing = await store.listActiveDetailed(options.projectKey);
-    if (listing.invalid.length > 0) {
-      add("bundles", "WARN", `${listing.invalid.length} invalid proposal bundle file(s)`, {
+    const listing = await store.listDetailed(options.projectKey, { readOnly: true });
+    const canonicalPending = listing.pending.filter((item) => item.kind === "bundle").length;
+    const canonicalInvalid = listing.invalid.length;
+    const legacy = (await reviewMigrationDone(options.config.dataDir, options.projectKey))
+      ? undefined
+      : await listLegacyActiveBundles(options.config.dataDir, options.projectKey).catch(
+          () => undefined,
+        );
+    const legacyPending =
+      legacy === undefined
+        ? 0
+        : legacy.bundles.filter((bundle) => bundle.status === "pending").length;
+    const legacyInvalid = legacy?.invalid.length ?? 0;
+    const invalid = canonicalInvalid + legacyInvalid;
+    const pending = canonicalPending + legacyPending;
+    if (invalid > 0) {
+      add("bundles", "WARN", `${invalid} invalid proposal bundle file(s)`, {
         path: activeDir,
         next: "/dual-mem pending",
       });
     }
-    const pending = listing.bundles.filter((bundle) => bundle.status === "pending").length;
     if (pending > 0) {
       add("bundles", "WARN", `${pending} pending proposal bundle(s) awaiting review`, {
         path: activeDir,
         next: "/dual-mem pending",
       });
     }
-    if (listing.invalid.length === 0 && pending === 0) {
+    if (invalid === 0 && pending === 0) {
       add("bundles", "OK", "no pending proposal bundles", { path: activeDir });
     }
   } catch (error) {
@@ -412,7 +436,7 @@ async function checkBundles(options: DoctorOptions, add: AddFinding): Promise<vo
 }
 
 async function checkJournals(options: DoctorOptions, add: AddFinding): Promise<void> {
-  const store = options.bundleStore;
+  const store = options.reviewStore;
   if (store === undefined) {
     add("journal", "OK", "transaction journal unavailable; nothing to check");
     return;

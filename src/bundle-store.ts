@@ -1,17 +1,19 @@
 /**
- * Durable proposal bundles: related pending memory operations applied as one
- * transaction, with baseline fingerprints, a journal and archive directories.
+ * Proposal bundle model, signature and baseline fingerprint helpers, journal
+ * snapshot shapes and read-only readers for the retired
+ * `<dataDir>/provisional/<key>/bundles/active|archive` files. Bundle
+ * transactions persist through the canonical ReviewStore; the legacy files are
+ * only read by the one-time migration and by read-only surfaces before
+ * migration.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { atomicWrite } from "./file-lock.js";
 import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
-import { failure, type MemoryResult, withLock } from "./store.js";
 
 export type BundleOperationAction = "upsert" | "delete" | "create_domain" | "update_domain";
 export type BundleEntryScope = "global" | "domain" | "profile";
@@ -124,6 +126,17 @@ export interface BundleJournal {
   readonly snapshots: readonly BundleSnapshot[];
 }
 
+export interface BundleInvalidFile {
+  readonly id: string;
+  readonly fileName: string;
+  readonly reason: string;
+}
+
+export interface BundleActiveListing {
+  readonly bundles: ProposalBundle[];
+  readonly invalid: BundleInvalidFile[];
+}
+
 export function normalizeBundleEntryName(value: string): string {
   return value.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, " ").trim();
 }
@@ -220,14 +233,6 @@ export function isSafeBundleId(value: string): boolean {
   return value.length > 0 && value.length <= 200 && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value);
 }
 
-function assertSafeSegment(label: string, value: string): void {
-  if (!isSafeBundleId(value)) {
-    throw new Error(
-      `Invalid ${label} "${value}": use only letters, digits, dots, hyphens and underscores.`,
-    );
-  }
-}
-
 /** Whether a snapshot path is absolute and already normalized (no traversal segments). */
 export function isNormalizedAbsolutePath(value: string): boolean {
   return isAbsolute(value) && resolve(value) === value;
@@ -299,353 +304,132 @@ export function isProposalBundle(value: unknown): value is ProposalBundle {
   );
 }
 
-export interface BundleInvalidFile {
-  readonly id: string;
-  readonly fileName: string;
-  readonly reason: string;
-}
-
-export interface BundleActiveListing {
-  readonly bundles: ProposalBundle[];
-  readonly invalid: BundleInvalidFile[];
-}
-
-export class BundleStore {
-  private dataDir: string;
-
-  dataRoot(): string {
-    return this.dataDir;
-  }
-
-  constructor(dataDir: string) {
-    this.dataDir = dataDir;
-  }
-
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  projectDir(projectKey: string): string {
-    return join(this.dataDir, "provisional", encodeProjectKey(projectKey), "bundles");
-  }
-
-  activeDir(projectKey: string): string {
-    return join(this.projectDir(projectKey), "active");
-  }
-
-  archiveDir(projectKey: string): string {
-    return join(this.projectDir(projectKey), "archive");
-  }
-
-  activePath(projectKey: string, id: string): string {
-    assertSafeSegment("bundle id", id);
-    return join(this.activeDir(projectKey), `${id}.json`);
-  }
-
-  archivePath(projectKey: string, id: string): string {
-    assertSafeSegment("bundle id", id);
-    return join(this.archiveDir(projectKey), `${id}.json`);
-  }
-
-  lockPath(projectKey: string): string {
-    return join(this.projectDir(projectKey), "bundles.lock");
-  }
-
-  journalDir(projectKey: string): string {
-    return join(this.dataDir, "transactions", encodeProjectKey(projectKey));
-  }
-
-  journalPath(projectKey: string, bundleIdValue: string, transactionId: string): string {
-    assertSafeSegment("bundle id", bundleIdValue);
-    assertSafeSegment("transaction id", transactionId);
-    return join(this.journalDir(projectKey), `${bundleIdValue}-${transactionId}.json`);
-  }
-
-  async save(projectKey: string, proposal: ProposalBundle): Promise<MemoryResult<ProposalBundle>> {
-    return this.withTransactionLock(projectKey, () => this.saveLocked(projectKey, proposal));
-  }
-
-  /** Save while the caller already holds the transaction lock. */
-  async saveLocked(
-    projectKey: string,
-    proposal: ProposalBundle,
-  ): Promise<MemoryResult<ProposalBundle>> {
-    {
-      const existing = await this.readActivePath(this.activePath(projectKey, proposal.id));
-      if (existing !== undefined) {
-        const existingSignature = bundleSignature(
-          existing.projectKey,
-          existing.summary,
-          existing.operations,
-        );
-        const proposalSignature = bundleSignature(
-          proposal.projectKey,
-          proposal.summary,
-          proposal.operations,
-        );
-        if (existingSignature !== proposalSignature) {
-          return failure(
-            "E_STALE",
-            `Proposal bundle "${existing.id}" already exists with different content and cannot be overwritten. Change the summary or operations (including content) so it forms a different bundle.`,
-          );
-        }
-        if (existing.status === "refused") {
-          return failure(
-            "E_STALE",
-            `Proposal bundle "${existing.id}" was previously refused and cannot be proposed again. Change the bundle summary or operations (including content) so it forms a different bundle.`,
-          );
-        }
-        if (existing.status === "withdrawn") {
-          return failure(
-            "E_STALE",
-            `Proposal bundle "${existing.id}" was withdrawn and cannot be proposed again. Change the summary, operations, or their content so it forms a different bundle.`,
-          );
-        }
-        return { ok: true, value: existing };
-      }
-      const record: ProposalBundle = {
-        ...proposal,
-        version: 1,
-        source: "dream",
-        status: "pending",
-        createdAt: proposal.createdAt,
-      };
-      await atomicWrite(
-        this.activePath(projectKey, record.id),
-        `${JSON.stringify(record, null, 2)}\n`,
-      );
-      return { ok: true, value: record };
-    }
-  }
-
-  async get(projectKey: string, id: string): Promise<ProposalBundle | undefined> {
-    return this.readActivePath(this.activePath(projectKey, id));
-  }
-
-  async listActive(projectKey: string): Promise<ProposalBundle[]> {
-    const listing = await this.listActiveDetailed(projectKey);
-    return listing.bundles;
-  }
-
-  /**
-   * List readable active bundles alongside every `.json` file that could not be
-   * read so callers can surface invalid files instead of hiding them.
-   */
-  async listActiveDetailed(projectKey: string): Promise<BundleActiveListing> {
-    const dir = this.activeDir(projectKey);
-    let names: string[];
-    try {
-      names = await readdir(dir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        return { bundles: [], invalid: [] };
-      }
-      throw error;
-    }
-    const bundles: ProposalBundle[] = [];
-    const invalid: BundleInvalidFile[] = [];
-    for (const name of names.sort()) {
-      if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
-      const fileName = name;
-      const id = name.slice(0, -".json".length);
-      const parsed = await this.readActiveFile(join(dir, name));
-      if (parsed === undefined) continue;
-      if (!parsed.ok) {
-        invalid.push({ id, fileName, reason: parsed.reason });
-        continue;
-      }
-      const bundle = parsed.value;
-      if (!isSafeBundleId(bundle.id)) {
-        invalid.push({ id, fileName, reason: "Unsafe bundle id" });
-        continue;
-      }
-      if (bundle.id !== id) {
-        invalid.push({ id, fileName, reason: "Bundle file name does not match bundle id" });
-        continue;
-      }
-      if (bundle.projectKey !== projectKey) {
-        invalid.push({ id, fileName, reason: "Bundle belongs to a different project" });
-        continue;
-      }
-      bundles.push(bundle);
-    }
-    return { bundles, invalid };
-  }
-
-  async listPending(projectKey: string): Promise<ProposalBundle[]> {
-    const bundles = await this.listActive(projectKey);
-    return bundles
-      .filter((bundle) => bundle.status === "pending")
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  }
-
-  async markRefused(
-    projectKey: string,
-    id: string,
-    now = new Date().toISOString(),
-  ): Promise<ProposalBundle | undefined> {
-    return this.withTransactionLock(projectKey, async () =>
-      this.markRefusedLocked(projectKey, id, now),
+/** Parse and validate a transaction journal file; fails with its path in the message. */
+export function parseBundleJournal(text: string, path: string): BundleJournal {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `Transaction journal ${path} is unreadable. Nothing was applied from it; inspect the file before retrying.`,
     );
   }
-
-  /** Refuse a pending bundle while the caller already holds the bundle lock. */
-  async markRefusedLocked(
-    projectKey: string,
-    id: string,
-    now = new Date().toISOString(),
-  ): Promise<ProposalBundle | undefined> {
-    return this.markStatusLocked(projectKey, id, "refused", now);
-  }
-
-  async markWithdrawn(
-    projectKey: string,
-    id: string,
-    now = new Date().toISOString(),
-  ): Promise<ProposalBundle | undefined> {
-    return this.withTransactionLock(projectKey, async () =>
-      this.markWithdrawnLocked(projectKey, id, now),
+  if (
+    !isRecord(parsed) ||
+    parsed.version !== 1 ||
+    typeof parsed.transactionId !== "string" ||
+    !isSafeBundleId(parsed.transactionId) ||
+    typeof parsed.bundleId !== "string" ||
+    !isSafeBundleId(parsed.bundleId) ||
+    typeof parsed.projectKey !== "string" ||
+    parsed.projectKey === "" ||
+    (parsed.state !== "prepared" &&
+      parsed.state !== "committed" &&
+      parsed.state !== "rolled-back") ||
+    typeof parsed.startedAt !== "string" ||
+    !Array.isArray(parsed.snapshots) ||
+    !parsed.snapshots.every(isJournalSnapshot)
+  ) {
+    throw new Error(
+      `Transaction journal ${path} is unreadable. Nothing was applied from it; inspect the file before retrying.`,
     );
   }
+  return parsed as unknown as BundleJournal;
+}
 
-  /** Withdraw a pending bundle while the caller already holds the bundle lock. */
-  async markWithdrawnLocked(
-    projectKey: string,
-    id: string,
-    now = new Date().toISOString(),
-  ): Promise<ProposalBundle | undefined> {
-    return this.markStatusLocked(projectKey, id, "withdrawn", now);
+/** Retired legacy bundle directory for one project. */
+export function legacyBundleDir(dataDir: string, projectKey: string): string {
+  return join(dataDir, "provisional", encodeProjectKey(projectKey), "bundles");
+}
+
+export function legacyBundleActiveDir(dataDir: string, projectKey: string): string {
+  return join(legacyBundleDir(dataDir, projectKey), "active");
+}
+
+export function legacyBundleArchiveDir(dataDir: string, projectKey: string): string {
+  return join(legacyBundleDir(dataDir, projectKey), "archive");
+}
+
+async function readLegacyActiveFile(
+  path: string,
+): Promise<{ ok: true; value: ProposalBundle } | { ok: false; reason: string } | undefined> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return undefined;
+    return { ok: false, reason: error instanceof Error ? error.message : String(error) };
   }
-
-  private async markStatusLocked(
-    projectKey: string,
-    id: string,
-    status: "refused" | "withdrawn",
-    now: string,
-  ): Promise<ProposalBundle | undefined> {
-    const existing = await this.readActivePath(this.activePath(projectKey, id));
-    if (existing === undefined || existing.status !== "pending") return undefined;
-    const updated: ProposalBundle = { ...existing, status, updatedAt: now };
-    await atomicWrite(this.activePath(projectKey, id), `${JSON.stringify(updated, null, 2)}\n`);
-    return updated;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "Invalid JSON" };
   }
-
-  async archive(projectKey: string, id: string): Promise<boolean> {
-    return this.withTransactionLock(projectKey, async () => {
-      return this.archiveLocked(projectKey, id);
-    });
+  if (!isProposalBundle(parsed)) {
+    return { ok: false, reason: "Invalid proposal bundle shape" };
   }
+  return { ok: true, value: parsed };
+}
 
-  /** Move an active bundle into archive without taking the bundle lock. */
-  async archiveLocked(projectKey: string, id: string): Promise<boolean> {
-    const active = this.activePath(projectKey, id);
-    try {
-      await readFile(active, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-      throw error;
+/**
+ * Read-only listing of legacy active bundle files with invalid-file reporting.
+ * A missing directory is an empty listing; other directory read errors throw.
+ */
+export async function listLegacyActiveBundles(
+  dataDir: string,
+  projectKey: string,
+): Promise<BundleActiveListing> {
+  const dir = legacyBundleActiveDir(dataDir, projectKey);
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return { bundles: [], invalid: [] };
     }
-    await mkdir(this.archiveDir(projectKey), { recursive: true });
-    await rename(active, this.archivePath(projectKey, id));
-    return true;
+    throw error;
   }
-
-  async removeActive(projectKey: string, id: string): Promise<void> {
-    await this.withTransactionLock(projectKey, async () => {
-      await rm(this.activePath(projectKey, id), { force: true });
-    });
-  }
-
-  async writeJournal(journal: BundleJournal): Promise<string> {
-    const path = this.journalPath(journal.projectKey, journal.bundleId, journal.transactionId);
-    await atomicWrite(path, `${JSON.stringify(journal, null, 2)}\n`);
-    return path;
-  }
-
-  async readJournal(_projectKey: string, path: string): Promise<BundleJournal> {
-    const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-    if (
-      !isRecord(parsed) ||
-      parsed.version !== 1 ||
-      typeof parsed.transactionId !== "string" ||
-      !isSafeBundleId(parsed.transactionId) ||
-      typeof parsed.bundleId !== "string" ||
-      !isSafeBundleId(parsed.bundleId) ||
-      typeof parsed.projectKey !== "string" ||
-      parsed.projectKey === "" ||
-      (parsed.state !== "prepared" &&
-        parsed.state !== "committed" &&
-        parsed.state !== "rolled-back") ||
-      typeof parsed.startedAt !== "string" ||
-      !Array.isArray(parsed.snapshots) ||
-      !parsed.snapshots.every(isJournalSnapshot)
-    ) {
-      throw new Error(
-        `Transaction journal ${path} is unreadable. Nothing was applied from it; inspect the file before retrying.`,
-      );
+  const bundles: ProposalBundle[] = [];
+  const invalid: BundleInvalidFile[] = [];
+  for (const name of names.sort()) {
+    if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
+    const fileName = name;
+    const id = name.slice(0, -".json".length);
+    const parsed = await readLegacyActiveFile(join(dir, name));
+    if (parsed === undefined) continue;
+    if (!parsed.ok) {
+      invalid.push({ id, fileName, reason: parsed.reason });
+      continue;
     }
-    return parsed as unknown as BundleJournal;
-  }
-
-  async listJournalPaths(projectKey: string): Promise<string[]> {
-    const dir = this.journalDir(projectKey);
-    try {
-      const names = await readdir(dir);
-      return names
-        .filter((name) => name.endsWith(".json"))
-        .map((name) => join(dir, name))
-        .sort();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-      throw error;
+    const bundle = parsed.value;
+    if (!isSafeBundleId(bundle.id)) {
+      invalid.push({ id, fileName, reason: "Unsafe bundle id" });
+      continue;
     }
-  }
-
-  async removeJournal(
-    projectKey: string,
-    transactionId: string,
-    bundleIdValue: string,
-  ): Promise<void> {
-    await rm(this.journalPath(projectKey, bundleIdValue, transactionId), { force: true });
-  }
-
-  /** Run work while holding the project's bundle lock; transactions use the unlocked helpers inside. */
-  async withTransactionLock<T>(projectKey: string, task: () => Promise<T>): Promise<T> {
-    await mkdir(this.projectDir(projectKey), { recursive: true });
-    return withLock(this.lockPath(projectKey), task);
-  }
-
-  private async readActivePath(path: string): Promise<ProposalBundle | undefined> {
-    try {
-      const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-      return isProposalBundle(parsed) ? parsed : undefined;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || error instanceof SyntaxError) return undefined;
-      throw error;
+    if (bundle.id !== id) {
+      invalid.push({ id, fileName, reason: "Bundle file name does not match bundle id" });
+      continue;
     }
+    if (bundle.projectKey !== projectKey) {
+      invalid.push({ id, fileName, reason: "Bundle belongs to a different project" });
+      continue;
+    }
+    bundles.push(bundle);
   }
+  return { bundles, invalid };
+}
 
-  private async readActiveFile(
-    path: string,
-  ): Promise<{ ok: true; value: ProposalBundle } | { ok: false; reason: string } | undefined> {
-    let text: string;
-    try {
-      text = await readFile(path, "utf8");
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT") return undefined;
-      return { ok: false, reason: error instanceof Error ? error.message : String(error) };
-    }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { ok: false, reason: "Invalid JSON" };
-    }
-    if (!isProposalBundle(parsed)) {
-      return { ok: false, reason: "Invalid proposal bundle shape" };
-    }
-    return { ok: true, value: parsed };
-  }
+/** Read one legacy active bundle file, used by read-only legacy surfaces. */
+export async function readLegacyActiveBundle(
+  dataDir: string,
+  projectKey: string,
+  id: string,
+): Promise<ProposalBundle | undefined> {
+  if (!isSafeBundleId(id)) return undefined;
+  const parsed = await readLegacyActiveFile(
+    join(legacyBundleActiveDir(dataDir, projectKey), `${id}.json`),
+  );
+  return parsed?.ok === true ? parsed.value : undefined;
 }

@@ -10,7 +10,6 @@
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { BundleStore, type ProposalBundle } from "./bundle-store.js";
 import {
   type BundleTransactionOptions,
   confirmBundle,
@@ -38,7 +37,6 @@ import {
   type PendingBundleState,
   type PendingMeta,
   pendingBundleEntryFromQueue,
-  quarantineFindingForBundle,
 } from "./pending-bundles.js";
 import {
   PendingQueue,
@@ -54,7 +52,6 @@ import {
   type ProvisionalCandidateExecutor,
 } from "./pending-reconcile.js";
 import type { ProvenanceStore } from "./provenance.js";
-import { ProvisionalStore } from "./provisional-store.js";
 import type { QuarantineStore } from "./quarantine.js";
 import type { RejectionInput, ReviewEvidence, ReviewItem, ReviewStore } from "./review-store.js";
 import type { SnapshotService } from "./snapshot.js";
@@ -123,8 +120,6 @@ export interface PendingActionResult {
 /** Everything the pending review module needs from the extension wiring. */
 export interface PendingReviewDeps {
   readonly pendingWrites: PendingWrites;
-  readonly provisionalStore: ProvisionalStore;
-  readonly bundleStore: BundleStore;
   readonly reviewStore: ReviewStore;
   readonly quarantine?: QuarantineStore;
   readonly domainStores: DomainStores;
@@ -240,28 +235,15 @@ function isRecallProposalItem(
   return item.origin !== "pending-write" && item.status === "pending" && item.unreadable !== true;
 }
 
-interface PendingCollectionStores {
-  readonly bundleStore?: BundleStore;
-  readonly provisionalStore?: ProvisionalStore;
-}
-
-function pendingQueueFor(
-  config: DualMemConfig,
-  stores: PendingCollectionStores = {},
-): PendingQueue {
-  return new PendingQueue({
-    dataDir: config.dataDir,
-    bundleStore: stores.bundleStore ?? new BundleStore(config.dataDir),
-    provisionalStore: stores.provisionalStore ?? new ProvisionalStore(config.dataDir),
-  });
+function pendingQueueFor(config: DualMemConfig): PendingQueue {
+  return new PendingQueue({ dataDir: config.dataDir });
 }
 
 async function collectPendingRead(
   config: DualMemConfig,
   projectKey: string,
-  stores: PendingCollectionStores = {},
 ): Promise<RecallPendingReadResult> {
-  const read = await pendingQueueFor(config, stores).read(projectKey);
+  const read = await pendingQueueFor(config).read(projectKey);
   return {
     proposals: read.items.filter(isRecallProposalItem).map(proposalFromQueueItem),
     invalidFiles: read.summary.invalidFiles,
@@ -289,14 +271,13 @@ async function pendingSummaryFrom(
   config: DualMemConfig | undefined,
   projectKey: string | undefined,
   pendingWrites: PendingWrites | undefined,
-  stores: PendingCollectionStores = {},
 ): Promise<PendingSummary> {
   if (config === undefined || projectKey === undefined) {
     return pendingSummaryFromRead(PendingQueue.localRead(pendingWrites));
   }
   try {
     return pendingSummaryFromRead(
-      await pendingQueueFor(config, stores).read(projectKey, { pendingWrites }),
+      await pendingQueueFor(config).read(projectKey, { pendingWrites }),
     );
   } catch {
     return pendingSummaryFromRead(PendingQueue.localRead(pendingWrites));
@@ -481,8 +462,6 @@ export class PendingReviewService implements PendingReview {
   private queueFor(config: DualMemConfig): PendingQueue {
     return new PendingQueue({
       dataDir: config.dataDir,
-      bundleStore: this.deps.bundleStore,
-      provisionalStore: this.deps.provisionalStore,
       ...(this.deps.quarantine === undefined ? {} : { quarantine: this.deps.quarantine }),
     });
   }
@@ -502,7 +481,7 @@ export class PendingReviewService implements PendingReview {
       // Selecting the shared project is best effort.
     }
     const ok = await reconcileSharedPending(
-      this.deps.provisionalStore,
+      this.deps.reviewStore,
       projectKey,
       this.deps.pendingWrites,
       (candidate) =>
@@ -514,7 +493,7 @@ export class PendingReviewService implements PendingReview {
           ...(this.deps.provenance === undefined ? {} : { provenance: this.deps.provenance }),
           ...(this.deps.usage === undefined ? {} : { usage: this.deps.usage }),
           onChanged: this.deps.onChanged,
-          provisionalStore: this.deps.provisionalStore,
+          reviewStore: this.deps.reviewStore,
           executeProvisionalCandidate: this.deps.executeProvisionalCandidate,
         }),
     ).catch(() => false);
@@ -618,30 +597,6 @@ export class PendingReviewService implements PendingReview {
     this.metaCache = meta;
   }
 
-  private async loadActiveBundleEntry(id: string): Promise<PendingBundleEntry | undefined> {
-    const projectKey = this.projectKey;
-    const store = this.deps.bundleStore as BundleStore & {
-      get?: (key: string, bundleId: string) => Promise<ProposalBundle | undefined>;
-    };
-    if (projectKey === undefined || typeof store.get !== "function") return undefined;
-    try {
-      const bundle = await store.get(projectKey, id);
-      if (bundle === undefined) return undefined;
-      const finding = bundle.status === "pending" ? quarantineFindingForBundle(bundle) : undefined;
-      const detail =
-        finding === undefined ? undefined : `Quarantine rule ${finding.rule}: ${finding.preview}`;
-      return {
-        id: bundle.id,
-        bundle,
-        state: finding === undefined ? bundle.status : "quarantine",
-        ...(detail === undefined ? {} : { detail }),
-        revision: `${bundle.updatedAt}:${bundle.status}`,
-      };
-    } catch {
-      return undefined;
-    }
-  }
-
   private transactionOptions(): BundleTransactionOptions | undefined {
     const ctx = this.ctx;
     const projectKey = this.projectKey;
@@ -649,7 +604,7 @@ export class PendingReviewService implements PendingReview {
     return {
       ctx,
       projectKey,
-      bundleStore: this.deps.bundleStore,
+      reviewStore: this.deps.reviewStore,
       userConfigPath: this.deps.userConfigPath,
       domainStores: this.deps.domainStores,
       ...(this.deps.changeLog === undefined ? {} : { changeLog: this.deps.changeLog }),
@@ -689,30 +644,22 @@ export class PendingReviewService implements PendingReview {
         ? this.confirmPendingWrite(ctx, id, active)
         : this.rejectPendingWrite(ctx, id, active, rejection);
     }
+    const invalidItem = this.listingItems.find(
+      (item) => item.id === id && item.unreadable === true,
+    );
+    if (invalidItem !== undefined) {
+      const item = pendingReviewItemFromQueueItem(invalidItem);
+      const blocked = pendingReviewBlockedReason(item, item.state, action);
+      if (blocked !== undefined) return { ok: false, message: blocked };
+    }
     if (cachedReview !== undefined) {
-      const reviewBundle =
-        cachedBundle ??
-        (cachedReview.kind === "bundle" ? await this.loadActiveBundleEntry(id) : undefined);
-      const item = pendingReviewItemFromQueueItem(
-        pendingQueueItemFromReview(cachedReview, {
-          ...(reviewBundle === undefined ? {} : { overlay: reviewBundle }),
-        }),
-      );
+      const item = pendingReviewItemFromQueueItem(pendingQueueItemFromReview(cachedReview));
       const blocked = pendingReviewBlockedReason(item, item.state, action);
       if (blocked !== undefined) return { ok: false, message: blocked };
       if (cachedReview.kind === "bundle") {
-        if (reviewBundle !== undefined) {
-          return action === "confirm"
-            ? this.confirmBundleItem(reviewBundle)
-            : this.rejectBundleItem(reviewBundle, rejection);
-        }
-        if (action === "confirm") {
-          return {
-            ok: false,
-            message: `Bundle ${id} has no active proposal bundle to apply; use its bundle entry or reject it.`,
-          };
-        }
-        return this.rejectReviewItem(cachedReview, rejection);
+        return action === "confirm"
+          ? this.confirmBundleItem({ id: cachedReview.id, state: item.state })
+          : this.rejectBundleItem({ id: cachedReview.id, state: item.state }, rejection);
       }
       if (action === "confirm") {
         if (active !== undefined) return this.confirmPendingWrite(ctx, id, active);
@@ -799,7 +746,15 @@ export class PendingReviewService implements PendingReview {
             at: new Date().toISOString(),
             by: "user",
           });
-          if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
+          if (!recorded.ok && recorded.code === "E_STALE") {
+            const current = await this.deps.reviewStore.lookup(key, pending.id);
+            if (current?.status !== "applied" || current.decision?.outcome !== "confirmed") {
+              return {
+                ok: false,
+                message: `Pending write ${id} was applied, but recording its review decision failed: ${recorded.message}`,
+              };
+            }
+          } else if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
             return {
               ok: false,
               message: `Pending write ${id} was applied, but recording its review decision failed: ${recorded.message}`,
@@ -838,7 +793,7 @@ export class PendingReviewService implements PendingReview {
         return { ok: false, message: `Unknown pending write: ${id}.` };
       }
       try {
-        await pending.onReject?.();
+        await pending.onReject?.(rejection);
       } catch (error) {
         if (error instanceof PendingWriteStaleError) {
           await this.reconcile(ctx).catch(() => undefined);
@@ -860,7 +815,21 @@ export class PendingReviewService implements PendingReview {
           at: new Date().toISOString(),
           by: "user",
         });
-        if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
+        if (!recorded.ok && recorded.code === "E_STALE") {
+          const current = await this.deps.reviewStore.lookup(key, pending.id);
+          const expectedNote = rejection?.note?.trim();
+          const sameNote =
+            (current?.decision?.note ?? undefined) ===
+            (expectedNote === undefined || expectedNote === "" ? undefined : expectedNote);
+          if (
+            current?.status !== "rejected" ||
+            current.decision?.outcome !== "rejected" ||
+            current.decision?.code !== rejection?.code ||
+            !sameNote
+          ) {
+            return { ok: false, message: recorded.message };
+          }
+        } else if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
           return { ok: false, message: recorded.message };
         }
       }
@@ -876,14 +845,7 @@ export class PendingReviewService implements PendingReview {
       return {
         ok: false,
         message:
-          "Proposal bundle review is unavailable; no bundle store or config path is configured.",
-      };
-    }
-    if (entry.bundle === undefined) {
-      return {
-        ok: false,
-        message: `Bundle ${entry.id} is invalid and cannot be confirmed.`,
-        state: "invalid",
+          "Proposal bundle review is unavailable; no review store or config path is configured.",
       };
     }
     const result = await confirmBundle(txOptions, entry.id);
@@ -915,14 +877,7 @@ export class PendingReviewService implements PendingReview {
       return {
         ok: false,
         message:
-          "Proposal bundle review is unavailable; no bundle store or config path is configured.",
-      };
-    }
-    if (entry.bundle === undefined) {
-      return {
-        ok: false,
-        message: `Bundle ${entry.id} is invalid and cannot be rejected.`,
-        state: "invalid",
+          "Proposal bundle review is unavailable; no review store or config path is configured.",
       };
     }
     const result = await rejectBundle(txOptions, entry.id, rejection);
@@ -940,19 +895,7 @@ export class PendingReviewService implements PendingReview {
     if (projectKey === undefined) {
       return { ok: false, message: "Review item actions are not configured." };
     }
-    const provisionalStore = this.deps.provisionalStore;
     return this.runUnderReviewLock(item.id, "Review item", async () => {
-      let legacyRefused = false;
-      if (item.kind !== "bundle") {
-        try {
-          const legacy = await provisionalStore.get(projectKey, item.id);
-          if (legacy !== undefined && legacy.status === "pending") {
-            legacyRefused = (await provisionalStore.markRefused(projectKey, item.id)) !== undefined;
-          }
-        } catch {
-          // Keep the canonical decision path authoritative; legacy cleanup is best effort.
-        }
-      }
       const note = rejection?.note?.trim();
       const recorded = await this.deps.reviewStore.recordDecision(projectKey, item.id, {
         outcome: "rejected",
@@ -962,12 +905,7 @@ export class PendingReviewService implements PendingReview {
         by: "user",
       });
       if (!recorded.ok) {
-        return {
-          ok: false,
-          message: legacyRefused
-            ? `Legacy candidate ${item.id} was marked refused, but recording its review decision failed: ${recorded.message}`
-            : recorded.message,
-        };
+        return { ok: false, message: recorded.message };
       }
       return { ok: true, message: `Rejected review item ${item.id}; nothing was written.` };
     });

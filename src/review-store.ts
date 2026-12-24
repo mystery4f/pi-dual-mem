@@ -11,11 +11,13 @@ import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import {
   type BundleEntryScope,
+  type BundleJournal,
   type BundleOperation,
   type BundleOperationAction,
   bundleSignature,
   isProposalBundle,
   type ProposalBundle,
+  parseBundleJournal,
 } from "./bundle-store.js";
 import { oneLine as flattenOneLine } from "./display-text.js";
 import { normalizeEntryNameKey } from "./entry-name.js";
@@ -23,8 +25,12 @@ import { atomicWrite } from "./file-lock.js";
 import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
-import type { ProvisionalCandidate } from "./provisional-store.js";
-import { candidateSignature } from "./provisional-store.js";
+import {
+  candidateSignature,
+  type ProvisionalCandidate,
+  type ProvisionalCandidateProposal,
+  provisionalCandidateId,
+} from "./provisional-store.js";
 import { scanTextForQuarantine } from "./quarantine.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
@@ -130,10 +136,15 @@ export interface ReviewMigrationResult {
 
 export interface ReviewListOptions {
   /**
-   * Skip migration, legacy sync and locking so diagnostics can read canonical
-   * files without writing. Invalid files are still reported in full.
+   * Skip migration and locking so diagnostics can read canonical files without
+   * writing. Invalid files are still reported in full.
    */
   readonly readOnly?: boolean;
+}
+
+/** Canonical review directory for one project under a data directory. */
+export function reviewRootDir(dataDir: string, projectKey: string): string {
+  return join(dataDir, "reviews", encodeProjectKey(projectKey));
 }
 
 export interface RejectionOperationSummary {
@@ -282,7 +293,7 @@ export function reviewItemFromBundle(
     revision: `${bundle.updatedAt}:${bundle.status}`,
     signature,
     title: oneLine(bundle.summary),
-    summary: oneLine(bundle.summary),
+    summary: bundle.summary,
     source: { kind: "dream" },
     createdAt: bundle.createdAt,
     updatedAt: bundle.updatedAt,
@@ -357,6 +368,134 @@ export function reviewItemFromCandidate(
     ...(decision === undefined ? {} : { decision }),
     ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
     legacyId: candidate.id,
+  };
+}
+
+/** Build a canonical pending candidate item for a dream proposal. */
+export function reviewItemFromCandidateProposal(
+  projectKey: string,
+  proposal: ProvisionalCandidateProposal,
+  timing: { readonly createdAt: string; readonly updatedAt: string; readonly revision: string },
+): ReviewItem {
+  const signature = candidateSignature(proposal);
+  const id = provisionalCandidateId(projectKey, signature);
+  const candidate: ProvisionalCandidate = {
+    id,
+    projectKey,
+    action: proposal.action,
+    scope: proposal.scope,
+    ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
+    ...(proposal.category === undefined ? {} : { category: proposal.category }),
+    name: proposal.name,
+    description: proposal.description,
+    ...(proposal.content === undefined ? {} : { content: proposal.content }),
+    ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+    status: "pending",
+    source: "dream",
+    createdAt: timing.createdAt,
+    updatedAt: timing.updatedAt,
+  };
+  const { legacyId: _legacyId, ...item } = reviewItemFromCandidate(candidate);
+  return {
+    ...item,
+    revision: timing.revision,
+    source: { kind: "dream" },
+  };
+}
+
+/** Reconstruct a proposal bundle from a canonical review item. */
+export function proposalBundleFromReviewItem(item: ReviewItem): ProposalBundle {
+  const operations: BundleOperation[] = item.operations.map((operation) => {
+    if (operation.action === "create_domain" || operation.action === "update_domain") {
+      return {
+        action: operation.action,
+        name: operation.name,
+        description: operation.description ?? "",
+        ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+        baseline: operation.baseline,
+      } satisfies BundleOperation;
+    }
+    const scope = operation.scope ?? "global";
+    if (operation.action === "upsert") {
+      return {
+        action: "upsert",
+        scope,
+        ...(operation.domain === undefined ? {} : { domain: operation.domain }),
+        category: (operation.category ?? "convention") as MemoryCategory,
+        name: operation.name,
+        ...(operation.description === undefined ? {} : { description: operation.description }),
+        content: operation.content ?? "",
+        ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+        baseline: operation.baseline,
+      } satisfies BundleOperation;
+    }
+    return {
+      action: "delete",
+      scope,
+      ...(operation.domain === undefined ? {} : { domain: operation.domain }),
+      name: operation.name,
+      ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+      baseline: operation.baseline,
+    } satisfies BundleOperation;
+  });
+  const status: ProposalBundle["status"] =
+    item.status === "withdrawn" ? "withdrawn" : item.status === "pending" ? "pending" : "refused";
+  return {
+    version: 1,
+    id: item.id,
+    projectKey: item.projectKey,
+    summary: item.summary,
+    ...(item.reason === undefined ? {} : { reason: item.reason }),
+    ...(item.evidence === undefined
+      ? {}
+      : {
+          evidence: {
+            ...(item.evidence.recordIds.length === 0
+              ? {}
+              : { recordIds: [...item.evidence.recordIds] }),
+            ...(item.evidence.note === undefined ? {} : { note: item.evidence.note }),
+          },
+        }),
+    operations,
+    status,
+    source: "dream",
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+/** Reconstruct a provisional candidate view from a canonical single review item. */
+export function candidateFromReviewItem(
+  item: ReviewItem,
+  options: { readonly statusOverride?: ProvisionalCandidate["status"] } = {},
+): ProvisionalCandidate | undefined {
+  if (item.kind !== "single") return undefined;
+  const operation = item.operations[0];
+  if (operation === undefined) return undefined;
+  if (operation.action !== "upsert" && operation.action !== "delete") return undefined;
+  const scope = operation.scope;
+  if (scope !== "global" && scope !== "profile" && scope !== "domain") return undefined;
+  const status: ProvisionalCandidate["status"] =
+    options.statusOverride ?? (item.status === "pending" ? "pending" : "refused");
+  return {
+    id: item.id,
+    projectKey: item.projectKey,
+    action: operation.action,
+    scope,
+    ...(operation.domain === undefined ? {} : { domain: operation.domain }),
+    ...(operation.category === undefined ? {} : { category: String(operation.category) }),
+    name: operation.name,
+    description: operation.description ?? item.summary,
+    ...(operation.action === "upsert" && operation.content !== undefined
+      ? { content: operation.content }
+      : {}),
+    ...(operation.reason === undefined && item.reason === undefined
+      ? {}
+      : { reason: operation.reason ?? item.reason }),
+    status,
+    source: "dream",
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
   };
 }
 
@@ -587,8 +726,12 @@ export class ReviewStore {
     );
   }
 
+  dataRoot(): string {
+    return this.dataDir;
+  }
+
   rootDir(projectKey: string): string {
-    return join(this.dataDir, "reviews", encodeProjectKey(projectKey));
+    return reviewRootDir(this.dataDir, projectKey);
   }
 
   pendingDir(projectKey: string): string {
@@ -825,35 +968,6 @@ export class ReviewStore {
     await rm(join(this.pendingDir(projectKey), `${id}.json`), { force: true });
   }
 
-  /** Mirror legacy items that appeared or changed after the one-time migration. */
-  private async syncLegacyLocked(projectKey: string): Promise<void> {
-    const { snapshot } = await this.readLegacy(projectKey, { failOnInvalid: true });
-    const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
-    const history = await this.readCanonicalDir(this.historyDir(projectKey));
-    const known = new Map<string, ReviewItem>();
-    for (const item of [...pending.items, ...history.items]) known.set(item.id, item);
-    for (const item of [...snapshot.pending, ...snapshot.history]) {
-      const existing = known.get(item.id);
-      if (existing === undefined) {
-        await this.writeItem(projectKey, item);
-        known.set(item.id, item);
-        continue;
-      }
-      if (existing.decision !== undefined || existing.status !== "pending") continue;
-      if (item.status === "pending") continue;
-      const updated: ReviewItem = {
-        ...existing,
-        status: item.status,
-        updatedAt: item.updatedAt,
-        revision: item.revision,
-        ...(item.decision === undefined ? {} : { decision: item.decision }),
-      };
-      await this.removeItemFile(projectKey, existing.id);
-      await this.writeItem(projectKey, updated);
-      known.set(updated.id, updated);
-    }
-  }
-
   private async readListing(projectKey: string): Promise<ReviewListing> {
     const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
     const history = await this.readCanonicalDir(this.historyDir(projectKey));
@@ -875,10 +989,7 @@ export class ReviewStore {
   async listDetailed(projectKey: string, options: ReviewListOptions = {}): Promise<ReviewListing> {
     if (options.readOnly === true) return this.readListing(projectKey);
     await this.migrate(projectKey);
-    return this.withProjectLock(projectKey, async () => {
-      await this.syncLegacyLocked(projectKey);
-      return this.readListing(projectKey);
-    });
+    return this.withProjectLock(projectKey, async () => this.readListing(projectKey));
   }
 
   async list(projectKey: string): Promise<ReviewItem[]> {
@@ -960,71 +1071,33 @@ export class ReviewStore {
         return failure("E_INVALID", `Unknown rejection code "${String(decision.code)}".`);
       }
     }
-    await this.migrate(projectKey);
+    try {
+      await this.migrate(projectKey);
+    } catch (error) {
+      if (error instanceof ReviewMigrationError) {
+        return failure("E_MEMORY_UNAVAILABLE", error.message);
+      }
+      throw error;
+    }
     return this.withProjectLock(projectKey, async () => {
       const existing = await this.getRawLocked(projectKey, id);
-      if (existing !== undefined) {
-        if (existing.decision !== undefined || existing.status !== "pending") {
-          return failure(
-            "E_STALE",
-            `Review item "${id}" already has decision "${existing.decision?.outcome ?? existing.status}" and cannot be overwritten.`,
-          );
-        }
-        if (decision.outcome === "withdrawn" && existing.source.kind !== "dream") {
-          return failure(
-            "E_INVALID",
-            `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
-          );
-        }
-        const updated: ReviewItem = this.withDecision(existing, decision);
-        await this.removeItemFile(projectKey, existing.id);
-        await this.writeItem(projectKey, updated);
-        return { ok: true, value: updated };
-      }
-      // The item may still live only in the legacy store (for example a bundle
-      // rejected before the first canonical read).
-      let legacySnapshot: LegacySnapshot;
-      try {
-        legacySnapshot = (await this.readLegacy(projectKey, { failOnInvalid: true })).snapshot;
-      } catch (error) {
-        if (error instanceof ReviewMigrationError) {
-          return failure("E_MEMORY_UNAVAILABLE", error.message);
-        }
-        throw error;
-      }
-      const legacy = [...legacySnapshot.pending, ...legacySnapshot.history].find(
-        (item) => item.id === id,
-      );
-      if (legacy === undefined) {
+      if (existing === undefined) {
         return failure("E_NO_BUNDLE", `No review item "${id}" exists for this project.`);
       }
-      if (legacy.decision !== undefined && legacy.status !== "pending") {
-        if (legacy.decision.outcome === decision.outcome) {
-          return { ok: true, value: legacy };
-        }
-        // A legacy refusal is auto-derived policy state; an explicit user
-        // rejection may refine it once, but never overwrite another decision.
-        if (
-          !(
-            decision.by === "user" &&
-            decision.outcome === "rejected" &&
-            legacy.status === "refused"
-          )
-        ) {
-          return failure(
-            "E_STALE",
-            `Review item "${id}" already has decision "${legacy.decision.outcome}" and cannot be overwritten.`,
-          );
-        }
+      if (existing.decision !== undefined || existing.status !== "pending") {
+        return failure(
+          "E_STALE",
+          `Review item "${id}" already has decision "${existing.decision?.outcome ?? existing.status}" and cannot be overwritten.`,
+        );
       }
-      if (decision.outcome === "withdrawn" && legacy.source.kind !== "dream") {
+      if (decision.outcome === "withdrawn" && existing.source.kind !== "dream") {
         return failure(
           "E_INVALID",
           `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
         );
       }
-      const { decision: _legacyDecision, ...base } = legacy;
-      const updated = this.withDecision({ ...base, status: "pending" }, decision);
+      const updated: ReviewItem = this.withDecision(existing, decision);
+      await this.removeItemFile(projectKey, existing.id);
       await this.writeItem(projectKey, updated);
       return { ok: true, value: updated };
     });
@@ -1097,6 +1170,303 @@ export class ReviewStore {
     rows.sort((left, right) => right.at.localeCompare(left.at) || left.id.localeCompare(right.id));
     const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(50, Math.floor(limit))) : 10;
     return rows.slice(0, safeLimit);
+  }
+
+  /** Read one stored item after migration, taking the project lock for one snapshot. */
+  async lookup(projectKey: string, id: string): Promise<ReviewItem | undefined> {
+    if (!isSafeId(id)) return undefined;
+    await this.migrate(projectKey);
+    return this.withProjectLock(projectKey, () => this.getRawLocked(projectKey, id));
+  }
+
+  private async readCanonicalItemsStrict(dir: string): Promise<ReviewItem[]> {
+    let names: string[];
+    try {
+      names = (await readdir(dir)).sort();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const items: ReviewItem[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
+      const path = join(dir, name);
+      let raw: string;
+      try {
+        raw = await readFile(path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw error;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        continue;
+      }
+      if (!isReviewItem(parsed)) continue;
+      if (parsed.id !== name.slice(0, -5)) continue;
+      items.push(parsed);
+    }
+    return items;
+  }
+
+  private async canonicalItemsSnapshot(projectKey: string): Promise<ReviewItem[]> {
+    await this.migrate(projectKey);
+    return this.withProjectLock(projectKey, async () => {
+      const pending = await this.readCanonicalItemsStrict(this.pendingDir(projectKey));
+      const history = await this.readCanonicalItemsStrict(this.historyDir(projectKey));
+      return [...pending, ...history];
+    });
+  }
+
+  /** Active single-candidate views (pending, refused and user-rejected). */
+  async listCandidates(projectKey: string): Promise<ProvisionalCandidate[]> {
+    const items = await this.canonicalItemsSnapshot(projectKey);
+    const candidates: ProvisionalCandidate[] = [];
+    for (const item of items) {
+      if (item.kind !== "single") continue;
+      if (item.status === "applied" || item.status === "withdrawn") continue;
+      if (item.id !== provisionalCandidateId(projectKey, item.signature)) continue;
+      const candidate = candidateFromReviewItem(item);
+      if (candidate !== undefined) candidates.push(candidate);
+    }
+    candidates.sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+    return candidates;
+  }
+
+  /** Pending and refused counts for one project's candidate pool. */
+  async candidateCounts(projectKey: string): Promise<{ pending: number; refused: number }> {
+    const candidates = await this.listCandidates(projectKey);
+    let pending = 0;
+    let refused = 0;
+    for (const candidate of candidates) {
+      if (candidate.status === "pending") pending += 1;
+      else refused += 1;
+    }
+    return { pending, refused };
+  }
+
+  /** Save or refresh a pending dream candidate as a canonical single review item. */
+  async saveCandidate(
+    projectKey: string,
+    proposal: ProvisionalCandidateProposal,
+    _scan?: ProvisionalCandidate["scan"],
+  ): Promise<ProvisionalCandidate> {
+    const signature = candidateSignature(proposal);
+    const id = provisionalCandidateId(projectKey, signature);
+    await this.migrate(projectKey);
+    return this.withProjectLock(projectKey, async () => {
+      const existing = await this.getRawLocked(projectKey, id);
+      const now = new Date().toISOString();
+      if (existing !== undefined) {
+        if (existing.kind === "single" && existing.status === "pending") {
+          const updated = reviewItemFromCandidateProposal(projectKey, proposal, {
+            createdAt: existing.createdAt,
+            updatedAt: now,
+            revision: `${now}:pending`,
+          });
+          const next: ReviewItem = { ...updated, id: existing.id };
+          await this.writeItem(projectKey, next);
+          const candidate = candidateFromReviewItem(next);
+          if (candidate !== undefined) return candidate;
+        }
+        const existingView = candidateFromReviewItem(existing, {
+          statusOverride: "refused",
+        });
+        if (existingView !== undefined) return existingView;
+        return {
+          id,
+          projectKey,
+          action: proposal.action,
+          scope: proposal.scope,
+          ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
+          ...(proposal.category === undefined ? {} : { category: proposal.category }),
+          name: proposal.name,
+          description: proposal.description,
+          ...(proposal.content === undefined ? {} : { content: proposal.content }),
+          ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+          status: "refused",
+          source: "dream",
+          createdAt: existing.createdAt,
+          updatedAt: existing.updatedAt,
+        };
+      }
+      const item = reviewItemFromCandidateProposal(projectKey, proposal, {
+        createdAt: now,
+        updatedAt: now,
+        revision: `${now}:pending`,
+      });
+      await this.writeItem(projectKey, item);
+      const candidate = candidateFromReviewItem(item);
+      if (candidate === undefined) {
+        throw new Error(`Cannot build a candidate view for "${id}".`);
+      }
+      return candidate;
+    });
+  }
+
+  /** Active proposal bundle views (pending, refused, rejected and withdrawn). */
+  async listProposalBundles(projectKey: string): Promise<ProposalBundle[]> {
+    const items = await this.canonicalItemsSnapshot(projectKey);
+    const bundles: ProposalBundle[] = [];
+    for (const item of items) {
+      if (item.kind !== "bundle") continue;
+      if (item.status === "applied") continue;
+      bundles.push(proposalBundleFromReviewItem(item));
+    }
+    bundles.sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+    return bundles;
+  }
+
+  /** Save a pending proposal bundle through the canonical review store. */
+  async saveProposalBundle(
+    projectKey: string,
+    proposal: ProposalBundle,
+  ): Promise<MemoryResult<ProposalBundle>> {
+    await this.migrate(projectKey);
+    return this.withProjectLock(projectKey, async () => {
+      const existing = await this.getRawLocked(projectKey, proposal.id);
+      const proposalSignature = bundleSignature(
+        proposal.projectKey,
+        proposal.summary,
+        proposal.operations,
+      );
+      if (existing !== undefined) {
+        if (existing.signature !== proposalSignature) {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${existing.id}" already exists with different content and cannot be overwritten. Change the summary or operations (including content) so it forms a different bundle.`,
+          );
+        }
+        if (existing.status === "pending") {
+          return { ok: true, value: proposalBundleFromReviewItem(existing) };
+        }
+        if (existing.status === "refused" || existing.status === "rejected") {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${existing.id}" was previously refused and cannot be proposed again. Change the bundle summary or operations (including content) so it forms a different bundle.`,
+          );
+        }
+        if (existing.status === "withdrawn") {
+          return failure(
+            "E_STALE",
+            `Proposal bundle "${existing.id}" was withdrawn and cannot be proposed again. Change the summary, operations, or their content so it forms a different bundle.`,
+          );
+        }
+        return failure(
+          "E_STALE",
+          `Proposal bundle "${existing.id}" was already applied and cannot be proposed again. Change the summary or operations (including content) so it forms a different bundle.`,
+        );
+      }
+      const item = reviewItemFromBundle(proposal);
+      await this.writeItem(projectKey, item);
+      return { ok: true, value: proposalBundleFromReviewItem(item) };
+    });
+  }
+
+  /** Remove a pending canonical item file created by a failed immediate apply. */
+  async removePendingItem(projectKey: string, id: string): Promise<void> {
+    if (!isSafeId(id)) return;
+    await this.withProjectLock(projectKey, () => this.removeItemFile(projectKey, id));
+  }
+
+  /**
+   * Finalize a committed bundle transaction during journal recovery: record the
+   * confirmed decision when the item is still pending. Already-decided or absent
+   * items are left untouched so recovery stays idempotent.
+   */
+  async finalizeCommittedBundle(projectKey: string, bundleId: string): Promise<void> {
+    if (!isSafeId(bundleId)) return;
+    await this.migrate(projectKey);
+    await this.withProjectLock(projectKey, async () => {
+      const existing = await this.getRawLocked(projectKey, bundleId);
+      if (existing === undefined || existing.status !== "pending") return;
+      const recorded = await this.recordDecision(projectKey, bundleId, {
+        outcome: "confirmed",
+        at: new Date().toISOString(),
+        by: "user",
+      });
+      if (!recorded.ok) throw new Error(recorded.message);
+    });
+  }
+
+  /**
+   * Last-resort canonical write after a bundle's memory changes committed but
+   * the decision audit write failed; keeps the item out of the pending pool.
+   */
+  async finalizeApplied(projectKey: string, id: string, at: string): Promise<void> {
+    if (!isSafeId(id)) return;
+    await this.migrate(projectKey);
+    await this.withProjectLock(projectKey, async () => {
+      const existing = await this.getRawLocked(projectKey, id);
+      if (existing === undefined || existing.status !== "pending") return;
+      const updated = this.withDecision(existing, {
+        outcome: "confirmed",
+        at,
+        by: "user",
+      });
+      await this.removeItemFile(projectKey, existing.id);
+      await this.writeItem(projectKey, updated);
+    });
+  }
+
+  journalDir(projectKey: string): string {
+    return join(this.dataDir, "transactions", encodeProjectKey(projectKey));
+  }
+
+  journalPath(projectKey: string, bundleId: string, transactionId: string): string {
+    if (!isSafeId(bundleId)) {
+      throw new Error(
+        `Invalid bundle id "${bundleId}": use only letters, digits, dots, hyphens and underscores.`,
+      );
+    }
+    if (!isSafeId(transactionId)) {
+      throw new Error(
+        `Invalid transaction id "${transactionId}": use only letters, digits, dots, hyphens and underscores.`,
+      );
+    }
+    return join(this.journalDir(projectKey), `${bundleId}-${transactionId}.json`);
+  }
+
+  async writeJournal(journal: BundleJournal): Promise<string> {
+    const path = this.journalPath(journal.projectKey, journal.bundleId, journal.transactionId);
+    await atomicWrite(path, `${JSON.stringify(journal, null, 2)}\n`);
+    return path;
+  }
+
+  async readJournal(_projectKey: string, path: string): Promise<BundleJournal> {
+    return parseBundleJournal(await readFile(path, "utf8"), path);
+  }
+
+  async listJournalPaths(projectKey: string): Promise<string[]> {
+    const dir = this.journalDir(projectKey);
+    try {
+      const names = await readdir(dir);
+      return names
+        .filter((name) => name.endsWith(".json"))
+        .map((name) => join(dir, name))
+        .sort();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+  }
+
+  async removeJournal(projectKey: string, transactionId: string, bundleId: string): Promise<void> {
+    await rm(this.journalPath(projectKey, bundleId, transactionId), { force: true });
+  }
+
+  /** Serialize bundle transactions, recovery and journals for one project. */
+  async withTransactionLock<T>(projectKey: string, task: () => Promise<T>): Promise<T> {
+    await mkdir(this.rootDir(projectKey), { recursive: true });
+    return withLock(join(this.rootDir(projectKey), "bundle-transaction.lock"), task);
   }
 
   /** Build a stable signature for a candidate-shaped proposal. */

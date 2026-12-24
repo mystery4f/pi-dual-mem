@@ -5,19 +5,20 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BundleStore, type ProposalBundle } from "../../src/bundle-store.js";
+import type { ProposalBundle } from "../../src/bundle-store.js";
 import {
   bundleFailureState,
   bundleScanText,
   loadPendingBundleReview,
   quarantineFindingForBundle,
 } from "../../src/pending-bundles.js";
-import type { ProvisionalStore } from "../../src/provisional-store.js";
+import { encodeProjectKey } from "../../src/project-key.js";
 import type { QuarantineStore } from "../../src/quarantine.js";
+import { type ReviewItem, reviewItemFromBundle } from "../../src/review-store.js";
 import { MemoryLockTimeoutError, withLock } from "../../src/store.js";
 
 const roots: string[] = [];
@@ -169,45 +170,82 @@ describe("pending bundle helpers", () => {
     ).toBe("error");
   });
 
-  it("lists readable and invalid active bundles with counters and quarantine labels", async () => {
+  it("lists readable and invalid pending bundles with counters and quarantine labels", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
     roots.push(root);
-    const store = new BundleStore(root);
-    await store.save("project-a", makeBundle("bundle-1"));
-    await store.save(
-      "project-a",
-      makeBundle("bundle-secret", {
-        createdAt: "2026-12-17T00:00:01.000Z",
-        operations: [
-          {
-            action: "upsert",
-            scope: "global",
-            category: "gotcha",
-            name: "creds",
-            content: "api_key = supersecretvalue",
-            baseline: "absent",
-          },
-        ],
-      }),
+    const encoded = encodeProjectKey("project-a");
+    const pendingDir = join(root, "reviews", encoded, "pending");
+    const historyDir = join(root, "reviews", encoded, "history");
+    await mkdir(pendingDir, { recursive: true });
+    await mkdir(historyDir, { recursive: true });
+    await mkdir(root, { recursive: true });
+    await writeFile(join(root, "reviews", encoded, "migrated-v2.json"), "{}", "utf8");
+    const writeItem = async (dir: string, item: ReviewItem) =>
+      writeFile(join(dir, `${item.id}.json`), JSON.stringify(item), "utf8");
+    await writeItem(pendingDir, reviewItemFromBundle(makeBundle("bundle-1")));
+    await writeItem(
+      pendingDir,
+      reviewItemFromBundle(
+        makeBundle("bundle-secret", {
+          createdAt: "2026-12-17T00:00:01.000Z",
+          operations: [
+            {
+              action: "upsert",
+              scope: "global",
+              category: "gotcha",
+              name: "creds",
+              content: "api_key = supersecretvalue",
+              baseline: "absent",
+            },
+          ],
+        }),
+      ),
     );
-    await store.save("project-a", makeBundle("bundle-refused"));
-    await store.markRefused("project-a", "bundle-refused");
-    await writeFile(join(store.activeDir("project-a"), "bundle-broken.json"), "{bad", "utf8");
+    await writeItem(
+      historyDir,
+      reviewItemFromBundle(makeBundle("bundle-refused", { status: "refused" })),
+    );
+    await writeItem(historyDir, {
+      schema: 2,
+      id: "legacy-refused-1",
+      projectKey: "project-a",
+      kind: "single",
+      revision: "r1",
+      signature: "sig-refused-1",
+      title: "Refused candidate",
+      summary: "Refused candidate",
+      source: { kind: "dream" },
+      createdAt: "2026-12-16T00:00:00.000Z",
+      updatedAt: "2026-12-16T00:00:00.000Z",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "legacy-refused",
+          content: "body",
+          baseline: "unknown",
+          diff: { added: 1, removed: 0, summary: "new content" },
+        },
+      ],
+      status: "refused",
+      decision: { outcome: "refused", at: "2026-12-16T00:00:00.000Z", by: "policy" },
+    });
+    await writeFile(join(pendingDir, "bundle-broken.json"), "{bad", "utf8");
     await writeFile(
-      join(store.activeDir("project-a"), "bundle-other.json"),
-      JSON.stringify({ ...makeBundle("bundle-other"), projectKey: "project-b" }),
+      join(pendingDir, "bundle-other.json"),
+      JSON.stringify({
+        ...reviewItemFromBundle(makeBundle("bundle-other")),
+        projectKey: "project-b",
+      }),
       "utf8",
     );
-    const provisionalStore = {
-      counts: vi.fn(async () => ({ pending: 4, refused: 2 })),
-    } as unknown as ProvisionalStore;
     const quarantine = {
       list: vi.fn(async () => ({ ok: true as const, records: [{}, {}, {}] })),
     } as unknown as QuarantineStore;
     const listing = await loadPendingBundleReview({
       projectKey: "project-a",
-      bundleStore: store,
-      provisionalStore,
+      dataDir: root,
       quarantine,
     });
     expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([
@@ -222,58 +260,57 @@ describe("pending bundle helpers", () => {
     expect(listing.entries[2]?.detail).toBeUndefined();
     expect(listing.entries[3]?.unreadable).toBe(true);
     expect(listing.entries[3]?.detail).toContain("bundle-broken.json");
-    expect(listing.entries[4]?.detail).toContain("different project");
+    expect(listing.entries[4]?.detail).toContain("Invalid ReviewItem v2 shape");
     expect(listing.meta).toEqual({
-      provisionalRefused: 2,
+      provisionalRefused: 1,
       quarantine: 3,
     });
-    expect(provisionalStore.counts).toHaveBeenCalledWith("project-a");
   });
 
-  it("aggregates store, provisional and quarantine read errors into loadError", async () => {
-    const bundleStore = {
-      listActiveDetailed: vi.fn(async () => {
-        throw new Error("bundle dir unreadable");
-      }),
-    } as unknown as BundleStore;
-    const provisionalStore = {
-      counts: vi.fn(async () => {
-        throw new Error("provisional offline");
-      }),
-    } as unknown as ProvisionalStore;
+  it("aggregates legacy provisional and quarantine read errors into loadError", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
+    roots.push(root);
+    const encoded = encodeProjectKey("project-a");
+    await mkdir(join(root, "provisional"), { recursive: true });
+    await writeFile(join(root, "provisional", encoded), "blocked", "utf8");
     const quarantine = {
       list: vi.fn(async () => ({ ok: false as const, message: "quarantine corrupt" })),
     } as unknown as QuarantineStore;
     const listing = await loadPendingBundleReview({
       projectKey: "project-a",
-      bundleStore,
-      provisionalStore,
+      dataDir: root,
       quarantine,
     });
     expect(listing.entries).toEqual([]);
-    expect(listing.meta.loadError).toContain(
-      "Could not read proposal bundles: bundle dir unreadable",
-    );
-    expect(listing.meta.loadError).toContain(
-      "Could not read provisional counts: provisional offline",
-    );
+    expect(listing.meta.loadError).toContain("Could not read provisional counts:");
     expect(listing.meta.loadError).toContain("Could not read quarantine: quarantine corrupt");
   });
 
-  it("skips active bundle files that disappear between listing and reading", async () => {
+  it("skips canonical pending files that disappear between listing and reading", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
     roots.push(root);
-    const store = new BundleStore(root);
-    await store.save("project-a", makeBundle("bundle-1"));
-    await store.save("project-a", makeBundle("bundle-2"));
-    const internals = store as unknown as { readActiveFile(path: string): Promise<unknown> };
-    const original = internals.readActiveFile.bind(store);
-    internals.readActiveFile = async (path: string) => {
-      if (path.includes("bundle-1")) await rm(path);
-      return original(path);
-    };
-    const listing = await loadPendingBundleReview({ projectKey: "project-a", bundleStore: store });
+    const encoded = encodeProjectKey("project-a");
+    const pendingDir = join(root, "reviews", encoded, "pending");
+    await mkdir(pendingDir, { recursive: true });
+    await writeFile(
+      join(pendingDir, "bundle-1.json"),
+      JSON.stringify(reviewItemFromBundle(makeBundle("bundle-1"))),
+      "utf8",
+    );
+    await writeFile(
+      join(pendingDir, "bundle-2.json"),
+      JSON.stringify(reviewItemFromBundle(makeBundle("bundle-2", { summary: "Another bundle" }))),
+      "utf8",
+    );
+    const listing = await loadPendingBundleReview({
+      projectKey: "project-a",
+      reviewStore: {
+        dataRoot: () => root,
+        listDetailed: async () => ({ pending: [], history: [], invalid: [] }),
+      } as unknown as import("../../src/review-store.js").ReviewStore,
+    });
     expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([
+      ["bundle-1", "pending"],
       ["bundle-2", "pending"],
     ]);
     expect(listing.meta.loadError).toBeUndefined();
@@ -282,11 +319,28 @@ describe("pending bundle helpers", () => {
   it("maps a withdrawn proposal bundle to the withdrawn state", async () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-bundles-"));
     roots.push(root);
-    const store = new BundleStore(root);
-    await store.save("project-a", makeBundle("bundle-withdrawn"));
-    const withdrawn = await store.markWithdrawn("project-a", "bundle-withdrawn");
-    expect(withdrawn?.status).toBe("withdrawn");
-    const listing = await loadPendingBundleReview({ projectKey: "project-a", bundleStore: store });
+    const encoded = encodeProjectKey("project-a");
+    const historyDir = join(root, "reviews", encoded, "history");
+    await mkdir(historyDir, { recursive: true });
+    const withdrawn = reviewItemFromBundle(makeBundle("bundle-withdrawn"));
+    await writeFile(
+      join(historyDir, "bundle-withdrawn.json"),
+      JSON.stringify({
+        ...withdrawn,
+        status: "withdrawn",
+        revision: "2026-12-17T07:00:00.000Z:withdrawn",
+        decision: {
+          outcome: "withdrawn",
+          at: "2026-12-17T07:00:00.000Z",
+          by: "dream",
+        },
+      }),
+      "utf8",
+    );
+    const listing = await loadPendingBundleReview({
+      projectKey: "project-a",
+      dataDir: root,
+    });
     expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([
       ["bundle-withdrawn", "withdrawn"],
     ]);

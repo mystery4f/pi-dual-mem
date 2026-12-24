@@ -19,7 +19,6 @@ import {
   type BundleOperationInput,
   type BundleProposalInput,
   type BundleSnapshot,
-  BundleStore,
   bundleId,
   domainFingerprint,
   entryFingerprint,
@@ -60,6 +59,7 @@ import {
 import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import {
   isRejectionCode,
+  proposalBundleFromReviewItem,
   type RejectionInput,
   type ReviewItem,
   ReviewStore,
@@ -76,10 +76,10 @@ import {
 export interface BundleTransactionOptions {
   readonly ctx: ExtensionContext;
   readonly projectKey: string;
-  /** Data directory the bundle store and change log live under. */
+  /** Data directory the canonical review store and change log live under. */
   readonly dataDir?: string;
-  /** Reuse an existing bundle store instead of constructing one from dataDir. */
-  readonly bundleStore?: BundleStore;
+  /** Reuse an existing canonical review store instead of constructing one from dataDir. */
+  readonly reviewStore?: ReviewStore;
   /** User config file that holds shared-domain definitions. */
   readonly userConfigPath: string;
   /** Project config file that holds domain activation; default from ctx.cwd. */
@@ -97,7 +97,7 @@ export interface BundleTransactionOptions {
 export interface BundleRecoveryOptions {
   readonly projectKey: string;
   readonly dataDir?: string;
-  readonly bundleStore?: BundleStore;
+  readonly reviewStore?: ReviewStore;
 }
 
 export interface BundleAppliedOperation {
@@ -146,15 +146,21 @@ class BundleApplyError extends Error {
   }
 }
 
-function storeFor(options: {
+function reviewStoreFor(options: {
   readonly dataDir?: string;
-  readonly bundleStore?: BundleStore;
-}): BundleStore {
-  if (options.bundleStore !== undefined) return options.bundleStore;
+  readonly reviewStore?: ReviewStore;
+}): ReviewStore {
+  if (options.reviewStore !== undefined) return options.reviewStore;
   if (options.dataDir === undefined) {
-    throw new Error("A bundle transaction needs either bundleStore or dataDir.");
+    throw new Error("A bundle transaction needs either reviewStore or dataDir.");
   }
-  return new BundleStore(options.dataDir);
+  return new ReviewStore(options.dataDir);
+}
+
+/** Bundle status word shown in legacy-compatible messages. */
+function bundleStatusWord(status: ReviewItem["status"]): string {
+  if (status === "rejected" || status === "refused") return "refused";
+  return status;
 }
 
 function mapException(error: unknown): MemoryFailure {
@@ -645,9 +651,8 @@ export async function createBundleProposal(
     updatedAt: now,
   };
   try {
-    const store = storeFor(options);
-    const saved = await store.save(options.projectKey, proposal);
-    return saved;
+    const reviewStore = reviewStoreFor(options);
+    return await reviewStore.saveProposalBundle(options.projectKey, proposal);
   } catch (error) {
     return mapException(error);
   }
@@ -783,7 +788,7 @@ function transactionResourceLockPaths(
 
 async function recoverUnlocked(
   options: BundleRecoveryOptions,
-  store: BundleStore,
+  store: ReviewStore,
 ): Promise<MemoryResult<BundleRecoveryReport>> {
   const actions: BundleRecoveryAction[] = [];
   const journalPaths = await store.listJournalPaths(options.projectKey);
@@ -825,7 +830,7 @@ async function recoverUnlocked(
         });
         continue;
       }
-      await store.archiveLocked(journal.projectKey, journal.bundleId);
+      await store.finalizeCommittedBundle(journal.projectKey, journal.bundleId);
       await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
       actions.push({
         journalPath,
@@ -849,7 +854,7 @@ export async function recoverBundleTransactions(
   options: BundleRecoveryOptions,
 ): Promise<MemoryResult<BundleRecoveryReport>> {
   try {
-    const store = storeFor(options);
+    const store = reviewStoreFor(options);
     return await store.withTransactionLock(options.projectKey, () =>
       recoverUnlocked(options, store),
     );
@@ -860,7 +865,7 @@ export async function recoverBundleTransactions(
 
 async function applyBundle(
   options: BundleTransactionOptions,
-  store: BundleStore,
+  store: ReviewStore,
   bundle: ProposalBundle,
   simulation: SimulationResult,
 ): Promise<MemoryResult<BundleConfirmOutcome>> {
@@ -885,8 +890,6 @@ async function applyBundle(
   }
   const directoryPaths = new Set<string>([
     ...[...simulation.storesByDir.keys()].map((path) => resolve(path)),
-    resolve(store.activeDir(options.projectKey)),
-    resolve(store.archiveDir(options.projectKey)),
   ]);
   for (const path of [...directoryPaths].sort()) {
     snapshots.push(await snapshotDirectory(path));
@@ -1035,12 +1038,6 @@ async function applyBundle(
     const committedJournal: BundleJournal = { ...preparedJournal, state: "committed" };
     await store.writeJournal(committedJournal);
     committed = true;
-    const archived = await store.archiveLocked(options.projectKey, bundle.id);
-    if (!archived) {
-      throw new Error(`Proposal bundle "${bundle.id}" disappeared from the active directory.`);
-    }
-    await store.removeJournal(options.projectKey, transactionId, bundle.id);
-    journalPath = undefined;
     if (configChanged && options.onConfigChanged !== undefined) {
       try {
         await options.onConfigChanged();
@@ -1066,7 +1063,7 @@ async function applyBundle(
     if (committed) {
       return failure(
         "E_MEMORY_UNAVAILABLE",
-        `The bundle "${bundle.id}" was committed, but finishing its archive failed (${errorText(error)}). The journal at ${journalPath ?? "(removed)"} will finish the cleanup during recovery.`,
+        `The bundle "${bundle.id}" was committed, but finishing its commit failed (${errorText(error)}). The journal at ${journalPath ?? "(removed)"} will finish the cleanup during recovery.`,
       );
     }
     const mapped = failWithOperation(currentIndex, currentOperation, error);
@@ -1099,37 +1096,26 @@ export async function confirmBundle(
     if (!isSafeBundleId(id)) {
       return failure("E_INVALID", `Invalid proposal bundle id "${id}".`);
     }
-    const store = storeFor(options);
-    const reviewStore = new ReviewStore(options.dataDir ?? store.dataRoot());
+    const store = reviewStoreFor(options);
+    await store.migrate(options.projectKey);
     const outcome = await store.withTransactionLock(options.projectKey, async () => {
       const recovery = await recoverUnlocked(options, store);
       if (!recovery.ok) return recovery;
-      // Hold the review lock across the legacy mutation and the canonical decision
-      // write so syncLegacyLocked cannot interleave and overwrite the audit record.
-      return reviewStore.withProjectLock(options.projectKey, async () => {
-        const bundle = await store.get(options.projectKey, id);
-        if (bundle === undefined) {
+      return store.withProjectLock(options.projectKey, async () => {
+        const item = await store.lookup(options.projectKey, id);
+        if (item === undefined || item.kind !== "bundle" || item.status === "applied") {
           return failure(
             "E_NO_BUNDLE",
             `No active proposal bundle "${id}" exists for this project. It may already have been confirmed and archived.`,
           );
         }
-        if (bundle.status !== "pending") {
+        if (item.status !== "pending" || item.decision !== undefined) {
           return failure(
             "E_STALE",
-            `Proposal bundle "${id}" is already ${bundle.status} and cannot be confirmed again.`,
+            `Proposal bundle "${id}" is already ${bundleStatusWord(item.status)} and cannot be confirmed again.`,
           );
         }
-        const existingReview = await reviewStore.get(options.projectKey, id);
-        if (
-          existingReview !== undefined &&
-          (existingReview.decision !== undefined || existingReview.status !== "pending")
-        ) {
-          return failure(
-            "E_STALE",
-            `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be confirmed again.`,
-          );
-        }
+        const bundle = proposalBundleFromReviewItem(item);
         const extras = bundle.operations
           .filter((operation) => operation.action === "create_domain")
           .map((operation) => operation.name.trim());
@@ -1147,15 +1133,36 @@ export async function confirmBundle(
             if (!simulated.ok) return simulated;
             const applied = await applyBundle(options, store, bundle, simulated.value);
             if (!applied.ok) return applied;
-            const recorded = await reviewStore.recordDecision(options.projectKey, id, {
+            const at = (options.now ?? (() => new Date()))().toISOString();
+            const recorded = await store.recordDecision(options.projectKey, id, {
               outcome: "confirmed",
-              at: (options.now ?? (() => new Date()))().toISOString(),
+              at,
               by: "user",
             });
             if (!recorded.ok) {
+              let finalized = false;
+              try {
+                await store.finalizeApplied(options.projectKey, id, at);
+                finalized = true;
+              } catch {
+                finalized = false;
+              }
+              if (finalized) {
+                await store
+                  .removeJournal(options.projectKey, applied.value.transactionId, id)
+                  .catch(() => undefined);
+              }
               return failure(
                 "E_MEMORY_UNAVAILABLE",
                 `The bundle "${id}" was applied, but recording its review decision failed: ${recorded.message}`,
+              );
+            }
+            try {
+              await store.removeJournal(options.projectKey, applied.value.transactionId, id);
+            } catch (error) {
+              return failure(
+                "E_MEMORY_UNAVAILABLE",
+                `The bundle "${id}" was applied, but removing its transaction journal failed: ${errorText(error)}`,
               );
             }
             return applied;
@@ -1189,52 +1196,73 @@ export async function applyBundleImmediately(
     const unsafeFields = await scanProposalBundleFields(options, summary, input.reason);
     if (unsafeFields !== undefined) return unsafeFields;
     const ordered = orderBundleOperations(input.operations);
-    const store = storeFor(options);
+    const store = reviewStoreFor(options);
+    await store.migrate(options.projectKey);
     return await store.withTransactionLock(options.projectKey, async () => {
       const recovery = await recoverUnlocked(options, store);
       if (!recovery.ok) return recovery;
-      const simulated = await simulateBundle(options, "propose", ordered);
-      if (!simulated.ok) return simulated;
-      const now = (options.now ?? (() => new Date()))().toISOString();
-      const operations = simulated.value.operations;
-      const bundle: ProposalBundle = {
-        version: 1,
-        id: bundleId(options.projectKey, summary, operations),
-        projectKey: options.projectKey,
-        summary,
-        ...(input.reason === undefined ? {} : { reason: input.reason }),
-        ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
-        operations,
-        status: "pending",
-        source: "dream",
-        createdAt: now,
-        updatedAt: now,
-      };
-      const extras = operations
-        .filter((operation) => operation.action === "create_domain")
-        .map((operation) => operation.name.trim());
-      const stores = await resolveBundleEntryStores(options, operations, extras);
-      if (!stores.ok) {
-        return failure(
-          stores.code,
-          `Cannot apply proposal bundle "${bundle.id}": ${stores.message}`,
+      return store.withProjectLock(options.projectKey, async () => {
+        const simulated = await simulateBundle(options, "propose", ordered);
+        if (!simulated.ok) return simulated;
+        const now = (options.now ?? (() => new Date()))().toISOString();
+        const operations = simulated.value.operations;
+        const bundle: ProposalBundle = {
+          version: 1,
+          id: bundleId(options.projectKey, summary, operations),
+          projectKey: options.projectKey,
+          summary,
+          ...(input.reason === undefined ? {} : { reason: input.reason }),
+          ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+          operations,
+          status: "pending",
+          source: "dream",
+          createdAt: now,
+          updatedAt: now,
+        };
+        const extras = operations
+          .filter((operation) => operation.action === "create_domain")
+          .map((operation) => operation.name.trim());
+        const stores = await resolveBundleEntryStores(options, operations, extras);
+        if (!stores.ok) {
+          return failure(
+            stores.code,
+            `Cannot apply proposal bundle "${bundle.id}": ${stores.message}`,
+          );
+        }
+        return withResourceLocks(
+          transactionResourceLockPaths(options, [...stores.value.values()]),
+          async () => {
+            const preflight = await simulateBundle(options, "preflight", operations);
+            if (!preflight.ok) return preflight;
+            const saved = await store.saveProposalBundle(options.projectKey, bundle);
+            if (!saved.ok) return saved;
+            const applied = await applyBundle(options, store, bundle, preflight.value);
+            if (!applied.ok) {
+              await store.removePendingItem(options.projectKey, bundle.id).catch(() => undefined);
+              return applied;
+            }
+            const recorded = await store.recordDecision(options.projectKey, bundle.id, {
+              outcome: "confirmed",
+              at: now,
+              by: "user",
+            });
+            if (!recorded.ok) {
+              try {
+                await store.finalizeApplied(options.projectKey, bundle.id, now);
+              } catch (error) {
+                return failure(
+                  "E_MEMORY_UNAVAILABLE",
+                  `The profile bundle "${bundle.id}" was applied, but recording its review decision failed: ${recorded.message} (${errorText(error)})`,
+                );
+              }
+            }
+            await store
+              .removeJournal(options.projectKey, applied.value.transactionId, bundle.id)
+              .catch(() => undefined);
+            return { ok: true as const, value: bundle };
+          },
         );
-      }
-      return withResourceLocks(
-        transactionResourceLockPaths(options, [...stores.value.values()]),
-        async () => {
-          const preflight = await simulateBundle(options, "preflight", operations);
-          if (!preflight.ok) return preflight;
-          const saved = await store.saveLocked(options.projectKey, bundle);
-          if (!saved.ok) return saved;
-          const applied = await applyBundle(options, store, bundle, preflight.value);
-          if (!applied.ok) {
-            await store.removeActive(options.projectKey, bundle.id).catch(() => undefined);
-            return applied;
-          }
-          return { ok: true as const, value: bundle };
-        },
-      );
+      });
     });
   } catch (error) {
     return mapException(error);
@@ -1253,46 +1281,30 @@ export async function rejectBundle(
     if (rejection?.code !== undefined && !isRejectionCode(rejection.code)) {
       return failure("E_INVALID", `Unknown rejection code "${String(rejection.code)}".`);
     }
-    const store = storeFor(options);
-    const reviewStore = new ReviewStore(options.dataDir ?? store.dataRoot());
+    const store = reviewStoreFor(options);
+    await store.migrate(options.projectKey);
     const outcome: MemoryResult<ProposalBundle> = await store.withTransactionLock(
       options.projectKey,
       async () => {
         const recovery = await recoverUnlocked(options, store);
         if (!recovery.ok) return recovery;
-        // Serialize the legacy refusal and the canonical audit decision under the
-        // same review lock so a concurrent sync cannot derive a policy refusal first.
-        return reviewStore.withProjectLock(options.projectKey, async () => {
-          const existing = await store.get(options.projectKey, id);
-          if (existing === undefined) {
+        return store.withProjectLock(options.projectKey, async () => {
+          const item = await store.lookup(options.projectKey, id);
+          if (item === undefined || item.kind !== "bundle" || item.status === "applied") {
             return failure(
               "E_NO_BUNDLE",
               `No active proposal bundle "${id}" exists for this project.`,
             );
           }
-          if (existing.status !== "pending") {
-            return failure("E_STALE", `Proposal bundle "${id}" is already ${existing.status}.`);
-          }
-          const existingReview = await reviewStore.get(options.projectKey, id);
-          if (
-            existingReview !== undefined &&
-            (existingReview.decision !== undefined || existingReview.status !== "pending")
-          ) {
+          if (item.status !== "pending" || item.decision !== undefined) {
             return failure(
               "E_STALE",
-              `Review item "${id}" already has decision "${existingReview.decision?.outcome ?? existingReview.status}" and cannot be rejected again.`,
+              `Proposal bundle "${id}" is already ${bundleStatusWord(item.status)}.`,
             );
           }
           const now = (options.now ?? (() => new Date()))().toISOString();
-          const refused = await store.markRefusedLocked(options.projectKey, id, now);
-          if (refused === undefined) {
-            return failure(
-              "E_NO_BUNDLE",
-              `No active proposal bundle "${id}" exists for this project.`,
-            );
-          }
           const note = rejection?.note?.trim();
-          const recorded = await reviewStore.recordDecision(options.projectKey, id, {
+          const recorded = await store.recordDecision(options.projectKey, id, {
             outcome: "rejected",
             ...(rejection?.code === undefined ? {} : { code: rejection.code }),
             ...(note === undefined || note === "" ? {} : { note }),
@@ -1305,7 +1317,7 @@ export async function rejectBundle(
               `The bundle "${id}" was refused, but recording its review decision failed: ${recorded.message}`,
             );
           }
-          return { ok: true, value: refused };
+          return { ok: true, value: proposalBundleFromReviewItem(recorded.value) };
         });
       },
     );
@@ -1330,76 +1342,51 @@ export async function withdrawBundle(
     if (!isSafeBundleId(id)) {
       return failure("E_INVALID", `Invalid proposal bundle id "${id}".`);
     }
-    const store = storeFor(options);
-    const reviewStore = new ReviewStore(options.dataDir ?? store.dataRoot());
+    const store = reviewStoreFor(options);
+    await store.migrate(options.projectKey);
     const note = withdrawOptions.reason?.trim();
     const outcome: MemoryResult<ReviewItem> = await store.withTransactionLock(
       options.projectKey,
       async () => {
         const recovery = await recoverUnlocked(options, store);
         if (!recovery.ok) return recovery;
-        return reviewStore.withProjectLock(options.projectKey, async () => {
-          const existingReview = await reviewStore.get(options.projectKey, id);
-          const bundle = await store.get(options.projectKey, id);
-          const now = (options.now ?? (() => new Date()))().toISOString();
-          const withdrawal = (): Promise<MemoryResult<ReviewItem>> =>
-            reviewStore.withdrawPending(options.projectKey, id, {
-              at: now,
-              ...(note === undefined || note === "" ? {} : { note }),
-            });
-          const rejectUnavailableReview = (
-            review: ReviewItem,
-          ): MemoryResult<ReviewItem> | undefined => {
-            if (review.source.kind !== "dream") {
-              return failure(
-                "E_INVALID",
-                `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
-              );
-            }
-            if (review.decision !== undefined || review.status !== "pending") {
-              return failure(
-                "E_STALE",
-                `Review item "${id}" already has decision "${review.decision?.outcome ?? review.status}" and cannot be withdrawn.`,
-              );
-            }
-            return undefined;
-          };
-          if (bundle === undefined) {
-            if (existingReview === undefined) {
-              return failure(
-                "E_NO_BUNDLE",
-                `No active proposal bundle "${id}" exists for this project.`,
-              );
-            }
-            const unavailable = rejectUnavailableReview(existingReview);
-            if (unavailable !== undefined) return unavailable;
-            return withdrawal();
-          }
-          if (bundle.status !== "pending") {
-            return failure(
-              "E_STALE",
-              `Proposal bundle "${id}" is already ${bundle.status} and cannot be withdrawn.`,
-            );
-          }
-          if (existingReview !== undefined) {
-            const unavailable = rejectUnavailableReview(existingReview);
-            if (unavailable !== undefined) return unavailable;
-          }
-          const withdrawn = await store.markWithdrawnLocked(options.projectKey, id, now);
-          if (withdrawn === undefined) {
+        return store.withProjectLock(options.projectKey, async () => {
+          const item = await store.lookup(options.projectKey, id);
+          if (item === undefined) {
             return failure(
               "E_NO_BUNDLE",
               `No active proposal bundle "${id}" exists for this project.`,
             );
           }
-          const recorded = await withdrawal();
-          if (!recorded.ok) {
+          if (item.source.kind !== "dream") {
             return failure(
-              "E_MEMORY_UNAVAILABLE",
-              `The bundle "${id}" was withdrawn, but recording its review decision failed: ${recorded.message}`,
+              "E_INVALID",
+              `Review item "${id}" is not a dream proposal and cannot be withdrawn.`,
             );
           }
-          return recorded;
+          if (item.status !== "pending" || item.decision !== undefined) {
+            if (item.status === "withdrawn") {
+              return failure(
+                "E_STALE",
+                `Proposal bundle "${id}" is already withdrawn and cannot be withdrawn.`,
+              );
+            }
+            if (item.decision !== undefined) {
+              return failure(
+                "E_STALE",
+                `Review item "${id}" already has decision "${item.decision.outcome}" and cannot be withdrawn.`,
+              );
+            }
+            return failure(
+              "E_STALE",
+              `Proposal bundle "${id}" is already ${bundleStatusWord(item.status)} and cannot be withdrawn.`,
+            );
+          }
+          const now = (options.now ?? (() => new Date()))().toISOString();
+          return store.withdrawPending(options.projectKey, id, {
+            at: now,
+            ...(note === undefined || note === "" ? {} : { note }),
+          });
         });
       },
     );

@@ -19,7 +19,7 @@ function stripAnsi(text: string): string {
 
 import { SCHEMA_URL } from "../../src/config.js";
 import piDualMemExtension from "../../src/index.js";
-import { ProvisionalStore } from "../../src/provisional-store.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
@@ -834,8 +834,8 @@ describe("/dual-mem pending panel", () => {
       project: { key: "consistency-project" },
       writePolicy: { global: "confirm" },
     });
-    const provisionalStore = new ProvisionalStore(dataDir);
-    await provisionalStore.save("consistency-project", {
+    const reviewStore = new ReviewStore(dataDir);
+    await reviewStore.saveCandidate("consistency-project", {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -867,8 +867,8 @@ describe("/dual-mem pending panel", () => {
 
   it("reconciles shared candidates and shows stale notices when another session handles them", async () => {
     const { dataDir, fake, ctx } = await setup({ project: { key: "shared-panel-project" } });
-    const provisionalStore = new ProvisionalStore(dataDir);
-    const first = await provisionalStore.save("shared-panel-project", {
+    const reviewStore = new ReviewStore(dataDir);
+    const first = await reviewStore.saveCandidate("shared-panel-project", {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -896,10 +896,11 @@ describe("/dual-mem pending panel", () => {
     expect(rendered).toContain("shared");
     expect(rendered).toContain("proposal-only");
 
-    await provisionalStore.withPendingCandidate("shared-panel-project", first.id, async () => ({
-      value: "confirmed",
-      archive: true,
-    }));
+    await reviewStore.recordDecision("shared-panel-project", first.id, {
+      outcome: "confirmed",
+      at: new Date().toISOString(),
+      by: "user",
+    });
     panel.handleInput("y");
     await vi.waitFor(() => expect(panel.resultMessage ?? "").toContain("is stale"), {
       timeout: 5_000,
@@ -911,7 +912,7 @@ describe("/dual-mem pending panel", () => {
     expect(await running).toContain("No pending writes.");
     expect(await runCommand(fake, ctx, "status")).toContain("pending: 0");
 
-    const second = await provisionalStore.save("shared-panel-project", {
+    const second = await reviewStore.saveCandidate("shared-panel-project", {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -931,7 +932,11 @@ describe("/dual-mem pending panel", () => {
       handleInput(data: string): void;
       readonly resultMessage: string | undefined;
     };
-    await provisionalStore.markRefused("shared-panel-project", second.id);
+    await reviewStore.recordDecision("shared-panel-project", second.id, {
+      outcome: "rejected",
+      at: new Date().toISOString(),
+      by: "user",
+    });
     panel2.handleInput("r");
     panel2.handleInput("0");
     await vi.waitFor(() => expect(panel2.resultMessage ?? "").toContain("is stale"), {
