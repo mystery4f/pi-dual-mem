@@ -1,0 +1,251 @@
+/**
+ * Dream control module: the four dream lifecycle command actions behind one
+ * small interface. The extension assembly passes settings, stores, the dream
+ * runtime and UI callbacks explicitly; this module neither imports pi core nor
+ * reads settings files.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import type { DreamModelConfig, DualMemConfig } from "./config.js";
+
+/** Minimal command context the actions need; pi's context satisfies it structurally. */
+export interface DreamControlContext {
+  readonly cwd: string;
+  readonly sessionManager: {
+    getSessionId(): string;
+  };
+}
+
+export interface DreamControlRunOptions {
+  readonly request?: string;
+}
+
+export interface DreamControlProjectOptions {
+  readonly projectKey: string | undefined;
+  readonly aliases: Readonly<Record<string, string>>;
+}
+
+export interface DreamControlProject {
+  readonly projectKey: string;
+}
+
+export interface DreamControlProjectState {
+  readonly active?: {
+    readonly sessionId: string;
+    readonly heartbeatAt: string;
+  };
+}
+
+export interface DreamControlJournalEntry {
+  readonly lastRun?: {
+    readonly outcome: "completed" | "failed" | "skipped";
+    readonly error?: string;
+  };
+}
+
+export interface DreamControlConversation {
+  resetConversation?(): Promise<boolean>;
+  close?(): Promise<void>;
+}
+
+export interface DreamControlRuntime<Ctx extends DreamControlContext> {
+  isRunning(): boolean;
+  steer(projectKey: string, text: string): Promise<"steered" | "idle" | undefined>;
+  open(
+    ctx: Ctx,
+    input: {
+      readonly config: DualMemConfig;
+      readonly projectKey: string;
+      readonly model: DreamModelConfig;
+    },
+  ): Promise<DreamControlConversation | undefined>;
+}
+
+export interface DreamControlCoordinator {
+  start(): Promise<boolean>;
+}
+
+export interface DreamControlTriggers<Ctx extends DreamControlContext> {
+  startManualDream(
+    ctx: Ctx,
+    runOptions?: {
+      readonly previousError?: string;
+      readonly request?: string;
+    },
+  ): Promise<void>;
+  ensureCoordinator(ctx: Ctx, projectKey: string): Promise<DreamControlCoordinator>;
+}
+
+/** Everything the dream control module needs from the extension wiring. */
+export interface DreamControlDeps<Ctx extends DreamControlContext> {
+  /** Resolve the current settings; this module never loads settings itself. */
+  readonly ensureConfig: () => DualMemConfig;
+  /** User config path shown when dreaming is disabled. */
+  readonly userConfigPath: string;
+  readonly resolveCaptureProject: (
+    cwd: string,
+    options: DreamControlProjectOptions,
+  ) => Promise<DreamControlProject | undefined>;
+  readonly loadJournal: (
+    dataDir: string,
+    projectKey: string,
+  ) => Promise<DreamControlJournalEntry | undefined>;
+  readonly projectStateStore: {
+    load(projectKey: string): Promise<DreamControlProjectState | undefined>;
+  };
+  readonly runtime: DreamControlRuntime<Ctx>;
+  readonly triggers: DreamControlTriggers<Ctx>;
+  readonly gate: {
+    holdsLease(): boolean;
+  };
+  readonly notify: (ctx: Ctx, message: string, type: "info" | "warning") => void;
+  readonly now: () => Date;
+  readonly coordinatorTtlMs: number;
+}
+
+/** The four `/dual-mem` dream lifecycle actions the command layer calls. */
+export interface DreamControlActions<Ctx extends DreamControlContext> {
+  readonly dream: (ctx: Ctx, runOptions?: DreamControlRunOptions) => Promise<void>;
+  readonly dreamSay: (ctx: Ctx, text: string) => Promise<"steered" | "idle" | undefined>;
+  readonly dreamRetry: (ctx: Ctx) => Promise<void>;
+  readonly dreamReset: (ctx: Ctx) => Promise<void>;
+}
+
+export function createDreamControl<Ctx extends DreamControlContext>(
+  deps: DreamControlDeps<Ctx>,
+): DreamControlActions<Ctx> {
+  const resolveProject = async (
+    ctx: Ctx,
+    active: DualMemConfig,
+  ): Promise<DreamControlProject | undefined> => {
+    try {
+      return await deps.resolveCaptureProject(ctx.cwd, {
+        projectKey: active.projectKey,
+        aliases: active.projectAliases,
+      });
+    } catch {
+      return undefined;
+    }
+  };
+
+  return {
+    dream: async (ctx, runOptions) => {
+      await deps.triggers.startManualDream(ctx, runOptions);
+    },
+    dreamSay: async (ctx, text) => {
+      const active = deps.ensureConfig();
+      const project = await resolveProject(ctx, active);
+      if (project === undefined) return undefined;
+      return await deps.runtime.steer(project.projectKey, text);
+    },
+    dreamRetry: async (ctx) => {
+      const active = deps.ensureConfig();
+      const project = await resolveProject(ctx, active);
+      if (project === undefined) {
+        deps.notify(
+          ctx,
+          "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
+          "warning",
+        );
+        return;
+      }
+      const journal = await deps
+        .loadJournal(active.dataDir, project.projectKey)
+        .catch(() => undefined);
+      const lastRun = journal?.lastRun;
+      if (
+        lastRun === undefined ||
+        (lastRun.outcome !== "failed" && lastRun.outcome !== "skipped")
+      ) {
+        deps.notify(
+          ctx,
+          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
+          "info",
+        );
+        return;
+      }
+      await deps.triggers.startManualDream(ctx, {
+        previousError: lastRun.error ?? "previous dream failed",
+      });
+    },
+    dreamReset: async (ctx) => {
+      const active = deps.ensureConfig();
+      const project = await resolveProject(ctx, active);
+      if (project === undefined) {
+        deps.notify(
+          ctx,
+          "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
+          "warning",
+        );
+        return;
+      }
+      if (deps.runtime.isRunning()) {
+        deps.notify(
+          ctx,
+          "[pi-dual-mem] A dream run is active for this project; wait for it to finish before /dual-mem dream-reset.",
+          "warning",
+        );
+        return;
+      }
+      const model = active.dream?.model ?? null;
+      if (model === null) {
+        deps.notify(
+          ctx,
+          `[pi-dual-mem] Dream is disabled. Set "dream.model": {"provider":"...","id":"..."} in ${deps.userConfigPath} to enable it.`,
+          "info",
+        );
+        return;
+      }
+      const activeCoordinator = await deps.triggers.ensureCoordinator(ctx, project.projectKey);
+      if (!deps.gate.holdsLease()) await activeCoordinator.start();
+      const state = await deps.projectStateStore.load(project.projectKey).catch(() => undefined);
+      const activeState = state?.active;
+      const fresh =
+        activeState !== undefined &&
+        activeState.sessionId !== ctx.sessionManager.getSessionId() &&
+        Date.parse(activeState.heartbeatAt) + deps.coordinatorTtlMs >= deps.now().getTime();
+      if (!deps.gate.holdsLease() || fresh) {
+        deps.notify(
+          ctx,
+          `[pi-dual-mem] Dream is active or coordinated by another session${
+            fresh ? ` (${activeState.sessionId})` : ""
+          }; /dual-mem dream-reset is refused while a dream run may be in flight.`,
+          "warning",
+        );
+        return;
+      }
+      let openedRuntime: DreamControlConversation | undefined;
+      try {
+        openedRuntime = await deps.runtime.open(ctx, {
+          config: active,
+          projectKey: project.projectKey,
+          model,
+        });
+        if (openedRuntime === undefined || openedRuntime.resetConversation === undefined) {
+          deps.notify(
+            ctx,
+            "[pi-dual-mem] Dream runtime does not support conversation reset.",
+            "warning",
+          );
+          return;
+        }
+        const hadConversation = await openedRuntime.resetConversation();
+        deps.notify(
+          ctx,
+          hadConversation
+            ? "[pi-dual-mem] Dream conversation reset for this project. The next dream run starts in a clean conversation."
+            : "[pi-dual-mem] No dream conversation exists for this project yet; nothing to reset.",
+          "info",
+        );
+      } catch (error) {
+        deps.notify(
+          ctx,
+          `[pi-dual-mem] Dream reset failed: ${error instanceof Error ? error.message : String(error)}`,
+          "warning",
+        );
+      } finally {
+        if (openedRuntime?.close !== undefined) await openedRuntime.close().catch(() => undefined);
+      }
+    },
+  };
+}

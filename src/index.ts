@@ -1,6 +1,10 @@
 import { stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BundleStore } from "./bundle-store.js";
 import {
@@ -24,15 +28,12 @@ import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
+import { createDreamControl } from "./dream-control.js";
 import { DREAM_COORDINATOR_TTL_MS, DreamCoordinatorStore } from "./dream-coordinator.js";
 import type { openDurableDreamRuntime } from "./dream-durable.js";
 import type { DreamJournalEntry } from "./dream-journal.js";
 import { analyzeDreamInputs, NightlyScheduleStore } from "./dream-nightly.js";
-import {
-  type DreamProgress,
-  type DreamRunRuntime,
-  executeProvisionalCandidate,
-} from "./dream-run.js";
+import { type DreamProgress, executeProvisionalCandidate } from "./dream-run.js";
 import { createDreamRuntime } from "./dream-runtime.js";
 import { computeSessionEndActivityKey, SessionEndDreamStateStore } from "./dream-session-end.js";
 import {
@@ -1014,6 +1015,23 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(createListMemoriesTool({ domainStores, ensureConfig, usage, provenance }));
   pi.registerTool(createListPendingTool({ ensureConfig }));
 
+  const dreamControl = createDreamControl<ExtensionCommandContext>({
+    ensureConfig,
+    userConfigPath: userConfigPath(agentDir),
+    resolveCaptureProject,
+    loadJournal: options.loadDreamJournal ?? loadDurableDreamJournal,
+    projectStateStore,
+    runtime,
+    triggers: {
+      startManualDream: triggers.startManualDream,
+      ensureCoordinator: triggers.ensureCoordinator,
+    },
+    gate: { holdsLease: gate.holdsLease },
+    notify: (ctx, message, type) => ctx.ui.notify(message, type),
+    now: currentDate,
+    coordinatorTtlMs: options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS,
+  });
+
   registerMemoryCommand(pi, {
     domainStores,
     usage,
@@ -1047,126 +1065,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       sessionDomains = domains;
       applyConfig(config);
     },
-    dream: async (ctx, runOptions) => {
-      await triggers.startManualDream(ctx, runOptions);
-    },
-    dreamSay: async (ctx, text) => {
-      const active = ensureConfig();
-      const captureProject = await resolveCaptureProject(ctx.cwd, {
-        projectKey: active.projectKey,
-        aliases: active.projectAliases,
-      }).catch(() => undefined);
-      if (captureProject === undefined) return undefined;
-      return await runtime.steer(captureProject.projectKey, text);
-    },
-    dreamRetry: async (ctx) => {
-      const active = ensureConfig();
-      const captureProject = await resolveCaptureProject(ctx.cwd, {
-        projectKey: active.projectKey,
-        aliases: active.projectAliases,
-      }).catch(() => undefined);
-      if (captureProject === undefined) {
-        ctx.ui.notify(
-          "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
-          "warning",
-        );
-        return;
-      }
-      const loadJournal = options.loadDreamJournal ?? loadDurableDreamJournal;
-      const journal = await loadJournal(active.dataDir, captureProject.projectKey).catch(
-        () => undefined,
-      );
-      const lastRun = journal?.lastRun;
-      if (
-        lastRun === undefined ||
-        (lastRun.outcome !== "failed" && lastRun.outcome !== "skipped")
-      ) {
-        ctx.ui.notify(
-          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
-          "info",
-        );
-        return;
-      }
-      await triggers.startManualDream(ctx, {
-        previousError: lastRun.error ?? "previous dream failed",
-      });
-    },
-    dreamReset: async (ctx) => {
-      const active = ensureConfig();
-      const captureProject = await resolveCaptureProject(ctx.cwd, {
-        projectKey: active.projectKey,
-        aliases: active.projectAliases,
-      }).catch(() => undefined);
-      if (captureProject === undefined) {
-        ctx.ui.notify(
-          "[pi-dual-mem] Dream could not resolve the current project capture bucket.",
-          "warning",
-        );
-        return;
-      }
-      if (runtime.isRunning()) {
-        ctx.ui.notify(
-          "[pi-dual-mem] A dream run is active for this project; wait for it to finish before /dual-mem dream-reset.",
-          "warning",
-        );
-        return;
-      }
-      const model = active.dream?.model ?? null;
-      if (model === null) {
-        ctx.ui.notify(
-          `[pi-dual-mem] Dream is disabled. Set "dream.model": {"provider":"...","id":"..."} in ${userConfigPath(agentDir)} to enable it.`,
-          "info",
-        );
-        return;
-      }
-      const activeCoordinator = await triggers.ensureCoordinator(ctx, captureProject.projectKey);
-      if (!gate.holdsLease()) await activeCoordinator.start();
-      const state = await projectStateStore.load(captureProject.projectKey).catch(() => undefined);
-      const activeState = state?.active;
-      const ttl = options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS;
-      const fresh =
-        activeState !== undefined &&
-        activeState.sessionId !== ctx.sessionManager.getSessionId() &&
-        Date.parse(activeState.heartbeatAt) + ttl >= currentDate().getTime();
-      if (!gate.holdsLease() || fresh) {
-        ctx.ui.notify(
-          `[pi-dual-mem] Dream is active or coordinated by another session${
-            fresh ? ` (${activeState.sessionId})` : ""
-          }; /dual-mem dream-reset is refused while a dream run may be in flight.`,
-          "warning",
-        );
-        return;
-      }
-      let openedRuntime: DreamRunRuntime | undefined;
-      try {
-        openedRuntime = await runtime.open(ctx, {
-          config: active,
-          projectKey: captureProject.projectKey,
-          model,
-        });
-        if (openedRuntime === undefined || openedRuntime.resetConversation === undefined) {
-          ctx.ui.notify(
-            "[pi-dual-mem] Dream runtime does not support conversation reset.",
-            "warning",
-          );
-          return;
-        }
-        const hadConversation = await openedRuntime.resetConversation();
-        ctx.ui.notify(
-          hadConversation
-            ? "[pi-dual-mem] Dream conversation reset for this project. The next dream run starts in a clean conversation."
-            : "[pi-dual-mem] No dream conversation exists for this project yet; nothing to reset.",
-          "info",
-        );
-      } catch (error) {
-        ctx.ui.notify(
-          `[pi-dual-mem] Dream reset failed: ${error instanceof Error ? error.message : String(error)}`,
-          "warning",
-        );
-      } finally {
-        if (openedRuntime?.close !== undefined) await openedRuntime.close().catch(() => undefined);
-      }
-    },
+    dream: dreamControl.dream,
+    dreamSay: dreamControl.dreamSay,
+    dreamRetry: dreamControl.dreamRetry,
+    dreamReset: dreamControl.dreamReset,
     isDreamRunning: () => runtime.isRunning(),
     now: currentDate,
     dreamStateTtlMs: options.coordinatorTtlMs ?? DREAM_PROJECT_STATE_TTL_MS,
