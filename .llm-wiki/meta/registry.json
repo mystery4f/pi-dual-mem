@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-24T12:54:20.328Z",
+  "last_updated": "2026-12-24T16:53:30.018Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1406,6 +1406,23 @@
       "relevance": "medium",
       "observed_at": "2026-12-24T12:06:10.388Z",
       "source_context": "重做 pi-dual-mem 的 pending 面板：颜色分层、列对齐、改为居中浮层",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
+    },
+    "sources/obs-2026-12-24-pi-dual-mem-架构治理第三轮十项全部合并": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem 架构治理第三轮十项全部合并",
+      "tags": [
+        "pi-dual-mem",
+        "architecture",
+        "refactor",
+        "adr"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-24-pi-dual-mem-架构治理第三轮十项全部合并",
+      "relevance": "medium",
+      "observed_at": "2026-12-24T16:53:29.979Z",
+      "source_context": "pi-dual-mem architecture review round 3",
       "created": "2026-12-24",
       "updated": "2026-12-24"
     },

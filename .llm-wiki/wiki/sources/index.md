@@ -88,6 +88,7 @@
 - [Observation: user-persona 画像文档改为白话短摘要（注入 206 字符）](obs-2026-12-23-user-persona-%E7%94%BB%E5%83%8F%E6%96%87%E6%A1%A3%E6%94%B9%E4%B8%BA%E7%99%BD%E8%AF%9D%E7%9F%AD%E6%91%98%E8%A6%81-%E6%B3%A8%E5%85%A5-206-%E5%AD%97%E7%AC%A6.md)
 - [Observation: dual-mem show renders injected prompt via shared injection code](obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c.md)
 - [Observation: pending 面板改为居中浮层并按字段分色](obs-2026-12-24-pending-%E9%9D%A2%E6%9D%BF%E6%94%B9%E4%B8%BA%E5%B1%85%E4%B8%AD%E6%B5%AE%E5%B1%82%E5%B9%B6%E6%8C%89%E5%AD%97%E6%AE%B5%E5%88%86%E8%89%B2.md)
+- [Observation: pi-dual-mem 架构治理第三轮十项全部合并](obs-2026-12-24-pi-dual-mem-%E6%9E%B6%E6%9E%84%E6%B2%BB%E7%90%86%E7%AC%AC%E4%B8%89%E8%BD%AE%E5%8D%81%E9%A1%B9%E5%85%A8%E9%83%A8%E5%90%88%E5%B9%B6.md)
 - [Observation: Syncthing 冲突副本被当成坏审核文件，列目录要过滤](obs-2026-12-24-syncthing-%E5%86%B2%E7%AA%81%E5%89%AF%E6%9C%AC%E8%A2%AB%E5%BD%93%E6%88%90%E5%9D%8F%E5%AE%A1%E6%A0%B8%E6%96%87%E4%BB%B6-%E5%88%97%E7%9B%AE%E5%BD%95%E8%A6%81%E8%BF%87%E6%BB%A4.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏](pending-overlay-full-width-solid-bg.md)

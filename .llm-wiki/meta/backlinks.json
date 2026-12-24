@@ -127,6 +127,7 @@
   "sources/obs-2026-12-24-pending-面板改为居中浮层并按字段分色": [
     "sources/pending-overlay-full-width-solid-bg"
   ],
+  "sources/obs-2026-12-24-pi-dual-mem-架构治理第三轮十项全部合并": [],
   "sources/obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤": [],
   "sources/old-memory-plugins-background-not-daemon": [],
   "sources/pending-overlay-full-width-solid-bg": [],

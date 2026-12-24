@@ -332,3 +332,6 @@
 ## [2026-12-24T12:40:41.807Z] retro
 - slug: "pending-overlay-full-width-solid-bg", title: "pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏", category: "uncategorized"
 
+## [2026-12-24T16:53:29.987Z] observe
+- slug: "obs-2026-12-24-pi-dual-mem-架构治理第三轮十项全部合并", title: "pi-dual-mem 架构治理第三轮十项全部合并", relevance: "medium"
+
