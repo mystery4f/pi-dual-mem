@@ -8,12 +8,11 @@ import type {
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BundleStore } from "./bundle-store.js";
 import {
-  type CaptureAppendInput,
-  CaptureStore,
-  captureToolError,
-  captureToolPath,
+  CaptureObserver,
+  type CaptureObserverContext,
   resolveCaptureProject,
-} from "./capture-store.js";
+} from "./capture-observation.js";
+import { CaptureStore } from "./capture-store.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
@@ -149,56 +148,15 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       backgroundTasks.delete(tracked);
     });
   };
-  let captureWarningShown = false;
-  // Minimal start state per tool call: never the full argument object, and
-  // bounded so a long session cannot grow it without limit.
-  const toolStarts = new Map<string, { toolName: string; path?: string }>();
-  const TOOL_STARTS_LIMIT = 2048;
-  const clearToolStarts = (): void => {
-    toolStarts.clear();
-  };
-
-  const recordCapture = async (
-    ctx: ExtensionContext,
-    active: DualMemConfig,
-    input: CaptureAppendInput,
-  ): Promise<void> => {
-    try {
-      const project = await resolveCaptureProject(ctx.cwd, {
-        projectKey: active.projectKey,
-        aliases: active.projectAliases,
-      });
-      const result = await captureStore.append(project, ctx.sessionManager.getSessionId(), input);
-      debugLogger.log("capture", "append", {
-        kind: input.kind,
-        ok: result.ok,
-        ...(result.ok ? {} : { reason: result.reason }),
-      });
-      if (
-        !result.ok &&
-        result.reason !== "empty" &&
-        result.reason !== "duplicate" &&
-        !captureWarningShown
-      ) {
-        captureWarningShown = true;
-        const detail =
-          result.rule !== undefined
-            ? ` (${result.rule})`
-            : result.message !== undefined
-              ? `: ${result.message}`
-              : "";
-        ctx.ui.notify(`[pi-dual-mem] Capture skipped: ${result.reason}${detail}`, "warning");
-      }
-    } catch (error) {
-      if (captureWarningShown) return;
-      debugLogger.log("capture", "append", { kind: input.kind, ok: false, reason: "exception" });
-      captureWarningShown = true;
-      ctx.ui.notify(
-        `[pi-dual-mem] Capture failed: ${error instanceof Error ? error.message : String(error)}`,
-        "warning",
-      );
-    }
-  };
+  const captureObserver = new CaptureObserver({
+    sink: captureStore,
+    log: (module, event, data) => debugLogger.log(module, event, data),
+  });
+  const captureContext = (ctx: ExtensionContext): CaptureObserverContext => ({
+    cwd: ctx.cwd,
+    sessionId: ctx.sessionManager.getSessionId(),
+    notify: (message, type) => ctx.ui.notify(message, type),
+  });
   const domainLayout = new DomainLayout({
     dataDir: config.dataDir,
     bodyLimit: config.entryBodyCharLimit,
@@ -637,8 +595,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     clearRecallQuery();
     domainLayout.clear();
     domainStores.clear();
-    captureWarningShown = false;
-    clearToolStarts();
+    captureObserver.resetSession();
     sharedState.reset();
     triggers.stopSchedulers();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
@@ -800,10 +757,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     };
     await refreshStatus(ctx).catch(() => {});
     if (event.messageType === "user") {
-      const prompt = event.prompt.trim();
-      if (prompt !== "" && !prompt.startsWith("/")) {
-        await recordCapture(ctx, config, { kind: "user", text: event.prompt });
-      }
+      await captureObserver.observeUserPrompt(captureContext(ctx), config, event.prompt);
     }
     let curationMessage: Awaited<ReturnType<typeof runHeuristicCuration>>["message"];
     if (event.messageType === "user") {
@@ -870,77 +824,24 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     // snapshot stored on the new branch instead of reusing the cache.
     snapshots.reset();
     clearRecallQuery();
-    captureWarningShown = false;
-    clearToolStarts();
+    captureObserver.resetSession();
     triggers.cancelSessionEnd();
     await debugLog("session", "session_tree", ctx, { pending: pendingWrites.list().length });
     await refreshStatus(ctx).catch(() => {});
   });
 
   pi.on("message_end", async (event, ctx) => {
-    const active = ensureConfig();
-    const capture = active.capture;
-    if (event.message.role !== "assistant") return;
-    if (capture?.assistant !== true && capture?.thinking !== true) return;
-    const textParts: string[] = [];
-    const thinkingParts: string[] = [];
-    for (const block of event.message.content) {
-      if (block.type === "text" && capture?.assistant === true) textParts.push(block.text);
-      else if (block.type === "thinking" && capture?.thinking === true)
-        thinkingParts.push(block.thinking);
-    }
-    const text = textParts.join("\n");
-    const thinking = thinkingParts.join("\n");
-    if (text.trim() === "" && thinking.trim() === "") return;
-    await recordCapture(ctx, active, {
-      kind: "assistant",
-      ...(text.trim() !== "" ? { text } : {}),
-      ...(thinking.trim() !== "" ? { thinking } : {}),
-    });
+    await captureObserver.observeAssistantMessage(
+      captureContext(ctx),
+      ensureConfig(),
+      event.message,
+    );
   });
   pi.on("tool_execution_start", async (event) => {
-    if (event.toolName.startsWith("dual_mem_")) return;
-    const path = captureToolPath(event.args);
-    if (toolStarts.size >= TOOL_STARTS_LIMIT) {
-      const oldest = toolStarts.keys().next().value;
-      if (oldest !== undefined) toolStarts.delete(oldest);
-    }
-    toolStarts.set(event.toolCallId, {
-      toolName: event.toolName,
-      ...(path === undefined ? {} : { path }),
-    });
+    captureObserver.observeToolStart(event.toolCallId, event.toolName, event.args);
   });
   pi.on("tool_execution_end", async (event, ctx) => {
-    const started = toolStarts.get(event.toolCallId);
-    toolStarts.delete(event.toolCallId);
-    const toolName = started?.toolName ?? event.toolName;
-    if (toolName.startsWith("dual_mem_")) return;
-    const active = ensureConfig();
-    if (event.isError === true) {
-      debugLogger.log("tools", "tool_error", {
-        tool: toolName,
-        outcome: "failed",
-        hasPath: started?.path !== undefined,
-      });
-    }
-    const switches = active.capture?.toolCalls;
-    if (switches?.enabled !== true) return;
-    const failed = event.isError === true;
-    if (failed ? switches.failures !== true : switches.paths !== true) return;
-    // A path is written only under paths=true: successful records always have
-    // one, failed records only when the call supplied one.
-    const path = switches.paths === true ? started?.path : undefined;
-    if (!failed && path === undefined) return;
-    const error = failed ? captureToolError(event.result) : undefined;
-    await recordCapture(ctx, active, {
-      kind: "tool",
-      tool: {
-        name: toolName,
-        outcome: failed ? "failed" : "ok",
-        ...(path === undefined ? {} : { path }),
-        ...(error === undefined ? {} : { error }),
-      },
-    });
+    await captureObserver.observeToolEnd(captureContext(ctx), ensureConfig, event);
   });
 
   pi.on("agent_settled", async (_event, ctx) => {
