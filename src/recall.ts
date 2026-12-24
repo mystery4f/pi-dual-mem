@@ -9,8 +9,8 @@
 import type { DualMemConfig } from "./config.js";
 import { neutralizeInjectedText } from "./content-safety.js";
 import { searchMemories } from "./memory-search.js";
+import { type RecallPendingProposal, readRecallPending } from "./pending-review.js";
 import { redactSecrets, scanTextForQuarantine } from "./quarantine.js";
-import { type RecallPendingProposal, readRecallPending } from "./recall-pending.js";
 import { searchTerms } from "./search.js";
 
 export const RECALL_CUSTOM_TYPE = "pi-dual-mem:recall";

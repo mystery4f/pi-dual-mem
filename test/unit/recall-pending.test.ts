@@ -6,19 +6,19 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { bundleSignature, type ProposalBundle } from "../../src/bundle-store.js";
 import { loadConfig } from "../../src/config.js";
 import { PendingWrites } from "../../src/pending.js";
-import { encodeProjectKey } from "../../src/project-key.js";
 import {
   RECALL_PENDING_DIR_CAP,
   readPendingSummary,
   readRecallPending,
-} from "../../src/recall-pending.js";
+} from "../../src/pending-review.js";
+import { encodeProjectKey } from "../../src/project-key.js";
 import { type ReviewItem, reviewOperationFromBundle } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
 
@@ -286,16 +286,18 @@ describe("recall pending collection", () => {
     expect(result.invalidFiles).toBe(0);
   });
 
-  it("does not import ReviewStore operations that write or lock", async () => {
-    const source = await readFile(
-      join(import.meta.dirname, "..", "..", "src", "recall-pending.ts"),
-      "utf8",
-    );
-    expect(source).not.toContain("new ReviewStore");
-    expect(source).not.toContain("withLock");
-    expect(source).not.toContain("withProjectLock");
+  it("reads the pending queue and summary without taking a lock or writing files", async () => {
+    const { dataDir, projectDir } = await setup();
+    const config = await configFor(dataDir);
+    const snapshot = async (dir: string) =>
+      (await readdir(dir, { recursive: true }).catch(() => [])).map(String).sort();
+    const pendingBefore = await snapshot(projectDir);
+    const dataBefore = await snapshot(dataDir);
+    await readRecallPending(config, PROJECT_KEY);
+    await readPendingSummary(config, PROJECT_KEY, undefined);
+    expect(await snapshot(projectDir)).toEqual(pendingBefore);
+    expect(await snapshot(dataDir)).toEqual(dataBefore);
   });
-
   it("summarizes canonical, legacy bundle, legacy provisional and deduped local pending", async () => {
     const { dataDir, projectDir } = await setup();
     const encoded = encodeProjectKey(PROJECT_KEY);

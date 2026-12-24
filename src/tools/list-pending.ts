@@ -14,7 +14,7 @@ import {
   type RecallPendingOperation,
   type RecallPendingProposal,
   readRecallPending,
-} from "../recall-pending.js";
+} from "../pending-review.js";
 
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;

@@ -20,12 +20,12 @@ import {
   reconcileSharedPending,
 } from "../../src/pending.js";
 import { createSharedPendingWrite } from "../../src/pending-reconcile.js";
+import { readPendingSummary } from "../../src/pending-review.js";
 import {
   type ProvisionalCandidate,
   type ProvisionalCandidateProposal,
   ProvisionalStore,
 } from "../../src/provisional-store.js";
-import { readPendingSummary } from "../../src/recall-pending.js";
 import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
