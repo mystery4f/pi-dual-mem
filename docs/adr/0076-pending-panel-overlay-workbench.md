@@ -18,7 +18,7 @@
 
 ### 挂载：居中浮层，不动编辑器
 
-- `showPendingPanel` 改为 `ctx.ui.custom(factory, { overlay: true, overlayOptions: { width: "90%", maxHeight: "85%", anchor: "center" } })`。
+- `showPendingPanel` 改为 `ctx.ui.custom(factory, { overlay: true, overlayOptions: { width: "100%", margin: 1, maxHeight: "90%", anchor: "center" } })`。
 - 保留现有渲染、定时刷新与主题传入方式；面板只负责 `render` / `handleInput` / `handleMouse` / `invalidate`，关闭统一走 `done()`，不手动操作 `OverlayHandle.hide()`。`showExtensionCustom` 关闭浮层时会自动移除 overlay 并 dispose 组件。
 
 ### 颜色矩阵：每种信息一个固定色相
@@ -93,7 +93,7 @@
 ## 被否决的选项
 
 - **继续放编辑器槽位、只改颜色**：满足不了用户「不放在编辑器上」的明确要求，贴底高度和聊天区互相挤压依旧。
-- **强行彩色背景块（`selectedBg` / `bg`）铺满整行**：测试 `fakeTheme` 与部分主题背景对比度不可控，且彩色前景叠蓝底容易降低可读性；改用前景色相 + 固定列位置 + `❯`/`✓` gutter 更稳。
+- **强行彩色背景块（`selectedBg` / `bg`）铺满整行**：测试 `fakeTheme` 与部分主题背景对比度不可控，且彩色前景叠蓝底容易降低可读性；改用前景色相 + 固定列位置 + `❯`/`✓` gutter 更稳（已被文末「修订」推翻：撑满后整行铺 `selectedBg` 底色）。
 - **只做单列单行卡片、把 title 和 scope 挤一行**：中文长标题和 scope 抢宽度，scope 还是容易被挤到省略号后；保留两行标题行 + 定栏 scope 行更稳。
 - **给 bundle 内每个 operation 加勾选框允许部分确认**：直接违背关联事务组原子语义，预检/回滚要重做一套不存在的能力，明确否决。
 - **把批量确认做成跨 bundle 的全局事务**：涉及多张卡片多个来源（共享池、本地会话队列），底层没有跨来源大事务，硬做会半提交后状态不一致；保持逐卡原子并明确展示部分成功结果。
@@ -101,7 +101,15 @@
 
 ## 后果
 
-- 新面板作为居中浮层覆盖在对话之上，宽 `90%`、最高 `85%`，输入框不再被替换。
+- 新面板作为居中浮层覆盖在对话之上，撑满终端宽度（`width: "100%"`、`margin: 1`）、最高 `90%`，整行铺 `selectedBg` 底色，卡片之间画分隔线；输入框不再被替换。
 - 默认亮色只有 `❯`（accent）和 scope 青蓝块与 action 橙色块，扫一列即可比较所有 scope；配 `syntaxVariable` 被省略的自定义主题自动回退 `mdLink`。
 - 统一后的键位对老用户有一点肌肉记忆变化（`c` 在 bundle 上不再表示确认当前 bundle，改为 `y`），但消除了同一按键两种语义的歧义，SKILL.md 同步更新说明。
 - 测试接缝：`test/unit/pending-panel-workbench.test.ts`（颜色矩阵与兜底、scope 定栏对齐、统一键位与标记、过滤与 Esc 层级、批量部分成功与并发互斥、事务整组调用）+ 更新后的 `test/unit/pending-panel.test.ts`、`test/unit/pending-panel-cards.test.ts`、`test/integration/pending-bundle-panel.test.ts`（真实事务后端验证 `c` 批量确认 bundle 整组落库、`x` 批量拒绝整组 refused、浮层挂载参数）。
+
+## 修订：撑满终端宽度并整行铺底色
+
+- 初版实现后用户反馈两点：浮层两侧露出聊天文字，看不清；卡片之间没有间隔，数不清有几条。
+- 挂载参数改为 `overlayOptions: { width: "100%", margin: 1, maxHeight: "90%", anchor: "center" }`。pi-tui 的 `compositeTuiLine` 只刷浮层矩形，矩形外保留底层文字，所以宽度不到 100% 时两侧必然露字。
+- 每一行（含上下边框）都包 `theme.bg("selectedBg", …)` 铺实底，行内先写 `\x1b[39m` 重置前景：`Theme.bg` 只以 `\x1b[49m` 重置背景，上一行末尾的前景色会漏进本行边框。
+- 卡片之间加一条 `borderMuted` 分隔线（`cardDivider`），最后一张之后不画。
+- 初版否决「`selectedBg` 铺满整行」的理由是假主题没有 `bg`、彩字叠蓝底难读；用户看过实际效果后要求撑满，否决被推翻。假主题已补 `bg`；蓝底是否换成 `toolPendingBg` 待用户在真终端看后定。
