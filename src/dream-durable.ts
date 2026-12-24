@@ -10,7 +10,6 @@ import type {
   AgentChange,
   Conversation,
   ConversationId,
-  EntryRecord,
   Harness,
   HarnessOptions,
   Submission,
@@ -19,28 +18,20 @@ import type {
 import type { DreamModelConfig } from "./config.js";
 import {
   beginDreamToolRun,
-  computeDreamToolResultBudget,
   type DreamToolState,
   getFinishedDreamResult,
   getStagedDreamProposalKeys,
 } from "./dream/tool-state.js";
+import { type DreamConversationPort, runDreamTurn } from "./dream-durable-execution.js";
 import {
-  buildDreamHandoff,
   type DreamCheckpoint,
   type DreamCheckpointStore,
   type DreamJournalEntry,
   type DreamJournalStore,
-  dreamHandoffBudget,
   normalizeCheckpoint,
   normalizeDreamJournal,
 } from "./dream-journal.js";
-import {
-  buildDreamInstructions,
-  buildDreamPrompt,
-  buildDreamRoundRequestBlock,
-  DREAM_PROPOSAL_TOOL_NAMES,
-  type DreamSteerOutcome,
-} from "./dream-prompt.js";
+import { buildDreamInstructions } from "./dream-prompt.js";
 import {
   type DreamExecutor,
   type DreamProgress,
@@ -49,7 +40,6 @@ import {
 } from "./dream-run.js";
 import type { createDreamToolExtension } from "./dream-tools.js";
 import {
-  assertDreamPromptFitsContext,
   DreamExecutorError,
   type DreamExecutorResult,
   type DreamExecutorStage,
@@ -60,13 +50,6 @@ const DURABLE_MODULE = "@earendil-works/pi-durable";
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
 const CHORD_CONTEXT_MODULE = "@earendil-works/chord/context";
 const DREAM_DURABLE_TIMEOUT_MS = 180_000;
-const DREAM_PROVIDER_RETRY_DELAYS_MS = [1_000, 3_000] as const;
-
-function abortError(): Error {
-  const error = new Error("Dream cancelled.");
-  error.name = "AbortError";
-  return error;
-}
 
 export const DREAM_DURABLE_UNAVAILABLE_MESSAGE =
   "Durable dream runtime is not open; call openDurableDreamRuntime() before running a dream (local fallback was removed)";
@@ -154,35 +137,6 @@ async function loadModule<T>(loader: DurableModuleLoader, specifier: string): Pr
       `Optional dependency ${specifier} is unavailable: ${errorText(error)}. Install @earendil-works/pi-durable to enable dreaming.`,
     );
   }
-}
-
-function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
-  throwIfDreamAborted(signal);
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const onAbort = () => {
-      if (timer !== undefined) clearTimeout(timer);
-      reject(abortError());
-    };
-    timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    if (signal?.aborted) {
-      clearTimeout(timer);
-      reject(abortError());
-      return;
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-function isRetryableDreamFailure(error: unknown): boolean {
-  return (
-    error instanceof DreamExecutorError &&
-    (error.stage === "provider" || error.stage === "validation")
-  );
 }
 
 function readCheckpoint(raw: string | undefined, projectKey: string): DreamCheckpoint {
@@ -387,160 +341,6 @@ export async function openDurableDreamRuntime(
     };
 
     let liveSteer: ((text: string) => Promise<void>) | undefined;
-    const runExecution = async (
-      input: DreamRunInput,
-      onStage?: (stage: DreamExecutorStage) => void,
-      signal?: AbortSignal,
-    ): Promise<DreamExecutorResult> => {
-      throwIfDreamAborted(signal);
-      if (input.projectKey !== options.projectKey) {
-        throw new DreamExecutorError(
-          "validation",
-          `Durable dream runtime opened for project ${options.projectKey}, got ${input.projectKey}`,
-        );
-      }
-      const prompt = buildDreamPrompt(input);
-      const contextWindow = options.contextWindow ?? input.contextWindow;
-      const promptChars = instructions.length + prompt.length;
-      assertDreamPromptFitsContext(prompt, contextWindow, instructions.length);
-      const journal = await journalStore.load(options.projectKey).catch(() => undefined);
-      const handoff = buildDreamHandoff(journal, {
-        checkpoint: input.checkpoint,
-        maxChars: dreamHandoffBudget(promptChars, contextWindow),
-      });
-      beginDreamToolRun(
-        options.dreamTools.state,
-        input,
-        computeDreamToolResultBudget(contextWindow, promptChars),
-      );
-      onStage?.("provider");
-      const waitForAnswer = async (conversation: Conversation) => {
-        throwIfDreamAborted(signal);
-        const submission = await conversation.submit({ type: "input", content: prompt }, context);
-        if (signal?.aborted) {
-          await conversation.abort(context).catch(() => undefined);
-          throwIfDreamAborted(signal);
-        }
-        if (signal === undefined) return submission.wait(context);
-        let onAbort: (() => void) | undefined;
-        const aborted = new Promise<never>((_resolve, reject) => {
-          onAbort = () => {
-            void conversation
-              .abort(context)
-              .catch(() => undefined)
-              .finally(() => reject(abortError()));
-          };
-          signal.addEventListener("abort", onAbort, { once: true });
-        });
-        try {
-          return await Promise.race([submission.wait(context), aborted]);
-        } catch (error) {
-          if (signal.aborted) throw abortError();
-          throw error;
-        } finally {
-          if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-        }
-      };
-      const admittedSteers: { readonly text: string; readonly submission: Submission }[] = [];
-      let steerChain: Promise<void> = Promise.resolve();
-      const settleSteers = async (
-        conversation: Conversation,
-        admitted: readonly { readonly text: string; readonly submission: Submission }[],
-        answerId: EntryRecord["id"] | undefined,
-      ): Promise<readonly DreamSteerOutcome[]> => {
-        if (admitted.length === 0) return [];
-        const outcomes: DreamSteerOutcome[] = [];
-        let abortConversation = false;
-        for (const steer of admitted) {
-          const record = await steer.submission.status(context).catch(() => undefined);
-          const entry = record !== undefined && "entry" in record ? record.entry : undefined;
-          const placed =
-            answerId !== undefined &&
-            entry !== undefined &&
-            (record?.status === "placed" || record?.status === "done") &&
-            Number(entry) < Number(answerId);
-          if (!placed) {
-            if (record?.status === "queued") {
-              await steer.submission.abort(context).catch(() => undefined);
-            } else if (entry !== undefined) {
-              abortConversation = true;
-            }
-          }
-          outcomes.push({ text: steer.text, placed });
-        }
-        if (abortConversation) {
-          await conversation.abort(context).catch(() => undefined);
-          await conversation.waitForIdle(context).catch(() => undefined);
-        }
-        return outcomes;
-      };
-      let steers: readonly DreamSteerOutcome[] = [];
-      try {
-        const conversation = await prepareConversation(handoff);
-        throwIfDreamAborted(signal);
-        liveSteer = (text: string): Promise<void> => {
-          const task = steerChain.then(async () => {
-            const submission = await conversation.submit(
-              {
-                type: "input",
-                content: buildDreamRoundRequestBlock(text),
-                whenBusy: "steer",
-                whenIdle: "reject",
-              },
-              context,
-            );
-            admittedSteers.push({ text, submission });
-          });
-          steerChain = task.catch(() => undefined);
-          return task;
-        };
-        const settled = await waitForAnswer(conversation);
-        liveSteer = undefined;
-        await steerChain;
-        steers = await settleSteers(
-          conversation,
-          admittedSteers,
-          settled.status === "done" ? settled.answer : undefined,
-        );
-        throwIfDreamAborted(signal);
-        const finished = () => getFinishedDreamResult(options.dreamTools.state, input);
-        if (settled.status !== "done" && finished() === undefined) {
-          const detail = settled.detail === undefined ? "" : ` (${JSON.stringify(settled.detail)})`;
-          throw new DreamExecutorError(
-            "provider",
-            `dream model returned no answer: ${settled.reason}${detail}`,
-          );
-        }
-      } catch (error) {
-        liveSteer = undefined;
-        if (signal?.aborted) throw abortError();
-        if (error instanceof Error && error.name === "AbortError") throw error;
-        if (error instanceof DreamExecutorError) throw error;
-        throw new DreamExecutorError("provider", errorText(error));
-      }
-      throwIfDreamAborted(signal);
-      onStage?.("validation");
-      const finishedResult = getFinishedDreamResult(options.dreamTools.state, input);
-      if (finishedResult !== undefined) {
-        return {
-          report: finishedResult.report,
-          proposals: [],
-          proposalBundles: finishedResult.proposalBundles,
-          ...(finishedResult.workModeComplaints === undefined
-            ? {}
-            : { workModeComplaints: finishedResult.workModeComplaints }),
-          ...(steers.length === 0 ? {} : { steers }),
-        };
-      }
-      const finishTool = DREAM_PROPOSAL_TOOL_NAMES.finishDream;
-      const stagedKeys = getStagedDreamProposalKeys(options.dreamTools.state, input);
-      const message =
-        stagedKeys.length > 0
-          ? `dream model finished without calling ${finishTool}; legacy JSON or plain-text replies are rejected, and staged proposal bundle(s) ${stagedKeys.join(", ")} were not saved. Call ${finishTool} to validate and persist staged proposals.`
-          : `dream model finished without calling ${finishTool}; every dream run must end with ${finishTool}({ report }).`;
-      throw new DreamExecutorError("validation", message);
-    };
-
     const checkpointStore: DreamCheckpointStore = {
       load: async (projectKey: string): Promise<DreamCheckpoint> => {
         const document = await readDoc();
@@ -593,53 +393,67 @@ export async function openDurableDreamRuntime(
         // The dream outcome itself is unaffected; the panel keeps the last value.
       }
     };
-    const runWithProgress: DreamExecutor["run"] = async (input, onStage, signal) => {
-      const retryDelays = options.retryDelaysMs ?? DREAM_PROVIDER_RETRY_DELAYS_MS;
-      const maxAttempts = retryDelays.length + 1;
-      let attempt = 0;
-      try {
-        for (;;) {
-          attempt += 1;
-          throwIfDreamAborted(signal);
-          await recordProgress({
-            outcome: "running",
-            stage: "asking-model",
-            ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
-          });
-          try {
-            const result = await runExecution(input, onStage, signal);
-            await recordProgress({ outcome: "completed" });
-            return result;
-          } catch (error) {
-            const aborted =
-              signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
-            if (aborted) throw error;
-            if (!isRetryableDreamFailure(error)) throw error;
-            const delayMs = retryDelays[attempt - 1];
-            if (delayMs === undefined) {
-              if (attempt > 1) {
-                const message = error instanceof Error ? error.message : String(error);
-                const stage = error instanceof DreamExecutorError ? error.stage : "provider";
-                throw new DreamExecutorError(stage, `${message} (after ${attempt} attempts)`);
-              }
-              throw error;
-            }
-            await delayWithAbort(delayMs, signal);
-          }
+    const port: DreamConversationPort<Conversation, Submission> = {
+      conversation: (handoff) => prepareConversation(handoff),
+      submit: (conversation, draft) => conversation.submit(draft, context),
+      wait: async (_conversation, submission) => {
+        const settled = await submission.wait(context);
+        if (settled.status === "done") {
+          return {
+            status: "done",
+            answer: (settled as { readonly answer: number }).answer,
+          };
         }
-      } catch (error) {
-        const aborted =
-          signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
-        await recordProgress({
-          outcome: aborted ? "skipped" : "failed",
-          ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
-          ...(error instanceof Error ? { error: error.message } : {}),
-        });
-        throw error;
-      }
+        return {
+          status: "unanswered",
+          reason: settled.reason,
+          ...(settled.detail === undefined ? {} : { detail: settled.detail }),
+        };
+      },
+      status: async (submission) => {
+        const record = await submission.status(context);
+        return {
+          status: record.status,
+          ...("entry" in record && record.entry !== undefined ? { entry: record.entry } : {}),
+        };
+      },
+      abort: async (submission) => {
+        await submission.abort(context);
+      },
+      abortConversation: async (conversation) => {
+        await conversation.abort(context);
+      },
+      waitForIdle: async (conversation) => {
+        await conversation.waitForIdle(context);
+      },
     };
     return {
-      executor: { run: runWithProgress },
+      executor: {
+        run: (input, onStage, signal) =>
+          runDreamTurn(input, port, {
+            projectKey: options.projectKey,
+            instructions,
+            ...(options.contextWindow === undefined
+              ? {}
+              : { contextWindow: options.contextWindow }),
+            loadJournal: (projectKey) => journalStore.load(projectKey),
+            beginDreamToolRun: (runInput, toolResultBudgetChars) =>
+              beginDreamToolRun(options.dreamTools.state, runInput, toolResultBudgetChars),
+            getFinishedDreamResult: (runInput) =>
+              getFinishedDreamResult(options.dreamTools.state, runInput),
+            getStagedDreamProposalKeys: (runInput) =>
+              getStagedDreamProposalKeys(options.dreamTools.state, runInput),
+            onProgress: recordProgress,
+            ...(onStage === undefined ? {} : { onStage }),
+            onSteer: (steer) => {
+              liveSteer = steer;
+            },
+            ...(options.retryDelaysMs === undefined
+              ? {}
+              : { retryDelaysMs: options.retryDelaysMs }),
+            ...(signal === undefined ? {} : { signal }),
+          }),
+      },
       progressRecord: { record: recordProgress },
       checkpointStore,
       journalStore,

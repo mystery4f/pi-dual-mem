@@ -1,0 +1,390 @@
+import { describe, expect, it } from "vitest";
+import {
+  type DreamConversationPort,
+  type DreamExecutionHooks,
+  type DreamSettledSubmission,
+  type DreamSubmissionDraft,
+  type DreamSubmissionStatus,
+  runDreamTurn,
+} from "../../src/dream-durable-execution.js";
+import type { DreamCheckpoint } from "../../src/dream-journal.js";
+import { buildDreamRoundRequestBlock } from "../../src/dream-prompt.js";
+import type { DreamProgress } from "../../src/dream-run.js";
+import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
+
+const checkpoint: DreamCheckpoint = {
+  version: 1,
+  projectKey: "project",
+  rounds: 2,
+  lastSuccessAt: "2026-12-17T00:00:00.000Z",
+  lastScannedIds: ["cap-1"],
+  pendingArchive: [],
+  updatedAt: "2026-12-17T01:00:00.000Z",
+};
+
+const input: DreamRunInput = {
+  projectKey: "project",
+  projectRoot: "C:/project",
+  history: [],
+  window: [],
+  windowIds: new Set(),
+  total: 0,
+  outsideWindow: 0,
+  unreadable: 0,
+  libraries: [],
+  findings: { duplicates: [], nearDuplicates: [], neverUsed: [], stale: [], overBudget: [] },
+  activeDomains: [],
+  definedDomains: [],
+  candidateSummaries: [],
+  checkpoint,
+};
+
+function deferred<T>(): {
+  readonly promise: Promise<T>;
+  readonly resolve: (value: T) => void;
+  readonly reject: (reason?: unknown) => void;
+} {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+interface FakeConversation {
+  readonly id: number;
+}
+
+interface FakeSubmission {
+  readonly id: number;
+  readonly conversation: FakeConversation;
+  readonly draft: DreamSubmissionDraft;
+}
+
+interface FakePortHandlers {
+  readonly wait: (submission: FakeSubmission) => Promise<DreamSettledSubmission>;
+  readonly status?: (
+    submission: FakeSubmission,
+  ) => DreamSubmissionStatus | undefined | Promise<DreamSubmissionStatus | undefined>;
+  readonly onSubmitted?: (submission: FakeSubmission) => void;
+  readonly abortConversation?: (conversation: FakeConversation) => Promise<void> | void;
+  readonly waitForIdle?: (conversation: FakeConversation) => Promise<void> | void;
+}
+
+class FakeConversationPort implements DreamConversationPort<FakeConversation, FakeSubmission> {
+  readonly handoffs: Array<string | undefined> = [];
+  readonly drafts: DreamSubmissionDraft[] = [];
+  readonly submissions: FakeSubmission[] = [];
+  readonly abortedSubmissions: FakeSubmission[] = [];
+  readonly idleWaits: FakeConversation[] = [];
+  abortConversations = 0;
+  private nextConversation = 0;
+  private nextSubmission = 0;
+
+  constructor(private readonly handlers: FakePortHandlers) {}
+
+  async conversation(handoff: string | undefined): Promise<FakeConversation> {
+    this.handoffs.push(handoff);
+    this.nextConversation += 1;
+    return { id: this.nextConversation };
+  }
+
+  async submit(
+    conversation: FakeConversation,
+    draft: DreamSubmissionDraft,
+  ): Promise<FakeSubmission> {
+    this.drafts.push(draft);
+    this.nextSubmission += 1;
+    const submission = { id: this.nextSubmission, conversation, draft };
+    this.submissions.push(submission);
+    this.handlers.onSubmitted?.(submission);
+    return submission;
+  }
+
+  wait(
+    _conversation: FakeConversation,
+    submission: FakeSubmission,
+  ): Promise<DreamSettledSubmission> {
+    return this.handlers.wait(submission);
+  }
+
+  async status(submission: FakeSubmission): Promise<DreamSubmissionStatus | undefined> {
+    return this.handlers.status?.(submission) ?? { status: "queued" };
+  }
+
+  async abort(submission: FakeSubmission): Promise<void> {
+    this.abortedSubmissions.push(submission);
+  }
+
+  async abortConversation(conversation: FakeConversation): Promise<void> {
+    this.abortConversations += 1;
+    await this.handlers.abortConversation?.(conversation);
+  }
+
+  async waitForIdle(conversation: FakeConversation): Promise<void> {
+    this.idleWaits.push(conversation);
+    await this.handlers.waitForIdle?.(conversation);
+  }
+}
+
+function baseHooks(
+  progress: DreamProgress[],
+  overrides: Partial<DreamExecutionHooks> = {},
+): DreamExecutionHooks {
+  return {
+    projectKey: "project",
+    instructions: "dream instructions",
+    loadJournal: async () => undefined,
+    beginDreamToolRun: () => {},
+    getFinishedDreamResult: () => ({ report: "done", proposalBundles: [] }),
+    getStagedDreamProposalKeys: () => [],
+    onProgress: async (value) => {
+      progress.push(value);
+    },
+    ...overrides,
+  };
+}
+
+describe("durable dream turn execution", () => {
+  it("admits a live steer once and reports it placed before the answer", async () => {
+    const promptSubmitted = deferred<FakeSubmission>();
+    const answer = deferred<DreamSettledSubmission>();
+    const port = new FakeConversationPort({
+      onSubmitted: (submission) => {
+        if (submission.draft.whenBusy !== "steer") promptSubmitted.resolve(submission);
+      },
+      wait: (submission) => {
+        if (submission.draft.whenBusy === "steer") {
+          return Promise.reject(new Error("steer wait must not be called"));
+        }
+        return answer.promise;
+      },
+      status: (submission) =>
+        submission.draft.whenBusy === "steer" ? { status: "placed", entry: 5 } : undefined,
+    });
+    const progress: DreamProgress[] = [];
+    let liveSteer: ((text: string) => Promise<void>) | undefined;
+    const resultPromise = runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, {
+        onSteer: (steer) => {
+          liveSteer = steer;
+        },
+      }),
+    );
+
+    const prompt = await promptSubmitted.promise;
+    expect(prompt.draft).toEqual({ type: "input", content: expect.any(String) });
+    expect(liveSteer).toBeTypeOf("function");
+    await liveSteer?.("focus the docs");
+
+    answer.resolve({ status: "done", answer: 10 });
+    const result = await resultPromise;
+
+    expect(result).toEqual({
+      report: "done",
+      proposals: [],
+      proposalBundles: [],
+      steers: [{ text: "focus the docs", placed: true }],
+    });
+    expect(port.drafts).toHaveLength(2);
+    expect(port.drafts[1]).toEqual({
+      type: "input",
+      content: buildDreamRoundRequestBlock("focus the docs"),
+      whenBusy: "steer",
+      whenIdle: "reject",
+    });
+    expect(port.abortedSubmissions).toEqual([]);
+    expect(port.abortConversations).toBe(0);
+    expect(port.idleWaits).toEqual([]);
+    expect(liveSteer).toBeUndefined();
+    expect(progress.at(-1)).toEqual({ outcome: "completed" });
+  });
+
+  it("withdraws a queued unplaced steer and reports it placed false", async () => {
+    const promptSubmitted = deferred<FakeSubmission>();
+    const answer = deferred<DreamSettledSubmission>();
+    const port = new FakeConversationPort({
+      onSubmitted: (submission) => {
+        if (submission.draft.whenBusy !== "steer") promptSubmitted.resolve(submission);
+      },
+      wait: () => answer.promise,
+      status: (submission) =>
+        submission.draft.whenBusy === "steer" ? { status: "queued" } : undefined,
+    });
+    const progress: DreamProgress[] = [];
+    let liveSteer: ((text: string) => Promise<void>) | undefined;
+    const resultPromise = runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, {
+        onSteer: (steer) => {
+          liveSteer = steer;
+        },
+      }),
+    );
+
+    await promptSubmitted.promise;
+    await liveSteer?.("late note");
+    answer.resolve({ status: "done", answer: 10 });
+    const result = await resultPromise;
+
+    expect(result.steers).toEqual([{ text: "late note", placed: false }]);
+    expect(port.abortedSubmissions).toHaveLength(1);
+    expect(port.abortedSubmissions[0]?.draft.whenBusy).toBe("steer");
+    expect(port.abortConversations).toBe(0);
+    expect(port.idleWaits).toEqual([]);
+  });
+
+  it("aborts the conversation when an unplaced steer was placed at or after the answer", async () => {
+    const promptSubmitted = deferred<FakeSubmission>();
+    const answer = deferred<DreamSettledSubmission>();
+    const port = new FakeConversationPort({
+      onSubmitted: (submission) => {
+        if (submission.draft.whenBusy !== "steer") promptSubmitted.resolve(submission);
+      },
+      wait: () => answer.promise,
+      status: (submission) =>
+        submission.draft.whenBusy === "steer" ? { status: "placed", entry: 12 } : undefined,
+    });
+    const progress: DreamProgress[] = [];
+    let liveSteer: ((text: string) => Promise<void>) | undefined;
+    const resultPromise = runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, {
+        onSteer: (steer) => {
+          liveSteer = steer;
+        },
+      }),
+    );
+
+    await promptSubmitted.promise;
+    await liveSteer?.("too late");
+    answer.resolve({ status: "done", answer: 10 });
+    const result = await resultPromise;
+
+    expect(result.steers).toEqual([{ text: "too late", placed: false }]);
+    expect(port.abortedSubmissions).toEqual([]);
+    expect(port.abortConversations).toBe(1);
+    expect(port.idleWaits).toHaveLength(1);
+  });
+
+  it("aborts the conversation and rejects with AbortError when the signal races the answer wait", async () => {
+    const waitStarted = deferred<FakeSubmission>();
+    const port = new FakeConversationPort({
+      wait: (submission) => {
+        waitStarted.resolve(submission);
+        return new Promise<DreamSettledSubmission>(() => {});
+      },
+    });
+    const controller = new AbortController();
+    const progress: DreamProgress[] = [];
+    const resultPromise = runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, { signal: controller.signal }),
+    );
+
+    await waitStarted.promise;
+    controller.abort();
+    const error = await resultPromise.catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).name).toBe("AbortError");
+    expect((error as Error).message).toBe("Dream cancelled.");
+    expect(port.abortConversations).toBe(1);
+    expect(port.handoffs).toHaveLength(1);
+    expect(progress.at(-1)).toEqual({ outcome: "skipped", error: "Dream cancelled." });
+  });
+
+  it("exhausts provider retries after three attempts with one validation of the final failure", async () => {
+    const port = new FakeConversationPort({
+      wait: async () => ({ status: "unanswered", reason: "error", detail: { code: "boom" } }),
+    });
+    const progress: DreamProgress[] = [];
+    const stages: string[] = [];
+    let toolRuns = 0;
+    const error = await runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, {
+        retryDelaysMs: [0, 0],
+        getFinishedDreamResult: () => undefined,
+        beginDreamToolRun: () => {
+          toolRuns += 1;
+        },
+        onStage: (stage) => {
+          stages.push(stage);
+        },
+      }),
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).stage).toBe("provider");
+    expect((error as DreamExecutorError).message).toBe(
+      'dream model returned no answer: error ({"code":"boom"}) (after 3 attempts)',
+    );
+    expect(port.handoffs).toHaveLength(3);
+    expect(port.drafts).toHaveLength(3);
+    expect(toolRuns).toBe(3);
+    expect(stages).toEqual(["provider", "provider", "provider"]);
+    expect(progress.map((value) => value.outcome)).toEqual([
+      "running",
+      "running",
+      "running",
+      "failed",
+    ]);
+    expect(progress[1]).toMatchObject({ outcome: "running", attempt: 2, attempts: 3 });
+    expect(progress[2]).toMatchObject({ outcome: "running", attempt: 3, attempts: 3 });
+    expect(progress[3]).toMatchObject({ outcome: "failed", attempt: 3, attempts: 3 });
+    expect(progress[3]?.error).toContain("after 3 attempts");
+  });
+
+  it("exhausts validation retries with the staged-proposal refusal and a validation-stage error", async () => {
+    const port = new FakeConversationPort({
+      wait: async (submission) => ({ status: "done", answer: submission.id + 100 }),
+    });
+    const progress: DreamProgress[] = [];
+    const stages: string[] = [];
+    const error = await runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, {
+        retryDelaysMs: [0, 0],
+        getFinishedDreamResult: () => undefined,
+        getStagedDreamProposalKeys: () => ["proposal-bundle-1"],
+        onStage: (stage) => {
+          stages.push(stage);
+        },
+      }),
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).stage).toBe("validation");
+    expect((error as DreamExecutorError).message).toContain(
+      "dream model finished without calling dream_finish_dream",
+    );
+    expect((error as DreamExecutorError).message).toContain("proposal-bundle-1");
+    expect((error as DreamExecutorError).message).toContain("(after 3 attempts)");
+    expect(port.handoffs).toHaveLength(3);
+    expect(stages).toEqual([
+      "provider",
+      "validation",
+      "provider",
+      "validation",
+      "provider",
+      "validation",
+    ]);
+    expect(progress.map((value) => value.outcome)).toEqual([
+      "running",
+      "running",
+      "running",
+      "failed",
+    ]);
+    expect(progress[3]).toMatchObject({ outcome: "failed", attempt: 3, attempts: 3 });
+  });
+});
