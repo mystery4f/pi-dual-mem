@@ -1,16 +1,18 @@
 /**
- * Pending queue module: one read-only view over the three sources of pending
- * proposals (canonical review items, legacy proposal bundles and legacy
- * provisional candidates). It owns conversion to one internal item shape,
- * deduplication by id and signature with canonical items winning, source
- * ordering, invalid-file accounting, the canonical directory cap and counts per
- * origin. Reads never take a lock, write files or run migration.
+ * Pending queue module: one read-only view over every pending source
+ * (canonical review items, legacy proposal bundles, legacy provisional
+ * candidates and the session's pending writes). It owns the canonical item
+ * shape, conversion from each source, deduplication by id and signature with
+ * canonical items winning, source ordering, invalid-file accounting, the
+ * canonical directory cap and one summary computation including local writes.
+ * Reads never take a lock, write files or run migration.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type BundleInvalidFile, BundleStore, type ProposalBundle } from "./bundle-store.js";
+import type { PendingOrigin, PendingProvenance, PendingWrite, PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import { type ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
 import {
@@ -29,10 +31,16 @@ import {
   type ReviewStatus,
   reviewItemFromBundle,
   reviewItemFromCandidate,
+  reviewItemTitle,
+  reviewOperationDomain,
+  reviewOperationTarget,
 } from "./review-store.js";
 
-/** Where a pending item came from. */
-export type PendingQueueOrigin = "canonical" | "legacy-bundle" | "legacy-provisional";
+/** Disk-backed source labels preserved by every public projection. */
+export type PendingQueueDiskOrigin = "canonical" | "legacy-bundle" | "legacy-provisional";
+
+/** Where a pending item came from, including the session pending-write queue. */
+export type PendingQueueOrigin = PendingQueueDiskOrigin | "pending-write";
 
 /** What a pending item would act on: a whole bundle or a single entry. */
 export type PendingQueueKind = ReviewItemKind;
@@ -40,10 +48,53 @@ export type PendingQueueKind = ReviewItemKind;
 /** A canonical review status plus the invalid marker for unreadable bundle files. */
 export type PendingQueueStatus = ReviewStatus | "invalid";
 
-/** The normalized operation shape shared by every pending source. */
-export type PendingQueueOperation = ReviewOperation;
+/** The panel's visible state for a pending item. */
+export type PendingBundleState =
+  | "pending"
+  | "applied"
+  | "rejected"
+  | "refused"
+  | "withdrawn"
+  | "stale"
+  | "invalid"
+  | "quarantine"
+  | "conflict"
+  | "busy"
+  | "rolled-back"
+  | "error";
 
-/** One pending item normalized from any of the three backing sources. */
+/** Bundle read metadata shown alongside the pending listing. */
+export interface PendingMeta {
+  readonly provisionalRefused?: number;
+  readonly quarantine?: number;
+  readonly loadError?: string;
+}
+
+/**
+ * The normalized operation shape shared by every pending source. It carries
+ * the raw fields recall prints plus the precomputed display fields the panel
+ * renders, so adapters only select fields.
+ */
+export interface PendingQueueOperation {
+  readonly action: string;
+  readonly scope?: string;
+  readonly domain?: string;
+  readonly category?: string;
+  readonly name: string;
+  readonly description?: string;
+  readonly content?: string;
+  readonly reason?: string;
+  readonly target: string;
+  readonly panelScope: string;
+  readonly panelDescription?: string;
+  readonly panelContent?: string;
+  readonly baseline: string;
+  readonly diffSummary: string;
+  readonly added: number;
+  readonly removed: number;
+}
+
+/** One pending item normalized from every backing source. */
 export interface PendingQueueItem {
   readonly id: string;
   readonly signature: string;
@@ -71,12 +122,28 @@ export interface PendingQueueItem {
   readonly bundle?: ProposalBundle;
   /** True when this is an unreadable active bundle file rather than a parsed bundle. */
   readonly unreadable?: boolean;
+  /** Panel state after origin, status, quarantine and overlay resolution. */
+  readonly state: PendingBundleState;
+  /** Panel title and summary; recall uses the raw title and description above. */
+  readonly displayTitle: string;
+  readonly displaySummary: string;
+  readonly domains: readonly string[];
+  readonly sourceLabel: string;
+  readonly sourceMeta?: string;
+  /** PendingReviewItem.source: the source kind string when one exists. */
+  readonly panelSource?: string;
+  /** Pending write origin (shared pool or local queue). */
+  readonly pendingOrigin?: PendingOrigin;
+  readonly provenance?: PendingProvenance;
+  readonly proposalOnly?: boolean;
 }
 
-/** Deduplicated pending count and its split per source origin. */
+/** Deduplicated pending count, its shared/local split and its per-origin split. */
 export interface PendingQueueCounts {
   readonly total: number;
-  readonly byOrigin: Readonly<Record<PendingQueueOrigin, number>>;
+  readonly shared: number;
+  readonly local: number;
+  readonly byOrigin: Readonly<Record<PendingQueueDiskOrigin, number>>;
 }
 
 /** Read-side accounting and counter view for one pending queue read. */
@@ -102,10 +169,45 @@ export interface PendingQueueOptions {
   readonly readLegacySources?: boolean;
 }
 
+export interface PendingQueueReadOptions {
+  /** Session pending writes included in the item list and local counts. */
+  readonly pendingWrites?: PendingWrites;
+  /**
+   * ReviewStore listing items for the panel projection. When supplied, the
+   * read returns the historical review listing order instead of the recall
+   * proposal order; the summary still counts only pending disk sources and
+   * local pending writes.
+   */
+  readonly reviewItems?: readonly ReviewItem[];
+}
+
+/** Overlay a matching legacy bundle entry applies to a review item. */
+export interface PendingQueueReviewOverlay {
+  readonly state: PendingBundleState;
+  readonly detail?: string;
+  readonly revision?: string;
+  readonly unreadable?: boolean;
+}
+
 /** Maximum directory entries inspected for the canonical pending directory. */
 export const RECALL_PENDING_DIR_CAP = 200;
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+const STATE_RANK: Record<PendingBundleState, number> = {
+  pending: 0,
+  quarantine: 1,
+  rejected: 2,
+  refused: 3,
+  withdrawn: 4,
+  applied: 4,
+  stale: 5,
+  invalid: 6,
+  conflict: 7,
+  busy: 8,
+  "rolled-back": 9,
+  error: 10,
+};
 
 function isSafeId(value: unknown): value is string {
   return (
@@ -142,6 +244,31 @@ export function quarantineFindingForBundle(bundle: ProposalBundle): QuarantineFi
   return scanTextForQuarantine(bundleScanText(bundle));
 }
 
+/** Adapt the queue's read accounting into the pending review metadata shape. */
+export function pendingQueueMeta(summary: PendingQueueSummary): PendingMeta {
+  return {
+    ...(summary.provisionalRefused === undefined
+      ? {}
+      : { provisionalRefused: summary.provisionalRefused }),
+    ...(summary.quarantine === undefined ? {} : { quarantine: summary.quarantine }),
+    ...(summary.errors.length === 0 ? {} : { loadError: summary.errors.join(" ") }),
+  };
+}
+
+/** Pending bundle queue items in the panel's historical state-first order. */
+export function pendingBundleQueueItems(items: readonly PendingQueueItem[]): PendingQueueItem[] {
+  return items
+    .filter((item) => item.origin === "legacy-bundle")
+    .sort((left, right) => {
+      const rank = STATE_RANK[left.state] - STATE_RANK[right.state];
+      if (rank !== 0) return rank;
+      const leftCreated = left.bundle?.createdAt ?? "";
+      const rightCreated = right.bundle?.createdAt ?? "";
+      if (leftCreated !== rightCreated) return leftCreated.localeCompare(rightCreated);
+      return left.id.localeCompare(right.id);
+    });
+}
+
 function isCanonicalPending(
   parsed: unknown,
   projectKey: string,
@@ -153,27 +280,172 @@ function isCanonicalPending(
   return parsed.status === "pending";
 }
 
-function itemFromReviewItem(item: ReviewItem, sourceOrder: number): PendingQueueItem {
+function collectDomains(operations: readonly PendingQueueOperation[]): string[] {
+  const seen = new Set<string>();
+  const domains: string[] = [];
+  for (const operation of operations) {
+    const domain = operation.domain;
+    if (domain === undefined || domain === "" || seen.has(domain)) continue;
+    seen.add(domain);
+    domains.push(domain);
+  }
+  return domains;
+}
+
+function queueOperationFromReview(operation: ReviewOperation): PendingQueueOperation {
+  const added = operation.diff.added;
+  const removed = operation.diff.removed;
+  return {
+    action: operation.action,
+    ...(operation.scope === undefined ? {} : { scope: operation.scope }),
+    ...(operation.domain === undefined ? {} : { domain: operation.domain }),
+    ...(operation.category === undefined ? {} : { category: String(operation.category) }),
+    name: operation.name,
+    ...(operation.description === undefined ? {} : { description: operation.description }),
+    ...(operation.content === undefined ? {} : { content: operation.content }),
+    ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+    target: reviewOperationTarget(operation),
+    panelScope: reviewOperationDomain(operation),
+    ...(operation.action === "delete" ? {} : { panelDescription: operation.description ?? "" }),
+    ...(operation.action === "upsert" ? { panelContent: operation.content ?? "" } : {}),
+    baseline: operation.baseline,
+    diffSummary: `+${added} / -${removed}`,
+    added,
+    removed,
+  };
+}
+
+function queueOperationFromPendingWrite(item: PendingWrite): PendingQueueOperation {
+  const domain = item.scope === "global" ? "global" : item.scope === "profile" ? "profile" : "self";
+  const deleteOperation = item.operation === "delete";
+  return {
+    action: item.operation,
+    domain,
+    name: item.id,
+    ...(deleteOperation ? {} : { description: item.description }),
+    target: `${domain}:${item.id}`,
+    panelScope: domain,
+    ...(deleteOperation ? {} : { panelDescription: item.description }),
+    baseline: "unknown",
+    diffSummary: deleteOperation ? "delete full entry" : "pending write",
+    added: 0,
+    removed: 0,
+  };
+}
+
+function reviewStatusState(item: ReviewItem): PendingBundleState {
+  if (item.status === "pending") {
+    if (item.quarantine !== undefined || item.risks?.includes("quarantine") === true) {
+      return "quarantine";
+    }
+    return "pending";
+  }
+  if (item.status === "rejected") return "rejected";
+  if (item.status === "refused") return "refused";
+  if (item.status === "withdrawn") return "withdrawn";
+  return "applied";
+}
+
+function reviewStateFromQueueFields(item: PendingQueueItem): PendingBundleState {
+  if (item.status === "pending") {
+    if (item.quarantine !== undefined || item.risks?.includes("quarantine") === true) {
+      return "quarantine";
+    }
+    return "pending";
+  }
+  if (item.status === "rejected") return "rejected";
+  if (item.status === "refused") return "refused";
+  if (item.status === "withdrawn") return "withdrawn";
+  if (item.status === "invalid") return "invalid";
+  return "applied";
+}
+
+function bundleState(
+  status: PendingQueueStatus,
+  quarantine: string | undefined,
+  unreadable: boolean | undefined,
+): PendingBundleState {
+  if (unreadable === true || status === "invalid") return "invalid";
+  if (quarantine !== undefined && status === "pending") return "quarantine";
+  return status as PendingBundleState;
+}
+
+function reviewSourceLabel(
+  sourceKind: string,
+  kind: PendingQueueKind,
+  state: PendingBundleState,
+): string {
+  const pending = state === "pending";
+  return [
+    sourceKind,
+    ...(kind === "single" && pending && sourceKind === "legacy" ? ["proposal-only"] : []),
+  ]
+    .filter((part) => part.trim() !== "")
+    .join(" ");
+}
+
+function sourceMetaFor(source: ReviewSource): string | undefined {
+  const meta = [source.model, source.provider, source.runId]
+    .filter((part): part is string => part !== undefined && part !== "")
+    .join(" ");
+  return meta === "" ? undefined : meta;
+}
+
+/**
+ * Convert one ReviewItem (pending, historical or freshly migrated) into the
+ * canonical pending item shape. The optional overlay carries the matching
+ * legacy bundle entry's state, detail, revision and readability.
+ */
+export function pendingQueueItemFromReview(
+  item: ReviewItem,
+  options: {
+    readonly origin?: PendingQueueOrigin;
+    readonly sourceOrder?: number;
+    readonly overlay?: PendingQueueReviewOverlay;
+  } = {},
+): PendingQueueItem {
+  const origin = options.origin ?? "canonical";
+  const reviewState = reviewStatusState(item);
+  const overlayState = options.overlay?.state;
+  const state =
+    reviewState === "pending" && overlayState !== undefined && overlayState !== "pending"
+      ? overlayState
+      : reviewState;
+  const operations = item.operations.map(queueOperationFromReview);
+  const risks =
+    item.risks !== undefined ? [...item.risks] : state === "quarantine" ? ["quarantine"] : [];
+  const sourceMeta = sourceMetaFor(item.source);
+  const detail = options.overlay?.detail;
+  const revision = options.overlay?.revision ?? item.revision;
   return {
     id: item.id,
     signature: item.signature,
     kind: item.kind,
-    origin: "canonical",
-    sourceOrder,
+    origin,
+    sourceOrder: options.sourceOrder ?? 0,
     title: item.title,
     description: item.summary,
     status: item.status,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
-    revision: item.revision,
+    revision,
     ...(item.reason === undefined ? {} : { reason: item.reason }),
-    operations: item.operations,
+    operations,
     source: item.source,
     ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
-    ...(item.risks === undefined ? {} : { risks: [...item.risks] }),
+    risks,
     ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
+    ...(detail === undefined ? {} : { detail }),
     ...(item.decision === undefined ? {} : { decision: item.decision }),
     ...(item.legacyId === undefined ? {} : { legacyId: item.legacyId }),
+    state,
+    displayTitle: item.kind === "single" ? reviewItemTitle(item) : item.title,
+    displaySummary: item.summary,
+    domains: collectDomains(operations),
+    sourceLabel: reviewSourceLabel(item.source.kind, item.kind, state),
+    ...(sourceMeta === undefined ? {} : { sourceMeta }),
+    panelSource: item.source.kind,
+    ...(options.overlay?.unreadable === true ? { unreadable: true } : {}),
   };
 }
 
@@ -182,23 +454,16 @@ function itemFromBundle(bundle: ProposalBundle, sourceOrder: number): PendingQue
   const finding = bundle.status === "pending" ? quarantineFindingForBundle(bundle) : undefined;
   const detail =
     finding === undefined ? undefined : `Quarantine rule ${finding.rule}: ${finding.preview}`;
+  const base = pendingQueueItemFromReview(item, { origin: "legacy-bundle", sourceOrder });
   return {
-    id: item.id,
-    signature: item.signature,
-    kind: item.kind,
-    origin: "legacy-bundle",
-    sourceOrder,
-    title: item.title,
-    description: item.summary,
-    status: item.status,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    revision: item.revision,
-    ...(item.reason === undefined ? {} : { reason: item.reason }),
-    operations: item.operations,
-    source: item.source,
-    ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
-    ...(detail === undefined ? {} : { risks: ["quarantine"], quarantine: detail, detail }),
+    ...base,
+    displayTitle: bundle.summary,
+    displaySummary: bundle.summary,
+    state: bundleState(base.status, detail, false),
+    risks: detail === undefined ? [] : ["quarantine"],
+    ...(detail === undefined ? {} : { quarantine: detail, detail }),
+    sourceLabel: bundle.source,
+    panelSource: bundle.source,
     bundle,
   };
 }
@@ -221,6 +486,12 @@ function itemFromInvalidBundle(invalid: BundleInvalidFile): PendingQueueItem {
     source: { kind: "dream" },
     detail,
     unreadable: true,
+    state: "invalid",
+    displayTitle: "(unreadable bundle)",
+    displaySummary: "(unreadable bundle)",
+    domains: [],
+    sourceLabel: "bundle",
+    risks: [],
   };
 }
 
@@ -231,27 +502,49 @@ function isPendingLegacyCandidate(candidate: ProvisionalCandidate, projectKey: s
 }
 
 function itemFromCandidate(candidate: ProvisionalCandidate, sourceOrder: number): PendingQueueItem {
-  const item = reviewItemFromCandidate(candidate);
-  return {
-    id: item.id,
-    signature: item.signature,
-    kind: item.kind,
+  return pendingQueueItemFromReview(reviewItemFromCandidate(candidate), {
     origin: "legacy-provisional",
     sourceOrder,
-    title: item.title,
-    description: item.summary,
-    status: item.status,
+  });
+}
+
+function itemFromPendingWrite(item: PendingWrite, sourceOrder: number): PendingQueueItem {
+  const operation = queueOperationFromPendingWrite(item);
+  const operations = [operation];
+  const tags = [
+    item.origin,
+    item.source,
+    item.provenance,
+    item.proposalOnly === true ? "proposal-only" : undefined,
+  ]
+    .filter((part): part is string => part !== undefined && part.trim() !== "")
+    .join(" ");
+  const evidence = item.evidence === undefined ? undefined : { recordIds: [], note: item.evidence };
+  return {
+    id: item.id,
+    signature: `pending-write:${item.id}`,
+    kind: "single",
+    origin: "pending-write",
+    sourceOrder,
+    title: item.description,
+    description: item.description,
+    status: "pending",
     createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
-    revision: item.revision,
-    ...(item.reason === undefined ? {} : { reason: item.reason }),
-    operations: item.operations,
-    source: item.source,
-    ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
-    ...(item.risks === undefined ? {} : { risks: [...item.risks] }),
-    ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
-    ...(item.decision === undefined ? {} : { decision: item.decision }),
-    ...(item.legacyId === undefined ? {} : { legacyId: item.legacyId }),
+    updatedAt: item.createdAt,
+    revision: item.createdAt,
+    operations,
+    source: { kind: item.source ?? "heuristic" },
+    ...(evidence === undefined ? {} : { evidence }),
+    risks: [],
+    state: "pending",
+    displayTitle: item.description,
+    displaySummary: item.description,
+    domains: collectDomains(operations),
+    sourceLabel: tags,
+    ...(item.source === undefined ? {} : { panelSource: item.source }),
+    pendingOrigin: item.origin,
+    ...(item.provenance === undefined ? {} : { provenance: item.provenance }),
+    ...(item.proposalOnly === true ? { proposalOnly: true } : {}),
   };
 }
 
@@ -293,7 +586,7 @@ async function readCanonicalPending(
       invalidFiles += 1;
       continue;
     }
-    items.push(itemFromReviewItem(parsed, order));
+    items.push(pendingQueueItemFromReview(parsed, { origin: "canonical", sourceOrder: order }));
     order += 1;
   }
   return { items, invalidFiles, skippedFiles };
@@ -309,11 +602,20 @@ function mergeBundleOverlay(
       ? ["quarantine"]
       : [];
   if (detail === undefined && risk.length === 0) return winner;
-  return {
+  const merged: PendingQueueItem = {
     ...winner,
     ...(detail === undefined ? {} : { detail }),
     ...(risk.length === 0 ? {} : { risks: [...(winner.risks ?? []), ...risk] }),
   };
+  if (merged.origin === "canonical") {
+    const state = reviewStateFromQueueFields(merged);
+    return {
+      ...merged,
+      state,
+      sourceLabel: reviewSourceLabel(merged.source.kind, merged.kind, state),
+    };
+  }
+  return merged;
 }
 
 function dedupe(items: readonly PendingQueueItem[]): PendingQueueItem[] {
@@ -337,20 +639,84 @@ function dedupe(items: readonly PendingQueueItem[]): PendingQueueItem[] {
   return deduped;
 }
 
-function countPending(items: readonly PendingQueueItem[]): PendingQueueCounts {
-  const byOrigin: Record<PendingQueueOrigin, number> = {
+function countPending(
+  items: readonly PendingQueueItem[],
+): Readonly<Record<PendingQueueDiskOrigin, number>> {
+  const byOrigin: Record<PendingQueueDiskOrigin, number> = {
     canonical: 0,
     "legacy-bundle": 0,
     "legacy-provisional": 0,
   };
   for (const item of items) {
+    if (item.origin === "pending-write") continue;
     if (item.status !== "pending" || item.unreadable === true) continue;
     byOrigin[item.origin] += 1;
   }
-  return {
-    total: byOrigin.canonical + byOrigin["legacy-bundle"] + byOrigin["legacy-provisional"],
-    byOrigin,
-  };
+  return byOrigin;
+}
+
+function buildReadItems(
+  diskItems: readonly PendingQueueItem[],
+  pendingWrites: readonly PendingWrite[] | undefined,
+  reviewItems: readonly ReviewItem[] | undefined,
+): PendingQueueItem[] {
+  const writes = pendingWrites ?? [];
+  if (reviewItems === undefined) {
+    const items = [...diskItems];
+    const seen = new Set(items.map((item) => item.id));
+    let order = items.length;
+    for (const write of writes) {
+      if (seen.has(write.id)) continue;
+      seen.add(write.id);
+      items.push(itemFromPendingWrite(write, order));
+      order += 1;
+    }
+    return items;
+  }
+  const canonicalById = new Map<string, PendingQueueItem>();
+  const bundleById = new Map<string, PendingQueueItem>();
+  for (const item of diskItems) {
+    if (item.origin === "canonical") canonicalById.set(item.id, item);
+    else if (item.origin === "legacy-bundle") bundleById.set(item.id, item);
+  }
+  const items: PendingQueueItem[] = [];
+  const seen = new Set<string>();
+  for (const reviewItem of reviewItems) {
+    const queued = reviewItem.status === "pending" ? canonicalById.get(reviewItem.id) : undefined;
+    if (queued !== undefined) {
+      items.push(queued);
+      seen.add(queued.id);
+      continue;
+    }
+    const bundle = bundleById.get(reviewItem.id);
+    const overlay: PendingQueueReviewOverlay | undefined =
+      bundle === undefined
+        ? undefined
+        : {
+            state: bundle.state,
+            ...(bundle.detail === undefined ? {} : { detail: bundle.detail }),
+            ...(bundle.revision === undefined ? {} : { revision: bundle.revision }),
+            ...(bundle.unreadable === true ? { unreadable: true } : {}),
+          };
+    const converted = pendingQueueItemFromReview(reviewItem, {
+      origin: "canonical",
+      sourceOrder: items.length,
+      ...(overlay === undefined ? {} : { overlay }),
+    });
+    items.push(converted);
+    seen.add(converted.id);
+  }
+  for (const bundleItem of pendingBundleQueueItems(diskItems)) {
+    if (seen.has(bundleItem.id)) continue;
+    items.push(bundleItem);
+    seen.add(bundleItem.id);
+  }
+  for (const write of writes) {
+    if (seen.has(write.id)) continue;
+    items.push(itemFromPendingWrite(write, items.length));
+    seen.add(write.id);
+  }
+  return items;
 }
 
 /**
@@ -381,7 +747,34 @@ export class PendingQueue {
     this.quarantine = options.quarantine;
   }
 
-  async read(projectKey: string): Promise<PendingQueueRead> {
+  /** Canonical read over session pending writes only, without touching disk. */
+  static localRead(pendingWrites?: PendingWrites): PendingQueueRead {
+    const writes = pendingWrites?.list() ?? [];
+    const items = writes.map((write, index) => itemFromPendingWrite(write, index));
+    let shared = 0;
+    let local = 0;
+    const seen = new Set<string>();
+    for (const write of writes) {
+      if (seen.has(write.id)) continue;
+      seen.add(write.id);
+      if (write.origin === "shared") shared += 1;
+      else local += 1;
+    }
+    return {
+      items,
+      summary: {
+        total: shared + local,
+        shared,
+        local,
+        byOrigin: { canonical: 0, "legacy-bundle": 0, "legacy-provisional": 0 },
+        invalidFiles: 0,
+        skippedFiles: 0,
+        errors: [],
+      },
+    };
+  }
+
+  async read(projectKey: string, options: PendingQueueReadOptions = {}): Promise<PendingQueueRead> {
     const errors: string[] = [];
     let invalidFiles = 0;
     let skippedFiles = 0;
@@ -477,12 +870,33 @@ export class PendingQueue {
       }
     }
 
-    const items = [...dedupe(valid), ...invalid];
-    const counts = countPending(items);
+    const diskItems = [...dedupe(valid), ...invalid];
+    const byOrigin = countPending(diskItems);
+    const shared = byOrigin.canonical + byOrigin["legacy-bundle"] + byOrigin["legacy-provisional"];
+    const pendingIds = new Set(
+      diskItems
+        .filter((item) => item.status === "pending" && item.unreadable !== true)
+        .map((item) => item.id),
+    );
+    const writes = options.pendingWrites?.list() ?? [];
+    const localIds = new Set<string>();
+    for (const write of writes) {
+      if (write.origin !== "local" || pendingIds.has(write.id)) continue;
+      localIds.add(write.id);
+    }
+    const local = localIds.size;
+    const items = buildReadItems(
+      diskItems,
+      options.pendingWrites === undefined ? undefined : writes,
+      options.reviewItems,
+    );
     return {
       items,
       summary: {
-        ...counts,
+        total: shared + local,
+        shared,
+        local,
+        byOrigin,
         invalidFiles,
         skippedFiles,
         ...(provisionalRefused === undefined ? {} : { provisionalRefused }),
