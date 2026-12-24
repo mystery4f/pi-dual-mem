@@ -5,16 +5,15 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { clipWidth, sanitizeDisplayText } from "../display-text.js";
 import { formatDate } from "../format-date.js";
 import {
   actionColor,
   type Bold,
   type Card,
   type CardDisplay,
-  clipCell,
   isHistoryState,
   type Paint,
-  sanitizeDisplayText,
   stateBadgeColor,
 } from "./pending-panel-format.js";
 
@@ -45,7 +44,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const { width, paint } = ctx;
   const lines: string[] = [];
   const push = (text: string): void => {
-    lines.push(clipCell(text, width));
+    lines.push(clipWidth(text, width));
   };
   const pushStyled = (styled: string, prefix = ""): void => {
     if (styled === "") {

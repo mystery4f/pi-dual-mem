@@ -15,6 +15,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT } from "../config.js";
+import { clipWidth, sanitizeDisplayText } from "../display-text.js";
 import type { MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { formatDate } from "../format-date.js";
@@ -23,7 +24,6 @@ import { provenanceLabel } from "../provenance.js";
 import {
   assembleSections,
   clampToTerminal,
-  clipWidth,
   contentBudget,
   type LineBlock,
   padToWidth,
@@ -35,7 +35,7 @@ import {
   resolveDetailWindow,
   resolveListWindow,
 } from "./list-detail-scroll.js";
-import { oneLine, sanitizeDisplayText } from "./pending-panel-format.js";
+import { oneLine } from "./pending-panel-format.js";
 
 export interface MemoryPanelKeybindings {
   matches(data: string, binding: string): boolean;

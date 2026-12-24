@@ -8,6 +8,7 @@
  */
 import type { DualMemConfig } from "./config.js";
 import { neutralizeInjectedText } from "./content-safety.js";
+import { truncate } from "./display-text.js";
 import { searchMemories } from "./memory-search.js";
 import { type RecallPendingProposal, readRecallPending } from "./pending-review.js";
 import { redactSecrets, scanTextForQuarantine } from "./quarantine.js";
@@ -163,11 +164,6 @@ export interface RecallBuildResult {
 
 function stripControl(text: string): string {
   return text.replace(/[\p{Cc}\p{Cf}]/gu, " ");
-}
-
-function truncate(text: string, max: number): string {
-  if (text.length <= max) return text;
-  return `${text.slice(0, Math.max(0, max - 1))}…`;
 }
 
 /**

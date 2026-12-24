@@ -14,6 +14,7 @@ import {
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT, DEFAULT_ENTRY_BODY_CHAR_LIMIT } from "../config.js";
+import { clipWidth, sanitizeDisplayText } from "../display-text.js";
 import { formatPendingBacklogWarningForCount, type PendingSummary } from "../pending.js";
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
 import {
@@ -26,7 +27,6 @@ import { REJECTION_CODES, type RejectionCode, type RejectionInput } from "../rev
 import {
   assembleSections,
   clampToTerminal,
-  clipWidth,
   contentBudget,
   type LineBlock,
   padToWidth,
@@ -50,7 +50,6 @@ import {
   type PaintColor,
   rowColumnWidths,
   sanitizeCard,
-  sanitizeDisplayText,
   stateBadgeColor,
 } from "./pending-panel-format.js";
 
