@@ -32,7 +32,8 @@ import {
 } from "../../src/dream-prompt.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
 import type { DreamProgress } from "../../src/dream-run.js";
-import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
+import type { DreamToolState } from "../../src/dream-toolbox.js";
+import { createDreamToolExtension } from "../../src/dream-tools.js";
 import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
 import { dreamDurableRoot, loadDreamViewProject } from "../../src/dream-view.js";
 

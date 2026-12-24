@@ -27,13 +27,13 @@ import type { DreamProposalService } from "../../src/dream-proposals.js";
 import {
   compactOperationRow,
   computeDreamToolResultBudget,
-  createDreamToolExtension,
   DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
   type DreamToolState,
   getFinishedDreamResult,
   MAX_DREAM_TOOL_RESULT_BUDGET_CHARS,
   MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
-} from "../../src/dream-tools.js";
+} from "../../src/dream-toolbox.js";
+import { createDreamToolExtension } from "../../src/dream-tools.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import { type ReviewItem, reviewOperationFromBundle } from "../../src/review-store.js";

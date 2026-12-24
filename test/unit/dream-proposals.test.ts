@@ -20,11 +20,8 @@ import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import { DREAM_PROPOSAL_TOOL_NAMES, DREAM_TOOL_NAMES } from "../../src/dream-prompt.js";
 import { createBundleDreamProposalService } from "../../src/dream-proposals.js";
-import {
-  createDreamToolExtension,
-  type DreamToolState,
-  getFinishedDreamResult,
-} from "../../src/dream-tools.js";
+import { type DreamToolState, getFinishedDreamResult } from "../../src/dream-toolbox.js";
+import { createDreamToolExtension } from "../../src/dream-tools.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import type { EntryStore } from "../../src/entry-store.js";
 import { QuarantineStore } from "../../src/quarantine.js";
