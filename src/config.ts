@@ -3,38 +3,72 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS, type DetectedDomain, detectBuiltInDomains } from "./builtin-domains.js";
-import { displayMemoryPath } from "./display-path.js";
+import {
+  buildDefaultUserConfig,
+  configDefaultValue,
+  configEnumValues,
+  configField,
+  DEFAULT_CANDIDATE_SUMMARY_WINDOW,
+  DEFAULT_CAPTURE_ASSISTANT,
+  DEFAULT_CAPTURE_THINKING,
+  DEFAULT_CAPTURE_TOOL_CALLS_ENABLED,
+  DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
+  DEFAULT_CAPTURE_TOOL_CALLS_PATHS,
+  DEFAULT_CAPTURE_WINDOW,
+  DEFAULT_CURATE_HEURISTICS,
+  DEFAULT_CURATE_MAX_PENDING,
+  DEFAULT_DEBUG_ENABLED,
+  DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_DREAM_NIGHTLY_AT,
+  DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+  DEFAULT_INDEX_CHAR_LIMIT,
+  DEFAULT_INJECTION_CHAR_LIMIT,
+  DEFAULT_RECALL_AUTO_ENABLED,
+  DEFAULT_RECALL_MAX_CHARS,
+  DEFAULT_RECALL_MAX_CONFIRMED,
+  DEFAULT_RECALL_MAX_PENDING,
+  DREAM_THINKING_LEVELS,
+  isValidNightlyAt,
+  RECALL_ITEM_LIMIT_RANGE,
+  RECALL_MAX_CHARS_RANGE,
+  WRITE_POLICIES,
+} from "./config-catalog.js";
 import { DETECTOR_OS_VALUES, type DetectorOs } from "./domain-detector.js";
 import { detectConfiguredDomains, detectFileDomains } from "./domain-detectors.js";
 import { DOMAIN_NAME_PATTERN, isValidDomainName, RESERVED_DOMAIN_NAMES } from "./domain-name.js";
 import type { MemoryScope } from "./memory.js";
 
 export type { DetectorOs };
-export { DOMAIN_NAME_PATTERN, isValidDomainName, RESERVED_DOMAIN_NAMES };
+export {
+  DEFAULT_CANDIDATE_SUMMARY_WINDOW,
+  DEFAULT_CAPTURE_ASSISTANT,
+  DEFAULT_CAPTURE_THINKING,
+  DEFAULT_CAPTURE_TOOL_CALLS_ENABLED,
+  DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
+  DEFAULT_CAPTURE_TOOL_CALLS_PATHS,
+  DEFAULT_CAPTURE_WINDOW,
+  DEFAULT_CURATE_HEURISTICS,
+  DEFAULT_CURATE_MAX_PENDING,
+  DEFAULT_DEBUG_ENABLED,
+  DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_DREAM_NIGHTLY_AT,
+  DEFAULT_ENTRY_BODY_CHAR_LIMIT,
+  DEFAULT_INDEX_CHAR_LIMIT,
+  DEFAULT_INJECTION_CHAR_LIMIT,
+  DEFAULT_RECALL_AUTO_ENABLED,
+  DEFAULT_RECALL_MAX_CHARS,
+  DEFAULT_RECALL_MAX_CONFIRMED,
+  DEFAULT_RECALL_MAX_PENDING,
+  DOMAIN_NAME_PATTERN,
+  DREAM_THINKING_LEVELS,
+  isValidDomainName,
+  RECALL_ITEM_LIMIT_RANGE,
+  RECALL_MAX_CHARS_RANGE,
+  RESERVED_DOMAIN_NAMES,
+  WRITE_POLICIES,
+};
 /** The key this plugin owns inside pi's settings document. */
 export const SETTINGS_KEY = "pi-dual-mem";
-export const DEFAULT_INDEX_CHAR_LIMIT = 12_000;
-export const DEFAULT_INJECTION_CHAR_LIMIT = 30_000;
-export const DEFAULT_ENTRY_BODY_CHAR_LIMIT = 4_000;
-export const DEFAULT_DESCRIPTION_CHAR_LIMIT = 200;
-export const DEFAULT_CURATE_HEURISTICS = true;
-export const DEFAULT_CURATE_MAX_PENDING = 5;
-export const DEFAULT_CAPTURE_ASSISTANT = false;
-export const DEFAULT_CAPTURE_THINKING = false;
-export const DEFAULT_CAPTURE_WINDOW = 120;
-export const DEFAULT_CAPTURE_TOOL_CALLS_ENABLED = false;
-export const DEFAULT_CAPTURE_TOOL_CALLS_PATHS = false;
-export const DEFAULT_CAPTURE_TOOL_CALLS_FAILURES = false;
-export const DEFAULT_CANDIDATE_SUMMARY_WINDOW = 120;
-export const DEFAULT_DEBUG_ENABLED = false;
-export const DEFAULT_RECALL_AUTO_ENABLED = false;
-export const DEFAULT_RECALL_MAX_CONFIRMED = 0;
-export const DEFAULT_RECALL_MAX_PENDING = 2;
-export const DEFAULT_RECALL_MAX_CHARS = 1_200;
-export const RECALL_ITEM_LIMIT_RANGE = { min: 0, max: 10 } as const;
-export const RECALL_MAX_CHARS_RANGE = { min: 200, max: 4_000 } as const;
-export const DEFAULT_DREAM_NIGHTLY_AT = "03:00";
-export const WRITE_POLICIES = ["auto", "confirm", "off"] as const;
 
 export type WritePolicy = (typeof WRITE_POLICIES)[number];
 export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
@@ -60,8 +94,6 @@ export interface CaptureConfig {
   readonly window: number;
   readonly toolCalls: CaptureToolCallsConfig;
 }
-
-export const DREAM_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 export type DreamThinkingLevel = (typeof DREAM_THINKING_LEVELS)[number];
 
@@ -168,27 +200,11 @@ export function resolveConfig(input: unknown): DualMemConfig {
     ["index", "injection", "entryBody", "description"],
     warnings,
   );
-  const indexCharLimit = resolvePositiveLimit(
-    limits.index,
-    DEFAULT_INDEX_CHAR_LIMIT,
-    "limits.index",
-    warnings,
-  );
-  const injectionCharLimit = resolvePositiveLimit(
-    limits.injection,
-    DEFAULT_INJECTION_CHAR_LIMIT,
-    "limits.injection",
-    warnings,
-  );
-  const entryBodyCharLimit = resolvePositiveLimit(
-    limits.entryBody,
-    DEFAULT_ENTRY_BODY_CHAR_LIMIT,
-    "limits.entryBody",
-    warnings,
-  );
+  const indexCharLimit = resolvePositiveLimit(limits.index, "limits.index", warnings);
+  const injectionCharLimit = resolvePositiveLimit(limits.injection, "limits.injection", warnings);
+  const entryBodyCharLimit = resolvePositiveLimit(limits.entryBody, "limits.entryBody", warnings);
   const descriptionCharLimit = resolvePositiveLimit(
     limits.description,
-    DEFAULT_DESCRIPTION_CHAR_LIMIT,
     "limits.description",
     warnings,
   );
@@ -412,14 +428,20 @@ function resolveDomainList(value: unknown, key: string, warnings: string[]): str
   return names;
 }
 
-function resolvePositiveLimit(
-  value: unknown,
-  fallback: number,
-  key: string,
-  warnings: string[],
-): number {
+function resolvePositiveLimit(value: unknown, key: string, warnings: string[]): number {
+  const field = configField(key);
+  const fallback = field.defaultValue as number;
   if (value === undefined) return fallback;
-  if (typeof value === "number" && Number.isInteger(value) && value > 0) return value;
+  const min = field.min ?? 1;
+  const max = field.max;
+  if (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= min &&
+    (max === undefined || value <= max)
+  ) {
+    return value;
+  }
   warnings.push(
     `Invalid pi-dual-mem setting "${key}": expected a positive integer, got ${describe(value)}; using ${fallback}.`,
   );
@@ -443,22 +465,8 @@ function resolveConfigGroup(
 
 function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]): CurateConfig {
   const curate = resolveConfigGroup(values, "curate", ["heuristics", "maxPending"], warnings);
-  let heuristics = DEFAULT_CURATE_HEURISTICS;
-  const rawHeuristics = curate.heuristics;
-  if (rawHeuristics !== undefined) {
-    if (typeof rawHeuristics === "boolean") heuristics = rawHeuristics;
-    else {
-      warnings.push(
-        `Invalid pi-dual-mem setting "curate.heuristics": expected a boolean, got ${describe(rawHeuristics)}; using ${DEFAULT_CURATE_HEURISTICS}.`,
-      );
-    }
-  }
-  const maxPending = resolvePositiveLimit(
-    curate.maxPending,
-    DEFAULT_CURATE_MAX_PENDING,
-    "curate.maxPending",
-    warnings,
-  );
+  const heuristics = resolveConfigBool(curate, "heuristics", "curate.heuristics", warnings);
+  const maxPending = resolvePositiveLimit(curate.maxPending, "curate.maxPending", warnings);
   return { heuristics, maxPending };
 }
 
@@ -467,9 +475,9 @@ function resolveConfigBool(
   source: Record<string, unknown>,
   field: string,
   key: string,
-  fallback: boolean,
   warnings: string[],
 ): boolean {
+  const fallback = configDefaultValue<boolean>(key);
   const raw = source[field];
   if (raw === undefined) return fallback;
   if (typeof raw === "boolean") return raw;
@@ -506,48 +514,13 @@ function resolveCaptureConfig(values: Record<string, unknown>, warnings: string[
     }
   }
   return {
-    assistant: resolveConfigBool(
-      capture,
-      "assistant",
-      "capture.assistant",
-      DEFAULT_CAPTURE_ASSISTANT,
-      warnings,
-    ),
-    thinking: resolveConfigBool(
-      capture,
-      "thinking",
-      "capture.thinking",
-      DEFAULT_CAPTURE_THINKING,
-      warnings,
-    ),
-    window: resolvePositiveLimit(
-      capture.window,
-      DEFAULT_CAPTURE_WINDOW,
-      "capture.window",
-      warnings,
-    ),
+    assistant: resolveConfigBool(capture, "assistant", "capture.assistant", warnings),
+    thinking: resolveConfigBool(capture, "thinking", "capture.thinking", warnings),
+    window: resolvePositiveLimit(capture.window, "capture.window", warnings),
     toolCalls: {
-      enabled: resolveConfigBool(
-        toolCalls,
-        "enabled",
-        "capture.toolCalls.enabled",
-        DEFAULT_CAPTURE_TOOL_CALLS_ENABLED,
-        warnings,
-      ),
-      paths: resolveConfigBool(
-        toolCalls,
-        "paths",
-        "capture.toolCalls.paths",
-        DEFAULT_CAPTURE_TOOL_CALLS_PATHS,
-        warnings,
-      ),
-      failures: resolveConfigBool(
-        toolCalls,
-        "failures",
-        "capture.toolCalls.failures",
-        DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
-        warnings,
-      ),
+      enabled: resolveConfigBool(toolCalls, "enabled", "capture.toolCalls.enabled", warnings),
+      paths: resolveConfigBool(toolCalls, "paths", "capture.toolCalls.paths", warnings),
+      failures: resolveConfigBool(toolCalls, "failures", "capture.toolCalls.failures", warnings),
     },
   };
 }
@@ -564,7 +537,6 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
   let sessionEnd = resolveDreamSessionEnd(dream, warnings);
   const candidateSummaryWindow = resolvePositiveLimit(
     dream.candidateSummaryWindow,
-    DEFAULT_CANDIDATE_SUMMARY_WINDOW,
     "dream.candidateSummaryWindow",
     warnings,
   );
@@ -589,7 +561,9 @@ function resolveDreamSessionEnd(
   dream: Record<string, unknown>,
   warnings: string[],
 ): DreamSessionEndConfig {
-  const fallback: DreamSessionEndConfig = { enabled: false };
+  const fallback: DreamSessionEndConfig = {
+    enabled: configDefaultValue<boolean>("dream.sessionEnd.enabled"),
+  };
   const value = dream.sessionEnd;
   if (value === undefined) return fallback;
   if (
@@ -602,7 +576,7 @@ function resolveDreamSessionEnd(
     );
     return fallback;
   }
-  return { enabled: value.enabled ?? false };
+  return { enabled: value.enabled ?? configDefaultValue<boolean>("dream.sessionEnd.enabled") };
 }
 
 function resolveDreamModel(
@@ -610,11 +584,11 @@ function resolveDreamModel(
   warnings: string[],
 ): DreamModelConfig | null {
   const value = dream.model;
-  if (value === undefined || value === null) return null;
+  if (value === undefined || value === null) return configDefaultValue<null>("dream.model");
+  const thinkingLevels = configEnumValues("dream.model.thinking");
   const thinkingRaw = isRecord(value) ? value.thinking : undefined;
   const thinking =
-    typeof thinkingRaw === "string" &&
-    (DREAM_THINKING_LEVELS as readonly string[]).includes(thinkingRaw)
+    typeof thinkingRaw === "string" && thinkingLevels.includes(thinkingRaw)
       ? (thinkingRaw as DreamThinkingLevel)
       : undefined;
   if (
@@ -633,7 +607,7 @@ function resolveDreamModel(
     };
   }
   warnings.push(
-    `Invalid pi-dual-mem setting "dream.model": expected null or an object with non-empty "provider" and "id" strings and optional "thinking" (${DREAM_THINKING_LEVELS.join(", ")}), got ${describe(value)}; using null.`,
+    `Invalid pi-dual-mem setting "dream.model": expected null or an object with non-empty "provider" and "id" strings and optional "thinking" (${thinkingLevels.join(", ")}), got ${describe(value)}; using null.`,
   );
   return null;
 }
@@ -642,7 +616,10 @@ function resolveDreamNightly(
   dream: Record<string, unknown>,
   warnings: string[],
 ): DreamNightlyConfig {
-  const fallback: DreamNightlyConfig = { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT };
+  const fallback: DreamNightlyConfig = {
+    enabled: configDefaultValue<boolean>("dream.nightly.enabled"),
+    at: configDefaultValue<string>("dream.nightly.at"),
+  };
   const value = dream.nightly;
   if (value === undefined) return fallback;
   if (!isRecord(value) || Object.keys(value).some((key) => key !== "enabled" && key !== "at")) {
@@ -651,8 +628,11 @@ function resolveDreamNightly(
     );
     return fallback;
   }
-  const enabled = value.enabled === undefined ? false : value.enabled;
-  const at = value.at === undefined ? DEFAULT_DREAM_NIGHTLY_AT : value.at;
+  const enabled =
+    value.enabled === undefined
+      ? configDefaultValue<boolean>("dream.nightly.enabled")
+      : value.enabled;
+  const at = value.at === undefined ? configDefaultValue<string>("dream.nightly.at") : value.at;
   if (typeof enabled !== "boolean" || typeof at !== "string" || !isValidNightlyAt(at)) {
     warnings.push(
       `Invalid pi-dual-mem setting "dream.nightly": expected an object with optional "enabled" boolean and "at" HH:MM string, got ${describe(value)}; nightly dreaming is disabled.`,
@@ -662,17 +642,15 @@ function resolveDreamNightly(
   return { enabled, at };
 }
 
-function isValidNightlyAt(value: string): boolean {
-  return /^([01]\d|2[0-3]):([0-5]\d)$/.test(value);
-}
-
 function resolveSemanticConfig(
   values: Record<string, unknown>,
   warnings: string[],
 ): SemanticConfig {
   const semantic = resolveConfigGroup(values, "semantic", ["provider"], warnings);
   const value = semantic.provider;
-  if (value === undefined || value === null) return { provider: null };
+  if (value === undefined || value === null) {
+    return { provider: configDefaultValue<null>("semantic.provider") };
+  }
   if (
     !isRecord(value) ||
     typeof value.command !== "string" ||
@@ -721,50 +699,27 @@ function resolveRecallConfig(values: Record<string, unknown>, warnings: string[]
   }
   return {
     auto: {
-      enabled: resolveConfigBool(
-        rawAuto,
-        "enabled",
-        "recall.auto.enabled",
-        DEFAULT_RECALL_AUTO_ENABLED,
-        warnings,
-      ),
+      enabled: resolveConfigBool(rawAuto, "enabled", "recall.auto.enabled", warnings),
       maxConfirmed: resolveBoundedInteger(
         rawAuto.maxConfirmed,
-        DEFAULT_RECALL_MAX_CONFIRMED,
-        RECALL_ITEM_LIMIT_RANGE.min,
-        RECALL_ITEM_LIMIT_RANGE.max,
         "recall.auto.maxConfirmed",
         warnings,
       ),
-      maxPending: resolveBoundedInteger(
-        rawAuto.maxPending,
-        DEFAULT_RECALL_MAX_PENDING,
-        RECALL_ITEM_LIMIT_RANGE.min,
-        RECALL_ITEM_LIMIT_RANGE.max,
-        "recall.auto.maxPending",
-        warnings,
-      ),
-      maxChars: resolveBoundedInteger(
-        rawAuto.maxChars,
-        DEFAULT_RECALL_MAX_CHARS,
-        RECALL_MAX_CHARS_RANGE.min,
-        RECALL_MAX_CHARS_RANGE.max,
-        "recall.auto.maxChars",
-        warnings,
-      ),
+      maxPending: resolveBoundedInteger(rawAuto.maxPending, "recall.auto.maxPending", warnings),
+      maxChars: resolveBoundedInteger(rawAuto.maxChars, "recall.auto.maxChars", warnings),
     },
   };
 }
 
-function resolveBoundedInteger(
-  value: unknown,
-  fallback: number,
-  min: number,
-  max: number,
-  key: string,
-  warnings: string[],
-): number {
+function resolveBoundedInteger(value: unknown, key: string, warnings: string[]): number {
+  const field = configField(key);
+  const fallback = field.defaultValue as number;
   if (value === undefined) return fallback;
+  const min = field.min;
+  const max = field.max;
+  if (min === undefined || max === undefined) {
+    throw new Error(`Config field ${key} has no bounds`);
+  }
   if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) {
     return value;
   }
@@ -780,14 +735,12 @@ function resolveDebugConfig(
   warnings: string[],
 ): DebugConfig {
   const debug = resolveConfigGroup(values, "debug", ["enabled", "path"], warnings);
-  const enabled = resolveConfigBool(
-    debug,
-    "enabled",
-    "debug.enabled",
-    DEFAULT_DEBUG_ENABLED,
+  const enabled = resolveConfigBool(debug, "enabled", "debug.enabled", warnings);
+  const path = resolveDebugPath(
+    debug.path,
+    configDefaultValue<string>("debug.path", { dataDir }),
     warnings,
   );
-  const path = resolveDebugPath(debug.path, join(dataDir, "debug.log"), warnings);
   return { enabled, path };
 }
 
@@ -804,10 +757,10 @@ function resolveDebugPath(value: unknown, fallback: string, warnings: string[]):
 }
 function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConfig {
   const result: Record<MemoryScope, WritePolicy> = {
-    global: "auto",
-    domain: "auto",
-    profile: "confirm",
-    project: "auto",
+    global: configDefaultValue<WritePolicy>("writePolicy.global"),
+    domain: configDefaultValue<WritePolicy>("writePolicy.domain"),
+    profile: configDefaultValue<WritePolicy>("writePolicy.profile"),
+    project: configDefaultValue<WritePolicy>("writePolicy.project"),
   };
   if (value === undefined) return result;
   if (!isRecord(value)) {
@@ -838,7 +791,7 @@ function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConf
 }
 
 function isWritePolicy(value: unknown): value is WritePolicy {
-  return typeof value === "string" && (WRITE_POLICIES as readonly string[]).includes(value);
+  return typeof value === "string" && configEnumValues("writePolicy.global").includes(value);
 }
 
 function resolveProjectKeySetting(value: unknown, warnings: string[]): string | undefined {
@@ -943,53 +896,7 @@ export function defaultUserConfig(
   agentDir: string,
   home: string = homedir(),
 ): Record<string, unknown> {
-  return {
-    dataDir: displayMemoryPath(join(agentDir, "dual-mem"), home),
-    limits: {
-      index: DEFAULT_INDEX_CHAR_LIMIT,
-      injection: DEFAULT_INJECTION_CHAR_LIMIT,
-      entryBody: DEFAULT_ENTRY_BODY_CHAR_LIMIT,
-      description: DEFAULT_DESCRIPTION_CHAR_LIMIT,
-    },
-    domains: {
-      definitions: {},
-      detectors: {},
-      defaults: [],
-      active: [],
-    },
-    curate: {
-      heuristics: DEFAULT_CURATE_HEURISTICS,
-      maxPending: DEFAULT_CURATE_MAX_PENDING,
-    },
-    capture: {
-      assistant: DEFAULT_CAPTURE_ASSISTANT,
-      thinking: DEFAULT_CAPTURE_THINKING,
-      window: DEFAULT_CAPTURE_WINDOW,
-      toolCalls: {
-        enabled: DEFAULT_CAPTURE_TOOL_CALLS_ENABLED,
-        paths: DEFAULT_CAPTURE_TOOL_CALLS_PATHS,
-        failures: DEFAULT_CAPTURE_TOOL_CALLS_FAILURES,
-      },
-    },
-    dream: {
-      model: null,
-      nightly: { enabled: false, at: DEFAULT_DREAM_NIGHTLY_AT },
-      sessionEnd: { enabled: false },
-      candidateSummaryWindow: DEFAULT_CANDIDATE_SUMMARY_WINDOW,
-    },
-    semantic: { provider: null },
-    recall: {
-      auto: {
-        enabled: DEFAULT_RECALL_AUTO_ENABLED,
-        maxConfirmed: DEFAULT_RECALL_MAX_CONFIRMED,
-        maxPending: DEFAULT_RECALL_MAX_PENDING,
-        maxChars: DEFAULT_RECALL_MAX_CHARS,
-      },
-    },
-    debug: { enabled: DEFAULT_DEBUG_ENABLED },
-    writePolicy: { global: "auto", domain: "auto", profile: "confirm" },
-    project: { aliases: {} },
-  };
+  return buildDefaultUserConfig(agentDir, home);
 }
 
 /**

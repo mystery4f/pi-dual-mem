@@ -8,9 +8,50 @@
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { DREAM_THINKING_LEVELS, isValidDomainName, WRITE_POLICIES } from "../config.js";
+import {
+  CONFIG_FIELDS,
+  type ConfigFieldDefinition,
+  type ConfigFieldValidator,
+  type ConfigPanelKind,
+  type ConfigPanelPage,
+  PANEL_INTEGER_ERROR,
+  parsePositiveInteger,
+  validateDomainName,
+  validateHostname,
+  validateNonEmpty,
+} from "../config-catalog.js";
 import { DETECTOR_OS_VALUES, type DetectorOs } from "../domain-detector.js";
 import type { MemoryResult } from "../store.js";
+import {
+  addDetector as appendDetector,
+  addListItem as appendListItem,
+  addMapEntry as appendMapEntry,
+  cycleDreamThinking,
+  deletePath,
+  detectorEntries,
+  detectorHostnames,
+  detectorOs,
+  detectorRule,
+  displayScalar,
+  dreamModel,
+  getPath,
+  isRecord,
+  listItems,
+  listRaw,
+  mapEntries,
+  deleteDetector as removeDetector,
+  deleteListItem as removeListItem,
+  deleteMapEntry as removeMapEntry,
+  renameMapEntry as renameDocumentMapEntry,
+  semanticProvider,
+  setModelField,
+  setPath,
+  setSemanticCommand,
+  setDetectorField as updateDetectorField,
+  toggleDetectorOs as updateDetectorOs,
+  setListItem as updateListItem,
+  setMapEntryValue as updateMapEntryValue,
+} from "./config-document.js";
 import {
   assembleSections,
   clipWidth,
@@ -49,16 +90,9 @@ export interface ConfigPanelOptions {
   readonly visibleRows?: number;
 }
 
-type RootPageKind =
-  | "definitions"
-  | "detectors"
-  | "defaults"
-  | "active"
-  | "aliases"
-  | "model"
-  | "semantic";
+type RootPageKind = ConfigPanelPage;
 
-type RootFieldKind = "text" | "integer" | "boolean" | "enum" | "optional-enum" | "open";
+type RootFieldKind = ConfigPanelKind;
 
 interface RootField {
   readonly group: string;
@@ -69,244 +103,49 @@ interface RootField {
   readonly optional?: boolean;
   readonly fallback?: unknown;
   readonly page?: RootPageKind;
-  readonly validate?: (value: string) => string | undefined;
+  readonly validate?: ConfigFieldValidator;
 }
 
-const validateNonEmpty = (value: string): string | undefined =>
-  value === "" ? "Value cannot be empty." : undefined;
-
-const validateDomainName = (value: string): string | undefined => {
-  if (value === "") return "Value cannot be empty.";
-  if (!isValidDomainName(value)) {
-    return "Use a lowercase domain name (letters, digits, hyphens; max 64; not global or self).";
+function panelKindFor(field: ConfigFieldDefinition): RootFieldKind {
+  if (field.panelKind !== undefined) return field.panelKind;
+  switch (field.kind) {
+    case "string":
+      return "text";
+    case "integer":
+      return "integer";
+    case "boolean":
+      return "boolean";
+    case "enum":
+      return "enum";
+    default:
+      return "open";
   }
-  return undefined;
-};
+}
 
-const validateHostname = (value: string): string | undefined => {
-  if (value === "") return "Value cannot be empty.";
-  if (/\s/.test(value)) return "Hostnames cannot contain spaces.";
-  return undefined;
-};
+function buildRootFields(): readonly RootField[] {
+  return CONFIG_FIELDS.filter((field) => field.panelOrder !== undefined)
+    .sort((left, right) => (left.panelOrder ?? 0) - (right.panelOrder ?? 0))
+    .map((field) => {
+      const kind = panelKindFor(field);
+      const options =
+        kind === "optional-enum" ? ["unset", ...(field.enumValues ?? [])] : field.enumValues;
+      return {
+        group: field.group,
+        path: field.path,
+        label: field.label,
+        kind,
+        ...(options === undefined ? {} : { options }),
+        ...(field.optional === true ? { optional: true } : {}),
+        ...(kind === "enum" && field.defaultValue !== undefined
+          ? { fallback: field.defaultValue }
+          : {}),
+        ...(field.page === undefined ? {} : { page: field.page }),
+        ...(field.validate === undefined ? {} : { validate: field.validate }),
+      };
+    });
+}
 
-const validateTime = (value: string): string | undefined =>
-  /^([01]\d|2[0-3]):([0-5]\d)$/.test(value)
-    ? undefined
-    : 'Use 24-hour time HH:MM, for example "03:00".';
-
-const ROOT_FIELDS: readonly RootField[] = [
-  {
-    group: "Storage & limits",
-    path: "dataDir",
-    label: "Data directory",
-    kind: "text",
-    validate: validateNonEmpty,
-  },
-  {
-    group: "Storage & limits",
-    path: "limits.index",
-    label: "Index character limit",
-    kind: "integer",
-  },
-  {
-    group: "Storage & limits",
-    path: "limits.injection",
-    label: "Injection character limit",
-    kind: "integer",
-  },
-  {
-    group: "Storage & limits",
-    path: "limits.entryBody",
-    label: "Entry body limit",
-    kind: "integer",
-  },
-  {
-    group: "Storage & limits",
-    path: "limits.description",
-    label: "Description limit",
-    kind: "integer",
-  },
-
-  {
-    group: "Domains",
-    path: "domains.defaults",
-    label: "Default domains",
-    kind: "open",
-    page: "defaults",
-  },
-  {
-    group: "Domains",
-    path: "domains.active",
-    label: "Active domains",
-    kind: "open",
-    page: "active",
-  },
-  {
-    group: "Domains",
-    path: "domains.definitions",
-    label: "Domain definitions",
-    kind: "open",
-    page: "definitions",
-  },
-  {
-    group: "Domains",
-    path: "domains.detectors",
-    label: "Domain detectors",
-    kind: "open",
-    page: "detectors",
-  },
-
-  {
-    group: "Curate & capture",
-    path: "curate.heuristics",
-    label: "Heuristic curation",
-    kind: "boolean",
-  },
-  {
-    group: "Curate & capture",
-    path: "curate.maxPending",
-    label: "Max pending writes",
-    kind: "integer",
-  },
-  {
-    group: "Curate & capture",
-    path: "capture.assistant",
-    label: "Capture assistant text",
-    kind: "boolean",
-  },
-  {
-    group: "Curate & capture",
-    path: "capture.thinking",
-    label: "Capture thinking text",
-    kind: "boolean",
-  },
-  {
-    group: "Curate & capture",
-    path: "capture.window",
-    label: "Capture window (messages)",
-    kind: "integer",
-  },
-  {
-    group: "Curate & capture",
-    path: "capture.toolCalls.enabled",
-    label: "Capture tool calls",
-    kind: "boolean",
-  },
-  {
-    group: "Curate & capture",
-    path: "capture.toolCalls.paths",
-    label: "Capture tool call paths",
-    kind: "boolean",
-  },
-  {
-    group: "Curate & capture",
-    path: "capture.toolCalls.failures",
-    label: "Capture tool call failures",
-    kind: "boolean",
-  },
-
-  { group: "Dream", path: "dream.model", label: "Dream model", kind: "open", page: "model" },
-  { group: "Dream", path: "dream.nightly.enabled", label: "Nightly dream", kind: "boolean" },
-  {
-    group: "Dream",
-    path: "dream.nightly.at",
-    label: "Nightly dream time",
-    kind: "text",
-    validate: validateTime,
-  },
-  { group: "Dream", path: "dream.sessionEnd.enabled", label: "Session-end dream", kind: "boolean" },
-  {
-    group: "Dream",
-    path: "dream.candidateSummaryWindow",
-    label: "Candidate summary window",
-    kind: "integer",
-  },
-
-  {
-    group: "Semantic",
-    path: "semantic.provider",
-    label: "Semantic search provider",
-    kind: "open",
-    page: "semantic",
-  },
-
-  { group: "Recall", path: "recall.auto.enabled", label: "Automatic recall", kind: "boolean" },
-  {
-    group: "Recall",
-    path: "recall.auto.maxConfirmed",
-    label: "Recall confirmed limit",
-    kind: "integer",
-  },
-  {
-    group: "Recall",
-    path: "recall.auto.maxPending",
-    label: "Recall pending limit",
-    kind: "integer",
-  },
-  { group: "Recall", path: "recall.auto.maxChars", label: "Recall char budget", kind: "integer" },
-
-  { group: "Debug & project", path: "debug.enabled", label: "Debug logging", kind: "boolean" },
-  {
-    group: "Debug & project",
-    path: "debug.path",
-    label: "Debug log path",
-    kind: "text",
-    optional: true,
-  },
-  {
-    group: "Debug & project",
-    path: "project.key",
-    label: "Project key",
-    kind: "text",
-    optional: true,
-  },
-  {
-    group: "Debug & project",
-    path: "project.aliases",
-    label: "Project aliases",
-    kind: "open",
-    page: "aliases",
-  },
-
-  {
-    group: "Write policy",
-    path: "writePolicy.global",
-    label: "Global write policy",
-    kind: "enum",
-    options: WRITE_POLICIES,
-    fallback: "auto",
-  },
-  {
-    group: "Write policy",
-    path: "writePolicy.domain",
-    label: "Domain write policy",
-    kind: "enum",
-    options: WRITE_POLICIES,
-    fallback: "auto",
-  },
-  {
-    group: "Write policy",
-    path: "writePolicy.profile",
-    label: "Profile write policy",
-    kind: "enum",
-    options: WRITE_POLICIES,
-    fallback: "confirm",
-  },
-  {
-    group: "Write policy",
-    path: "writePolicy.self",
-    label: "Legacy self policy",
-    kind: "optional-enum",
-    options: ["unset", ...WRITE_POLICIES],
-  },
-  {
-    group: "Write policy",
-    path: "writePolicy.project",
-    label: "Legacy project policy",
-    kind: "optional-enum",
-    options: ["unset", ...WRITE_POLICIES],
-  },
-];
+const ROOT_FIELDS: readonly RootField[] = buildRootFields();
 const ALL_GROUP = "All";
 const ROOT_GROUP_TABS: readonly string[] = [
   ALL_GROUP,
@@ -348,55 +187,6 @@ interface PanelStatus {
 interface LayoutLine {
   readonly text: string;
   readonly row?: number;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function getPath(document: Record<string, unknown>, path: string): unknown {
-  let current: unknown = document;
-  for (const part of path.split(".")) {
-    if (!isRecord(current)) return undefined;
-    current = current[part];
-  }
-  return current;
-}
-
-function setPath(document: Record<string, unknown>, path: string, value: unknown): void {
-  const parts = path.split(".");
-  let current = document;
-  for (const part of parts.slice(0, -1)) {
-    if (!isRecord(current[part])) current[part] = {};
-    current = current[part] as Record<string, unknown>;
-  }
-  const last = parts.at(-1);
-  if (last !== undefined) current[last] = value;
-}
-
-function deletePath(document: Record<string, unknown>, path: string): void {
-  const parts = path.split(".");
-  let current: unknown = document;
-  for (const part of parts.slice(0, -1)) {
-    if (!isRecord(current)) return;
-    current = current[part];
-  }
-  if (isRecord(current)) {
-    const last = parts.at(-1);
-    if (last !== undefined) delete current[last];
-  }
-}
-
-function displayScalar(value: unknown): string {
-  if (value === undefined) return "(unset)";
-  if (value === null) return "null";
-  if (typeof value === "string") return value === "" ? '""' : value;
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
-  try {
-    return JSON.stringify(value) ?? String(value);
-  } catch {
-    return String(value);
-  }
 }
 
 function tailToWidth(text: string, width: number): string {
@@ -801,11 +591,11 @@ export class ConfigPanel implements Component {
       case "root":
         return this.rootFields(page).length;
       case "list":
-        return this.listRaw(page.path).length;
+        return listRaw(this.document, page.path).length;
       case "map":
-        return this.mapEntries(page.path).length;
+        return mapEntries(this.document, page.path).length;
       case "detectors":
-        return this.detectorEntries().length;
+        return detectorEntries(this.document).length;
       case "detector":
         return 3;
       case "os":
@@ -845,7 +635,7 @@ export class ConfigPanel implements Component {
         return;
       }
       case "list": {
-        const items = this.listRaw(page.path);
+        const items = listRaw(this.document, page.path);
         if (data === "a" || data === "A") {
           this.addListItem(page);
           return;
@@ -860,7 +650,7 @@ export class ConfigPanel implements Component {
         return;
       }
       case "map": {
-        const entries = this.mapEntries(page.path);
+        const entries = mapEntries(this.document, page.path);
         if (data === "a" || data === "A") {
           this.addMapEntry(page);
           return;
@@ -879,7 +669,7 @@ export class ConfigPanel implements Component {
         return;
       }
       case "detectors": {
-        const entries = this.detectorEntries();
+        const entries = detectorEntries(this.document);
         if (data === "a" || data === "A") {
           this.addDetector();
           return;
@@ -1010,9 +800,8 @@ export class ConfigPanel implements Component {
             : "";
     this.startEdit(field.label, initial, (value) => {
       if (field.kind === "integer") {
-        if (!/^\d+$/.test(value)) return "Enter a positive whole number.";
-        const parsed = Number(value);
-        if (!Number.isSafeInteger(parsed) || parsed <= 0) return "Enter a positive whole number.";
+        const parsed = parsePositiveInteger(value);
+        if (parsed === undefined) return field.validate?.(value) ?? PANEL_INTEGER_ERROR;
         setPath(this.document, field.path, parsed);
         return undefined;
       }
@@ -1083,22 +872,6 @@ export class ConfigPanel implements Component {
     this.push({ kind: "list", path, title, itemKind, removeWhenEmpty, cursor: 0, scroll: 0 });
   }
 
-  private listRaw(path: string): unknown[] {
-    const raw = getPath(this.document, path);
-    return Array.isArray(raw) ? raw : [];
-  }
-
-  private listItems(path: string): string[] {
-    return this.listRaw(path).map((entry) =>
-      typeof entry === "string" ? entry : displayScalar(entry),
-    );
-  }
-
-  private writeList(page: Extract<Page, { kind: "list" }>, items: unknown[]): void {
-    if (items.length === 0 && page.removeWhenEmpty) deletePath(this.document, page.path);
-    else setPath(this.document, page.path, items);
-  }
-
   private validateListItem(kind: ListItemKind, value: string): string | undefined {
     if (kind === "domain") return validateDomainName(value);
     if (kind === "hostname") return validateHostname(value);
@@ -1109,50 +882,32 @@ export class ConfigPanel implements Component {
     this.startEdit(`${page.title} — new item`, "", (value) => {
       const error = this.validateListItem(page.itemKind, value);
       if (error !== undefined) return error;
-      const items = [...this.listRaw(page.path), value];
-      this.writeList(page, items);
+      appendListItem(this.document, page.path, value, page.removeWhenEmpty);
       this.clampCursor(page);
       return undefined;
     });
   }
 
   private editListItem(page: Extract<Page, { kind: "list" }>, index: number): void {
-    const items = this.listRaw(page.path);
+    const items = listRaw(this.document, page.path);
     const current = items[index];
     if (current === undefined && index >= items.length) return;
     const initial = typeof current === "string" ? current : displayScalar(current);
     this.startEdit(`${page.title} — item ${index + 1}`, initial, (value) => {
       const error = this.validateListItem(page.itemKind, value);
       if (error !== undefined) return error;
-      const next = [...this.listRaw(page.path)];
-      next[index] = value;
-      this.writeList(page, next);
+      updateListItem(this.document, page.path, index, value, page.removeWhenEmpty);
       return undefined;
     });
   }
 
   private deleteListItem(page: Extract<Page, { kind: "list" }>, index: number): void {
-    const next = [...this.listRaw(page.path)];
-    if (index < 0 || index >= next.length) return;
-    next.splice(index, 1);
-    this.writeList(page, next);
+    const items = listRaw(this.document, page.path);
+    if (index < 0 || index >= items.length) return;
+    removeListItem(this.document, page.path, index, page.removeWhenEmpty);
     this.clampCursor(page);
     this.setStatus("Removed item (draft).", "info");
     this.requestRender();
-  }
-
-  private mapEntries(path: string): Array<[string, unknown]> {
-    const raw = getPath(this.document, path);
-    return isRecord(raw) ? Object.entries(raw) : [];
-  }
-
-  private setMapEntries(
-    page: Extract<Page, { kind: "map" }>,
-    entries: Array<[string, unknown]>,
-  ): void {
-    const next: Record<string, unknown> = {};
-    for (const [key, value] of entries) next[key] = value;
-    setPath(this.document, page.path, next);
   }
 
   private validateMapKey(kind: MapKind, value: string): string | undefined {
@@ -1169,13 +924,12 @@ export class ConfigPanel implements Component {
     this.startEdit("New key", "", (key) => {
       const keyError = this.validateMapKey(page.mapKind, key);
       if (keyError !== undefined) return keyError;
-      if (this.mapEntries(page.path).some(([existing]) => existing === key))
+      if (mapEntries(this.document, page.path).some(([existing]) => existing === key))
         return "Key already exists.";
       this.startEdit(`Value for ${key}`, "", (value) => {
         const valueError = this.validateMapValue(page.mapKind, value);
         if (valueError !== undefined) return valueError;
-        const entries = [...this.mapEntries(page.path), [key, value] as [string, unknown]];
-        this.setMapEntries(page, entries);
+        appendMapEntry(this.document, page.path, key, value);
         this.clampCursor(page);
         return undefined;
       });
@@ -1184,7 +938,7 @@ export class ConfigPanel implements Component {
   }
 
   private editMapValue(page: Extract<Page, { kind: "map" }>, index: number): void {
-    const entries = this.mapEntries(page.path);
+    const entries = mapEntries(this.document, page.path);
     const entry = entries[index];
     if (entry === undefined) return;
     const [key, current] = entry;
@@ -1192,15 +946,13 @@ export class ConfigPanel implements Component {
     this.startEdit(`Value for ${key}`, initial, (value) => {
       const error = this.validateMapValue(page.mapKind, value);
       if (error !== undefined) return error;
-      const next = [...this.mapEntries(page.path)];
-      next[index] = [key, value];
-      this.setMapEntries(page, next);
+      updateMapEntryValue(this.document, page.path, index, value);
       return undefined;
     });
   }
 
   private renameMapEntry(page: Extract<Page, { kind: "map" }>, index: number): void {
-    const entries = this.mapEntries(page.path);
+    const entries = mapEntries(this.document, page.path);
     const entry = entries[index];
     if (entry === undefined) return;
     const [oldKey] = entry;
@@ -1208,71 +960,46 @@ export class ConfigPanel implements Component {
       const keyError = this.validateMapKey(page.mapKind, newKey);
       if (keyError !== undefined) return keyError;
       if (newKey === oldKey) return undefined;
-      if (this.mapEntries(page.path).some(([existing]) => existing === newKey))
+      if (mapEntries(this.document, page.path).some(([existing]) => existing === newKey))
         return "Key already exists.";
-      const next = this.mapEntries(page.path).map(([key, value]) =>
-        key === oldKey
-          ? ([newKey, value] as [string, unknown])
-          : ([key, value] as [string, unknown]),
-      );
-      this.setMapEntries(page, next);
+      renameDocumentMapEntry(this.document, page.path, index, newKey);
       return undefined;
     });
   }
 
   private deleteMapEntry(page: Extract<Page, { kind: "map" }>, index: number): void {
-    const entries = this.mapEntries(page.path);
+    const entries = mapEntries(this.document, page.path);
     if (index < 0 || index >= entries.length) return;
-    const next = entries.filter((_entry, current) => current !== index);
-    this.setMapEntries(page, next);
+    removeMapEntry(this.document, page.path, index);
     this.clampCursor(page);
     this.setStatus("Removed entry (draft).", "info");
     this.requestRender();
-  }
-
-  private detectorEntries(): Array<[string, unknown]> {
-    const raw = getPath(this.document, "domains.detectors");
-    return isRecord(raw) ? Object.entries(raw) : [];
   }
 
   private addDetector(): void {
     this.startEdit("New detector name", "", (name) => {
       const error = validateDomainName(name);
       if (error !== undefined) return error;
-      const entries = this.detectorEntries();
+      const entries = detectorEntries(this.document);
       if (entries.some(([existing]) => existing === name)) return "Detector already exists.";
-      const map = isRecord(getPath(this.document, "domains.detectors"))
-        ? { ...(getPath(this.document, "domains.detectors") as Record<string, unknown>) }
-        : {};
-      map[name] = { description: "" };
-      setPath(this.document, "domains.detectors", map);
+      appendDetector(this.document, name);
       this.pages.push({ kind: "detector", name, cursor: 0, scroll: 0 });
       return undefined;
     });
   }
 
   private deleteDetector(page: Extract<Page, { kind: "detectors" }>, index: number): void {
-    const entries = this.detectorEntries();
+    const entries = detectorEntries(this.document);
     if (index < 0 || index >= entries.length) return;
-    const next: Record<string, unknown> = {};
-    for (const [key, value] of entries) {
-      if (key === entries[index]?.[0]) continue;
-      next[key] = value;
-    }
-    setPath(this.document, "domains.detectors", next);
+    const name = entries[index]?.[0];
+    if (name !== undefined) removeDetector(this.document, name);
     this.clampCursor(page);
     this.setStatus("Removed detector (draft).", "info");
     this.requestRender();
   }
 
   private deleteCurrentDetector(page: Extract<Page, { kind: "detector" }>): void {
-    const entries = this.detectorEntries();
-    const next: Record<string, unknown> = {};
-    for (const [key, value] of entries) {
-      if (key === page.name) continue;
-      next[key] = value;
-    }
-    setPath(this.document, "domains.detectors", next);
+    removeDetector(this.document, page.name);
     this.pages.pop();
     const parent = this.currentPage();
     this.clampCursor(parent);
@@ -1280,109 +1007,49 @@ export class ConfigPanel implements Component {
     this.requestRender();
   }
 
-  private detectorRule(name: string): Record<string, unknown> {
-    const raw = getPath(this.document, `domains.detectors.${name}`);
-    return isRecord(raw) ? raw : {};
-  }
-
-  private setDetectorField(name: string, key: string, value: unknown): void {
-    const mapRaw = getPath(this.document, "domains.detectors");
-    const map = isRecord(mapRaw) ? { ...mapRaw } : {};
-    const rawRule = map[name];
-    const rule = isRecord(rawRule) ? { ...rawRule } : {};
-    if (value === undefined) delete rule[key];
-    else rule[key] = value;
-    map[name] = rule;
-    setPath(this.document, "domains.detectors", map);
-  }
-
-  private detectorOs(name: string): DetectorOs[] {
-    const raw = this.detectorRule(name).os;
-    if (!Array.isArray(raw)) return [];
-    const selected = raw.filter(
-      (entry): entry is DetectorOs =>
-        typeof entry === "string" && (DETECTOR_OS_VALUES as readonly string[]).includes(entry),
-    );
-    return DETECTOR_OS_VALUES.filter((os) => selected.includes(os));
-  }
-
-  private detectorHostnames(name: string): string[] {
-    const raw = this.detectorRule(name).hostname;
-    if (!Array.isArray(raw)) return [];
-    return raw.map((entry) => (typeof entry === "string" ? entry : displayScalar(entry)));
-  }
-
   private editDetectorDescription(page: Extract<Page, { kind: "detector" }>): void {
-    const raw = this.detectorRule(page.name).description;
+    const raw = detectorRule(this.document, page.name).description;
     this.startEdit("Detector description", typeof raw === "string" ? raw : "", (value) => {
       const error = validateNonEmpty(value);
       if (error !== undefined) return error;
-      this.setDetectorField(page.name, "description", value);
+      updateDetectorField(this.document, page.name, "description", value);
       return undefined;
     });
   }
 
   private toggleDetectorOs(name: string, os: DetectorOs): void {
-    const current = this.detectorOs(name);
-    const next = current.includes(os) ? current.filter((entry) => entry !== os) : [...current, os];
-    const ordered = DETECTOR_OS_VALUES.filter((entry) => next.includes(entry));
-    this.setDetectorField(name, "os", ordered.length === 0 ? undefined : ordered);
+    updateDetectorOs(this.document, name, os);
     this.status = undefined;
     this.requestRender();
   }
 
-  private dreamModel(): Record<string, unknown> | undefined {
-    const raw = getPath(this.document, "dream.model");
-    return isRecord(raw) ? raw : undefined;
-  }
-
   private editModelField(key: "provider" | "id", title: string): void {
-    const current = this.dreamModel();
+    const current = dreamModel(this.document);
     const raw = current?.[key];
     this.startEdit(title, typeof raw === "string" ? raw : "", (value) => {
       const error = validateNonEmpty(value);
       if (error !== undefined) return error;
-      const model = { ...(this.dreamModel() ?? {}) };
-      model[key] = value;
-      setPath(this.document, "dream.model", model);
+      setModelField(this.document, key, value);
       return undefined;
     });
   }
 
   private cycleThinking(): void {
-    const currentModel = this.dreamModel();
-    if (currentModel === undefined) {
+    if (!cycleDreamThinking(this.document)) {
       this.setStatus("Set a provider and model ID before choosing thinking.", "info");
       this.requestRender();
       return;
     }
-    const options: readonly string[] = ["unset", ...DREAM_THINKING_LEVELS];
-    const first = options[0];
-    if (first === undefined) return;
-    const raw = currentModel.thinking;
-    const current = typeof raw === "string" && options.includes(raw) ? raw : "unset";
-    const next = options[(options.indexOf(current) + 1) % options.length] ?? first;
-    const model = { ...currentModel };
-    if (next === "unset") delete model.thinking;
-    else model.thinking = next;
-    setPath(this.document, "dream.model", model);
     this.status = undefined;
     this.requestRender();
   }
 
-  private semanticProvider(): Record<string, unknown> | undefined {
-    const raw = getPath(this.document, "semantic.provider");
-    return isRecord(raw) ? raw : undefined;
-  }
-
   private editSemanticCommand(): void {
-    const raw = this.semanticProvider()?.command;
+    const raw = semanticProvider(this.document)?.command;
     this.startEdit("Semantic provider command", typeof raw === "string" ? raw : "", (value) => {
       const error = validateNonEmpty(value);
       if (error !== undefined) return error;
-      const provider = { ...(this.semanticProvider() ?? {}) };
-      provider.command = value;
-      setPath(this.document, "semantic.provider", provider);
+      setSemanticCommand(this.document, value);
       return undefined;
     });
   }
@@ -1409,7 +1076,7 @@ export class ConfigPanel implements Component {
         return lines;
       }
       case "list": {
-        const items = this.listItems(page.path);
+        const items = listItems(this.document, page.path);
         if (items.length === 0)
           return [{ text: this.theme.fg("muted", "(empty — press a to add)") }];
         return items.map((item, index) => {
@@ -1422,7 +1089,7 @@ export class ConfigPanel implements Component {
         });
       }
       case "map": {
-        const entries = this.mapEntries(page.path);
+        const entries = mapEntries(this.document, page.path);
         if (entries.length === 0)
           return [{ text: this.theme.fg("muted", "(none defined — press a to add)") }];
         return entries.map(([key, value], index) => {
@@ -1436,7 +1103,7 @@ export class ConfigPanel implements Component {
         });
       }
       case "detectors": {
-        const entries = this.detectorEntries();
+        const entries = detectorEntries(this.document);
         if (entries.length === 0)
           return [{ text: this.theme.fg("muted", "(none defined — press a to add)") }];
         return entries.map(([name, raw], index) => {
@@ -1453,9 +1120,9 @@ export class ConfigPanel implements Component {
         });
       }
       case "detector": {
-        const rule = this.detectorRule(page.name);
-        const os = this.detectorOs(page.name);
-        const hostnames = this.detectorHostnames(page.name);
+        const rule = detectorRule(this.document, page.name);
+        const os = detectorOs(this.document, page.name);
+        const hostnames = detectorHostnames(this.document, page.name);
         const rows: Array<[string, string]> = [
           ["Description", displayScalar(rule.description)],
           ["OS", os.length === 0 ? "(not set)" : os.join(", ")],
@@ -1476,7 +1143,7 @@ export class ConfigPanel implements Component {
         return lines;
       }
       case "os": {
-        const selected = this.detectorOs(page.name);
+        const selected = detectorOs(this.document, page.name);
         return DETECTOR_OS_VALUES.map((os, index) => {
           const focused = index === page.cursor;
           const cursor = focused ? this.theme.fg("accent", "❯") : " ";
@@ -1492,7 +1159,7 @@ export class ConfigPanel implements Component {
         });
       }
       case "model": {
-        const model = this.dreamModel();
+        const model = dreamModel(this.document);
         const lines: LayoutLine[] = [];
         if (model === undefined)
           lines.push({ text: this.theme.fg("muted", "disabled — dream.model is null") });
@@ -1513,7 +1180,7 @@ export class ConfigPanel implements Component {
         return lines;
       }
       case "semantic": {
-        const provider = this.semanticProvider();
+        const provider = semanticProvider(this.document);
         const lines: LayoutLine[] = [];
         if (provider === undefined)
           lines.push({ text: this.theme.fg("muted", "disabled — semantic.provider is null") });
@@ -1564,7 +1231,7 @@ export class ConfigPanel implements Component {
       case "aliases":
         return this.mapSummary("project.aliases");
       case "detectors": {
-        const entries = this.detectorEntries();
+        const entries = detectorEntries(this.document);
         if (entries.length === 0) return "none";
         const names = entries.slice(0, 3).map(([name]) => name);
         return `${entries.length}: ${names.join(", ")}${entries.length > 3 ? " …" : ""}`;
@@ -1616,11 +1283,11 @@ export class ConfigPanel implements Component {
       case "root":
         return `Config${dirty}`;
       case "list":
-        return `Config${dirty} · ${page.title} (${this.listItems(page.path).length})`;
+        return `Config${dirty} · ${page.title} (${listItems(this.document, page.path).length})`;
       case "map":
-        return `Config${dirty} · ${page.title} (${this.mapEntries(page.path).length})`;
+        return `Config${dirty} · ${page.title} (${mapEntries(this.document, page.path).length})`;
       case "detectors":
-        return `Config${dirty} · Domain detectors (${this.detectorEntries().length})`;
+        return `Config${dirty} · Domain detectors (${detectorEntries(this.document).length})`;
       case "detector":
         return `Config${dirty} · Domain detectors / ${page.name}`;
       case "os":
