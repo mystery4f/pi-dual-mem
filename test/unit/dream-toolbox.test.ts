@@ -15,21 +15,21 @@ import type {
   ProposalBundle,
 } from "../../src/bundle-store.js";
 import type { CaptureRecord } from "../../src/capture-store.js";
+import {
+  beginDreamToolRun,
+  createDreamToolRunState,
+  type DreamToolState,
+  getFinishedDreamResult,
+  getStagedDreamProposalKeys,
+  resolveDreamToolInvocation,
+} from "../../src/dream/tool-state.js";
+import { DreamToolbox } from "../../src/dream/toolbox.js";
 import type {
   DreamDomainSnapshot,
   DreamEntrySnapshot,
   DreamLibrarySnapshot,
 } from "../../src/dream-prompt.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
-import {
-  beginDreamToolRun,
-  createDreamToolRunState,
-  DreamToolbox,
-  type DreamToolState,
-  getFinishedDreamResult,
-  getStagedDreamProposalKeys,
-  resolveDreamToolInvocation,
-} from "../../src/dream-toolbox.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";

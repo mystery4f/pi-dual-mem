@@ -14,6 +14,15 @@ import type {
   ProposalBundle,
 } from "../../src/bundle-store.js";
 import type { CaptureRecord } from "../../src/capture-store.js";
+import { compactOperationRow } from "../../src/dream/investigation.js";
+import {
+  computeDreamToolResultBudget,
+  DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
+  type DreamToolState,
+  getFinishedDreamResult,
+  MAX_DREAM_TOOL_RESULT_BUDGET_CHARS,
+  MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
+} from "../../src/dream/tool-state.js";
 import {
   DREAM_PROPOSAL_TOOL_NAMES,
   DREAM_PROPOSAL_TOOL_NAMES_LIST,
@@ -24,15 +33,6 @@ import {
   type DreamLibrarySnapshot,
 } from "../../src/dream-prompt.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
-import {
-  compactOperationRow,
-  computeDreamToolResultBudget,
-  DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
-  type DreamToolState,
-  getFinishedDreamResult,
-  MAX_DREAM_TOOL_RESULT_BUDGET_CHARS,
-  MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
-} from "../../src/dream-toolbox.js";
 import { createDreamToolExtension } from "../../src/dream-tools.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";

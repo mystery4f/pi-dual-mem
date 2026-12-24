@@ -1,0 +1,106 @@
+/**
+ * Shared proposal checks: service availability, existing-bundle conflicts and
+ * documented-content duplicates used by staging, validation and finishing.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import {
+  type BundleOperation,
+  type BundleOperationInput,
+  bundleSignature,
+} from "../bundle-store.js";
+import { findDocumentedDuplicate } from "../documentation-duplicates.js";
+import { DREAM_PROPOSAL_TOOL_NAMES, DREAM_TOOL_NAMES } from "../dream-prompt.js";
+import type { DreamRunInput } from "../dream-validation.js";
+import type { RejectionFeedback } from "../review-store.js";
+import { type TextToolResult, textResult } from "./tool-support.js";
+
+export function proposalServiceError(): TextToolResult {
+  return textResult(
+    "Dream proposal tools are unavailable because the proposal backend is not configured for this run.",
+    true,
+  );
+}
+
+export function findProposalBundleConflict(
+  input: DreamRunInput,
+  summary: string,
+  operations: readonly BundleOperationInput[],
+):
+  | {
+      readonly id: string;
+      readonly status: string;
+      readonly signature: string;
+      readonly kind: "bundle" | "rejection";
+    }
+  | undefined {
+  const signature = bundleSignature(input.projectKey, summary, operations);
+  for (const bundle of input.proposalBundles ?? []) {
+    if (bundle.projectKey !== input.projectKey) continue;
+    const existing = bundleSignature(bundle.projectKey, bundle.summary, bundle.operations);
+    if (existing === signature) {
+      return { id: bundle.id, status: bundle.status, signature, kind: "bundle" };
+    }
+  }
+  for (const rejection of (input.recentRejections ?? []) as readonly RejectionFeedback[]) {
+    if (rejection.signature !== signature) continue;
+    return { id: rejection.id, status: rejection.outcome, signature, kind: "rejection" };
+  }
+  return undefined;
+}
+
+export function proposalBundleConflictReason(conflict: {
+  readonly id: string;
+  readonly status: string;
+  readonly signature: string;
+  readonly kind: "bundle" | "rejection";
+}): string {
+  const state =
+    conflict.status === "refused"
+      ? conflict.kind === "rejection"
+        ? "was previously refused by policy"
+        : "was previously refused"
+      : conflict.status === "rejected"
+        ? "was previously rejected by the user"
+        : conflict.status === "withdrawn"
+          ? "was previously withdrawn"
+          : conflict.status === "applied"
+            ? "was already applied"
+            : "is already pending";
+  return `it matches proposal "${conflict.id}" which ${state} (signature ${conflict.signature}); do not re-propose a rejected, refused or withdrawn proposal. Change the summary, operations, or their content, or inspect ${DREAM_TOOL_NAMES.listCandidates}`;
+}
+
+async function findDocumentedProposalDuplicate(
+  projectRoot: string,
+  operations: readonly BundleOperation[],
+  agentDir?: string,
+): Promise<string | undefined> {
+  for (const [index, operation] of operations.entries()) {
+    if (operation.action !== "upsert") continue;
+    const duplicate = await findDocumentedDuplicate(projectRoot, {
+      name: operation.name,
+      ...(operation.description === undefined ? {} : { description: operation.description }),
+      content: operation.content,
+      ...(agentDir === undefined ? {} : { agentDir }),
+    });
+    if (duplicate === undefined) continue;
+    return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs, user instruction files or the LLM wiki already state this fact; memory must not repeat documented content. Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
+  }
+  return undefined;
+}
+
+export async function documentedProposalFailure(
+  input: DreamRunInput,
+  operations: readonly BundleOperation[],
+  context: { readonly mode: "stage" | "report"; readonly key: string },
+): Promise<string | undefined> {
+  const documented = await findDocumentedProposalDuplicate(
+    input.projectRoot,
+    operations,
+    input.agentDir,
+  );
+  if (documented === undefined) return undefined;
+  return context.mode === "stage"
+    ? `Proposal refused [E_INVALID] in bundle "${context.key}": ${documented} Nothing was staged.`
+    : `[E_INVALID] bundle "${context.key}": ${documented}`;
+}
