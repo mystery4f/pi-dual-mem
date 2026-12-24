@@ -7,7 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { BundleStore } from "../bundle-store.js";
@@ -37,8 +37,9 @@ import {
 } from "../config-writer.js";
 import { displayMemoryPath } from "../display-path.js";
 import { formatDoctorReport, runDoctor } from "../doctor.js";
-import { renderDomainHeading, SELF_DOMAIN_HEADING } from "../domain-heading.js";
+import { SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
+import { memorySections, renderSectionsForPrompt } from "../injection.js";
 import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../dream.js";
 import type { DreamCoordinatorStore } from "../dream-coordinator.js";
 import type { NightlyScheduleStore } from "../dream-nightly.js";
@@ -54,7 +55,7 @@ import {
   loadDreamViewProject,
 } from "../dream-view.js";
 import { deleteEntryFromStore } from "../entry-delete.js";
-import { type EntryRecord, indexDetail } from "../entry-file.js";
+import type { EntryRecord } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { hostScopedPath } from "../host-file.js";
@@ -409,7 +410,7 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         return;
       }
       ctx.ui.notify(
-        "Usage: /dual-mem status [reset] | /dual-mem show [all|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view | /dual-mem feedback [n]",
+        "Usage: /dual-mem status [reset] | /dual-mem show [all|profile|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view | /dual-mem feedback [n]",
         "info",
       );
     },
@@ -1013,55 +1014,51 @@ async function showEntries(
   options: MemoryCommandOptions,
   target: string,
 ): Promise<void> {
-  const reports = await readLibraryReports(ctx, options);
-  const selected =
-    target === "all" ? reports : reports.filter((report) => report.location === target);
-  if (selected.length === 0) {
+  const config = options.ensureConfig?.();
+  const domainNames = Object.keys(config?.domainDefinitions ?? {});
+  const known =
+    target === "all" ||
+    target === "profile" ||
+    target === "global" ||
+    target === "self" ||
+    domainNames.includes(target);
+  if (!known) {
     ctx.ui.notify(
       `Unknown library "${target}". Use all, profile, global, self, or a domain name.`,
       "info",
     );
     return;
   }
-  const profileReport = selected.find((report) => report.location === "profile");
-  const globalReport = selected.find((report) => report.location === "global");
-  const selfReport = selected.find((report) => report.location === "self");
-  const sharedReports = selected.filter(
-    (report) =>
-      report.location !== "profile" && report.location !== "global" && report.location !== "self",
-  );
-  const config = options.ensureConfig?.();
-  const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
-  const dataDir = config?.dataDir ?? selected[0]?.store.dir ?? "";
-  const sections: string[] = [];
-  if (profileReport !== undefined)
-    sections.push(`## profile\n\n${renderReportBody(profileReport, descriptionLimit)}`);
-  if (globalReport !== undefined)
-    sections.push(`## global\n\n${renderReportBody(globalReport, descriptionLimit)}`);
-  if (sharedReports.length > 0) {
-    const domains = sharedReports.map(
-      (report) => `### ${report.location}\n\n${renderReportBody(report, descriptionLimit)}`,
-    );
-    sections.push(`## domains/shared\n${domains.join("\n\n")}`);
-  }
-  if (selfReport !== undefined) {
-    const selfPath = relative(dataDir, selfReport.store.dir).replaceAll("\\", "/");
-    const heading = renderDomainHeading(SELF_DOMAIN_HEADING, selfPath);
-    sections.push(`${heading}\n\n${renderReportBody(selfReport, descriptionLimit)}`);
-  }
-  const message = [
-    `<dual-mem-memory dir="${displayMemoryPath(dataDir)}">`,
-    "",
-    sections.join("\n\n"),
-    "</dual-mem-memory>",
-  ].join("\n");
+  const snapshot =
+    options.snapshots.getCurrent() ??
+    (await options.snapshots.ensure(ctx, { recordUsage: false }));
+  const sections = memorySections(snapshot);
+  const message = renderSectionsForPrompt({
+    "dual-mem-profile": target === "all" || target === "profile" ? sections["dual-mem-profile"] : "",
+    "dual-mem-global": target === "all" || target === "global" ? sections["dual-mem-global"] : "",
+    "dual-mem-domains": pickDomainsSection(sections["dual-mem-domains"], target),
+    "dual-mem-guidance": "",
+  });
   ctx.ui.notify(message, "info");
 }
 
-function renderReportBody(report: LibraryReport, descriptionLimit: number): string {
-  if (report.error !== undefined) return `unavailable: ${report.error}`;
-  if (report.entries.length === 0) return "(empty)";
-  return groupEntryLines(report.entries, descriptionLimit, report.provenance).join("\n");
+/** Slice the injected domains section down to one shared domain or the self block. */
+function pickDomainsSection(text: string, target: string): string {
+  if (text.trim() === "") return "";
+  if (target === "all") return text;
+  if (target === "profile" || target === "global") return "";
+  const lines = text.split("\n");
+  if (target === "self") {
+    const start = lines.findIndex((line) => line.startsWith(SELF_DOMAIN_HEADING));
+    return start === -1 ? "" : lines.slice(start).join("\n");
+  }
+  const start = lines.findIndex((line) => line === `### ${target}`);
+  if (start === -1) return "";
+  let end = lines.findIndex(
+    (line, index) => index > start && (line.startsWith("### ") || line.startsWith("## ")),
+  );
+  if (end === -1) end = lines.length;
+  return lines.slice(start, end).join("\n");
 }
 
 export { displayMemoryPath };
@@ -1821,14 +1818,6 @@ function describeLibrary(location: MemoryLocation, description?: string): string
     : `Domain ${location} — ${description}`;
 }
 
-function formatEntryLine(
-  entry: EntryRecord,
-  descriptionLimit: number,
-  level?: ProvenanceLevel,
-): string {
-  const label = level === undefined ? "" : ` ${provenanceLabel(level)}`;
-  return `- ${indexDetail(entry, descriptionLimit)}${label}`;
-}
 
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
@@ -1839,7 +1828,7 @@ const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
     value: "show",
     label: "show",
-    description: "List entries: all | profile | global | self | <domain>",
+    description: "Show injected prompt text: all | profile | global | self | <domain>",
   },
   {
     value: "domains",
@@ -1940,24 +1929,6 @@ function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
   ];
 }
 
-/** Entries grouped under a `type:` heading, a blank line between groups. */
-function groupEntryLines(
-  entries: readonly EntryRecord[],
-  descriptionLimit: number,
-  provenance?: Readonly<Record<string, ProvenanceLevel>>,
-): string[] {
-  const lines: string[] = [];
-  let current: string | undefined;
-  for (const entry of entries) {
-    if (entry.type !== current) {
-      if (current !== undefined) lines.push("");
-      lines.push(`${entry.type}:`);
-      current = entry.type;
-    }
-    lines.push(formatEntryLine(entry, descriptionLimit, provenance?.[entry.name]));
-  }
-  return lines;
-}
 
 function formatChange(record: ChangeRecord): string {
   const from =

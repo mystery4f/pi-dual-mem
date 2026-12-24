@@ -179,9 +179,10 @@ describe("ADR-0024 provenance acceptance", () => {
     expect(status.message).toContain(`provenance file: ${provenance.path}`);
 
     const shown = await runCommand(fake, ctx, "show global");
-    expect(shown.message).toContain("[manual]");
-    expect(shown.message).toContain("[model]");
-    expect(shown.message).toContain("[capture]");
+    expect(shown.message).toContain("<dual-mem-global>");
+    expect(shown.message).toContain("manual-entry");
+    expect(shown.message).not.toContain("model-entry");
+    expect(shown.message).not.toContain("capture-entry");
 
     const audit = await runCommand(fake, ctx, "audit");
     expect(audit.message).toContain("- [global] model-entry [model]");

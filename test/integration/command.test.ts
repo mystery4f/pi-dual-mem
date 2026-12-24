@@ -186,16 +186,14 @@ describe("/dual-mem show", () => {
     });
 
     const message = await runCommand(fake, ctx, "show global");
-    expect(message).toContain("<dual-mem-memory dir=");
-    expect(message).toContain("## global");
+    expect(message).toContain("<dual-mem-global>");
     expect(message).toContain("- pnpm — use pnpm");
-    expect(message).toContain("</dual-mem-memory>");
-    expect(message).not.toContain("## domains/self");
-    expect(message).not.toContain("Global memory");
-    expect(message).not.toContain("This project");
+    expect(message).toContain("</dual-mem-global>");
+    expect(message).not.toContain("<dual-mem-profile>");
+    expect(message).not.toContain("<dual-mem-domains>");
   });
 
-  it("groups global, shared and self in order and marks empty domains", async () => {
+  it("renders the injected sections in order: global before domains", async () => {
     const { fake, ctx } = await setup({
       domains: {
         definitions: { rust: "Rust services" },
@@ -221,18 +219,14 @@ describe("/dual-mem show", () => {
       content: "cargo build",
     });
     const message = await runCommand(fake, ctx, "show");
-    expect(message).toContain("<dual-mem-memory dir=");
-    const globalAt = message.indexOf("## global");
-    const sharedAt = message.indexOf("## domains/shared");
-    const selfAt = message.indexOf("## domains/self");
+    const globalAt = message.indexOf("<dual-mem-global>");
+    const domainsAt = message.indexOf("<dual-mem-domains>");
     expect(globalAt).toBeGreaterThanOrEqual(0);
-    expect(sharedAt).toBeGreaterThan(globalAt);
-    expect(selfAt).toBeGreaterThan(sharedAt);
-    expect(message).toMatch(/## domains\/self\n> domains\/self\/[^\n]+\/entries/);
+    expect(domainsAt).toBeGreaterThan(globalAt);
+    expect(message).toContain("</dual-mem-domains>");
+    expect(message).toMatch(/## domains\/self\n> /);
     expect(message).toContain("### rust\n\ngotcha:\n- cargo — cargo build");
-    expect(message).toContain("### git\n\n(empty)");
     expect(message).not.toContain("### global");
-    expect(message).not.toContain("### self");
   });
 
   it("prints usage for an unknown target", async () => {
