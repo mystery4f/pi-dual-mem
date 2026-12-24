@@ -12,13 +12,11 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  DREAM_PROPOSAL_TOOL_NAMES,
-  type DreamCheckpoint,
-  type DreamRunInput,
-} from "../../src/dream.js";
 import { openDurableDreamRuntime } from "../../src/dream-durable.js";
+import type { DreamCheckpoint } from "../../src/dream-journal.js";
+import { DREAM_PROPOSAL_TOOL_NAMES } from "../../src/dream-prompt.js";
 import { createDreamToolExtension } from "../../src/dream-tools.js";
+import type { DreamRunInput } from "../../src/dream-validation.js";
 import piDualMemExtension from "../../src/index.js";
 import { encodeProjectKey } from "../../src/project-key.js";
 import { seedUserConfig } from "../support/config.js";

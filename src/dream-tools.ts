@@ -26,27 +26,29 @@ import {
   insideRoot,
 } from "./documentation-duplicates.js";
 import {
-  DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+  clusterDuplicates,
+  DREAM_DUPLICATE_MAX_CLUSTERS,
+  DREAM_DUPLICATE_THRESHOLD,
+} from "./dream-duplicates.js";
+import { DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS } from "./dream-journal.js";
+import {
   DREAM_MAX_REASON_CHARS,
   DREAM_MAX_REPORT_CHARS,
-  DREAM_MAX_WORK_MODE_COMPLAINT_CHARS,
-  DREAM_MAX_WORK_MODE_COMPLAINTS,
   DREAM_PROPOSAL_TOOL_NAMES,
   DREAM_STALE_DAYS,
   DREAM_TOOL_NAMES,
   type DreamDomainSnapshot,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
-  type DreamRunInput,
   describeScanWindow,
   renderDreamFindings,
-} from "./dream.js";
-import {
-  clusterDuplicates,
-  DREAM_DUPLICATE_MAX_CLUSTERS,
-  DREAM_DUPLICATE_THRESHOLD,
-} from "./dream-duplicates.js";
+} from "./dream-prompt.js";
 import type { DreamProposalService } from "./dream-proposals.js";
+import {
+  DREAM_MAX_WORK_MODE_COMPLAINT_CHARS,
+  DREAM_MAX_WORK_MODE_COMPLAINTS,
+} from "./dream-run.js";
+import type { DreamRunInput } from "./dream-validation.js";
 import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";

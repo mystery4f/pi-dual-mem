@@ -34,8 +34,8 @@ import { displayMemoryPath } from "../display-path.js";
 import { formatDoctorReport, runDoctor } from "../doctor.js";
 import { SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../dream.js";
 import type { DreamCoordinatorStore } from "../dream-coordinator.js";
+import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../dream-journal.js";
 import type { NightlyScheduleStore } from "../dream-nightly.js";
 import type { SessionEndDreamStateStore } from "../dream-session-end.js";
 import {

@@ -22,8 +22,7 @@ import {
   type DreamDomainSnapshot,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
-  type DreamRunInput,
-} from "../../src/dream.js";
+} from "../../src/dream-prompt.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
 import {
   compactOperationRow,
@@ -35,6 +34,7 @@ import {
   MAX_DREAM_TOOL_RESULT_BUDGET_CHARS,
   MIN_DREAM_TOOL_RESULT_BUDGET_CHARS,
 } from "../../src/dream-tools.js";
+import type { DreamRunInput } from "../../src/dream-validation.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import { type ReviewItem, reviewOperationFromBundle } from "../../src/review-store.js";
 import { probeSymlinkCapability } from "../support/symlink-capability.js";

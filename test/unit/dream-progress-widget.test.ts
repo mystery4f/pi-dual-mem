@@ -7,7 +7,7 @@
  */
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import type { DreamProgress } from "../../src/dream.js";
+import type { DreamProgress } from "../../src/dream-run.js";
 import {
   DreamProgressWidget,
   formatDreamProgress,

@@ -14,13 +14,12 @@ import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
 import {
   buildDreamHandoff,
-  buildDreamInstructions,
-  buildDreamRoundRequestBlock,
   DREAM_HANDOFF_MAX_CHARS,
   DREAM_ROUND_REQUEST_MAX_CHARS,
   normalizeDreamJournal,
-  runDream,
-} from "../../src/dream.js";
+} from "../../src/dream-journal.js";
+import { buildDreamInstructions, buildDreamRoundRequestBlock } from "../../src/dream-prompt.js";
+import { runDream } from "../../src/dream-run.js";
 import { activeDreamSession, type DreamProjectStateStore } from "../../src/dream-state.js";
 import { PendingWrites } from "../../src/pending.js";
 import { memoryDreamCheckpointStore, memoryDreamJournalStore } from "../support/dream-runtime.js";

@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { DreamProgress, DreamProgressStage } from "./dream.js";
+import type { DreamProgress, DreamProgressStage } from "./dream-run.js";
 import { atomicWrite, renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 

@@ -12,7 +12,7 @@ import {
   truncateToWidth,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type { DreamProgress } from "../dream.js";
+import type { DreamProgress } from "../dream-run.js";
 import { formatDreamProgress } from "./dream-progress-widget.js";
 import {
   type ExpandedStatus,

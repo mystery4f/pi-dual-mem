@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
-import { type DreamProgress, runDream } from "../../src/dream.js";
+import { type DreamProgress, runDream } from "../../src/dream-run.js";
 import { PendingWrites } from "../../src/pending.js";
 import { memoryDreamCheckpointStore, scriptedDreamExecutor } from "../support/dream-runtime.js";
 

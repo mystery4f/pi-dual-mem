@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DreamRunInput } from "../../src/dream.js";
+import type { DreamRunInput } from "../../src/dream-validation.js";
 import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
