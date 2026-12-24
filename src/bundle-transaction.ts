@@ -38,17 +38,15 @@ import {
   addDomainDefinitionUnlocked,
   configLockPath,
   updateDomainDefinitionUnlocked,
+  validateDomainFields,
 } from "./config-writer.js";
-import { findUnsafeContent } from "./content-safety.js";
-import { domainNameIssue } from "./domain-name.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
 import {
   type EntryStore,
+  type EntryStoreDryRun,
   type EntryUpsertInput,
   normalizeEntryFields,
-  renderEntryIndexBlock,
-  sortEntryRecords,
 } from "./entry-store.js";
 import { atomicWrite } from "./file-lock.js";
 import { isMemoryCategory } from "./memory.js";
@@ -130,15 +128,9 @@ export interface BundleRecoveryReport {
   readonly actions: readonly BundleRecoveryAction[];
 }
 
-interface SimulatedStore {
-  readonly store: EntryStore;
-  readonly initialUsage: number;
-  readonly entries: Map<string, EntryRecord>;
-}
-
 interface SimulationResult {
   readonly operations: BundleOperation[];
-  readonly storesByDir: Map<string, SimulatedStore>;
+  readonly storesByDir: Map<string, EntryStoreDryRun>;
   readonly activeFallback: readonly string[];
 }
 
@@ -192,6 +184,42 @@ function entryLocation(op: {
   return domain === "" || domain === "self" ? "self" : domain;
 }
 
+interface BundleEntryTarget {
+  readonly location: string;
+  readonly store: EntryStore;
+}
+
+type BundleEntryOperation = Extract<BundleOperation, { action: "upsert" | "delete" }>;
+type BundleEntryOperationInput = Extract<BundleOperationInput, { action: "upsert" | "delete" }>;
+
+/** Resolve one entry operation to the library that owns its scope. */
+async function resolveBundleEntryTarget(
+  options: Pick<BundleTransactionOptions, "ctx" | "domainStores">,
+  operation: BundleEntryOperation | BundleEntryOperationInput,
+  extras: readonly string[],
+): Promise<MemoryResult<BundleEntryTarget>> {
+  const location = entryLocation(operation);
+  const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
+  if (!resolved.ok) return resolved;
+  return { ok: true, value: { location, store: resolved.value.store } };
+}
+
+/** Resolve every entry library one bundle touches, for its resource locks. */
+async function resolveBundleEntryStores(
+  options: Pick<BundleTransactionOptions, "ctx" | "domainStores">,
+  operations: readonly (BundleOperation | BundleOperationInput)[],
+  extras: readonly string[],
+): Promise<MemoryResult<Map<string, EntryStore>>> {
+  const stores = new Map<string, EntryStore>();
+  for (const operation of operations) {
+    if (operation.action !== "upsert" && operation.action !== "delete") continue;
+    const target = await resolveBundleEntryTarget(options, operation, extras);
+    if (!target.ok) return target;
+    stores.set(target.value.store.dir, target.value.store);
+  }
+  return { ok: true, value: stores };
+}
+
 function operationLabel(op: BundleOperation | BundleOperationInput, index: number): string {
   if (op.action === "create_domain" || op.action === "update_domain") {
     return `#${index + 1} ${op.action} "${op.name.trim()}"`;
@@ -211,37 +239,22 @@ function staleFailure(label: string, expected: string, current: string): MemoryF
   );
 }
 
-function validateSimDomainName(input: string): MemoryResult<string> {
-  const name = input.trim();
-  const issue = domainNameIssue(name);
-  if (issue === "pattern") {
-    return failure(
-      "E_INVALID",
-      `Invalid domain name "${input}". Names start with a lowercase letter and contain only lowercase letters, digits and hyphens (max 64 characters).`,
-    );
-  }
-  if (issue === "reserved") {
-    return failure(
-      "E_INVALID",
-      `"${name}" is reserved: global is the shared library, self is each project's own domain and profile is the person profile library. Pick another name.`,
-    );
-  }
-  return { ok: true, value: name };
-}
+/** Reserved-library wording the bundle path has always used in its refusals. */
+const BUNDLE_RESERVED_LIBRARIES =
+  "global is the shared library, self is each project's own domain and profile is the person profile library";
 
-function validateSimDomainDescription(input: string): MemoryResult<string> {
-  const description = input.trim();
-  if (description === "") {
-    return failure(
-      "E_INVALID",
-      "The domain description must not be empty; one sentence on what belongs here.",
-    );
-  }
-  const unsafe = findUnsafeContent("description", description);
-  if (unsafe !== undefined) {
-    return failure("E_INVALID", unsafe);
-  }
-  return { ok: true, value: description };
+/**
+ * Compare one stored baseline against the current fingerprint. Proposal mode
+ * records baselines only; preflight mode refuses a mismatch before any write.
+ */
+function baselineMismatch(
+  mode: "propose" | "preflight",
+  label: string,
+  storedBaseline: string | undefined,
+  current: string,
+): MemoryFailure | undefined {
+  if (mode !== "preflight" || storedBaseline === current) return undefined;
+  return staleFailure(label, storedBaseline ?? "missing", current);
 }
 
 /**
@@ -356,8 +369,8 @@ async function simulateBundle(
   const extras = operations
     .filter((operation) => operation.action === "create_domain")
     .map((operation) => operation.name.trim());
-  const simStores = new Map<string, SimulatedStore>();
-  const touchedStores = new Map<string, SimulatedStore>();
+  const dryRuns = new Map<string, EntryStoreDryRun>();
+  const touchedDryRuns = new Map<string, EntryStoreDryRun>();
   const normalizedOperations: BundleOperation[] = [];
 
   const moveSourceLocations = new Map<string, Set<string>>();
@@ -401,23 +414,20 @@ async function simulateBundle(
         : undefined;
 
     if (operation.action === "create_domain" || operation.action === "update_domain") {
-      const nameResult = validateSimDomainName(operation.name);
-      if (!nameResult.ok) {
-        return failure(nameResult.code, `Operation ${label}: ${nameResult.message}`);
+      const fields = validateDomainFields(operation.name, operation.description, {
+        reservedLibraries: BUNDLE_RESERVED_LIBRARIES,
+        checkDescriptionSafety: true,
+      });
+      if (!fields.ok) {
+        return failure(fields.code, `Operation ${label}: ${fields.message}`);
       }
-      const descriptionResult = validateSimDomainDescription(operation.description);
-      if (!descriptionResult.ok) {
-        return failure(descriptionResult.code, `Operation ${label}: ${descriptionResult.message}`);
-      }
-      const name = nameResult.value;
-      const description = descriptionResult.value;
+      const { name, description } = fields.value;
       const currentDefinition = definitions.has(name)
         ? { description: definitions.get(name) }
         : undefined;
       const baseline = domainFingerprint(currentDefinition, active.has(name));
-      if (mode === "preflight" && storedBaseline !== baseline) {
-        return staleFailure(label, storedBaseline ?? "missing", baseline);
-      }
+      const stale = baselineMismatch(mode, label, storedBaseline, baseline);
+      if (stale !== undefined) return stale;
       if (operation.action === "create_domain") {
         if (definitions.has(name) || active.has(name)) {
           return failure(
@@ -459,20 +469,15 @@ async function simulateBundle(
       );
     }
     const location = entryLocation(operation);
-    const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
-    if (!resolved.ok) {
-      return failure(resolved.code, `Operation ${label}: ${resolved.message}`);
+    const target = await resolveBundleEntryTarget(options, operation, extras);
+    if (!target.ok) {
+      return failure(target.code, `Operation ${label}: ${target.message}`);
     }
-    const store = resolved.value.store;
-    let simulated = simStores.get(store.dir);
+    const store = target.value.store;
+    let simulated = dryRuns.get(store.dir);
     if (simulated === undefined) {
-      const state = await store.read();
-      simulated = {
-        store,
-        initialUsage: state.indexUsage,
-        entries: new Map(state.entries.map((entry) => [entry.name, entry])),
-      };
-      simStores.set(store.dir, simulated);
+      simulated = await store.beginDryRun();
+      dryRuns.set(store.dir, simulated);
     }
 
     if (operation.action === "upsert") {
@@ -488,13 +493,13 @@ async function simulateBundle(
         body: operation.content,
         ...(operation.description === undefined ? {} : { description: operation.description }),
       };
-      const valid = store.validateUpsertInput(rawInput);
-      if (!valid.ok) {
-        return failure(valid.code, `Operation ${label}: ${valid.message}`);
+      const planned = simulated.planUpsert(rawInput);
+      if (!planned.ok) {
+        return failure(planned.code, `Operation ${label}: ${planned.message}`);
       }
+      const plan = planned.value;
       const normalizedName = normalizeBundleEntryName(operation.name);
       const sourceLocations = moveSourceLocations.get(normalizedName);
-      const location = entryLocation(operation);
       let pureMove = false;
       if (sourceLocations !== undefined) {
         const targetFields = normalizeEntryFields({
@@ -526,7 +531,7 @@ async function simulateBundle(
       }
       if (mode === "propose" && !pureMove) {
         const admission = findMemoryAdmissionViolation(operation, {
-          existingName: simulated.entries.has(normalizedName),
+          existingName: plan.action !== "added",
         });
         if (admission !== undefined) {
           return failure(
@@ -535,31 +540,16 @@ async function simulateBundle(
           );
         }
       }
-      const normalized = normalizeEntryFields({
-        name: operation.name,
-        ...(operation.description === undefined ? {} : { description: operation.description }),
-        body: operation.content,
-      });
-      const existing = simulated.entries.get(normalizedName);
-      const baseline = entryFingerprint(existing);
-      if (mode === "preflight" && storedBaseline !== baseline) {
-        return staleFailure(label, storedBaseline ?? "missing", baseline);
-      }
-      const now = new Date(0).toISOString();
-      const record: EntryRecord = {
-        name: normalized.name,
-        ...(normalized.description === undefined ? {} : { description: normalized.description }),
-        type: operation.category,
-        body: normalized.body,
-        createdAt: existing?.createdAt ?? now,
-        modifiedAt: existing?.modifiedAt ?? now,
-      };
-      simulated.entries.set(normalized.name, record);
-      touchedStores.set(store.dir, simulated);
+      const previous = plan.action === "added" ? undefined : plan.previous;
+      const baseline = entryFingerprint(previous);
+      const stale = baselineMismatch(mode, label, storedBaseline, baseline);
+      if (stale !== undefined) return stale;
+      simulated.applyUpsert(plan);
+      touchedDryRuns.set(store.dir, simulated);
       normalizedOperations.push({
         ...operation,
-        name: normalized.name,
-        ...(operation.description === undefined ? {} : { description: normalized.description }),
+        name: plan.entry.name,
+        ...(operation.description === undefined ? {} : { description: plan.entry.description }),
         baseline,
       } as BundleOperation);
       continue;
@@ -572,40 +562,31 @@ async function simulateBundle(
         `Operation ${label}: the entry name must not be empty. Nothing was applied.`,
       );
     }
-    const existing = simulated.entries.get(normalizedName);
+    const existing = simulated.find(normalizedName);
     const baseline = entryFingerprint(existing);
-    if (mode === "preflight" && storedBaseline !== baseline) {
-      return staleFailure(label, storedBaseline ?? "missing", baseline);
-    }
-    if (existing === undefined) {
+    const stale = baselineMismatch(mode, label, storedBaseline, baseline);
+    if (stale !== undefined) return stale;
+    const deleted = simulated.deleteExact(normalizedName);
+    if (!deleted.ok) {
       return failure(
         "E_CONFLICT",
         `Operation ${label}: no entry named "${normalizedName}" exists in ${location}. Nothing was applied.`,
       );
     }
-    simulated.entries.delete(normalizedName);
-    touchedStores.set(store.dir, simulated);
+    touchedDryRuns.set(store.dir, simulated);
     normalizedOperations.push({ ...operation, name: normalizedName, baseline } as BundleOperation);
   }
 
-  for (const simulated of touchedStores.values()) {
-    const projected = renderEntryIndexBlock(
-      sortEntryRecords([...simulated.entries.values()]),
-      simulated.store.descriptionLimit,
-    ).length;
-    if (projected > simulated.store.indexLimit && projected > simulated.initialUsage) {
-      return failure(
-        "E_CAPACITY",
-        `The bundle would grow the index at ${simulated.store.dir} to ${projected} characters, past its ${simulated.store.indexLimit}-character budget. Merge or delete entries first; nothing was applied.`,
-      );
-    }
+  for (const simulated of touchedDryRuns.values()) {
+    const budget = simulated.checkIndexBudget();
+    if (!budget.ok) return budget;
   }
 
   return {
     ok: true,
     value: {
       operations: normalizedOperations,
-      storesByDir: simStores,
+      storesByDir: dryRuns,
       activeFallback: fresh.activeDomains,
     },
   };
@@ -996,10 +977,9 @@ async function applyBundle(
         continue;
       }
 
-      const location = entryLocation(operation);
-      const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
-      if (!resolved.ok) throw new BundleApplyError(resolved);
-      const targetStore = resolved.value.store;
+      const target = await resolveBundleEntryTarget(options, operation, extras);
+      if (!target.ok) throw new BundleApplyError(target);
+      const { location, store: targetStore } = target.value;
       if (operation.action === "upsert") {
         const input: EntryUpsertInput = {
           name: operation.name,
@@ -1161,25 +1141,15 @@ export async function confirmBundle(
         const extras = bundle.operations
           .filter((operation) => operation.action === "create_domain")
           .map((operation) => operation.name.trim());
-        const stores = new Map<string, EntryStore>();
-        for (const operation of bundle.operations) {
-          if (operation.action !== "upsert" && operation.action !== "delete") continue;
-          const location = entryLocation(operation);
-          const resolved = await options.domainStores.resolveWithExtras(
-            options.ctx,
-            location,
-            extras,
+        const stores = await resolveBundleEntryStores(options, bundle.operations, extras);
+        if (!stores.ok) {
+          return failure(
+            stores.code,
+            `Cannot prepare proposal bundle "${bundle.id}": ${stores.message}`,
           );
-          if (!resolved.ok) {
-            return failure(
-              resolved.code,
-              `Cannot prepare proposal bundle "${bundle.id}": ${resolved.message}`,
-            );
-          }
-          stores.set(resolved.value.store.dir, resolved.value.store);
         }
         return withResourceLocks(
-          transactionResourceLockPaths(options, [...stores.values()]),
+          transactionResourceLockPaths(options, [...stores.value.values()]),
           async () => {
             const simulated = await simulateBundle(options, "preflight", bundle.operations);
             if (!simulated.ok) return simulated;
@@ -1251,25 +1221,15 @@ export async function applyBundleImmediately(
       const extras = operations
         .filter((operation) => operation.action === "create_domain")
         .map((operation) => operation.name.trim());
-      const stores = new Map<string, EntryStore>();
-      for (const operation of operations) {
-        if (operation.action !== "upsert" && operation.action !== "delete") continue;
-        const location = entryLocation(operation);
-        const resolved = await options.domainStores.resolveWithExtras(
-          options.ctx,
-          location,
-          extras,
+      const stores = await resolveBundleEntryStores(options, operations, extras);
+      if (!stores.ok) {
+        return failure(
+          stores.code,
+          `Cannot apply proposal bundle "${bundle.id}": ${stores.message}`,
         );
-        if (!resolved.ok) {
-          return failure(
-            resolved.code,
-            `Cannot apply proposal bundle "${bundle.id}": ${resolved.message}`,
-          );
-        }
-        stores.set(resolved.value.store.dir, resolved.value.store);
       }
       return withResourceLocks(
-        transactionResourceLockPaths(options, [...stores.values()]),
+        transactionResourceLockPaths(options, [...stores.value.values()]),
         async () => {
           const preflight = await simulateBundle(options, "preflight", operations);
           if (!preflight.ok) return preflight;
