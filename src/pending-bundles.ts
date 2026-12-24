@@ -1,14 +1,17 @@
 /**
- * Read-only view model for pending review: proposition bundles plus capture
- * provisional/quarantine counters, with local state labels for blocked entries.
+ * Read-only view model for pending review bundles: proposeBundle entries plus
+ * capture provisional and quarantine counters, with local state labels for
+ * blocked entries.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { BundleStore, ProposalBundle } from "./bundle-store.js";
+import { PendingQueue, type PendingQueueItem, type PendingQueueSummary } from "./pending-queue.js";
 import type { ProvisionalStore } from "./provisional-store.js";
-import type { QuarantineFinding, QuarantineStore } from "./quarantine.js";
-import { scanTextForQuarantine } from "./quarantine.js";
+import type { QuarantineStore } from "./quarantine.js";
 import type { MemoryFailure } from "./store.js";
+
+export { bundleScanText, quarantineFindingForBundle } from "./pending-queue.js";
 
 export type PendingBundleState =
   | "pending"
@@ -48,34 +51,10 @@ export interface PendingBundleListing {
 
 export interface PendingBundleReviewInput {
   readonly projectKey: string;
+  readonly dataDir?: string;
   readonly bundleStore?: BundleStore;
   readonly provisionalStore?: ProvisionalStore;
   readonly quarantine?: QuarantineStore;
-}
-
-/** Concatenate every bundle text field that can carry untrusted instructions. */
-export function bundleScanText(bundle: ProposalBundle): string {
-  const parts: string[] = [bundle.summary];
-  if (bundle.reason !== undefined && bundle.reason !== "") parts.push(bundle.reason);
-  for (const operation of bundle.operations) {
-    if (operation.reason !== undefined && operation.reason !== "") parts.push(operation.reason);
-    if (operation.action === "create_domain" || operation.action === "update_domain") {
-      parts.push(operation.name, operation.description);
-      continue;
-    }
-    parts.push(operation.name);
-    if (operation.action === "upsert") {
-      if (operation.description !== undefined && operation.description !== "") {
-        parts.push(operation.description);
-      }
-      parts.push(operation.content);
-    }
-  }
-  return parts.join("\n");
-}
-
-export function quarantineFindingForBundle(bundle: ProposalBundle): QuarantineFinding | undefined {
-  return scanTextForQuarantine(bundleScanText(bundle));
 }
 
 const STATE_RANK: Record<PendingBundleState, number> = {
@@ -112,84 +91,75 @@ export function bundleFailureState(failure: MemoryFailure): PendingBundleState {
   }
 }
 
+function bundleState(item: PendingQueueItem): PendingBundleState {
+  if (item.unreadable === true || item.status === "invalid") return "invalid";
+  if (item.quarantine !== undefined && item.status === "pending") return "quarantine";
+  return item.status;
+}
+
+function dataDirFor(input: PendingBundleReviewInput): string | undefined {
+  if (input.dataDir !== undefined) return input.dataDir;
+  const store = input.bundleStore as { dataRoot?: () => string } | undefined;
+  return typeof store?.dataRoot === "function" ? store.dataRoot() : undefined;
+}
+
+/** Pending bundle queue items in the panel's historical state-first order. */
+export function pendingBundleQueueItems(items: readonly PendingQueueItem[]): PendingQueueItem[] {
+  return items
+    .filter((item) => item.origin === "legacy-bundle")
+    .sort((left, right) => {
+      const rank = STATE_RANK[bundleState(left)] - STATE_RANK[bundleState(right)];
+      if (rank !== 0) return rank;
+      const leftCreated = left.bundle?.createdAt ?? "";
+      const rightCreated = right.bundle?.createdAt ?? "";
+      if (leftCreated !== rightCreated) return leftCreated.localeCompare(rightCreated);
+      return left.id.localeCompare(right.id);
+    });
+}
+
+export function pendingBundleEntryFromQueue(item: PendingQueueItem): PendingBundleEntry {
+  return {
+    id: item.id,
+    ...(item.bundle === undefined ? {} : { bundle: item.bundle }),
+    state: bundleState(item),
+    ...(item.detail === undefined ? {} : { detail: item.detail }),
+    ...(item.revision === undefined ? {} : { revision: item.revision }),
+    ...(item.unreadable === true ? { unreadable: true } : {}),
+  };
+}
+
+/** Adapt pending queue items into the panel's pending bundle entries. */
+export function pendingBundleEntriesFromQueue(
+  items: readonly PendingQueueItem[],
+): PendingBundleEntry[] {
+  return pendingBundleQueueItems(items).map(pendingBundleEntryFromQueue);
+}
+
+/** Adapt the queue's read accounting into the pending review metadata shape. */
+export function pendingQueueMeta(summary: PendingQueueSummary): PendingMeta {
+  return {
+    ...(summary.provisionalRefused === undefined
+      ? {}
+      : { provisionalRefused: summary.provisionalRefused }),
+    ...(summary.quarantine === undefined ? {} : { quarantine: summary.quarantine }),
+    ...(summary.errors.length === 0 ? {} : { loadError: summary.errors.join(" ") }),
+  };
+}
+
 export async function loadPendingBundleReview(
   input: PendingBundleReviewInput,
 ): Promise<PendingBundleListing> {
-  const entries: PendingBundleEntry[] = [];
-  let provisionalRefused: number | undefined;
-  let quarantine: number | undefined;
-  const errors: string[] = [];
-
-  if (input.bundleStore !== undefined) {
-    try {
-      const listing = await input.bundleStore.listActiveDetailed(input.projectKey);
-      for (const bundle of listing.bundles) {
-        const finding =
-          bundle.status === "pending" ? quarantineFindingForBundle(bundle) : undefined;
-        entries.push({
-          id: bundle.id,
-          bundle,
-          state: finding === undefined ? bundle.status : "quarantine",
-          ...(finding === undefined
-            ? {}
-            : { detail: `Quarantine rule ${finding.rule}: ${finding.preview}` }),
-          revision: `${bundle.updatedAt}:${bundle.status}`,
-        });
-      }
-      for (const invalid of listing.invalid) {
-        entries.push({
-          id: invalid.id,
-          state: "invalid",
-          detail: `${invalid.fileName}: ${invalid.reason}`,
-          revision: `invalid:${invalid.fileName}:${invalid.reason}`,
-          unreadable: true,
-        });
-      }
-    } catch (error) {
-      errors.push(
-        `Could not read proposal bundles: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
-  entries.sort((left, right) => {
-    const rank = STATE_RANK[left.state] - STATE_RANK[right.state];
-    if (rank !== 0) return rank;
-    const leftCreated = left.bundle?.createdAt ?? "";
-    const rightCreated = right.bundle?.createdAt ?? "";
-    if (leftCreated !== rightCreated) return leftCreated.localeCompare(rightCreated);
-    return left.id.localeCompare(right.id);
+  const dataDir = dataDirFor(input);
+  const queue = new PendingQueue({
+    ...(dataDir === undefined ? {} : { dataDir }),
+    ...(input.bundleStore === undefined ? {} : { bundleStore: input.bundleStore }),
+    ...(input.provisionalStore === undefined ? {} : { provisionalStore: input.provisionalStore }),
+    ...(input.quarantine === undefined ? {} : { quarantine: input.quarantine }),
+    readLegacySources: false,
   });
-
-  if (input.provisionalStore !== undefined) {
-    try {
-      const counts = await input.provisionalStore.counts(input.projectKey);
-      provisionalRefused = counts.refused;
-    } catch (error) {
-      errors.push(
-        `Could not read provisional counts: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
-  if (input.quarantine !== undefined) {
-    try {
-      const listed = await input.quarantine.list();
-      if (listed.ok) quarantine = listed.records.length;
-      else errors.push(`Could not read quarantine: ${listed.message}`);
-    } catch (error) {
-      errors.push(
-        `Could not read quarantine: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-  }
-
+  const read = await queue.read(input.projectKey);
   return {
-    entries,
-    meta: {
-      ...(provisionalRefused === undefined ? {} : { provisionalRefused }),
-      ...(quarantine === undefined ? {} : { quarantine }),
-      ...(errors.length === 0 ? {} : { loadError: errors.join(" ") }),
-    },
+    entries: pendingBundleEntriesFromQueue(read.items),
+    meta: pendingQueueMeta(read.summary),
   };
 }
