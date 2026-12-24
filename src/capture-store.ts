@@ -5,23 +5,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { randomBytes, randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-  utimes,
-} from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, sep } from "node:path";
 import { DEFAULT_CANDIDATE_SUMMARY_WINDOW, DEFAULT_CAPTURE_WINDOW } from "./config.js";
-import { atomicWrite } from "./file-lock.js";
+import { acquireOwnerLock, atomicWrite } from "./file-lock.js";
 import {
   encodeProjectKey,
   type ProjectKeyOptions,
@@ -147,16 +136,7 @@ function validateProjectKeySegment(projectKey: string): string | undefined {
   }
   return undefined;
 }
-function lockTokenFrom(raw: string): string | undefined {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (parsed === null || typeof parsed !== "object") return undefined;
-    const token = (parsed as Record<string, unknown>).token;
-    return typeof token === "string" ? token : undefined;
-  } catch {
-    return undefined;
-  }
-}
+class DreamLockContendedError extends Error {}
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
@@ -1124,93 +1104,6 @@ export class CaptureStore {
     return { moved, failed };
   }
 
-  private async reclaimStaleDreamLock(path: string): Promise<boolean> {
-    let info: Awaited<ReturnType<typeof stat>>;
-    try {
-      info = await stat(path);
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT";
-    }
-    if (Date.now() - info.mtimeMs <= CAPTURE_LOCK_STALE_MS) return false;
-    const quarantine = `${path}.stale-${process.pid}-${randomUUID()}`;
-    try {
-      await rename(path, quarantine);
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code === "ENOENT";
-    }
-    const moved = await stat(quarantine).catch(() => undefined);
-    if (moved !== undefined && Date.now() - moved.mtimeMs <= CAPTURE_LOCK_STALE_MS) {
-      await this.restoreQuarantinedLock(path, quarantine);
-      return false;
-    }
-    await rm(quarantine, { force: true }).catch(() => undefined);
-    return true;
-  }
-
-  private async restoreQuarantinedLock(path: string, quarantine: string): Promise<void> {
-    try {
-      const raw = await readFile(quarantine, "utf8");
-      const handle = await open(path, "wx");
-      try {
-        await handle.writeFile(raw, "utf8");
-      } finally {
-        await handle.close();
-      }
-    } catch {
-      // Another caller already created a lock; keep that owner in place.
-    } finally {
-      await rm(quarantine, { force: true }).catch(() => undefined);
-    }
-  }
-
-  private createDreamLockHandle(
-    path: string,
-    token: string,
-    heartbeatMs: number,
-  ): Extract<DreamLockResult, { readonly ok: true }> {
-    let released = false;
-    let lost = false;
-    const ownsLock = async (): Promise<boolean> => {
-      try {
-        return lockTokenFrom(await readFile(path, "utf8")) === token;
-      } catch {
-        return false;
-      }
-    };
-    const refresh = async (): Promise<void> => {
-      if (released || lost) return;
-      if (!(await ownsLock())) {
-        lost = true;
-        return;
-      }
-      const now = new Date();
-      await utimes(path, now, now).catch(() => {
-        lost = true;
-      });
-    };
-    const interval = setInterval(
-      () => {
-        void refresh();
-      },
-      Math.max(1, heartbeatMs),
-    );
-    interval.unref();
-    const verify = async (): Promise<boolean> => {
-      if (released || lost) return false;
-      const owned = await ownsLock();
-      if (!owned) lost = true;
-      return owned;
-    };
-    const release = async (): Promise<void> => {
-      if (released) return;
-      released = true;
-      clearInterval(interval);
-      if (!(await ownsLock())) return;
-      await rm(path, { force: true }).catch(() => undefined);
-    };
-    return { ok: true, verify, release };
-  }
-
   async acquireDreamLock(
     projectKey: string,
     sessionId: string,
@@ -1218,56 +1111,38 @@ export class CaptureStore {
   ): Promise<DreamLockResult> {
     const path = this.lockPath(projectKey);
     await mkdir(this.dirFor(projectKey), { recursive: true });
-    const token = randomUUID();
-    const payload = JSON.stringify({
-      v: 2,
-      token,
-      pid: process.pid,
-      hostname: hostname(),
-      sessionId,
-      startedAt: new Date().toISOString(),
-    });
     const heartbeatMs = options.heartbeatMs ?? CAPTURE_LOCK_HEARTBEAT_MS;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      let created = false;
-      try {
-        const handle = await open(path, "wx");
-        created = true;
-        try {
-          await handle.writeFile(payload, "utf8");
-        } finally {
-          await handle.close();
-        }
-        return this.createDreamLockHandle(path, token, heartbeatMs);
-      } catch (error) {
-        if (created) {
-          await rm(path, { force: true }).catch(() => undefined);
-          return {
-            ok: false,
-            message: `Cannot acquire dream lock at ${path}: ${error instanceof Error ? error.message : String(error)}`,
-          };
-        }
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-          return {
-            ok: false,
-            message: `Cannot acquire dream lock at ${path}: ${error instanceof Error ? error.message : String(error)}`,
-          };
-        }
-        if (attempt === 0) {
-          const reclaimed = await this.reclaimStaleDreamLock(path);
-          if (reclaimed) continue;
-        }
+    try {
+      const lock = await acquireOwnerLock(path, {
+        kind: "file",
+        staleMs: CAPTURE_LOCK_STALE_MS,
+        heartbeatMs,
+        longLived: true,
+        maxAttempts: 2,
+        payload: (token) =>
+          JSON.stringify({
+            v: 2,
+            token,
+            pid: process.pid,
+            hostname: hostname(),
+            sessionId,
+            startedAt: new Date().toISOString(),
+          }),
+        onTimeout: () => new DreamLockContendedError(),
+      });
+      return { ok: true, verify: lock.verify, release: lock.release };
+    } catch (error) {
+      if (error instanceof DreamLockContendedError) {
         return {
           ok: false,
           message: "Dream is already running in another session.",
           contended: true,
         };
       }
+      return {
+        ok: false,
+        message: `Cannot acquire dream lock at ${path}: ${errorText(error)}`,
+      };
     }
-    return {
-      ok: false,
-      message: "Dream is already running in another session.",
-      contended: true,
-    };
   }
 }

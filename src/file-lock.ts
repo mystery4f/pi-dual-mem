@@ -92,8 +92,51 @@ export async function atomicWrite(
   }
 }
 
+export type OwnerLockKind = "file" | "directory";
+
+export interface OwnerLockHandle {
+  /** True while this handle's token still owns the lock. */
+  verify(): Promise<boolean>;
+  /** Remove the lock only when this handle's token still owns it. */
+  release(): Promise<void>;
+}
+
+export interface AcquireOwnerLockOptions {
+  readonly kind?: OwnerLockKind;
+  /** How long a waiter retries before giving up; defaults to 0 (one attempt). */
+  readonly waitMs?: number;
+  readonly staleMs: number;
+  readonly retryMs?: number;
+  /**
+   * Heartbeat interval for long-lived leases; defaults to one third of the
+   * stale window. Ignored when `longLived` is false.
+   */
+  readonly heartbeatMs?: number;
+  /**
+   * A long-lived lease keeps a token-checked heartbeat so a holder that works
+   * longer than `staleMs` keeps the lock; a short-lived lease does not.
+   * Defaults to true.
+   */
+  readonly longLived?: boolean;
+  /**
+   * Payload written for the owner token. The default is
+   * `{ token, pid, createdAt }` followed by a newline; stores with a different
+   * on-disk payload supply their own fields here.
+   */
+  readonly payload?: (token: string) => string;
+  /**
+   * Fixed attempt budget for callers that do not wait. When set, the wait
+   * deadline is ignored and the lock fails after this many attempts.
+   */
+  readonly maxAttempts?: number;
+  /** Test seam for transient mkdir failures on directory locks. */
+  readonly mkdir?: (path: string) => Promise<unknown>;
+  readonly onTimeout?: (lockPath: string) => Error;
+  readonly onAcquireError?: (error: unknown, lockPath: string) => Error;
+}
+
 interface OwnerTokenLockOptions {
-  readonly kind: "file" | "directory";
+  readonly kind: OwnerLockKind;
   readonly waitMs: number;
   readonly staleMs: number;
   readonly heartbeatMs?: number;
@@ -105,14 +148,11 @@ interface OwnerTokenLockOptions {
 
 const OWNER_FILE = "owner.json";
 
-function ownerPayload(token: string): string {
+function defaultOwnerPayload(token: string): string {
   return `${JSON.stringify({ token, pid: process.pid, createdAt: new Date().toISOString() })}\n`;
 }
 
-async function readOwnerToken(
-  lockPath: string,
-  kind: "file" | "directory",
-): Promise<string | undefined> {
+async function readOwnerToken(lockPath: string, kind: OwnerLockKind): Promise<string | undefined> {
   try {
     const raw = await readFile(kind === "file" ? lockPath : join(lockPath, OWNER_FILE), "utf8");
     const parsed: unknown = JSON.parse(raw);
@@ -131,8 +171,8 @@ async function readOwnerToken(
 
 async function tryCreateOwnerLock(
   lockPath: string,
-  kind: "file" | "directory",
-  token: string,
+  kind: OwnerLockKind,
+  payload: string,
   runMkdir: (path: string) => Promise<unknown>,
 ): Promise<boolean> {
   if (kind === "file") {
@@ -144,7 +184,7 @@ async function tryCreateOwnerLock(
       throw error;
     }
     try {
-      await handle.writeFile(ownerPayload(token), "utf8");
+      await handle.writeFile(payload, "utf8");
     } catch (error) {
       await rm(lockPath, { force: true }).catch(() => undefined);
       throw error;
@@ -160,7 +200,7 @@ async function tryCreateOwnerLock(
     throw error;
   }
   try {
-    await writeFile(join(lockPath, OWNER_FILE), ownerPayload(token), "utf8");
+    await writeFile(join(lockPath, OWNER_FILE), payload, "utf8");
   } catch (error) {
     await rm(lockPath, { recursive: true, force: true }).catch(() => undefined);
     throw error;
@@ -171,18 +211,22 @@ async function tryCreateOwnerLock(
 /**
  * Move a lock out of the way before deleting it, so two waiters that both saw
  * one stale lock cannot delete each other's freshly created lock. A lock that
- * turns out to be fresh after the move is put back.
+ * turns out to be fresh after the move is put back without clobbering a lock
+ * another waiter created meanwhile.
+ *
+ * Returns true when the lock was removed or had already vanished, false when a
+ * fresh lock was put back or could not be moved.
  */
 export async function reclaimStaleLock(
   lockPath: string,
-  kind: "file" | "directory",
+  kind: OwnerLockKind,
   staleMs: number,
 ): Promise<boolean> {
   const quarantine = `${lockPath}.stale-${process.pid}-${randomUUID()}`;
   try {
     await rename(lockPath, quarantine);
-  } catch {
-    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
   }
   const moved = await stat(quarantine).catch(() => undefined);
   if (moved !== undefined && Date.now() - moved.mtimeMs <= staleMs) {
@@ -196,7 +240,7 @@ export async function reclaimStaleLock(
 async function restoreQuarantinedLock(
   lockPath: string,
   quarantine: string,
-  kind: "file" | "directory",
+  kind: OwnerLockKind,
 ): Promise<void> {
   if (kind === "file") {
     try {
@@ -215,68 +259,122 @@ async function restoreQuarantinedLock(
 }
 
 /**
- * Cross-process lock with an owner token. A waiter may only take over a lock
- * older than the stale window, the holder refreshes the mtime while it works,
- * and release deletes the lock only when the token still belongs to us.
+ * Cross-process lease with an owner token: a waiter may only take over a lock
+ * older than the stale window, a long-lived holder refreshes the mtime through
+ * a token-checked heartbeat, `verify()` reports whether the token still owns
+ * the lock, and `release()` deletes the lock only when the token still belongs
+ * to this handle.
  */
-export async function withOwnerTokenLock<T>(
+export async function acquireOwnerLock(
   lockPath: string,
-  task: () => Promise<T>,
-  options: OwnerTokenLockOptions,
-): Promise<T> {
+  options: AcquireOwnerLockOptions,
+): Promise<OwnerLockHandle> {
+  const kind = options.kind ?? "file";
+  const waitMs = options.waitMs ?? 0;
   const retryMs = options.retryMs ?? DEFAULT_RETRY_MS;
+  const longLived = options.longLived ?? true;
   const heartbeatMs = options.heartbeatMs ?? Math.max(250, Math.floor(options.staleMs / 3));
   const runMkdir = options.mkdir ?? mkdir;
+  const timeoutError = () =>
+    options.onTimeout?.(lockPath) ?? new Error(`Timed out waiting for lock ${lockPath}.`);
   const token = randomUUID();
-  const deadline = Date.now() + options.waitMs;
-  if (options.kind === "file") {
+  const payload = (options.payload ?? defaultOwnerPayload)(token);
+  const deadline = Date.now() + waitMs;
+  if (kind === "file") {
     try {
       await mkdirWithRetry(dirname(lockPath), async (path) => mkdir(path, { recursive: true }));
     } catch (error) {
       throw options.onAcquireError?.(error, lockPath) ?? error;
     }
   }
+  let attempt = 0;
   for (;;) {
+    attempt += 1;
     let acquired: boolean;
     try {
-      acquired = await tryCreateOwnerLock(lockPath, options.kind, token, runMkdir);
+      acquired = await tryCreateOwnerLock(lockPath, kind, payload, runMkdir);
     } catch (error) {
       throw options.onAcquireError?.(error, lockPath) ?? error;
     }
     if (acquired) break;
+    if (options.maxAttempts !== undefined && attempt >= options.maxAttempts) throw timeoutError();
     const info = await stat(lockPath).catch(() => undefined);
-    if (info !== undefined && Date.now() - info.mtimeMs > options.staleMs) {
-      await reclaimStaleLock(lockPath, options.kind, options.staleMs);
+    if (info === undefined) {
+      if (options.maxAttempts !== undefined) continue;
+      if (Date.now() >= deadline) throw timeoutError();
       continue;
     }
-    if (Date.now() >= deadline) throw options.onTimeout(lockPath);
+    if (Date.now() - info.mtimeMs > options.staleMs) {
+      if (await reclaimStaleLock(lockPath, kind, options.staleMs)) continue;
+    }
+    if (options.maxAttempts !== undefined) throw timeoutError();
+    if (Date.now() >= deadline) throw timeoutError();
     await new Promise((resolve) => setTimeout(resolve, retryMs));
   }
+  let released = false;
   let lost = false;
-  const heartbeat = setInterval(() => {
-    void (async () => {
-      if (lost) return;
-      const current = await readOwnerToken(lockPath, options.kind);
-      if (current !== token) {
-        lost = true;
-        clearInterval(heartbeat);
-        return;
-      }
-      const now = new Date();
-      await utimes(lockPath, now, now).catch(() => undefined);
-    })();
-  }, heartbeatMs);
-  heartbeat.unref();
+  const ownsLock = async (): Promise<boolean> => (await readOwnerToken(lockPath, kind)) === token;
+  let heartbeat: ReturnType<typeof setInterval> | undefined;
+  if (longLived) {
+    heartbeat = setInterval(
+      () => {
+        void (async () => {
+          if (released || lost) return;
+          if (!(await ownsLock())) {
+            lost = true;
+            if (heartbeat !== undefined) clearInterval(heartbeat);
+            return;
+          }
+          const now = new Date();
+          await utimes(lockPath, now, now).catch(() => {
+            lost = true;
+          });
+        })();
+      },
+      Math.max(1, heartbeatMs),
+    );
+    heartbeat.unref();
+  }
+  const verify = async (): Promise<boolean> => {
+    if (released || lost) return false;
+    const owned = await ownsLock();
+    if (!owned) lost = true;
+    return owned;
+  };
+  const release = async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+    if (!(await ownsLock())) return;
+    await rm(lockPath, { recursive: kind === "directory", force: true }).catch(() => undefined);
+  };
+  return { verify, release };
+}
+
+/**
+ * Callback wrapper over `acquireOwnerLock`: the lock is held for the duration
+ * of `task` and released with the same token check in `finally`.
+ */
+export async function withOwnerTokenLock<T>(
+  lockPath: string,
+  task: () => Promise<T>,
+  options: OwnerTokenLockOptions,
+): Promise<T> {
+  const handle = await acquireOwnerLock(lockPath, {
+    kind: options.kind,
+    waitMs: options.waitMs,
+    staleMs: options.staleMs,
+    heartbeatMs: options.heartbeatMs,
+    retryMs: options.retryMs,
+    longLived: true,
+    mkdir: options.mkdir,
+    onTimeout: options.onTimeout,
+    onAcquireError: options.onAcquireError,
+  });
   try {
     return await task();
   } finally {
-    clearInterval(heartbeat);
-    const current = await readOwnerToken(lockPath, options.kind);
-    if (current === token) {
-      await rm(lockPath, { recursive: options.kind === "directory", force: true }).catch(
-        () => undefined,
-      );
-    }
+    await handle.release();
   }
 }
 
