@@ -31,6 +31,8 @@ const ANSI_BY_TOKEN: Record<string, number> = {
   text: 97,
 };
 
+const OVERLAY_BG = "toolPendingBg";
+
 const keybindings = {
   matches(data: string, binding: string): boolean {
     const bindings: Record<string, readonly string[]> = {
@@ -56,7 +58,8 @@ function makeAnsiTheme(options: { missing?: readonly string[] } = {}): Theme {
     },
     bold: (text: string) => `\u001b[1m${text}\u001b[0m`,
     bg: (color: string, text: string) => {
-      if (color !== "selectedBg") throw new Error(`Unexpected bg token: ${color}`);
+      if (color !== OVERLAY_BG || missing.has(color))
+        throw new Error(`Unknown theme color: ${color}`);
       return `\u001b[44m${text}\u001b[0m`;
     },
   } as unknown as Theme;
@@ -332,6 +335,21 @@ describe("PendingPanel colour roles and column alignment", () => {
       expect(line.endsWith(`${ESC}[0m`)).toBe(true);
     }
     expect(makePanel({ items }).panel.render(80).join("\n")).not.toContain(`${ESC}[44m`);
+  });
+
+  it("renders plain rows instead of crashing when the theme lacks the overlay background token", () => {
+    const items = [item("a2", "缺底色测试", { operation: { scope: "global", action: "upsert" } })];
+
+    const { panel } = makePanel({
+      items,
+      theme: makeAnsiTheme({ missing: [OVERLAY_BG] }),
+      overlay: true,
+    });
+
+    const lines = panel.render(80);
+
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) expect(line.startsWith(`${ESC}[44m`)).toBe(false);
   });
 
   it("renders empty-operation unreadable items without crashing and colours banners", async () => {

@@ -690,19 +690,14 @@ export class PendingPanel implements Component {
    * the panel does not show through between characters.
    */
   private solidRow(row: string): string {
-    const bg = this.background();
+    if (!this.options.overlay) return row;
     // The overlay composites rows as independent lines: reset the foreground too, or the
-    // previous row's last colour leaks into this row's border.
-    return bg === undefined ? row : bg(`${ESC}[39m${row}`);
-  }
-
-  private background(): ((text: string) => string) | undefined {
-    if (!this.options.overlay) return undefined;
-    const paint = this.options.theme.bg;
+    // previous row's last colour leaks into this row's border. The token has no fallback, so a
+    // custom theme may lack it: such themes keep plain rows instead of crashing the render.
     try {
-      return (text: string) => paint.call(this.options.theme, "selectedBg", text);
+      return this.options.theme.bg("toolPendingBg", `${ESC}[39m${row}`);
     } catch {
-      return undefined;
+      return row;
     }
   }
 
