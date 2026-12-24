@@ -13,12 +13,12 @@ import type { ChangeLog } from "./changes.js";
 import { isChangeRecord } from "./changes.js";
 import { DEFAULT_CAPTURE_WINDOW, type DualMemConfig } from "./config.js";
 import { displayMemoryPath } from "./display-path.js";
+import { createDomainStores } from "./domain-stores.js";
 import { DREAM_COORDINATOR_TTL_MS, type DreamCoordinatorStore } from "./dream-coordinator.js";
 import type { NightlyScheduleStore } from "./dream-nightly.js";
 import type { SessionEndDreamStateStore } from "./dream-session-end.js";
 import type { DreamManualRequestStore, DreamProjectStateStore } from "./dream-state.js";
 import { loadDreamViewProject } from "./dream-view.js";
-import { EntryStore } from "./entry-store.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import type { PendingWrites } from "./pending.js";
 import { readPendingSummary } from "./pending-review.js";
@@ -26,7 +26,7 @@ import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { ProvisionalStore } from "./provisional-store.js";
 import { type QuarantineStore, redactSecrets } from "./quarantine.js";
-import { isReviewItem, type ReviewStore } from "./review-store.js";
+import type { ReviewStore } from "./review-store.js";
 import type { UsageStore } from "./usage.js";
 
 export type DoctorStatus = "OK" | "WARN" | "FAIL";
@@ -86,20 +86,6 @@ async function readTextIfExists(path: string): Promise<TextRead> {
   }
 }
 
-async function listJsonFiles(dir: string): Promise<{ names: string[]; error?: string }> {
-  try {
-    const names = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort();
-    return { names };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { names: [] };
-    return { names: [], error: error instanceof Error ? error.message : String(error) };
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -157,37 +143,26 @@ async function checkConfig(options: DoctorOptions, add: AddFinding): Promise<voi
   add("config", "OK", "configuration valid", { path });
 }
 
+function libraryLabel(location: string): string {
+  if (location === "profile" || location === "global") return location;
+  if (location === "self") return "self domain";
+  return `shared domain ${location}`;
+}
+
 async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<void> {
   const config = options.config;
-  const encoded = encodeProjectKey(options.projectKey);
-  const libraries: Array<{ location: string; label: string; dir: string }> = [
-    { location: "profile", label: "profile", dir: join(config.dataDir, "profile", "entries") },
-    { location: "global", label: "global", dir: join(config.dataDir, "global", "entries") },
-  ];
-  for (const name of config.activeDomains) {
-    if (!(name in config.domainDefinitions)) continue;
-    libraries.push({
-      location: name,
-      label: `shared domain ${name}`,
-      dir: join(config.dataDir, "domains", "shared", name, "entries"),
-    });
-  }
-  libraries.push({
-    location: "self",
-    label: "self domain",
-    dir: join(config.dataDir, "domains", "self", encoded, "entries"),
-  });
+  const { stores } = createDomainStores(config);
+  const { libraries: resolved, legacy } = stores.inspectLibraries(options.projectKey);
+  const libraries = resolved.map((library) => ({
+    label: libraryLabel(library.location),
+    dir: library.store.dir,
+    store: library.store,
+  }));
   let totalEntries = 0;
   const failures: Array<{ label: string; message: string; path: string }> = [];
   for (const library of libraries) {
-    const store = new EntryStore({
-      dir: library.dir,
-      bodyLimit: config.entryBodyCharLimit,
-      descriptionLimit: config.descriptionCharLimit,
-      indexLimit: config.indexCharLimit,
-    });
     try {
-      const state = await store.read();
+      const state = await library.store.read();
       totalEntries += state.entries.length;
       if (state.invalid.length > 0) {
         failures.push({
@@ -201,7 +176,7 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
     }
   }
   const legacyPaths: string[] = [];
-  const legacyProjects = join(config.dataDir, "projects", encoded);
+  const legacyProjects = legacy.projectsDir;
   const legacyProjectsCheck = await checkDirReadable(legacyProjects);
   if (!legacyProjectsCheck.ok) {
     failures.push({
@@ -212,7 +187,7 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
   } else if (legacyProjectsCheck.exists) {
     legacyPaths.push(legacyProjects);
   }
-  const legacyMemo = join(config.dataDir, "domains", "self", encoded, "MEMORY.md");
+  const legacyMemo = legacy.memoPath;
   const legacyMemoRead = await readTextIfExists(legacyMemo);
   if (legacyMemoRead.exists) legacyPaths.push(legacyMemo);
   if (failures.length > 0) {
@@ -266,29 +241,18 @@ async function checkSidecars(options: DoctorOptions, add: AddFinding): Promise<v
   }
 
   if (options.usage !== undefined) {
-    const paths = await listHostScopedFiles(dirname(options.usage.path), "usage", ".json");
-    for (const path of paths) {
-      const read = await readTextIfExists(path);
-      if (!read.exists) continue;
-      if (read.error !== undefined) {
+    const inspection = await options.usage.inspect();
+    for (const file of inspection.files) {
+      if (file.status === "unreadable") {
         issues.push({
-          message: `cannot read usage sidecar: ${oneLine(read.error)}`,
-          path,
+          message: `cannot read usage sidecar: ${oneLine(file.error ?? "")}`,
+          path: file.path,
           next: "/dual-mem status reset",
         });
-        continue;
-      }
-      let valid = false;
-      try {
-        const parsed: unknown = JSON.parse(read.text ?? "");
-        valid = isRecord(parsed) && parsed.version === 1 && isRecord(parsed.entries);
-      } catch {
-        valid = false;
-      }
-      if (!valid) {
+      } else if (file.status === "damaged") {
         issues.push({
           message: "usage sidecar is damaged",
-          path,
+          path: file.path,
           next: "/dual-mem status reset",
         });
       }
@@ -296,53 +260,19 @@ async function checkSidecars(options: DoctorOptions, add: AddFinding): Promise<v
   }
 
   if (options.quarantine !== undefined) {
-    const listing = await options.quarantine.list();
-    if (!listing.ok) {
+    const inspection = await options.quarantine.inspect();
+    if (!inspection.ok) {
       issues.push({
-        message: oneLine(listing.message),
-        path: options.quarantine.dir,
+        message: oneLine(inspection.message),
+        path: inspection.dir,
         next: "/dual-mem quarantine list",
       });
-    } else {
-      const { names, error } = await listJsonFiles(options.quarantine.dir);
-      if (error !== undefined) {
-        issues.push({
-          message: `cannot read quarantine directory: ${oneLine(error)}`,
-          path: options.quarantine.dir,
-          next: "/dual-mem quarantine list",
-        });
-      } else {
-        let damaged = 0;
-        let firstPath: string | undefined;
-        for (const name of names) {
-          const path = join(options.quarantine.dir, name);
-          const read = await readTextIfExists(path);
-          let valid = false;
-          if (read.exists && read.text !== undefined) {
-            try {
-              const parsed: unknown = JSON.parse(read.text);
-              valid =
-                isRecord(parsed) &&
-                typeof parsed.id === "string" &&
-                typeof parsed.rule === "string" &&
-                typeof parsed.createdAt === "string";
-            } catch {
-              valid = false;
-            }
-          }
-          if (!valid) {
-            damaged += 1;
-            firstPath ??= path;
-          }
-        }
-        if (damaged > 0) {
-          issues.push({
-            message: `${damaged} damaged quarantine record(s)`,
-            path: firstPath ?? options.quarantine.dir,
-            next: "/dual-mem quarantine list",
-          });
-        }
-      }
+    } else if (inspection.damaged.length > 0) {
+      issues.push({
+        message: `${inspection.damaged.length} damaged quarantine record(s)`,
+        path: inspection.damaged[0] ?? inspection.dir,
+        next: "/dual-mem quarantine list",
+      });
     }
   }
 
@@ -416,60 +346,17 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
   let damaged = 0;
   let firstDamaged: string | undefined;
   const pendingPath = options.reviewStore?.pendingDir(options.projectKey);
-  const historyPath = options.reviewStore?.historyDir(options.projectKey);
-  for (const dir of [pendingPath, historyPath]) {
-    if (dir === undefined) continue;
-    const { names, error } = await listJsonFiles(dir);
-    if (error !== undefined) {
-      damaged += 1;
-      firstDamaged ??= dir;
-      continue;
-    }
-    for (const name of names) {
-      const path = join(dir, name);
-      const read = await readTextIfExists(path);
-      let itemValid = false;
-      if (read.exists && read.text !== undefined) {
-        try {
-          const parsed: unknown = JSON.parse(read.text);
-          itemValid = isReviewItem(parsed);
-        } catch {
-          itemValid = false;
-        }
-      }
-      if (!itemValid) {
-        damaged += 1;
-        firstDamaged ??= path;
-      }
-    }
+  if (options.reviewStore !== undefined) {
+    const listing = await options.reviewStore.listDetailed(options.projectKey, {
+      readOnly: true,
+    });
+    damaged += listing.invalid.length;
+    if (listing.invalid.length > 0) firstDamaged ??= listing.invalid[0]?.path;
   }
   if (options.provisionalStore !== undefined) {
-    const dir = options.provisionalStore.activeDir(options.projectKey);
-    const { names, error } = await listJsonFiles(dir);
-    if (error !== undefined) {
-      damaged += 1;
-      firstDamaged ??= dir;
-    } else {
-      for (const name of names) {
-        const path = join(dir, name);
-        const read = await readTextIfExists(path);
-        if (!read.exists || read.text === undefined) {
-          damaged += 1;
-          firstDamaged ??= path;
-          continue;
-        }
-        try {
-          const parsed: unknown = JSON.parse(read.text);
-          if (!isRecord(parsed) || typeof parsed.status !== "string") {
-            damaged += 1;
-            firstDamaged ??= path;
-          }
-        } catch {
-          damaged += 1;
-          firstDamaged ??= path;
-        }
-      }
-    }
+    const listing = await options.provisionalStore.listDetailed(options.projectKey);
+    damaged += listing.invalid.length;
+    if (listing.invalid.length > 0) firstDamaged ??= listing.invalid[0]?.path;
   }
   const totalPending = (
     await readPendingSummary(options.config, options.projectKey, options.pendingWrites)
@@ -581,45 +468,27 @@ async function checkJournals(options: DoctorOptions, add: AddFinding): Promise<v
 async function checkCoordinator(options: DoctorOptions, add: AddFinding): Promise<void> {
   const store = options.coordinatorStore;
   if (store === undefined) return;
-  const path = store.pathFor(options.projectKey);
-  const read = await readTextIfExists(path);
-  if (!read.exists) {
+  const inspection = await store.inspectLease(options.projectKey);
+  const path = inspection.path;
+  if (inspection.status === "missing") {
     add("coordinator", "OK", "no coordinator lease recorded", { path });
     return;
   }
-  if (read.error !== undefined || read.text === undefined) {
-    add("coordinator", "WARN", `coordinator lease is unreadable: ${oneLine(read.error ?? "")}`, {
+  if (inspection.status === "unreadable") {
+    add("coordinator", "WARN", `coordinator lease is unreadable: ${oneLine(inspection.error)}`, {
       path,
       next: "/dual-mem dream-run",
     });
     return;
   }
-  let lease: Record<string, unknown> | undefined;
-  try {
-    const parsed: unknown = JSON.parse(read.text);
-    if (
-      isRecord(parsed) &&
-      parsed.version === 1 &&
-      typeof parsed.projectKey === "string" &&
-      typeof parsed.token === "string" &&
-      typeof parsed.sessionId === "string" &&
-      typeof parsed.pid === "number" &&
-      typeof parsed.hostname === "string" &&
-      typeof parsed.acquiredAt === "string" &&
-      typeof parsed.heartbeatAt === "string"
-    ) {
-      lease = parsed;
-    }
-  } catch {
-    lease = undefined;
-  }
-  if (lease === undefined) {
+  if (inspection.status === "damaged") {
     add("coordinator", "WARN", "coordinator lease is damaged", {
       path,
       next: "/dual-mem dream-run",
     });
     return;
   }
+  const lease = inspection.lease;
   const now = (options.now ?? (() => new Date()))().getTime();
   const heartbeat = Date.parse(String(lease.heartbeatAt));
   if (!Number.isFinite(heartbeat) || now - heartbeat > DREAM_COORDINATOR_TTL_MS) {

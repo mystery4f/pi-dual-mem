@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -166,6 +166,24 @@ describe("provisional store", () => {
     expect(firstResult).toEqual({ ok: true, value: "first" });
     expect(secondResult).toEqual({ ok: false, stale: true });
     expect(handlerCalls).toBe(1);
+  });
+
+  it("lists readable candidates alongside unreadable and malformed files", async () => {
+    const { store } = await setup();
+    expect(await store.listDetailed("project-key")).toEqual({ candidates: [], invalid: [] });
+    const saved = await store.save("project-key", proposal);
+    const dir = store.activeDir("project-key");
+    await writeFile(join(dir, "broken.json"), "{not json", "utf8");
+    await writeFile(join(dir, "partial.json"), JSON.stringify({ status: "pending" }), "utf8");
+    const listing = await store.listDetailed("project-key");
+    expect(listing.candidates.map((candidate) => candidate.id)).toEqual([saved.id]);
+    expect(listing.invalid).toEqual([{ path: join(dir, "broken.json"), reason: "Invalid JSON" }]);
+    await mkdir(join(dir, "json-dir.json"));
+    const withDirectory = await store.listDetailed("project-key");
+    expect(withDirectory.invalid.map((entry) => entry.path)).toEqual([
+      join(dir, "broken.json"),
+      join(dir, "json-dir.json"),
+    ]);
   });
 
   it("treats a repeated refusal as stale and keeps the original refused verdict", async () => {

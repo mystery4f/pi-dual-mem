@@ -108,6 +108,25 @@ describe("UsageStore", () => {
     expect((await store.read()).entries["global/entries/alpha"]).toMatchObject({ reads: 6 });
   });
 
+  it("inspects readable and damaged sidecars without rewriting them", async () => {
+    const { dataDir, entriesDir, store } = await setup();
+    await store.recordRead(entriesDir, "alpha");
+    const goodPath = store.path;
+    const badPath = join(dataDir, "usage-damaged-host.json");
+    await writeFile(badPath, "{not json", "utf8");
+    const before = await readFile(goodPath, "utf8");
+    const inspection = await store.inspect();
+    expect(inspection.path).toBe(goodPath);
+    expect(inspection.files).toEqual([
+      { path: badPath, status: "damaged" },
+      { path: goodPath, status: "ok" },
+    ]);
+    expect(await readFile(goodPath, "utf8")).toBe(before);
+    await rm(goodPath, { force: true });
+    await rm(badPath, { force: true });
+    expect((await store.inspect()).files).toEqual([]);
+  });
+
   it("removes the usage file on reset", async () => {
     const { entriesDir, store } = await setup();
     await store.recordRead(entriesDir, "alpha");

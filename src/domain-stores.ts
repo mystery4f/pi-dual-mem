@@ -7,8 +7,10 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { DomainLayout } from "./domain-store.js";
+import type { DualMemConfig } from "./config.js";
+import { DomainLayout, type DomainLayoutOptions, type DomainLegacyLayout } from "./domain-store.js";
 import { PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
 import { type EntryStore, EntryStore as EntryStoreClass } from "./entry-store.js";
 import { failure, type MemoryResult } from "./store.js";
@@ -31,6 +33,16 @@ export interface DomainStoresOptions {
 export interface ResolvedLocation {
   readonly location: MemoryLocation;
   readonly store: EntryStore;
+}
+
+export interface DomainLibraryInspection {
+  readonly libraries: readonly ResolvedLocation[];
+  readonly legacy: DomainLegacyLayout;
+}
+
+export interface DomainStoreStack {
+  readonly layout: DomainLayout;
+  readonly stores: DomainStores;
 }
 
 export class DomainStores {
@@ -121,14 +133,34 @@ export class DomainStores {
   /** Every library a read-with-no-scope call should list: profile, global, active shared domains, then self. */
   async resolveAll(ctx: ExtensionContext): Promise<ResolvedLocation[]> {
     const resolved = await this.layout.resolve(ctx.cwd);
+    return this.orderedLibraries(resolved.shared, resolved.self);
+  }
+
+  /**
+   * Read-only library list for one project key in resolveAll order, plus the
+   * legacy paths migration would inspect. Never resolves a workspace, locks or
+   * migrates legacy files.
+   */
+  inspectLibraries(projectKey: string): DomainLibraryInspection {
+    const resolved = this.layout.librariesFor(projectKey);
+    return {
+      libraries: this.orderedLibraries(resolved.shared, resolved.self),
+      legacy: resolved.legacy,
+    };
+  }
+
+  private orderedLibraries(
+    shared: readonly { readonly name: string; readonly store: EntryStore }[],
+    self: EntryStore,
+  ): ResolvedLocation[] {
     return [
       { location: "profile", store: this.profileStore() },
       { location: "global", store: this.globalStore() },
-      ...resolved.shared.map((shared) => ({
-        location: shared.name as MemoryLocation,
-        store: shared.store,
+      ...shared.map((entry) => ({
+        location: entry.name as MemoryLocation,
+        store: entry.store,
       })),
-      { location: "self", store: resolved.self },
+      { location: "self", store: self },
     ];
   }
 
@@ -155,4 +187,38 @@ export class DomainStores {
     }
     return this.globalCache;
   }
+}
+
+/** Layout options derived from one resolved configuration. */
+export function domainLayoutOptions(config: DualMemConfig): DomainLayoutOptions {
+  return {
+    dataDir: config.dataDir,
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+    keyOptions: { projectKey: config.projectKey, aliases: config.projectAliases },
+    activeDomains: config.activeDomains,
+    definedDomains: config.domainDefinitions,
+  };
+}
+
+/** Store resolver options derived from one resolved configuration and layout. */
+export function domainStoresOptions(
+  config: DualMemConfig,
+  layout: DomainLayout,
+): DomainStoresOptions {
+  return {
+    layout,
+    globalEntriesDir: join(config.dataDir, "global", "entries"),
+    profileEntriesDir: join(config.dataDir, "profile", "entries"),
+    bodyLimit: config.entryBodyCharLimit,
+    descriptionLimit: config.descriptionCharLimit,
+    indexLimit: config.indexCharLimit,
+  };
+}
+
+/** Build one configured layout and store resolver pair for a resolved config. */
+export function createDomainStores(config: DualMemConfig): DomainStoreStack {
+  const layout = new DomainLayout(domainLayoutOptions(config));
+  return { layout, stores: new DomainStores(domainStoresOptions(config, layout)) };
 }
