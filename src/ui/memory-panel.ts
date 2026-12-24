@@ -28,6 +28,13 @@ import {
   type LineBlock,
   padToWidth,
 } from "./layout.js";
+import {
+  scrollDetailBy as applyDetailScroll,
+  scrollDetailTo as applyDetailScrollTo,
+  buildScrollBody,
+  resolveDetailWindow,
+  resolveListWindow,
+} from "./list-detail-scroll.js";
 import { oneLine, sanitizeDisplayText } from "./pending-panel-format.js";
 
 export interface MemoryPanelKeybindings {
@@ -90,7 +97,6 @@ type MemoryPaintColor = "accent" | "warning" | "error";
 const DEFAULT_VISIBLE_ROWS = 10;
 const DEFAULT_DETAIL_ROWS = 16;
 const LABEL_WIDTH = 11;
-const MAX_DETAIL_SCROLL_STEP = 200;
 
 function clampInt(value: number, min: number, max: number): number {
   const floored = Math.floor(value);
@@ -216,118 +222,6 @@ function buildMemoryRow(args: {
   );
   const detailStyled = focused ? bold(paint("accent", detail)) : detail;
   return clipWidth(`${cursor} ${badge} ${category} · ${detailStyled}`, width);
-}
-
-interface MemoryListWindow {
-  readonly start: number;
-  readonly end: number;
-  readonly windowed: boolean;
-  readonly visibleCount: number;
-}
-
-function resolveMemoryListWindow(args: {
-  readonly displayLines: readonly DisplayLine[];
-  readonly selectedIndex: number;
-  readonly scrollStart: number;
-  readonly budget: number;
-}): MemoryListWindow {
-  const { displayLines, selectedIndex, scrollStart, budget } = args;
-  const total = displayLines.length;
-  const windowed = total > budget;
-  const windowSize = windowed ? Math.max(1, budget - 2) : total;
-  const selectedDisplayIndex =
-    selectedIndex >= 0 ? displayLines.findIndex((line) => line.entryIndex === selectedIndex) : -1;
-  let start = 0;
-  if (total > 0) {
-    const maxStart = Math.max(0, total - windowSize);
-    start = Math.max(0, Math.min(scrollStart, maxStart));
-    if (selectedDisplayIndex >= 0) {
-      if (selectedDisplayIndex < start) start = selectedDisplayIndex;
-      else if (selectedDisplayIndex >= start + windowSize) {
-        start = selectedDisplayIndex - windowSize + 1;
-      }
-    }
-    start = Math.max(0, Math.min(start, maxStart));
-  }
-  const end = Math.min(total, start + windowSize);
-  let visibleEntries = 0;
-  for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
-    if (displayLines[lineIndex]?.row !== undefined) visibleEntries += 1;
-  }
-  return { start, end, windowed, visibleCount: Math.max(1, visibleEntries) };
-}
-
-interface MemoryListBodyState {
-  readonly displayLines: readonly DisplayLine[];
-  readonly start: number;
-  readonly end: number;
-  readonly windowed: boolean;
-  readonly selectedIndex: number;
-  readonly safeWidth: number;
-  readonly contentWidth: number;
-  readonly paint: MemoryPaint;
-  readonly bold: MemoryBold;
-  readonly descriptionLimit: number;
-  readonly lineOffset: number;
-}
-
-function buildMemoryListBody(state: MemoryListBodyState): {
-  readonly lines: LineBlock;
-  readonly targets: readonly RenderTarget[];
-} {
-  const { displayLines, start, end, windowed, selectedIndex, safeWidth, lineOffset } = state;
-  const lines: string[] = [];
-  const targets: RenderTarget[] = [];
-  const hasAbove = windowed && start > 0;
-  const hasBelow = windowed && end < displayLines.length;
-  if (hasAbove) lines.push(memoryBodyRow(`↑ ${start} more above`, safeWidth));
-  for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
-    const displayLine = displayLines[lineIndex];
-    if (displayLine === undefined) continue;
-    if (displayLine.row !== undefined) {
-      targets.push({ line: lineOffset + lines.length, rowKey: displayLine.row.key });
-      const focused = displayLine.entryIndex === selectedIndex;
-      lines.push(
-        memoryBodyRow(
-          buildMemoryRow({
-            row: displayLine.row,
-            focused,
-            width: state.contentWidth,
-            paint: state.paint,
-            bold: state.bold,
-            descriptionLimit: state.descriptionLimit,
-          }),
-          safeWidth,
-        ),
-      );
-    } else {
-      lines.push(memoryBodyRow(displayLine.text ?? "", safeWidth));
-    }
-  }
-  if (hasBelow) lines.push(memoryBodyRow(`↓ ${displayLines.length - end} more below`, safeWidth));
-  return { lines, targets };
-}
-
-interface MemoryDetailBodyState {
-  readonly detailLines: readonly string[];
-  readonly start: number;
-  readonly end: number;
-  readonly windowed: boolean;
-  readonly total: number;
-  readonly safeWidth: number;
-}
-
-function buildMemoryDetailBody(state: MemoryDetailBodyState): LineBlock {
-  const { detailLines, start, end, windowed, total, safeWidth } = state;
-  const lines: string[] = [];
-  if (windowed && start > 0) lines.push(memoryBodyRow(`↑ ${start} lines above`, safeWidth));
-  for (let index = start; index < end; index += 1) {
-    lines.push(memoryBodyRow(detailLines[index] ?? "", safeWidth));
-  }
-  if (windowed && end < total) {
-    lines.push(memoryBodyRow(`↓ ${total - end} lines below`, safeWidth));
-  }
-  return lines;
 }
 
 interface MemoryStatusState {
@@ -705,14 +599,23 @@ export class MemoryPanel implements Component {
       minRows: 3,
     });
     const index = this.currentIndex();
-    const window = resolveMemoryListWindow({
-      displayLines,
-      selectedIndex: index,
-      scrollStart: this.listScrollStart,
+    const selectedDisplayIndex =
+      index >= 0 ? displayLines.findIndex((line) => line.entryIndex === index) : -1;
+    const window = resolveListWindow({
+      rows: { count: displayLines.length, heightOf: () => 1 },
       budget,
+      focusIndex: selectedDisplayIndex,
+      scrollStart: this.listScrollStart,
+      policy: "follow",
+      markerRows: 2,
+      fullLastPage: true,
     });
     this.listScrollStart = window.start;
-    this.lastListWindowCount = window.visibleCount;
+    let visibleEntries = 0;
+    for (let lineIndex = window.start; lineIndex < window.end; lineIndex += 1) {
+      if (displayLines[lineIndex]?.row !== undefined) visibleEntries += 1;
+    }
+    this.lastListWindowCount = Math.max(1, visibleEntries);
     const position = window.windowed && index >= 0 ? `${index + 1}/${rows.length}` : undefined;
     const header = buildMemoryListHeader({
       rowCount: rows.length,
@@ -720,20 +623,34 @@ export class MemoryPanel implements Component {
       safeWidth,
       paint,
     });
-    const body = buildMemoryListBody({
-      displayLines,
-      start: window.start,
-      end: window.end,
-      windowed: window.windowed,
-      selectedIndex: index,
-      safeWidth,
-      contentWidth,
-      paint,
-      bold,
-      descriptionLimit: this.descriptionLimit,
+    const body = buildScrollBody({
+      window,
+      markerKind: "list",
       lineOffset: header.length,
+      renderLine: (content) => memoryBodyRow(content, safeWidth),
+      renderRow: (lineIndex) => {
+        const displayLine = displayLines[lineIndex];
+        if (displayLine === undefined) return { lines: [] };
+        if (displayLine.row === undefined) return { lines: [displayLine.text ?? ""] };
+        return {
+          targetKey: displayLine.row.key,
+          lines: [
+            buildMemoryRow({
+              row: displayLine.row,
+              focused: displayLine.entryIndex === index,
+              width: contentWidth,
+              paint,
+              bold,
+              descriptionLimit: this.descriptionLimit,
+            }),
+          ],
+        };
+      },
     });
-    this.lastRenderTargets = body.targets;
+    this.lastRenderTargets = body.targets.map((target) => ({
+      line: target.line,
+      rowKey: target.key,
+    }));
     const lines = assembleSections({
       header,
       body: body.lines,
@@ -761,33 +678,32 @@ export class MemoryPanel implements Component {
     this.lastRenderTargets = [];
     const paint = this.paint.bind(this);
     const detailLines = buildMemoryDetailLines(row, contentWidth);
-    const total = detailLines.length;
     const budget = contentBudget({
       terminalRows,
       requestedRows: this.detailRows,
       fixedRows: statusLines.length + hintLines.length + 4,
       minRows: 3,
     });
-    const windowed = total > budget;
-    const visible = Math.min(total, budget);
-    this.lastDetailVisible = visible;
-    const maxScroll = Math.max(0, total - visible);
-    this.detailScrollValue = Math.max(0, Math.min(this.detailScrollValue, maxScroll));
-    const start = this.detailScrollValue;
-    const end = Math.min(total, start + visible);
-    const position = windowed ? `${start + 1}–${end}/${total}` : undefined;
+    const window = resolveDetailWindow({
+      total: detailLines.length,
+      budget,
+      scroll: this.detailScrollValue,
+    });
+    this.lastDetailVisible = window.visible;
+    this.detailScrollValue = window.scroll;
+    const position = window.windowed
+      ? `${window.start + 1}–${window.end}/${window.total}`
+      : undefined;
     const header = buildMemoryDetailHeader({ row, position, safeWidth, paint });
-    const body = buildMemoryDetailBody({
-      detailLines,
-      start,
-      end,
-      windowed,
-      total,
-      safeWidth,
+    const body = buildScrollBody({
+      window,
+      markerKind: "detail",
+      renderLine: (content) => memoryBodyRow(content, safeWidth),
+      renderRow: (index) => ({ lines: [detailLines[index] ?? ""] }),
     });
     const lines = assembleSections({
       header,
-      body,
+      body: body.lines,
       status: statusLines.map((line) => memoryBodyRow(line, safeWidth)),
       hints: hintLines.map((line) => memoryBodyRow(line, safeWidth)),
       footer: [memoryBottomBorder(safeWidth)],
@@ -1007,9 +923,7 @@ export class MemoryPanel implements Component {
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
     const total = buildMemoryDetailLines(row, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-    const max = Math.max(0, total - visible);
-    const bounded = Math.max(-MAX_DETAIL_SCROLL_STEP, Math.min(MAX_DETAIL_SCROLL_STEP, delta));
-    const next = Math.max(0, Math.min(this.detailScrollValue + bounded, max));
+    const next = applyDetailScroll(this.detailScrollValue, total, visible, delta);
     if (next !== this.detailScrollValue) {
       this.detailScrollValue = next;
       this.requestRender();
@@ -1022,8 +936,7 @@ export class MemoryPanel implements Component {
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
     const total = buildMemoryDetailLines(row, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-    const max = Math.max(0, total - visible);
-    const next = Math.max(0, Math.min(position, max));
+    const next = applyDetailScrollTo(total, visible, position);
     if (next !== this.detailScrollValue) {
       this.detailScrollValue = next;
       this.requestRender();

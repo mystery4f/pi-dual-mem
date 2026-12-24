@@ -31,6 +31,13 @@ import {
   type LineBlock,
   padToWidth,
 } from "./layout.js";
+import {
+  scrollDetailBy as applyDetailScroll,
+  scrollDetailTo as applyDetailScrollTo,
+  buildScrollBody,
+  resolveDetailWindow,
+  resolveListWindow,
+} from "./list-detail-scroll.js";
 import { buildDetailLines } from "./pending-panel-detail.js";
 import {
   buildHeaderSegments,
@@ -112,7 +119,6 @@ interface DetailCache {
 const DEFAULT_VISIBLE_ROWS = 10;
 const DEFAULT_DETAIL_ROWS = 16;
 const _MIN_BODY_ROWS = 3;
-const MAX_DETAIL_SCROLL_STEP = 200;
 
 function cleanTypedInput(value: string): string {
   return Array.from(sanitizeDisplayText(value))
@@ -442,40 +448,41 @@ function buildPendingListBody(state: PendingListBodyState): {
   readonly visibleCount: number;
 } {
   const { cards, allCards, allRows, start, end, windowed, lineOffset, style } = state;
-  const lines: string[] = [];
-  const targets: RenderTarget[] = [];
   if (cards.length === 0) {
-    lines.push(
-      pendingBodyRow(
-        style,
-        style.paint(
-          "muted",
-          allCards.length === 0
-            ? "No pending writes."
-            : "No items match filter. Press / to edit or Esc to clear.",
+    return {
+      lines: [
+        pendingBodyRow(
+          style,
+          style.paint(
+            "muted",
+            allCards.length === 0
+              ? "No pending writes."
+              : "No items match filter. Press / to edit or Esc to clear.",
+          ),
         ),
-      ),
-    );
-    return { lines, targets, visibleCount: 0 };
+      ],
+      targets: [],
+      visibleCount: 0,
+    };
   }
-  let visibleCount = 0;
-  if (windowed && start > 0) {
-    lines.push(pendingBodyRow(style, style.paint("dim", `↑ ${start} more`)));
-  }
-  for (let index = start; index < end; index += 1) {
-    const row = allRows[index];
-    if (row === undefined) continue;
-    visibleCount += 1;
-    for (const content of row.lines) {
-      targets.push({ line: lineOffset + lines.length, cardKey: row.card.key });
-      lines.push(pendingBodyRow(style, content));
-    }
-    if (index < end - 1) lines.push(pendingBodyRow(style, pendingCardDivider(style)));
-  }
-  if (windowed && end < cards.length) {
-    lines.push(pendingBodyRow(style, style.paint("dim", `↓ ${cards.length - end} more`)));
-  }
-  return { lines, targets, visibleCount };
+  const body = buildScrollBody({
+    window: { start, end, total: allRows.length, windowed },
+    markerKind: "list-compact",
+    lineOffset,
+    renderLine: (content) => pendingBodyRow(style, content),
+    renderMarker: (content) => pendingBodyRow(style, style.paint("dim", content)),
+    renderSeparator: () => pendingBodyRow(style, pendingCardDivider(style)),
+    renderRow: (index) => {
+      const row = allRows[index];
+      if (row === undefined) return { lines: [] };
+      return { lines: row.lines, targetKey: row.card.key };
+    },
+  });
+  return {
+    lines: body.lines,
+    targets: body.targets.map((target) => ({ line: target.line, cardKey: target.key })),
+    visibleCount: end - start,
+  };
 }
 
 interface PendingListFrameState {
@@ -545,72 +552,27 @@ function buildPendingListFrame(state: PendingListFrameState): PendingListFrameRe
       columnWidths,
     }),
   }));
-  const totalLines = allRows.reduce((sum, row) => sum + row.lines.length, 0);
-  let start = 0;
-  let end = cards.length;
-  let nextListScrollStart = listScrollStart;
-  let nextCenterCursor = centerCursor;
-  if (allRows.length > 0) {
-    const windowedBySize = totalLines > budget;
-    if (windowedBySize) {
-      const cursorIndex = Math.max(
-        0,
-        cards.findIndex((card) => card.key === cursorKey),
-      );
-      const buildEnd = (from: number): number => {
-        let used = 0;
-        let index = from;
-        while (index < allRows.length) {
-          const row = allRows[index];
-          if (row === undefined) break;
-          if (used + row.lines.length > budget) break;
-          used += row.lines.length;
-          index += 1;
-        }
-        return index;
-      };
-      if (manualScroll) {
-        start = Math.max(0, Math.min(listScrollStart, cards.length - 1));
-        end = buildEnd(start);
-        if (end <= start) end = Math.min(cards.length, start + 1);
-      } else {
-        if (centerCursor) {
-          let candidate = cursorIndex;
-          let used = allRows[cursorIndex]?.lines.length ?? 0;
-          const half = Math.ceil(budget / 2);
-          while (candidate > 0) {
-            const previous = allRows[candidate - 1];
-            if (previous === undefined) break;
-            if (used + previous.lines.length > budget) break;
-            used += previous.lines.length;
-            candidate -= 1;
-            if (used >= half) break;
-          }
-          start = candidate;
-          end = buildEnd(start);
-          if (!(cursorIndex >= start && cursorIndex < end)) {
-            start = cursorIndex;
-            end = buildEnd(start);
-          }
-          nextCenterCursor = false;
-        } else {
-          start = Math.max(0, Math.min(listScrollStart, cards.length - 1));
-          end = buildEnd(start);
-          if (!(cursorIndex >= start && cursorIndex < end)) {
-            start = cursorIndex;
-            end = buildEnd(start);
-          }
-        }
-        nextListScrollStart = start;
-      }
-    }
-  }
   const currentIndex = Math.max(
     0,
     cards.findIndex((card) => card.key === cursorKey),
   );
-  const windowed = cards.length > 0 && totalLines > budget && (start > 0 || end < cards.length);
-  const position = windowed && cards.length > 0 ? `${currentIndex + 1}/${cards.length}` : undefined;
+  let nextListScrollStart = listScrollStart;
+  let nextCenterCursor = centerCursor;
+  const window = resolveListWindow({
+    rows: { count: allRows.length, heightOf: (index) => allRows[index]?.lines.length ?? 1 },
+    budget,
+    focusIndex: currentIndex,
+    scrollStart: listScrollStart,
+    policy: manualScroll ? "manual" : centerCursor ? "center" : "top",
+  });
+  if (allRows.length > 0 && window.overBudget) {
+    if (!manualScroll) {
+      nextListScrollStart = window.start;
+      if (centerCursor) nextCenterCursor = false;
+    }
+  }
+  const position =
+    window.windowed && cards.length > 0 ? `${currentIndex + 1}/${cards.length}` : undefined;
   const header = buildPendingListHeader({
     allCards,
     displayState,
@@ -624,9 +586,9 @@ function buildPendingListFrame(state: PendingListFrameState): PendingListFrameRe
     cards,
     allCards,
     allRows,
-    start,
-    end,
-    windowed,
+    start: window.start,
+    end: window.end,
+    windowed: window.windowed,
     lineOffset: header.length,
     style,
   });
@@ -674,30 +636,6 @@ function buildPendingDetailHeader(state: PendingDetailHeaderState): LineBlock {
   return lines;
 }
 
-interface PendingDetailBodyState {
-  readonly detailLines: readonly string[];
-  readonly start: number;
-  readonly end: number;
-  readonly windowed: boolean;
-  readonly total: number;
-  readonly style: PendingFrameStyle;
-}
-
-function buildPendingDetailBody(state: PendingDetailBodyState): LineBlock {
-  const { detailLines, start, end, windowed, total, style } = state;
-  const lines: string[] = [];
-  if (windowed && start > 0) {
-    lines.push(pendingBodyRow(style, style.paint("dim", `↑ ${start} lines above`)));
-  }
-  for (let index = start; index < end; index += 1) {
-    lines.push(pendingBodyRow(style, detailLines[index] ?? ""));
-  }
-  if (windowed && end < total) {
-    lines.push(pendingBodyRow(style, style.paint("dim", `↓ ${total - end} lines below`)));
-  }
-  return lines;
-}
-
 interface PendingDetailFrameState {
   readonly card: Card;
   readonly display: CardDisplay;
@@ -730,32 +668,27 @@ function buildPendingDetailFrame(state: PendingDetailFrameState): PendingDetailF
     terminalRows,
     style,
   } = state;
-  const total = detailLines.length;
   const budget = contentBudget({
     terminalRows,
     requestedRows: detailRows,
     fixedRows: filterLines.length + statusLines.length + hintLines.length + 4,
     minRows: 2,
   });
-  const windowed = total > budget;
-  const visible = Math.min(total, budget);
-  const maxScroll = Math.max(0, total - visible);
-  const clampedScroll = Math.max(0, Math.min(detailScroll, maxScroll));
-  const start = clampedScroll;
-  const end = Math.min(total, start + visible);
-  const position = windowed ? `${start + 1}–${end}/${total}` : undefined;
+  const window = resolveDetailWindow({ total: detailLines.length, budget, scroll: detailScroll });
+  const position = window.windowed
+    ? `${window.start + 1}–${window.end}/${window.total}`
+    : undefined;
   const header = buildPendingDetailHeader({ card, display, position, filterLines, style });
-  const body = buildPendingDetailBody({
-    detailLines,
-    start,
-    end,
-    windowed,
-    total,
-    style,
+  const body = buildScrollBody({
+    window,
+    markerKind: "detail",
+    renderLine: (content) => pendingBodyRow(style, content),
+    renderMarker: (content) => pendingBodyRow(style, style.paint("dim", content)),
+    renderRow: (index) => ({ lines: [detailLines[index] ?? ""] }),
   });
   const lines = assembleSections({
     header,
-    body,
+    body: body.lines,
     status: statusLines.map((line) => pendingBodyRow(style, line)),
     hints: hintLines.map((line) => pendingBodyRow(style, line)),
     footer: [pendingBottomBorder(style)],
@@ -768,8 +701,8 @@ function buildPendingDetailFrame(state: PendingDetailFrameState): PendingDetailF
       renderHint: (line) => pendingBodyRow(style, line),
       renderBottom: () => pendingBottomBorder(style),
     }),
-    detailScroll: clampedScroll,
-    visible,
+    detailScroll: window.scroll,
+    visible: window.visible,
   };
 }
 
@@ -1476,9 +1409,7 @@ export class PendingPanel implements Component {
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
     const total = this.detailLinesFor(card, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-    const max = Math.max(0, total - visible);
-    const bounded = Math.max(-MAX_DETAIL_SCROLL_STEP, Math.min(MAX_DETAIL_SCROLL_STEP, delta));
-    const next = Math.max(0, Math.min(this.detailScrollValue + bounded, max));
+    const next = applyDetailScroll(this.detailScrollValue, total, visible, delta);
     if (next !== this.detailScrollValue) {
       this.detailScrollValue = next;
       this.requestRender();
@@ -1491,8 +1422,7 @@ export class PendingPanel implements Component {
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
     const total = this.detailLinesFor(card, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-    const max = Math.max(0, total - visible);
-    const next = Math.max(0, Math.min(position, max));
+    const next = applyDetailScrollTo(total, visible, position);
     if (next !== this.detailScrollValue) {
       this.detailScrollValue = next;
       this.requestRender();
