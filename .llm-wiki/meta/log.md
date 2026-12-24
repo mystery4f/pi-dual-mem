@@ -311,3 +311,6 @@
 ## [2026-12-23T15:57:42.918Z] observe
 - slug: "obs-2026-12-23-issue-93-merged-instruction-file-duplicate-gate-profile-admi", title: "Issue #93 merged: instruction-file duplicate gate, profile admission, profile path injection", relevance: "medium"
 
+## [2026-12-24T03:43:50.912Z] observe
+- slug: "obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c", title: "dual-mem show renders injected prompt via shared injection code", relevance: "high"
+

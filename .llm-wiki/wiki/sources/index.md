@@ -85,6 +85,7 @@
 - [Observation: Profile injection renders full persona document (ADR-0071)](obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071.md)
 - [Observation: Profile memory library implemented, user-profile category removed](obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem.md)
 - [Observation: user-persona 画像文档改为白话短摘要（注入 206 字符）](obs-2026-12-23-user-persona-%E7%94%BB%E5%83%8F%E6%96%87%E6%A1%A3%E6%94%B9%E4%B8%BA%E7%99%BD%E8%AF%9D%E7%9F%AD%E6%91%98%E8%A6%81-%E6%B3%A8%E5%85%A5-206-%E5%AD%97%E7%AC%A6.md)
+- [Observation: dual-mem show renders injected prompt via shared injection code](obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [pi-better /better helper subprocess pattern](pi-better-helper-process-pattern.md)
 - [pi core builds custom section tags itself; no tag attributes](pi-core-section-tags-no-attributes.md)

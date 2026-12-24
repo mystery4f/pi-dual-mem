@@ -87,6 +87,7 @@
 - [[sources/obs-2026-12-23-profile-injection-renders-full-persona-document-adr-0071]] — Observation: Profile injection renders full persona document (ADR-0071) *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem]] — Observation: Profile memory library implemented, user-profile category removed *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符]] — Observation: user-persona 画像文档改为白话短摘要（注入 206 字符） *(created: 2026-12-23)*
+- [[sources/obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c]] — Observation: dual-mem show renders injected prompt via shared injection code *(created: 2026-12-24)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-core-section-tags-no-attributes]] — pi core builds custom section tags itself; no tag attributes *(created: 2026-12-23)*
@@ -111,4 +112,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-23T15:57:42.940Z* | *Total pages: 102*
+*Last updated: 2026-12-24T03:43:50.942Z* | *Total pages: 103*
