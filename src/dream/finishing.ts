@@ -1,0 +1,182 @@
+/**
+ * Dream finishing tool: validate staged bundles, persist pending bundles,
+ * directly apply the profile document bundle and record the final report.
+ *
+ * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
+ */
+import type { ToolExecutionResult } from "@earendil-works/pi-durable";
+import type { BundleOperationInput, ProposalBundle } from "../bundle-store.js";
+import { DREAM_MAX_REPORT_CHARS } from "../dream-prompt.js";
+import { PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
+import {
+  documentedProposalFailure,
+  findProposalBundleConflict,
+  proposalBundleConflictReason,
+  proposalServiceError,
+} from "./proposal-checks.js";
+import type { DreamToolRunState } from "./tool-state.js";
+import {
+  DreamToolboxGroup,
+  isErrorBox,
+  PROPOSAL_TOOL_OPTIONS,
+  parseWorkModeComplaints,
+  requireRawArg,
+  textResult,
+} from "./tool-support.js";
+
+export class DreamFinishingTools extends DreamToolboxGroup {
+  finishDream(
+    state: DreamToolRunState,
+    args: Record<string, unknown>,
+  ): Promise<ToolExecutionResult> {
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
+      const run = state;
+      const input = this.input;
+      if (run.finished !== undefined) {
+        return textResult(
+          "Dream already finished in this run; the final report and staged bundles were already recorded.",
+          true,
+        );
+      }
+      const service = this.context.proposals;
+      if (service === undefined) return proposalServiceError();
+      const reportArg = requireRawArg(args.report, "report");
+      if (isErrorBox(reportArg)) return textResult(reportArg.error, true);
+      const report = reportArg.trim();
+      if (report === "") return textResult("report must be non-empty.", true);
+      if (report.length > DREAM_MAX_REPORT_CHARS) {
+        return textResult(`report must be <=${DREAM_MAX_REPORT_CHARS} characters.`, true);
+      }
+      const complaintsArg = parseWorkModeComplaints(args.workModeComplaints);
+      if (isErrorBox(complaintsArg)) return textResult(complaintsArg.error, true);
+      const workModeComplaints = complaintsArg;
+      const failures: string[] = [];
+      for (const key of run.groupOrder) {
+        const group = run.groups.get(key);
+        if (group === undefined) continue;
+        const validation = await service.validate({
+          summary: group.summary,
+          ...(group.reason === undefined ? {} : { reason: group.reason }),
+          operations: group.operations,
+        });
+        if (!validation.ok) {
+          failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
+          continue;
+        }
+        const documentedFailure = await documentedProposalFailure(
+          input,
+          validation.value.operations,
+          {
+            mode: "report",
+            key,
+          },
+        );
+        if (documentedFailure !== undefined) {
+          failures.push(documentedFailure);
+          continue;
+        }
+        const conflict = findProposalBundleConflict(
+          input,
+          group.summary,
+          validation.value.operations,
+        );
+        if (conflict !== undefined) {
+          failures.push(`[E_STALE] bundle "${key}": ${proposalBundleConflictReason(conflict)}.`);
+        }
+      }
+      if (failures.length > 0) {
+        return textResult(
+          `Cannot finish dream: proposal validation failed; no new bundles were saved.\n${failures.join("\n")}`,
+          true,
+        );
+      }
+      const bundles: ProposalBundle[] = [];
+      const appliedDirect: Array<{ summary: string; operationCount: number }> = [];
+      for (const key of [...run.groupOrder]) {
+        const group = run.groups.get(key);
+        if (group === undefined) continue;
+        if (isProfileDocumentAutoApplyBundle(group.operations) && service.apply !== undefined) {
+          const applied = await service.apply({
+            summary: group.summary,
+            ...(group.reason === undefined ? {} : { reason: group.reason }),
+            operations: group.operations,
+          });
+          if (!applied.ok) {
+            return textResult(
+              `Could not apply profile document bundle "${key}" [${applied.code}]: ${applied.message}`,
+              true,
+            );
+          }
+          appliedDirect.push({ summary: group.summary, operationCount: group.operations.length });
+          continue;
+        }
+        const saved = await service.create({
+          summary: group.summary,
+          ...(group.reason === undefined ? {} : { reason: group.reason }),
+          operations: group.operations,
+        });
+        if (!saved.ok) {
+          const partial =
+            bundles.length === 0
+              ? ""
+              : ` ${bundles.length} earlier bundle(s) were already saved as pending: ${bundles.map((bundle) => bundle.id).join(", ")}.`;
+          return textResult(
+            `Could not save pending bundle "${key}" [${saved.code}]: ${saved.message}${partial}`,
+            true,
+          );
+        }
+        bundles.push(saved.value);
+      }
+      run.groups.clear();
+      run.groupOrder.splice(0, run.groupOrder.length);
+      run.finished = { report, bundles, workModeComplaints };
+      const bundleLines =
+        bundles.length === 0 && appliedDirect.length === 0
+          ? ["No proposal bundles were staged."]
+          : bundles.map(
+              (bundle) =>
+                `- ${bundle.id}: ${bundle.summary} (${bundle.operations.length} operation(s))`,
+            );
+      const appliedLines = appliedDirect.map(
+        (entry) => `- ${entry.summary} (${entry.operationCount} operation(s))`,
+      );
+      const closingLine =
+        appliedDirect.length === 0
+          ? "These bundles stay pending until the user confirms them; nothing was applied."
+          : bundles.length === 0
+            ? "The profile document bundle was applied directly; nothing is waiting for review."
+            : "The profile document bundle was applied directly; the other bundles stay pending until the user confirms them.";
+      return textResult(
+        [
+          `Dream finished. Final report recorded (${report.length} characters).`,
+          ...(workModeComplaints.length === 0
+            ? []
+            : [`Work-mode complaints recorded (${workModeComplaints.length}).`]),
+          `Pending proposal bundles (${bundles.length}):`,
+          ...bundleLines,
+          ...(appliedDirect.length === 0
+            ? []
+            : ["Applied directly (profile document):", ...appliedLines]),
+          closingLine,
+        ].join("\n"),
+        false,
+        { terminate: true },
+      );
+    });
+  }
+}
+
+/** A profile-only bundle whose single upsert is the persona document applies directly (ADR-0070). */
+function isProfileDocumentAutoApplyBundle(operations: readonly BundleOperationInput[]): boolean {
+  if (operations.length === 0) return false;
+  let upserts = 0;
+  for (const operation of operations) {
+    if (operation.action !== "upsert" && operation.action !== "delete") return false;
+    if (operation.scope !== "profile") return false;
+    if (operation.action === "upsert") {
+      upserts += 1;
+      if (operation.name.trim() !== PROFILE_DOCUMENT_NAME) return false;
+    }
+  }
+  return upserts === 1;
+}

@@ -1,19 +1,16 @@
 /**
  * Thin pi registration adapter for the dream toolbox: tool schemas and
  * execute handlers only. Investigation, proposal, validation and finishing
- * behavior lives in dream-toolbox.ts.
+ * behavior lives in src/dream/.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import { Type } from "typebox";
+import type { DreamToolRunState, DreamToolState } from "./dream/tool-state.js";
+import { resolveDreamToolInvocation } from "./dream/tool-state.js";
+import { DreamToolbox } from "./dream/toolbox.js";
 import { DREAM_PROPOSAL_TOOL_NAMES, DREAM_TOOL_NAMES } from "./dream-prompt.js";
-import {
-  DreamToolbox,
-  type DreamToolRunState,
-  type DreamToolState,
-  resolveDreamToolInvocation,
-} from "./dream-toolbox.js";
 
 const UNAVAILABLE_DREAM_TOOL_MESSAGE = "Dream tools are unavailable outside an active dream run.";
 

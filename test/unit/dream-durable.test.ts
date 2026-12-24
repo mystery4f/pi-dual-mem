@@ -9,6 +9,7 @@ import type {
   BundleProposalInput,
   ProposalBundle,
 } from "../../src/bundle-store.js";
+import type { DreamToolState } from "../../src/dream/tool-state.js";
 import {
   DREAM_DURABLE_UNAVAILABLE_MESSAGE,
   DREAM_MAX_TOOL_TURNS,
@@ -32,7 +33,6 @@ import {
 } from "../../src/dream-prompt.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
 import type { DreamProgress } from "../../src/dream-run.js";
-import type { DreamToolState } from "../../src/dream-toolbox.js";
 import { createDreamToolExtension } from "../../src/dream-tools.js";
 import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
 import { dreamDurableRoot, loadDreamViewProject } from "../../src/dream-view.js";

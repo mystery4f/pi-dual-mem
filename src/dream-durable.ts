@@ -18,6 +18,13 @@ import type {
 } from "@earendil-works/pi-durable";
 import type { DreamModelConfig } from "./config.js";
 import {
+  beginDreamToolRun,
+  computeDreamToolResultBudget,
+  type DreamToolState,
+  getFinishedDreamResult,
+  getStagedDreamProposalKeys,
+} from "./dream/tool-state.js";
+import {
   buildDreamHandoff,
   type DreamCheckpoint,
   type DreamCheckpointStore,
@@ -40,13 +47,6 @@ import {
   type DreamProgressRecord,
   throwIfDreamAborted,
 } from "./dream-run.js";
-import {
-  beginDreamToolRun,
-  computeDreamToolResultBudget,
-  type DreamToolState,
-  getFinishedDreamResult,
-  getStagedDreamProposalKeys,
-} from "./dream-toolbox.js";
 import type { createDreamToolExtension } from "./dream-tools.js";
 import {
   assertDreamPromptFitsContext,
