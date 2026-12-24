@@ -9,19 +9,39 @@ import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, sep } from "node:path";
+import {
+  CAPTURE_TOOL_ERROR_LIMIT,
+  CAPTURE_TOOL_TARGET_LIMIT,
+  type CaptureAppendInput,
+  type CaptureAppendResult,
+  type CaptureProject,
+  type CaptureTool,
+  captureOneLine,
+  sanitizeCaptureToolField,
+} from "./capture-observation.js";
 import { DEFAULT_CANDIDATE_SUMMARY_WINDOW, DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import { acquireOwnerLock, atomicWrite } from "./file-lock.js";
-import {
-  encodeProjectKey,
-  type ProjectKeyOptions,
-  resolveProjectIdentity,
-  resolveProjectKey,
-} from "./project-key.js";
-import { redactSecrets, sanitizeCaptureText } from "./quarantine.js";
+import { encodeProjectKey } from "./project-key.js";
+import { sanitizeCaptureText } from "./quarantine.js";
+
+export type {
+  CaptureAppendInput,
+  CaptureAppendResult,
+  CaptureProject,
+  CaptureTool,
+} from "./capture-observation.js";
+export {
+  CAPTURE_TOOL_ERROR_LIMIT,
+  CAPTURE_TOOL_TARGET_LIMIT,
+  captureToolError,
+  captureToolPath,
+  captureToolTarget,
+  clearCaptureProjectCache,
+  resolveCaptureProject,
+} from "./capture-observation.js";
 
 export const CAPTURE_WINDOW = DEFAULT_CAPTURE_WINDOW;
 export const CANDIDATE_SUMMARY_WINDOW = DEFAULT_CANDIDATE_SUMMARY_WINDOW;
-export const CAPTURE_TOOL_TARGET_LIMIT = 240;
 export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;
 export const CAPTURE_DEDUPE_WINDOW_MS = 10_000;
 export const CAPTURE_LOCK_STALE_MS = 600_000;
@@ -149,18 +169,6 @@ function throwIfAborted(signal?: AbortSignal): void {
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
-/**
- * One tool observation. New records carry `path` and/or `error`; `target` is the
- * pre-ADR-0034 field and stays readable on legacy records only.
- */
-export interface CaptureTool {
-  readonly name: string;
-  readonly outcome: "ok" | "failed";
-  readonly path?: string;
-  readonly error?: string;
-  readonly target?: string;
-}
-
 export interface CaptureRecord {
   readonly v: 1;
   readonly id: string;
@@ -175,151 +183,9 @@ export interface CaptureRecord {
   readonly tool?: CaptureTool;
 }
 
-export interface CaptureProject {
-  readonly projectKey: string;
-  readonly root: string;
-  readonly cwd: string;
-}
-
-export type CaptureAppendInput =
-  | { readonly kind: "user"; readonly text: string }
-  | { readonly kind: "tool"; readonly tool: CaptureTool }
-  | {
-      readonly kind: "assistant";
-      readonly text?: string;
-      readonly thinking?: string;
-    };
-
-export type CaptureAppendResult =
-  | { readonly ok: true; readonly id: string }
-  | {
-      readonly ok: false;
-      readonly reason: "empty" | "duplicate" | "injection" | "limit" | "error";
-      readonly rule?: string;
-      readonly message?: string;
-    };
-
-const identityCache = new Map<string, Promise<{ root: string; derivedKey: string }>>();
-
-/** Resolve the active project bucket for a cwd with config overrides. */
-export async function resolveCaptureProject(
-  cwd: string,
-  options: ProjectKeyOptions = {},
-): Promise<CaptureProject> {
-  let pending = identityCache.get(cwd);
-  if (pending === undefined) {
-    pending = resolveProjectIdentity(cwd).then((identity) => ({
-      root: identity.root,
-      derivedKey: identity.key,
-    }));
-    identityCache.set(cwd, pending);
-  }
-  const identity = await pending;
-  return {
-    projectKey: resolveProjectKey(identity.derivedKey, options),
-    root: identity.root,
-    cwd,
-  };
-}
-
-/** Clear cached git identities; tests and cwd switches use this. */
-export function clearCaptureProjectCache(): void {
-  identityCache.clear();
-}
-
 function timestampId(): string {
   const stamp = new Date().toISOString().replace(/[-:.]/g, "");
   return `${stamp}-${randomBytes(4).toString("hex")}`;
-}
-
-function oneLine(value: string): string {
-  return value.replace(/\s+/g, " ").trim();
-}
-
-/** Explicit path keys, in priority order; every other argument key is ignored. */
-const TOOL_PATH_KEYS = ["file_path", "path", "notebook_path", "filePath"] as const;
-
-export const CAPTURE_TOOL_ERROR_LIMIT = 400;
-
-/** Single-line, secret-redacted text capped at `limit` characters (ellipsis included). */
-function boundedOneLine(value: string, limit: number): string {
-  const redacted = oneLine(redactSecrets(value));
-  return redacted.length > limit ? `${redacted.slice(0, limit - 3)}...` : redacted;
-}
-
-/** Sanitize an optional tool field the same way as paths: one redacted line, capped. */
-function sanitizeToolField(value: string | undefined, limit: number): string | undefined {
-  if (value === undefined) return undefined;
-  const sanitized = boundedOneLine(value, limit);
-  return sanitized === "" ? undefined : sanitized;
-}
-
-/**
- * Extract the first non-empty explicit path from tool args, trimmed to one
- * redacted line capped at the 240-character tool limit. Commands, patterns,
- * queries, URLs and other argument values are never returned.
- */
-export function captureToolPath(args: unknown): string | undefined {
-  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
-  const record = args as Record<string, unknown>;
-  for (const key of TOOL_PATH_KEYS) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim() !== "") {
-      const path = boundedOneLine(value, CAPTURE_TOOL_TARGET_LIMIT);
-      if (path !== "") return path;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Read a legacy tool target from tool args (pre-ADR-0034 records). Kept so old
- * callers and tests still describe the historical shape; new capture never
- * writes it.
- */
-export function captureToolTarget(args: unknown): string | undefined {
-  if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;
-  const record = args as Record<string, unknown>;
-  for (const key of [
-    ...TOOL_PATH_KEYS,
-    "command",
-    "pattern",
-    "query",
-    "url",
-    "uri",
-    "target",
-    "name",
-  ]) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim() !== "") {
-      return boundedOneLine(value, CAPTURE_TOOL_TARGET_LIMIT);
-    }
-  }
-  return undefined;
-}
-
-/** Best-effort one-line error excerpt from a failed tool result, capped at 400 characters. */
-export function captureToolError(result: unknown): string | undefined {
-  const text = toolResultText(result);
-  if (text === undefined) return undefined;
-  const excerpt = boundedOneLine(text, CAPTURE_TOOL_ERROR_LIMIT);
-  return excerpt === "" ? undefined : excerpt;
-}
-
-/** Join the text content of a tool result; images and structured details are ignored. */
-function toolResultText(result: unknown): string | undefined {
-  if (typeof result === "string") return result;
-  if (result === null || typeof result !== "object") return undefined;
-  const content = (result as { content?: unknown }).content;
-  if (!Array.isArray(content)) return undefined;
-  const parts: string[] = [];
-  for (const block of content) {
-    if (block === null || typeof block !== "object") continue;
-    const entry = block as Record<string, unknown>;
-    if (entry.type === "text" && typeof entry.text === "string") parts.push(entry.text);
-  }
-  if (parts.length === 0) return undefined;
-  return parts.join("\n");
 }
 
 function isNonEmptyString(value: unknown): value is string {
@@ -468,15 +334,15 @@ export class CaptureStore {
         ...(thinking === undefined ? {} : { thinking }),
       };
     } else {
-      const toolName = oneLine(input.tool.name);
+      const toolName = captureOneLine(input.tool.name);
       if (toolName === "") return { ok: false, reason: "empty" };
-      const path = sanitizeToolField(input.tool.path, CAPTURE_TOOL_TARGET_LIMIT);
-      const error = sanitizeToolField(input.tool.error, CAPTURE_TOOL_ERROR_LIMIT);
+      const path = sanitizeCaptureToolField(input.tool.path, CAPTURE_TOOL_TARGET_LIMIT);
+      const error = sanitizeCaptureToolField(input.tool.error, CAPTURE_TOOL_ERROR_LIMIT);
       // Legacy `target` is accepted on append for compatibility but never
       // written beside the new fields.
       const legacyTarget =
         path === undefined && error === undefined
-          ? sanitizeToolField(input.tool.target, CAPTURE_TOOL_TARGET_LIMIT)
+          ? sanitizeCaptureToolField(input.tool.target, CAPTURE_TOOL_TARGET_LIMIT)
           : undefined;
       const key = `tool\n${toolName}\n${input.tool.outcome}\n${path ?? ""}\n${error ?? ""}\n${legacyTarget ?? ""}`;
       if (this.dedupe(sessionId, key)) return { ok: false, reason: "duplicate" };
