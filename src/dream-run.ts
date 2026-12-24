@@ -7,7 +7,6 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
@@ -20,36 +19,29 @@ import {
   DEFAULT_CURATE_MAX_PENDING,
   type DualMemConfig,
 } from "./config.js";
-import { findUnsafeContent } from "./content-safety.js";
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
-import {
-  DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS,
-  DREAM_ROUND_REQUEST_MAX_CHARS,
-  type DreamCheckpoint,
-  type DreamCheckpointStore,
-  type DreamJournalRun,
-  type DreamJournalStore,
-  type DreamJournalSuccess,
-  normalizeDreamJournal,
-  truncateJournalText,
-} from "./dream-journal.js";
+import { admitDreamProposals, locationLabel } from "./dream-admission.js";
+import type { DreamCheckpoint, DreamCheckpointStore, DreamJournalStore } from "./dream-journal.js";
 import {
   computeDeterministicFindings,
-  type DreamDeterministicFindings,
   type DreamDomainSnapshot,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
-  type DreamSteerOutcome,
   formatDreamNotice,
-  renderDreamFindings,
   summarizeDreamReport,
 } from "./dream-prompt.js";
+import {
+  buildDreamReportFile,
+  buildDreamRunReport,
+  createDreamRunRecorder,
+  type DreamRunReport,
+  publishDreamReport,
+} from "./dream-run-recorder.js";
 import type {
   DreamDeleteProposal,
   DreamExecutorResult,
   DreamExecutorStage,
   DreamLastRunSnapshot,
-  DreamProposal,
   DreamRunInput,
   DreamUpsertProposal,
 } from "./dream-validation.js";
@@ -57,7 +49,6 @@ import { EntryStore } from "./entry-store.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   formatPendingBacklogWarningForCount,
-  type PendingSummary,
   type PendingToolResult,
   PendingWriteStaleError,
   type PendingWrites,
@@ -68,13 +59,8 @@ import {
   type ProvenanceReadState,
   type ProvenanceStore,
 } from "./provenance.js";
-import {
-  candidateSignature,
-  type ProvisionalCandidate,
-  type ProvisionalCandidateProposal,
-  ProvisionalStore,
-} from "./provisional-store.js";
-import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
+import { candidateSignature, ProvisionalStore } from "./provisional-store.js";
+import { QuarantineStore } from "./quarantine.js";
 import { type RejectionFeedback, ReviewMigrationError, ReviewStore } from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import { type UsageEntry, type UsageStore, usageKey } from "./usage.js";
@@ -191,26 +177,7 @@ export interface DreamCandidateOptions {
   readonly usage?: UsageStore;
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
 }
-export interface DreamRunReport {
-  readonly ok: boolean;
-  readonly cancelled?: boolean;
-  readonly lockContention?: boolean;
-  readonly reportPath?: string;
-  readonly queued: number;
-  readonly quarantined: number;
-  readonly skipped: number;
-  readonly duplicates?: number;
-  readonly refusedCollision?: number;
-  readonly totalCaptures?: number;
-  readonly scanned?: number;
-  readonly outsideWindow?: number;
-  readonly consumed?: number;
-  readonly remaining?: number;
-  readonly unreadable?: number;
-  readonly warnings: readonly string[];
-  readonly error?: string;
-  readonly workModeComplaints?: readonly string[];
-}
+export type { DreamRunReport } from "./dream-run-recorder.js";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -232,26 +199,6 @@ export function throwIfDreamAborted(signal?: AbortSignal): void {
 
 function libraryLabel(location: MemoryLocation): string {
   return location;
-}
-
-function locationLabel(location: MemoryLocation): string {
-  return location === "global" || location === "self" || location === "profile"
-    ? location
-    : `domain ${location}`;
-}
-
-function proposalLocation(proposal: DreamProposal): MemoryLocation {
-  if (proposal.scope === "global") return "global";
-  if (proposal.scope === "profile") return "profile";
-  return proposal.domain ?? "self";
-}
-
-function proposalDescription(proposal: DreamProposal, location: MemoryLocation): string {
-  const label = locationLabel(location);
-  if (proposal.action === "upsert") {
-    return `dream upsert ${label} (${proposal.category}): ${proposal.name}`;
-  }
-  return `dream delete ${label}: ${proposal.name}`;
 }
 
 async function performDreamUpsert(
@@ -505,64 +452,6 @@ async function readDreamLibraries(
   return libraries;
 }
 
-function buildReportFile(input: {
-  timestamp: string;
-  modelLabel: string;
-  projectKey: string;
-  t0Summary: string;
-  candidateSummary: string;
-  pendingSummary: PendingSummary;
-  maxPending: number;
-  backlogWarning?: string;
-  libraries: readonly DreamLibrarySnapshot[];
-  findings: DreamDeterministicFindings;
-  report: string;
-  notes: readonly string[];
-  workModeComplaints?: readonly string[];
-}): string {
-  const lines: string[] = [];
-  lines.push(`# Dream report — ${input.timestamp}`);
-  lines.push("");
-  lines.push(`- Generated: ${input.timestamp}`);
-  lines.push(`- Model: ${input.modelLabel}`);
-  lines.push(`- Project: ${input.projectKey}`);
-  lines.push(`- t0: ${input.t0Summary}`);
-  lines.push(`- candidates: ${input.candidateSummary}`);
-  lines.push(
-    `- pending: ${input.pendingSummary.total} / ${input.maxPending} (shared ${input.pendingSummary.shared} · local ${input.pendingSummary.local})`,
-  );
-  if (input.backlogWarning !== undefined) lines.push(`- warning: ${input.backlogWarning}`);
-  lines.push(
-    `- Libraries scanned: ${input.libraries.map((library) => `${library.label} (${library.entries.length} entries)`).join(", ") || "(none)"}`,
-  );
-  lines.push("");
-  lines.push("## Deterministic findings");
-  lines.push("");
-  const findingLines = renderDreamFindings(input.findings);
-  lines.push(...(findingLines.length > 0 ? findingLines : ["- (none)"]));
-  lines.push("");
-  lines.push("## Model report");
-  lines.push("");
-  lines.push(input.report);
-  lines.push("");
-  if (input.workModeComplaints !== undefined && input.workModeComplaints.length > 0) {
-    lines.push("## Work mode complaints");
-    lines.push("");
-    for (const complaint of input.workModeComplaints) lines.push(`- ${complaint}`);
-    lines.push("");
-  }
-  lines.push("## Candidates");
-  lines.push("");
-  lines.push(...(input.notes.length > 0 ? input.notes.map((note) => `- ${note}`) : ["- (none)"]));
-  lines.push("");
-  lines.push("Candidates are proposals only; review them in /dual-mem pending.");
-  lines.push(
-    "Merges are not atomic across entries: a merged upsert and its delete candidates confirm separately.",
-  );
-  lines.push("");
-  return lines.join("\n");
-}
-
 export async function executeProvisionalCandidate(
   projectKey: string,
   candidateId: string,
@@ -690,10 +579,12 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     // Lock contention is not a skipped run: another session owns the project
     // lock, so leave the shared active state untouched for readers to show.
     notify(`[pi-dual-mem] ${warning}`, "info");
-    return {
-      ...emptyDreamReport(warning),
+    return buildDreamRunReport({
+      ok: false,
       ...(lock.contended === true ? { lockContention: true } : {}),
-    };
+      warnings: [warning],
+      error: warning,
+    });
   }
   const heldLock = lock;
   const initialActiveSignatures = new Set(
@@ -717,70 +608,19 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       if (runtime.journalStore !== undefined) journalStore = runtime.journalStore;
       if (runtime.progressRecord !== undefined) progressRecord = runtime.progressRecord;
     }
-    const existingJournalEntry =
-      journalStore === undefined
-        ? undefined
-        : await journalStore.load(options.projectKey).catch(() => undefined);
-    const normalizedJournalEntry =
-      existingJournalEntry === undefined
-        ? undefined
-        : normalizeDreamJournal(existingJournalEntry, options.projectKey);
-    const carriedRequest =
-      options.request === undefined ? normalizedJournalEntry?.pendingRequest : undefined;
-    const roundRequest = options.request ?? carriedRequest;
-    let consumedCarriedRequest = false;
-    let runSteers: readonly DreamSteerOutcome[] = [];
+    const recorder = await createDreamRunRecorder({
+      projectKey: options.projectKey,
+      modelLabel: options.modelLabel,
+      notify,
+      ...(journalStore === undefined ? {} : { journalStore }),
+      ...(options.request === undefined ? {} : { request: options.request }),
+    });
+    const roundRequest = recorder.roundRequest;
     if (checkpointStore === undefined) {
       throw new Error(
         "Dream requires an opened durable runtime or an explicit checkpoint store; the local checkpoint fallback was removed.",
       );
     }
-
-    const writeJournal = async (
-      run: DreamJournalRun,
-      success?: DreamJournalSuccess,
-    ): Promise<string | undefined> => {
-      if (journalStore === undefined) return undefined;
-      const placedSteers = runSteers.filter((steer) => steer.placed).map((steer) => steer.text);
-      const unplacedSteers = runSteers.filter((steer) => !steer.placed).map((steer) => steer.text);
-      const recordedRun: DreamJournalRun = {
-        ...run,
-        ...(roundRequest === undefined ? {} : { request: roundRequest }),
-        ...(run.steers === undefined && placedSteers.length > 0 ? { steers: placedSteers } : {}),
-      };
-      try {
-        const existing = await journalStore.load(options.projectKey).catch(() => undefined);
-        const normalizedExisting =
-          existing === undefined ? undefined : normalizeDreamJournal(existing, options.projectKey);
-        const pendingParts: string[] = [];
-        if (normalizedExisting?.pendingRequest !== undefined && !consumedCarriedRequest) {
-          pendingParts.push(normalizedExisting.pendingRequest);
-        }
-        pendingParts.push(...unplacedSteers);
-        const pendingRequest =
-          pendingParts.length === 0
-            ? undefined
-            : truncateJournalText(pendingParts.join("\n"), DREAM_ROUND_REQUEST_MAX_CHARS);
-        const entry = normalizeDreamJournal(
-          {
-            version: 1,
-            projectKey: options.projectKey,
-            updatedAt: run.at,
-            lastRun: recordedRun,
-            lastSuccess: success ?? normalizedExisting?.lastSuccess,
-            ...(pendingRequest === undefined ? {} : { pendingRequest }),
-          },
-          options.projectKey,
-        );
-        if (entry === undefined) throw new Error("journal entry is invalid");
-        await journalStore.save(options.projectKey, entry);
-        return undefined;
-      } catch (error) {
-        const warning = `Dream journal could not be saved: ${errorMessage(error)}`;
-        notify(`[pi-dual-mem] ${warning}`, "warning");
-        return warning;
-      }
-    };
     reportProgress({ outcome: "running", stage: "scanning" });
     let checkpoint = await checkpointStore.load(options.projectKey);
     let recoveredArchive = false;
@@ -802,17 +642,18 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         const warning = `Dream recovery could not archive ${flushed.failed.length} pending record(s); next run will retry.`;
         reportProgress({ outcome: "failed", error: warning });
         notify(`[pi-dual-mem] ${warning}`, "warning");
-        const journalWarning = await writeJournal({
+        const journalWarning = await recorder.writeJournal({
           at: new Date().toISOString(),
           outcome: "failed",
           model: options.modelLabel,
           rounds: checkpoint.rounds,
           error: warning,
         });
-        const report = emptyDreamReport(warning);
-        return journalWarning === undefined
-          ? report
-          : { ...report, warnings: [...report.warnings, journalWarning] };
+        return buildDreamRunReport({
+          ok: false,
+          warnings: journalWarning === undefined ? [warning] : [warning, journalWarning],
+          error: warning,
+        });
       }
       recoveredArchive = true;
     }
@@ -836,7 +677,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         skipped: 0,
       });
       notify(`[pi-dual-mem] ${message}`, "info");
-      const journalWarning = await writeJournal({
+      const journalWarning = await recorder.writeJournal({
         at: new Date().toISOString(),
         outcome: "completed",
         model: options.modelLabel,
@@ -849,13 +690,13 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         quarantined: 0,
         skipped: 0,
       });
-      return {
+      return buildDreamRunReport({
         ok: true,
         queued: 0,
-        quarantined: 0,
-        skipped: 0,
         duplicates: 0,
         refusedCollision: 0,
+        quarantined: 0,
+        skipped: 0,
         totalCaptures: snapshot.total,
         scanned: 0,
         outsideWindow: snapshot.outsideWindow,
@@ -863,7 +704,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         remaining: 0,
         unreadable: snapshot.unreadable,
         warnings: journalWarning === undefined ? [message] : [message, journalWarning],
-      };
+      });
     }
     const history = await captureStore.readHistory(options.projectKey, signal);
     throwIfDreamAborted(signal);
@@ -953,9 +794,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     };
     try {
       result = await executor.run(input, onStage, signal);
-      runSteers = result.steers ?? [];
-      if (options.request === undefined && carriedRequest !== undefined)
-        consumedCarriedRequest = true;
+      recorder.recordExecutorResult(result.steers);
       throwIfDreamAborted(signal);
     } catch (error) {
       if (isAbortError(error)) throw error;
@@ -969,7 +808,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         error: warning,
       });
       notify(`[pi-dual-mem] ${warning}`, "warning");
-      const journalWarning = await writeJournal({
+      const journalWarning = await recorder.writeJournal({
         at: new Date().toISOString(),
         outcome: "failed",
         model: options.modelLabel,
@@ -983,43 +822,34 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         skipped: 0,
         error: warning,
       });
-      return {
+      return buildDreamRunReport({
         ok: false,
-        queued: 0,
-        quarantined: 0,
-        skipped: 0,
         totalCaptures: snapshot.total,
         scanned: snapshot.records.length,
         outsideWindow: snapshot.outsideWindow,
         unreadable: snapshot.unreadable,
         warnings: journalWarning === undefined ? [warning] : [warning, journalWarning],
         error: warning,
-      };
+      });
     }
 
     await assertWritable();
-    const notes: string[] = [];
+    const baseNotes: string[] = [];
     if (options.previousError !== undefined) {
-      notes.push(`Previous scheduled dream failed: ${options.previousError}`);
+      baseNotes.push(`Previous scheduled dream failed: ${options.previousError}`);
     }
-    if (options.extraNotes !== undefined) notes.push(...options.extraNotes);
+    if (options.extraNotes !== undefined) baseNotes.push(...options.extraNotes);
     for (const bundle of result.proposalBundles ?? []) {
       if (bundle.status !== "pending") {
-        notes.push(
+        baseNotes.push(
           `proposal bundle ${bundle.id} was not staged as pending (status ${bundle.status}): ${bundle.summary}`,
         );
         continue;
       }
-      notes.push(
+      baseNotes.push(
         `proposal bundle ${bundle.id} staged as pending (${bundle.operations.length} operations): ${bundle.summary}`,
       );
     }
-    const warnings: string[] = [];
-    let queued = 0;
-    let quarantined = 0;
-    let skipped = 0;
-    let duplicates = 0;
-    let refusedCollision = 0;
     const maxPending = config.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
     reportProgress({
       outcome: "running",
@@ -1027,174 +857,41 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       total: snapshot.total,
       scanned: snapshot.records.length,
       outsideWindow: snapshot.outsideWindow,
-      queued,
-      duplicates,
-      refusedCollision,
-      quarantined,
-      skipped,
+      queued: 0,
+      duplicates: 0,
+      refusedCollision: 0,
+      quarantined: 0,
+      skipped: 0,
     });
     await assertWritable();
     const activeCandidates = await provisionalStore.listActive(options.projectKey);
-    const activeBySignature = new Map<string, ProvisionalCandidate>();
-    for (const candidate of activeCandidates) {
-      activeBySignature.set(candidateSignature(candidate), candidate);
-    }
-    const recentRejectedBySignature = new Map<string, RejectionFeedback>();
-    for (const rejection of recentRejections) {
-      recentRejectedBySignature.set(rejection.signature, rejection);
-    }
-    const seenKeys = new Set<string>();
-    for (const [index, proposal] of result.proposals.entries()) {
-      await assertWritable();
-      const label = `candidate ${index + 1}`;
-      const location = proposalLocation(proposal);
-      const description = proposalDescription(proposal, location);
-      const signature = candidateSignature({
-        action: proposal.action,
-        scope: proposal.scope,
-        ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
-        name: proposal.name,
-      });
-      if (seenKeys.has(signature)) {
-        duplicates += 1;
-        notes.push(
-          label +
-            " duplicate: same signature appeared earlier in this response (" +
-            description +
-            ")",
-        );
-        continue;
-      }
-      seenKeys.add(signature);
-      const priorRejection = recentRejectedBySignature.get(signature);
-      if (priorRejection !== undefined) {
-        refusedCollision += 1;
-        notes.push(
-          `${label} ${priorRejection.outcome === "refused" ? "refused-collision" : "rejected-collision"}: ${description} matches ${priorRejection.outcome} ${priorRejection.id}`,
-        );
-        continue;
-      }
-      const scanText =
-        proposal.action === "upsert"
-          ? [proposal.name, proposal.description, proposal.content, proposal.reason ?? ""].join(
-              "\n",
-            )
-          : [proposal.name, proposal.reason ?? ""].join("\n");
-      const finding = scanTextForQuarantine(scanText);
-      if (finding !== undefined) {
-        const quarantine = options.quarantine ?? new QuarantineStore(config.dataDir);
-        await assertWritable();
-        const stored = await quarantine.record({ source: "model", finding });
-        quarantined += 1;
-        if (stored.ok) {
-          notes.push(`${label} quarantined as ${stored.value.id} (${finding.rule})`);
-        } else {
-          notes.push(
-            `${label} rejected (${finding.rule}); quarantine write failed: ${stored.message}`,
-          );
-        }
-        warnings.push(`${label} quarantined (${finding.rule})`);
-        continue;
-      }
-      if (proposal.action === "upsert") {
-        const unsafe =
-          findUnsafeContent("name", proposal.name) ??
-          findUnsafeContent("description", proposal.description) ??
-          findUnsafeContent("content", proposal.content);
-        if (unsafe !== undefined) {
-          skipped += 1;
-          const message = `${label} skipped: ${unsafe}`;
-          warnings.push(message);
-          notes.push(message);
-          continue;
-        }
-      }
-      const existing = activeBySignature.get(signature);
-      if (existing?.status === "refused") {
-        refusedCollision += 1;
-        notes.push(`${label} refused-collision: ${description} matches refused ${existing.id}`);
-        continue;
-      }
-      if (existing?.status === "pending") {
-        duplicates += 1;
-        notes.push(`${label} duplicate: already pending as ${existing.id} (${description})`);
-        continue;
-      }
-      if (existing === undefined && initialActiveSignatures.has(signature)) {
-        skipped += 1;
-        notes.push(
-          `${label} skipped: candidate was resolved during this dream run (${description})`,
-        );
-        continue;
-      }
-      const resolved = await options.domainStores.resolve(ctx, location);
-      if (!resolved.ok) {
-        skipped += 1;
-        notes.push(`${label} skipped: ${resolved.message}`);
-        continue;
-      }
-      const proposalRecord: ProvisionalCandidateProposal =
-        proposal.action === "upsert"
-          ? {
-              action: "upsert",
-              scope: proposal.scope,
-              ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
-              category: proposal.category,
-              name: proposal.name,
-              description: proposal.description,
-              content: proposal.content,
-              ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
-            }
-          : {
-              action: "delete",
-              scope: proposal.scope,
-              ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
-              name: proposal.name,
-              description,
-              ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
-            };
-      let saved: ProvisionalCandidate;
-      try {
-        await assertWritable();
-        saved = await provisionalStore.save(options.projectKey, proposalRecord, {
-          total: snapshot.total,
-          scanned: snapshot.records.length,
-          outsideWindow: snapshot.outsideWindow,
-        });
-      } catch (error) {
-        skipped += 1;
-        const warning = `${label} skipped: provisional candidate could not be saved: ${errorMessage(error)}`;
-        warnings.push(warning);
-        notes.push(warning);
-        continue;
-      }
-      if (saved.status === "refused") {
-        refusedCollision += 1;
-        notes.push(`${label} refused-collision: ${description} matches refused ${saved.id}`);
-        continue;
-      }
-      options.pendingWrites.add({
-        id: saved.id,
-        createdAt: saved.createdAt,
-        scope: proposal.scope,
-        operation: proposal.action,
-        origin: "shared",
-        description,
-        source: "dream",
-        ...(proposal.reason === undefined ? {} : { evidence: proposal.reason }),
-        provenance: "model",
-        proposalOnly: true,
-        execute: () =>
-          executeProvisionalCandidate(options.projectKey, saved.id, options, provisionalStore),
-        onReject: async () => {
-          const refused = await provisionalStore.markRefused(options.projectKey, saved.id);
-          if (refused === undefined) throw new PendingWriteStaleError(saved.id);
-          await options.onChanged?.(ctx).catch(() => undefined);
-        },
-      });
-      queued += 1;
-      notes.push(`${label} queued as ${saved.id}: ${description}`);
-    }
+    const admission = await admitDreamProposals({
+      projectKey: options.projectKey,
+      proposals: result.proposals,
+      activeCandidates,
+      recentRejections,
+      initialActiveSignatures,
+      resolveLocation: (location) => options.domainStores.resolve(ctx, location),
+      provisionalStore,
+      pendingWrites: options.pendingWrites,
+      quarantine: options.quarantine ?? new QuarantineStore(config.dataDir),
+      scan: {
+        total: snapshot.total,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+      },
+      executeCandidate: (candidateId) =>
+        executeProvisionalCandidate(options.projectKey, candidateId, options, provisionalStore),
+      rejectCandidate: async (candidateId) => {
+        const refused = await provisionalStore.markRefused(options.projectKey, candidateId);
+        if (refused === undefined) throw new PendingWriteStaleError(candidateId);
+        await options.onChanged?.(ctx).catch(() => undefined);
+      },
+      beforeWrite: assertWritable,
+    });
+    const notes = [...baseNotes, ...admission.notes];
+    const warnings = [...admission.warnings];
+    const { queued, duplicates, refusedCollision, quarantined, skipped } = admission;
 
     const timestamp = new Date().toISOString();
     const scanIds = snapshot.records.map((record) => record.id);
@@ -1246,7 +943,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     const backlogWarning = formatPendingBacklogWarningForCount(pendingSummary.total, maxPending);
     if (backlogWarning !== undefined) warnings.push(backlogWarning);
     const workModeComplaints = result.workModeComplaints ?? [];
-    const reportText = buildReportFile({
+    const reportText = buildDreamReportFile({
       timestamp,
       modelLabel: options.modelLabel,
       projectKey: options.projectKey,
@@ -1261,21 +958,15 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       workModeComplaints,
       notes,
     });
-    const reportDir = join(config.dataDir, "dreams");
-    const reportPath = join(reportDir, `${timestamp.replace(/[:.]/g, "-")}.md`);
     await assertWritable();
+    let reportPath: string;
     try {
-      await mkdir(reportDir, { recursive: true });
-      const tempPath = `${reportPath}.tmp-${process.pid}-${Date.now()}`;
-      try {
-        throwIfDreamAborted(signal);
-        await writeFile(tempPath, reportText, "utf8");
-        throwIfDreamAborted(signal);
-        await rename(tempPath, reportPath);
-      } catch (error) {
-        await rm(tempPath, { force: true }).catch(() => undefined);
-        throw error;
-      }
+      reportPath = await publishDreamReport({
+        dataDir: config.dataDir,
+        timestamp,
+        reportText,
+        ...(signal === undefined ? {} : { signal }),
+      });
     } catch (error) {
       if (isAbortError(error)) throw error;
       const warning = `Dream report could not be written: ${errorMessage(error)}`;
@@ -1293,7 +984,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       });
       warnings.push(warning);
       notify(`[pi-dual-mem] ${warning}`, "warning");
-      const journalWarning = await writeJournal({
+      const journalWarning = await recorder.writeJournal({
         at: new Date().toISOString(),
         outcome: "failed",
         model: options.modelLabel,
@@ -1308,7 +999,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         error: warning,
       });
       if (journalWarning !== undefined) warnings.push(journalWarning);
-      return {
+      return buildDreamRunReport({
         ok: false,
         queued,
         quarantined,
@@ -1321,7 +1012,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         unreadable: snapshot.unreadable,
         warnings,
         error: warning,
-      };
+      });
     }
     const nextCheckpoint: DreamCheckpoint = {
       ...checkpoint,
@@ -1357,35 +1048,22 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       refusedCollision,
       quarantined,
       skipped,
-      steers: runSteers,
+      steers: recorder.steers,
       workModeComplaints,
       reportSummary: summarizeDreamReport(result.report),
     });
-    const journalWarning = await writeJournal(
-      {
-        at: timestamp,
-        outcome: "completed",
-        model: options.modelLabel,
-        rounds: checkpoint.rounds,
-        scanned: snapshot.records.length,
-        outsideWindow: snapshot.outsideWindow,
-        queued,
-        duplicates,
-        refusedCollision,
-        quarantined,
-        skipped,
-      },
-      {
-        at: timestamp,
-        rounds: checkpoint.rounds,
-        reportExcerpt: truncateJournalText(
-          result.report.trim(),
-          DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS,
-        ),
-        scanned: snapshot.records.length,
-        queued,
-      },
-    );
+    const journalWarning = await recorder.writeCompletedJournal({
+      at: timestamp,
+      rounds: checkpoint.rounds,
+      scanned: snapshot.records.length,
+      outsideWindow: snapshot.outsideWindow,
+      queued,
+      duplicates,
+      refusedCollision,
+      quarantined,
+      skipped,
+      report: result.report,
+    });
     if (journalWarning !== undefined) warnings.push(journalWarning);
     if (workModeComplaints.length > 0) {
       try {
@@ -1419,7 +1097,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped,
     });
     notify(message, quarantined > 0 ? "warning" : "info");
-    return {
+    return buildDreamRunReport({
       ok: true,
       reportPath,
       queued,
@@ -1435,13 +1113,18 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       unreadable: snapshot.unreadable,
       warnings,
       ...(workModeComplaints.length === 0 ? {} : { workModeComplaints }),
-    };
+    });
   } catch (error) {
     if (!isAbortError(error)) throw error;
     const warning = "Dream cancelled.";
     reportProgress({ outcome: "skipped", error: warning });
     notify(`[pi-dual-mem] ${warning}`, "info");
-    return { ...emptyDreamReport(warning), cancelled: true };
+    return buildDreamRunReport({
+      ok: false,
+      cancelled: true,
+      warnings: [warning],
+      error: warning,
+    });
   } finally {
     if (runtime?.close !== undefined) {
       try {
@@ -1452,15 +1135,4 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     }
     await lock.release().catch(() => undefined);
   }
-}
-
-function emptyDreamReport(warning: string): DreamRunReport {
-  return {
-    ok: false,
-    queued: 0,
-    quarantined: 0,
-    skipped: 0,
-    warnings: [warning],
-    error: warning,
-  };
 }
