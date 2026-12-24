@@ -9,6 +9,7 @@
 import { findUnsafeContent } from "./content-safety.js";
 import type { MemoryLocation } from "./domain-stores.js";
 import type { DreamProposal } from "./dream-validation.js";
+import { describeLocation } from "./entry-write.js";
 import type { PendingToolResult } from "./pending.js";
 import {
   candidateSignature,
@@ -98,12 +99,6 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export function locationLabel(location: MemoryLocation): string {
-  return location === "global" || location === "self" || location === "profile"
-    ? location
-    : `domain ${location}`;
-}
-
 export function proposalLocation(proposal: DreamProposal): MemoryLocation {
   if (proposal.scope === "global") return "global";
   if (proposal.scope === "profile") return "profile";
@@ -111,7 +106,7 @@ export function proposalLocation(proposal: DreamProposal): MemoryLocation {
 }
 
 export function proposalDescription(proposal: DreamProposal, location: MemoryLocation): string {
-  const label = locationLabel(location);
+  const label = describeLocation(location);
   if (proposal.action === "upsert") {
     return `dream upsert ${label} (${proposal.category}): ${proposal.name}`;
   }

@@ -6,7 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type ChangeLog, changeOriginFor } from "./changes.js";
+import type { ChangeLog } from "./changes.js";
 import {
   DEFAULT_CURATE_HEURISTICS,
   DEFAULT_CURATE_MAX_PENDING,
@@ -21,6 +21,7 @@ import {
 } from "./entry-file.js";
 import type { EntryStore } from "./entry-store.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
+import { describeLocation, upsertEntry } from "./entry-write.js";
 import { foldToSingleLine, type MemoryCategory } from "./memory.js";
 import type { PendingToolResult, PendingWrites } from "./pending.js";
 import type { ProvenanceStore } from "./provenance.js";
@@ -355,14 +356,6 @@ export function findReplaceableEntries<
   });
 }
 
-function locationLabel(location: MemoryLocation): string {
-  return location === "global"
-    ? "global"
-    : location === "self"
-      ? "domain self"
-      : `domain ${location}`;
-}
-
 export interface RunCurationOptions {
   readonly ctx: ExtensionContext;
   readonly prompt: string;
@@ -380,95 +373,47 @@ export interface RunCurationResult {
   readonly message?: CurateMessage;
 }
 
-function performCandidateWrite(
+async function performCandidateWrite(
   store: EntryStore,
   location: MemoryLocation,
   proposal: CurateProposal,
   options: RunCurationOptions,
 ): Promise<PendingToolResult> {
-  const label = locationLabel(location);
-  return (async () => {
-    try {
-      const result = await store.upsert({
+  const outcome = await upsertEntry(store, location, proposal, {
+    ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+    ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
+    source: "curate-heuristic",
+    onChanged: async () => {
+      await options.onChanged?.(options.ctx);
+    },
+  });
+  if (!outcome.ok) {
+    return {
+      content: [{ type: "text", text: outcome.message }],
+      details: {
+        ok: false,
+        location,
+        category: proposal.category,
         name: proposal.name,
-        description: proposal.description,
-        type: proposal.category,
-        body: proposal.content,
-      });
-      if (!result.ok) {
-        const text = `Not saved in ${label} (${proposal.category}). ${result.message}`;
-        return {
-          content: [{ type: "text", text }],
-          details: {
-            ok: false,
-            location,
-            category: proposal.category,
-            name: proposal.name,
-            message: result.message,
-          },
-          isError: true,
-        };
-      }
-      await options.provenance?.record(
-        { dir: store.dir, name: result.value.entry.name },
-        "manual",
-        "curate-heuristic",
-      );
-      let logNote = "";
-      if (result.value.action !== "unchanged" && options.changeLog !== undefined) {
-        try {
-          await options.changeLog.append({
-            ...changeOriginFor(location),
-            operation: "upsert",
-            oldContent: result.value.previous?.body ?? null,
-            newContent: result.value.entry.body,
-            oldCategory: result.value.previous?.type ?? null,
-            newCategory: result.value.entry.type,
-            name: result.value.entry.name,
-            oldDescription: result.value.previous?.description ?? null,
-            newDescription: result.value.entry.description ?? null,
-            storePath: store.dir,
-          });
-        } catch {
-          logNote = " The change log could not be written.";
-        }
-      }
-      const actionWord =
-        result.value.action === "unchanged"
-          ? "Unchanged"
-          : result.value.action === "added"
-            ? "Saved"
-            : "Updated";
-      const message = `${actionWord} in ${label} (${proposal.category}). Index usage ${result.value.indexUsage} / ${store.indexLimit} characters. This change takes effect in a new session or after compaction.${logNote}`;
-      await options.onChanged?.(options.ctx).catch(() => {});
-      return {
-        content: [{ type: "text", text: message }],
-        details: {
-          ok: true,
-          location,
-          category: proposal.category,
-          name: result.value.entry.name,
-          action: result.value.action,
-          message,
-          content: result.value.entry.body,
-          usage: result.value.indexUsage,
-        },
-      };
-    } catch (error) {
-      const message = `Unexpected error while saving memory: ${String(error)}`;
-      return {
-        content: [{ type: "text", text: message }],
-        details: {
-          ok: false,
-          location,
-          category: proposal.category,
-          name: proposal.name,
-          message,
-        },
-        isError: true,
-      };
-    }
-  })();
+        message: outcome.message,
+        ...(outcome.candidates === undefined ? {} : { candidates: [...outcome.candidates] }),
+      },
+      isError: true,
+    };
+  }
+  return {
+    content: [{ type: "text", text: outcome.message }],
+    details: {
+      ok: true,
+      location,
+      category: proposal.category,
+      name: outcome.entry.name,
+      action: outcome.action,
+      message: outcome.message,
+      content: outcome.entry.body,
+      usage: outcome.indexUsage,
+    },
+  };
 }
 
 export async function runHeuristicCuration(
@@ -510,7 +455,7 @@ export async function runHeuristicCuration(
   if (!resolved.ok) return {};
   const store = resolved.value.store;
   const state = await store.read();
-  const label = locationLabel(location);
+  const label = describeLocation(location);
 
   const replaceable = findReplaceableEntries(state.entries, proposal);
   if (replaceable.length > 0) {

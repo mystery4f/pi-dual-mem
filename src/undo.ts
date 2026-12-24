@@ -11,6 +11,7 @@ import type { ChangeLog, ChangeRecord } from "./changes.js";
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import { moveEntryBetween } from "./entry-move.js";
 import type { EntryStore } from "./entry-store.js";
+import { describeLocation } from "./entry-write.js";
 import { isMemoryCategory } from "./memory.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { MemoryFailureCode } from "./store.js";
@@ -203,11 +204,4 @@ async function belongsToThisWorkspace(
   const target = targetLocation(record);
   if (target === undefined || record.targetStorePath === undefined) return true;
   return record.targetStorePath === (await storePathFor(target));
-}
-
-function describeLocation(location: MemoryLocation): string {
-  if (location === "profile") return "profile";
-  if (location === "global") return "global";
-  if (location === "self") return "domain self";
-  return `domain ${location}`;
 }

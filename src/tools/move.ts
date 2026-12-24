@@ -12,6 +12,7 @@ import { type ChangeLog, changeOriginFor, changeTargetFor } from "../changes.js"
 import type { WritePolicyConfig } from "../config.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { moveEntryBetween } from "../entry-move.js";
+import { describeLocation } from "../entry-write.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
 import type { ProvenanceStore } from "../provenance.js";
@@ -235,16 +236,6 @@ function normalizeLocation(value: string | undefined): MemoryLocation {
 
 function cardScope(params: MoveParams): string {
   return `${normalizeLocation(params.from)}→${normalizeLocation(params.to)}`;
-}
-
-function describeLocation(location: MemoryLocation): string {
-  return location === "profile"
-    ? "profile"
-    : location === "global"
-      ? "global"
-      : location === "self"
-        ? "self"
-        : location;
 }
 
 async function performMove(
