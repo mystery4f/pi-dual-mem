@@ -18,29 +18,28 @@ import type {
 } from "@earendil-works/pi-durable";
 import type { DreamModelConfig } from "./config.js";
 import {
-  assertDreamPromptFitsContext,
   buildDreamHandoff,
+  type DreamCheckpoint,
+  type DreamCheckpointStore,
+  type DreamJournalEntry,
+  type DreamJournalStore,
+  dreamHandoffBudget,
+  normalizeCheckpoint,
+  normalizeDreamJournal,
+} from "./dream-journal.js";
+import {
   buildDreamInstructions,
   buildDreamPrompt,
   buildDreamRoundRequestBlock,
   DREAM_PROPOSAL_TOOL_NAMES,
-  type DreamCheckpoint,
-  type DreamCheckpointStore,
+  type DreamSteerOutcome,
+} from "./dream-prompt.js";
+import {
   type DreamExecutor,
-  DreamExecutorError,
-  type DreamExecutorResult,
-  type DreamExecutorStage,
-  type DreamJournalEntry,
-  type DreamJournalStore,
   type DreamProgress,
   type DreamProgressRecord,
-  type DreamRunInput,
-  type DreamSteerOutcome,
-  dreamHandoffBudget,
-  normalizeCheckpoint,
-  normalizeDreamJournal,
   throwIfDreamAborted,
-} from "./dream.js";
+} from "./dream-run.js";
 import type { createDreamToolExtension, DreamToolState } from "./dream-tools.js";
 import {
   beginDreamToolRun,
@@ -48,6 +47,13 @@ import {
   getFinishedDreamResult,
   getStagedDreamProposalKeys,
 } from "./dream-tools.js";
+import {
+  assertDreamPromptFitsContext,
+  DreamExecutorError,
+  type DreamExecutorResult,
+  type DreamExecutorStage,
+  type DreamRunInput,
+} from "./dream-validation.js";
 
 const DURABLE_MODULE = "@earendil-works/pi-durable";
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";

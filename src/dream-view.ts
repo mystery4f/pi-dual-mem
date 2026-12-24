@@ -11,7 +11,7 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { type DreamJournalEntry, normalizeDreamJournal } from "./dream.js";
+import { type DreamJournalEntry, normalizeDreamJournal } from "./dream-journal.js";
 import {
   DREAM_PROJECT_STATE_TTL_MS,
   type DreamProjectState,

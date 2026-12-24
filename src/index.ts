@@ -23,12 +23,16 @@ import { runHeuristicCuration } from "./curate.js";
 import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
-import type { DreamJournalEntry, DreamProgress, DreamRunRuntime } from "./dream.js";
-import { executeProvisionalCandidate } from "./dream.js";
 import { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
 import { DREAM_COORDINATOR_TTL_MS, DreamCoordinatorStore } from "./dream-coordinator.js";
 import type { openDurableDreamRuntime } from "./dream-durable.js";
+import type { DreamJournalEntry } from "./dream-journal.js";
 import { analyzeDreamInputs, NightlyScheduleStore } from "./dream-nightly.js";
+import {
+  type DreamProgress,
+  type DreamRunRuntime,
+  executeProvisionalCandidate,
+} from "./dream-run.js";
 import { createDreamRuntime } from "./dream-runtime.js";
 import { computeSessionEndActivityKey, SessionEndDreamStateStore } from "./dream-session-end.js";
 import {

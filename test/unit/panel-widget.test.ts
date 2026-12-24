@@ -6,7 +6,7 @@
  */
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import type { DreamProgress } from "../../src/dream.js";
+import type { DreamProgress } from "../../src/dream-run.js";
 import { PanelWidget } from "../../src/ui/panel-widget.js";
 import type { ExpandedStatus, FoldedStatus } from "../../src/ui/status-widget.js";
 import { createMouseEvent } from "../support/fake-pi.js";

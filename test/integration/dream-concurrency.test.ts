@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
-import { executeProvisionalCandidate, runDream } from "../../src/dream.js";
+import { executeProvisionalCandidate, runDream } from "../../src/dream-run.js";
 import { EntryStore } from "../../src/entry-store.js";
 import {
   PendingWriteStaleError,

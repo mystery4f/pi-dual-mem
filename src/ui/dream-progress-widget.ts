@@ -13,7 +13,7 @@ import {
   type TuiMouseEventResult,
   truncateToWidth,
 } from "@earendil-works/pi-tui";
-import type { DreamProgress, DreamProgressOutcome, DreamProgressStage } from "../dream.js";
+import type { DreamProgress, DreamProgressOutcome, DreamProgressStage } from "../dream-run.js";
 import { MUTED_COLOR, packParts, padWidgetLines } from "./status-widget.js";
 
 const ESC = String.fromCharCode(27);

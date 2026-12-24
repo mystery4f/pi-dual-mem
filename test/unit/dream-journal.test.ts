@@ -19,13 +19,13 @@ import {
   DREAM_JOURNAL_ERROR_MAX_CHARS,
   DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS,
   type DreamCheckpoint,
-  DreamExecutorError,
   type DreamJournalEntry,
   dreamHandoffBudget,
   normalizeDreamJournal,
-  runDream,
   truncateJournalText,
-} from "../../src/dream.js";
+} from "../../src/dream-journal.js";
+import { runDream } from "../../src/dream-run.js";
+import { DreamExecutorError } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
 import { WorkModeFeedbackStore } from "../../src/work-mode-feedback.js";
 import { memoryDreamCheckpointStore, memoryDreamJournalStore } from "../support/dream-runtime.js";

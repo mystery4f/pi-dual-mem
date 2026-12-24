@@ -13,14 +13,14 @@ import { BundleStore } from "../../src/bundle-store.js";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
+import type { DreamCheckpoint } from "../../src/dream-journal.js";
 import {
-  type DreamCheckpoint,
   type DreamExecutor,
   type DreamProgress,
-  type DreamRunInput,
   type DreamRunOptions,
   runDream,
-} from "../../src/dream.js";
+} from "../../src/dream-run.js";
+import type { DreamRunInput } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
 import { memoryDreamCheckpointStore, scriptedDreamExecutor } from "../support/dream-runtime.js";
 

@@ -2,7 +2,7 @@ English | [简体中文](plan-refactor-phases.zh-CN.md)
 
 # Plan: phased refactor of pi-dual-mem
 
-Status: proposal written 2026-12-23 at the user's request. Phases 1 to 4 were approved and landed the same day; phase 5 is not scheduled. A phase starts only on the user's go, and its first step is to re-check every cited line against that day's source.
+Status: proposal written 2026-12-23 at the user's request. Phases 1 to 4 were approved and landed the same day; phase 5's `src/dream.ts` split landed in ADR-0077, and the remaining splits are not scheduled. A phase starts only on the user's go, and its first step is to re-check every cited line against that day's source.
 
 Baseline: `main` at `13fec1c`. Sizes are `wc -l` on that commit: `src/` holds 66 modules and 38,852 lines; `test/` holds 112 files and 38,778 lines.
 
@@ -25,7 +25,7 @@ Baseline: `main` at `13fec1c`. Sizes are `wc -l` on that commit: `src/` holds 66
 | 7 | The leader test is copied ten times and ends two different ways | `coordinator` undefined or `!coordinator.isLeader()` at `src/index.ts:711`, `717`, `729`, `759`, `805`, `919`, `956`, `1202`, `1270` and `1303`; it throws at 805 and 919 and returns silently elsewhere | maintenance cost | 3 |
 | 8 | An open session polls shared dream state every second, leader or not | `pollSharedDreamState` at `src/index.ts:596-609`; the timer at `src/index.ts:618` uses `dreamStatePollMs ?? 1_000` | backlog C item 4 | 4 |
 | 9 | Every round rebuilds status from the libraries | `before_agent_start` (`src/index.ts:1598-1683`) calls `refreshStatus`, which calls `buildStatus` (`src/index.ts:580`, `src/index.ts:2167`). Backlog items C1 (capture counts) and C3 (embeddings) were not measured again here | backlog C items 1 to 3 | 4, after measuring |
-| 10 | Six files are over 1,600 lines | `src/dream.ts` 2,553; `src/index.ts` 2,277; `src/dream-tools.ts` 2,104; `src/commands/memory.ts` 2,002; `src/ui/pending-panel.ts` 1,639; `src/ui/config-panel.ts` 1,621. The features they carry are decided (ADR-0026 to ADR-0063) | decided cost; only the split is open | 5, deferred |
+| 10 | Six files are over 1,600 lines | `src/dream.ts` 2,553; `src/index.ts` 2,277; `src/dream-tools.ts` 2,104; `src/commands/memory.ts` 2,002; `src/ui/pending-panel.ts` 1,639; `src/ui/config-panel.ts` 1,621. The features they carry are decided (ADR-0026 to ADR-0063) | decided cost; only the split is open | 5; `src/dream.ts` split landed (ADR-0077), the rest deferred |
 
 ## Decisions this plan keeps
 
@@ -45,7 +45,7 @@ In:
 | 2 | One atomic write helper and one lock primitive; no layout change | The only findings that can lose data |
 | 3 | Entry point split into assembly, status, shared state and triggers; one leader gate | Pure refactor; makes phases 4 and 5 cheaper |
 | 4 | Poll backoff, then measured fixes for per-round reads | Idle cost |
-| 5 | Nothing scheduled; splits of the six large files | Only when another change opens the file |
+| 5 | The `src/dream.ts` split landed (ADR-0077); remaining splits of `src/dream-tools.ts`, `src/commands/memory.ts`, `src/ui/pending-panel.ts`, `src/ui/config-panel.ts` stay deferred | Only when another change opens that file |
 
 Out, with the reason:
 
@@ -60,7 +60,7 @@ Deferred, with the unlock condition:
 
 | Deferred | Unlocked when |
 | --- | --- |
-| Splits of `src/dream.ts`, `src/dream-tools.ts`, `src/commands/memory.ts`, `src/ui/pending-panel.ts`, `src/ui/config-panel.ts` | A scheduled change has to edit that file anyway |
+| Splits of `src/dream-tools.ts`, `src/commands/memory.ts`, `src/ui/pending-panel.ts`, `src/ui/config-panel.ts` (the `src/dream.ts` split landed in ADR-0077) | A scheduled change has to edit that file anyway |
 | Backlog C items 1 and 3 | The measurement in phase 4 shows the cost |
 | Fixture dedupe (backlog C item 8 speaks of 928 cases) | A script reproduces the count |
 | File watchers instead of polling | The backoff in phase 4 proves insufficient |
@@ -216,7 +216,7 @@ Phase 4 landed: `9d8aef5` (step 4.2 poll backoff, `IDLE_POLL_CAP_MS = 60_000`; i
 
 ## Phase 5 — Deferred splits
 
-Not scheduled. Finding 10 names the six files; the scope table gives the unlock condition. The first slice, when unlocked: `src/dream.ts` into prompt (`buildDreamPrompt`, `buildDreamInstructions`), run (`runDream`) and report writing; `src/commands/memory.ts` by subcommand group. Pure moves, proven as in phase 3.
+Not scheduled for the remaining files. Finding 10 names the six files; the scope table gives the unlock condition. The first slice landed: `src/dream.ts` was split into prompt (`src/dream-prompt.ts`), validation (`src/dream-validation.ts`), journal (`src/dream-journal.ts`) and run (`src/dream-run.ts`) with no compatibility barrel, recorded in [ADR-0077](adr/0077-dream-module-split.md). The next slices remain `src/dream-tools.ts`, `src/commands/memory.ts` by subcommand group, and the two UI panels. Pure moves, proven as in phase 3.
 
 ## Order
 

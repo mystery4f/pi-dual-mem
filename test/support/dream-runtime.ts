@@ -5,24 +5,26 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
+import type { DurableDreamRuntime, DurableDreamRuntimeOptions } from "../../src/dream-durable.js";
 import {
-  assertDreamPromptFitsContext,
-  buildDreamPrompt,
   type DreamCheckpoint,
   type DreamCheckpointStore,
-  type DreamExecutor,
+  type DreamJournalEntry,
+  type DreamJournalStore,
+  normalizeCheckpoint,
+  normalizeDreamJournal,
+} from "../../src/dream-journal.js";
+import { buildDreamPrompt } from "../../src/dream-prompt.js";
+import { type DreamExecutor, throwIfDreamAborted } from "../../src/dream-run.js";
+import {
+  assertDreamPromptFitsContext,
   DreamExecutorError,
   type DreamExecutorResult,
   type DreamExecutorStage,
-  type DreamJournalEntry,
-  type DreamJournalStore,
   type DreamRunInput,
-  normalizeCheckpoint,
-  normalizeDreamJournal,
-  throwIfDreamAborted,
   validateDreamResult,
-} from "../../src/dream.js";
-import type { DurableDreamRuntime, DurableDreamRuntimeOptions } from "../../src/dream-durable.js";
+} from "../../src/dream-validation.js";
 
 export type DreamComplete = (prompt: string, signal?: AbortSignal) => Promise<string> | string;
 

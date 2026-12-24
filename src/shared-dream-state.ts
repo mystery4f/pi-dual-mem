@@ -7,8 +7,8 @@
  */
 import { hostname as osHostname } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { DreamProgress } from "./dream.js";
 import type { DreamCoordinator } from "./dream-coordinator.js";
+import type { DreamProgress } from "./dream-run.js";
 import {
   DREAM_PROJECT_STATE_TTL_MS,
   DREAM_PROJECT_STATE_VERSION,

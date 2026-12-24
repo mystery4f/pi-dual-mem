@@ -10,19 +10,6 @@ import type {
   ProposalBundle,
 } from "../../src/bundle-store.js";
 import {
-  buildDreamInstructions,
-  buildDreamPrompt,
-  buildDreamRoundRequestBlock,
-  DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
-  DREAM_HANDOFF_MAX_CHARS,
-  DREAM_PROPOSAL_TOOL_NAMES,
-  type DreamCheckpoint,
-  DreamExecutorError,
-  type DreamJournalEntry,
-  type DreamProgress,
-  type DreamRunInput,
-} from "../../src/dream.js";
-import {
   DREAM_DURABLE_UNAVAILABLE_MESSAGE,
   DREAM_MAX_TOOL_TURNS,
   DurableDreamCheckpointStore,
@@ -31,8 +18,22 @@ import {
   DurableDreamUnavailableError,
   openDurableDreamRuntime as openDurableDreamRuntimeRaw,
 } from "../../src/dream-durable.js";
+import {
+  DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS,
+  DREAM_HANDOFF_MAX_CHARS,
+  type DreamCheckpoint,
+  type DreamJournalEntry,
+} from "../../src/dream-journal.js";
+import {
+  buildDreamInstructions,
+  buildDreamPrompt,
+  buildDreamRoundRequestBlock,
+  DREAM_PROPOSAL_TOOL_NAMES,
+} from "../../src/dream-prompt.js";
 import type { DreamProposalService } from "../../src/dream-proposals.js";
+import type { DreamProgress } from "../../src/dream-run.js";
 import { createDreamToolExtension, type DreamToolState } from "../../src/dream-tools.js";
+import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
 import { dreamDurableRoot, loadDreamViewProject } from "../../src/dream-view.js";
 
 const checkpoint: DreamCheckpoint = {

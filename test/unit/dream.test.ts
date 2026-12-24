@@ -17,8 +17,8 @@ import {
   formatDreamNotice,
   renderRejectionFeedbackBlock,
   summarizeDreamReport,
-  validateDreamOutput,
-} from "../../src/dream.js";
+} from "../../src/dream-prompt.js";
+import { validateDreamOutput } from "../../src/dream-validation.js";
 import { MEMORY_GUIDANCE } from "../../src/injection.js";
 import {
   PROFILE_ADMISSION_RULE,
