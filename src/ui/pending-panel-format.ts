@@ -4,12 +4,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import {
-  replaceControlCharacters,
-  stripTerminalSequences,
-  truncateToWidth,
-  visibleWidth,
-} from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import { clipWidth, oneLine as flattenOneLine, sanitizeDisplayText } from "../display-text.js";
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
 import type { PendingReviewItem, PendingReviewOperation } from "../pending-review.js";
 
@@ -25,6 +21,11 @@ export type PaintColor =
   | "borderMuted"
   | "text";
 export type Paint = (color: PaintColor, text: string) => string;
+
+/** Flatten untrusted display text to one line with terminal controls stripped. */
+export function oneLine(text: string): string {
+  return flattenOneLine(text, { sanitize: true, whitespace: "line-breaks" });
+}
 
 export type CardOperation = PendingReviewOperation;
 
@@ -70,27 +71,6 @@ export function isHistoryState(state: PendingBundleState): boolean {
   return (
     state === "applied" || state === "rejected" || state === "refused" || state === "withdrawn"
   );
-}
-
-/** Strip terminal control sequences while preserving explicit line breaks. */
-export function sanitizeDisplayText(text: string): string {
-  return text
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map((line) => replaceControlCharacters(stripTerminalSequences(line)))
-    .join("\n");
-}
-
-export function oneLine(text: string): string {
-  return sanitizeDisplayText(text)
-    .replace(/\s*\n\s*/g, " ")
-    .trim();
-}
-
-/** Clip text to a display width, marking truncation with an ellipsis. */
-export function clipCell(text: string, width: number): string {
-  const safeWidth = Math.max(1, Math.floor(width));
-  return truncateToWidth(text, safeWidth, "…", false);
 }
 
 /** Sanitize every untrusted display field of a card before rendering. */
@@ -249,7 +229,7 @@ export function fitHeaderSegments(
   while (parts.length > 1 && visibleWidth(parts.join(" · ")) > maxWidth) parts.pop();
   const first = parts[0] ?? "";
   const styled = [paint("accent", first), ...parts.slice(1)].join(" · ");
-  return clipCell(styled, maxWidth);
+  return clipWidth(styled, maxWidth);
 }
 
 export function buildMetaLine(meta: PendingMeta | undefined): string | undefined {
@@ -322,7 +302,7 @@ export function buildListRow(card: Card, display: CardDisplay, options: ListRowO
   const mark = options.checked ? paint("success", "✓") : " ";
   const badge = paint(stateBadgeColor(display.state), `[${display.state}]`);
   const titleText = focused ? bold(card.title) : card.title;
-  const line1 = clipCell(`${cursor}${mark} ${badge} ${titleText}`, width);
+  const line1 = clipWidth(`${cursor}${mark} ${badge} ${titleText}`, width);
 
   const rawDetail = display.detail === undefined ? "" : oneLine(display.detail);
   const detail = rawDetail.toLowerCase() === display.state.toLowerCase() ? "" : rawDetail;
@@ -383,11 +363,11 @@ export function buildListRow(card: Card, display: CardDisplay, options: ListRowO
   }
 
   const availableLeft = right === "" ? width : width - visibleWidth(right);
-  const clippedLeft = clipCell(left, Math.max(0, availableLeft));
+  const clippedLeft = clipWidth(left, Math.max(0, availableLeft));
   let line2 = clippedLeft;
   if (right !== "") {
     const gap = Math.max(2, width - visibleWidth(line2) - visibleWidth(right));
     line2 = `${line2}${" ".repeat(gap)}${right}`;
   }
-  return [line1, clipCell(line2, width)];
+  return [line1, clipWidth(line2, width)];
 }

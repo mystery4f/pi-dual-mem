@@ -1,11 +1,11 @@
 /**
- * Shared panel layout helpers: fixed-height content budgeting, width clipping,
- * named section assembly, and terminal-row clamping used by the config,
- * memory, and pending review panels.
+ * Shared panel layout helpers: fixed-height content budgeting, named section
+ * assembly, and terminal-row clamping used by the config, memory, and pending
+ * review panels.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { visibleWidth } from "@earendil-works/pi-tui";
 
 /** A section of rendered panel rows, in final frame order. */
 export type LineBlock = readonly string[];
@@ -32,12 +32,6 @@ export interface ContentBudgetOptions {
   readonly requestedRows: number;
   readonly fixedRows: number;
   readonly minRows: number;
-}
-
-/** Clip styled text to a display width, marking truncation with an ellipsis. */
-export function clipWidth(text: string, width: number): string {
-  const safeWidth = Math.max(1, Math.floor(width));
-  return truncateToWidth(text, safeWidth, "…", false);
 }
 
 /** Pad styled text with trailing spaces to at least the given display width. */

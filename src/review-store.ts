@@ -17,6 +17,7 @@ import {
   isProposalBundle,
   type ProposalBundle,
 } from "./bundle-store.js";
+import { oneLine as flattenOneLine } from "./display-text.js";
 import { atomicWrite } from "./file-lock.js";
 import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
@@ -191,7 +192,7 @@ function isSafeId(value: string): boolean {
 }
 
 function oneLine(value: string): string {
-  return value.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, " ").trim();
+  return flattenOneLine(value, { whitespace: "newlines" });
 }
 
 function safeField(value: string, limit: number): string {

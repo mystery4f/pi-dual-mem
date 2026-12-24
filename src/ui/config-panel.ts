@@ -11,6 +11,7 @@
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { clipWidth } from "../display-text.js";
 import { DETECTOR_OS_VALUES } from "../domain-detector.js";
 import type { MemoryResult } from "../store.js";
 import {
@@ -41,7 +42,6 @@ import {
 } from "./config-panel-model.js";
 import {
   assembleSections,
-  clipWidth,
   fixedContentHeight,
   type LineBlock,
   padToHeight,

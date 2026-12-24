@@ -5,6 +5,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { truncate as truncateText } from "./display-text.js";
+
 export const DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS = 8_192;
 export const DREAM_HANDOFF_MAX_CHARS = 2_000;
 export const DREAM_JOURNAL_ERROR_MAX_CHARS = 200;
@@ -109,10 +111,7 @@ function journalNumber(value: unknown): number | undefined {
 
 /** Deterministically shorten journal text with an ASCII ellipsis when it exceeds maxChars. */
 export function truncateJournalText(text: string, maxChars: number): string {
-  if (maxChars <= 0) return "";
-  if (text.length <= maxChars) return text;
-  if (maxChars <= 3) return text.slice(0, maxChars);
-  return `${text.slice(0, maxChars - 3)}...`;
+  return truncateText(text, maxChars, { ellipsis: "...", clipWhenNoRoom: true });
 }
 
 function normalizeJournalRun(raw: unknown): DreamJournalRun | undefined {

@@ -13,6 +13,7 @@ import type { ChangeLog } from "./changes.js";
 import { isChangeRecord } from "./changes.js";
 import { DEFAULT_CAPTURE_WINDOW, type DualMemConfig } from "./config.js";
 import { displayMemoryPath } from "./display-path.js";
+import { oneLine as flattenOneLine, truncate } from "./display-text.js";
 import { createDomainStores } from "./domain-stores.js";
 import { DREAM_COORDINATOR_TTL_MS, type DreamCoordinatorStore } from "./dream-coordinator.js";
 import type { NightlyScheduleStore } from "./dream-nightly.js";
@@ -91,8 +92,7 @@ function errorText(error: unknown): string {
 }
 
 function oneLine(text: string, limit = 160): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > limit ? `${flat.slice(0, limit - 3)}...` : flat;
+  return truncate(flattenOneLine(text, { whitespace: "collapse" }), limit, { ellipsis: "..." });
 }
 
 function sanitizeMessage(text: string, limit = 500): string {
