@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-24T06:00:11.438Z",
+  "last_updated": "2026-12-24T12:40:41.839Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1391,6 +1391,42 @@
       "created": "2026-12-24",
       "updated": "2026-12-24"
     },
+    "sources/obs-2026-12-24-pending-面板改为居中浮层并按字段分色": {
+      "type": "source",
+      "title": "Observation: pending 面板改为居中浮层并按字段分色",
+      "tags": [
+        "pi-dual-mem",
+        "pending-panel",
+        "overlay",
+        "tui",
+        "theme"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-24-pending-面板改为居中浮层并按字段分色",
+      "relevance": "medium",
+      "observed_at": "2026-12-24T12:06:10.388Z",
+      "source_context": "重做 pi-dual-mem 的 pending 面板：颜色分层、列对齐、改为居中浮层",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
+    },
+    "sources/obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤": {
+      "type": "source",
+      "title": "Observation: Syncthing 冲突副本被当成坏审核文件，列目录要过滤",
+      "tags": [
+        "pi-dual-mem",
+        "syncthing",
+        "sync-conflict",
+        "review-store",
+        "gotcha"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤",
+      "relevance": "medium",
+      "observed_at": "2026-12-24T12:12:33.646Z",
+      "source_context": "修 pending 面板满屏「Unreadable review item file(s)」红字",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
+    },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",
       "title": "Old memory plugins background tasks are in-process, not daemons",
@@ -1399,6 +1435,14 @@
       "slug": "old-memory-plugins-background-not-daemon",
       "created": "2026-12-16",
       "updated": "2026-12-16"
+    },
+    "sources/pending-overlay-full-width-solid-bg": {
+      "type": "source",
+      "title": "pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏",
+      "status": "insight",
+      "slug": "pending-overlay-full-width-solid-bg",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
     },
     "sources/pending-review-module-adr-0075": {
       "type": "source",

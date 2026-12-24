@@ -89,7 +89,10 @@
 - [[sources/obs-2026-12-23-profile-memory-library-implemented-user-profile-category-rem]] — Observation: Profile memory library implemented, user-profile category removed *(created: 2026-12-23)*
 - [[sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符]] — Observation: user-persona 画像文档改为白话短摘要（注入 206 字符） *(created: 2026-12-23)*
 - [[sources/obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c]] — Observation: dual-mem show renders injected prompt via shared injection code *(created: 2026-12-24)*
+- [[sources/obs-2026-12-24-pending-面板改为居中浮层并按字段分色]] — Observation: pending 面板改为居中浮层并按字段分色 *(created: 2026-12-24)*
+- [[sources/obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤]] — Observation: Syncthing 冲突副本被当成坏审核文件，列目录要过滤 *(created: 2026-12-24)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
+- [[sources/pending-overlay-full-width-solid-bg]] — pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏 *(created: 2026-12-24)*
 - [[sources/pending-review-module-adr-0075]] — 待确认审核模块（ADR-0075）落地 *(created: 2026-12-24)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-core-section-tags-no-attributes]] — pi core builds custom section tags itself; no tag attributes *(created: 2026-12-23)*
@@ -115,4 +118,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-24T06:00:11.438Z* | *Total pages: 106*
+*Last updated: 2026-12-24T12:40:41.839Z* | *Total pages: 109*

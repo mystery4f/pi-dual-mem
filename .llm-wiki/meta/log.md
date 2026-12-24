@@ -323,3 +323,12 @@
 ## [2026-12-24T06:00:11.386Z] retro
 - slug: "pending-review-module-adr-0075", title: "待确认审核模块（ADR-0075）落地", category: "architecture"
 
+## [2026-12-24T12:06:10.393Z] observe
+- slug: "obs-2026-12-24-pending-面板改为居中浮层并按字段分色", title: "pending 面板改为居中浮层并按字段分色", relevance: "medium"
+
+## [2026-12-24T12:12:33.649Z] observe
+- slug: "obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤", title: "Syncthing 冲突副本被当成坏审核文件，列目录要过滤", relevance: "medium"
+
+## [2026-12-24T12:40:41.807Z] retro
+- slug: "pending-overlay-full-width-solid-bg", title: "pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏", category: "uncategorized"
+
