@@ -8,8 +8,9 @@ import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DreamProgress, DreamProgressStage } from "./dream-run.js";
-import { atomicWrite, renameWithRetry } from "./file-lock.js";
+import { renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
+import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
 
@@ -226,19 +227,13 @@ function isLastState(value: unknown): value is DreamProjectLastState {
   );
 }
 
-function parseState(raw: string, projectKey: string): DreamProjectState | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
+function parseState(value: unknown, projectKey: string): DreamProjectState | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.version !== DREAM_PROJECT_STATE_VERSION || value.projectKey !== projectKey) {
     return undefined;
   }
-  if (!isRecord(parsed)) return undefined;
-  if (parsed.version !== DREAM_PROJECT_STATE_VERSION || parsed.projectKey !== projectKey) {
-    return undefined;
-  }
-  const active = isActiveState(parsed.active) ? parsed.active : undefined;
-  const last = isLastState(parsed.last) ? parsed.last : undefined;
+  const active = isActiveState(value.active) ? value.active : undefined;
+  const last = isLastState(value.last) ? value.last : undefined;
   return {
     version: DREAM_PROJECT_STATE_VERSION,
     projectKey,
@@ -267,44 +262,32 @@ export class DreamProjectStateStore {
   }
 
   async load(projectKey: string): Promise<DreamProjectState | undefined> {
-    try {
-      return parseState(await readFile(this.pathFor(projectKey), "utf8"), projectKey);
-    } catch {
-      return undefined;
-    }
+    return readSidecar(this.pathFor(projectKey), (value) => parseState(value, projectKey));
   }
 
   /** Load state by its encoded file name when the caller only knows the bucket directory. */
   async loadEncoded(encodedProjectKey: string): Promise<DreamProjectState | undefined> {
-    try {
-      const raw = await readFile(this.pathForEncoded(encodedProjectKey), "utf8");
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        return undefined;
-      }
-      if (!isRecord(parsed) || typeof parsed.projectKey !== "string") return undefined;
-      if (encodeProjectKey(parsed.projectKey) !== encodedProjectKey) return undefined;
-      return parseState(raw, parsed.projectKey);
-    } catch {
-      return undefined;
-    }
+    return readSidecar(this.pathForEncoded(encodedProjectKey), (value) => {
+      if (!isRecord(value) || typeof value.projectKey !== "string") return undefined;
+      if (encodeProjectKey(value.projectKey) !== encodedProjectKey) return undefined;
+      return parseState(value, value.projectKey);
+    });
   }
 
   async updateActive(
     projectKey: string,
     active: DreamProjectActiveState,
   ): Promise<DreamProjectState> {
-    const current = await this.load(projectKey);
-    const state: DreamProjectState = {
-      version: DREAM_PROJECT_STATE_VERSION,
-      projectKey,
-      active,
-      ...(current?.last === undefined ? {} : { last: current.last }),
-    };
-    await this.save(state);
-    return state;
+    return updateSidecar(
+      this.pathFor(projectKey),
+      (value) => parseState(value, projectKey),
+      (current) => ({
+        version: DREAM_PROJECT_STATE_VERSION,
+        projectKey,
+        active,
+        ...(current?.last === undefined ? {} : { last: current.last }),
+      }),
+    );
   }
 
   async finish(projectKey: string, last: DreamProjectLastState): Promise<DreamProjectState> {
@@ -313,7 +296,7 @@ export class DreamProjectStateStore {
       projectKey,
       last,
     };
-    await this.save(state);
+    await writeSidecar(this.pathFor(projectKey), state);
     return state;
   }
   /**
@@ -354,12 +337,8 @@ export class DreamProjectStateStore {
       projectKey,
       last,
     };
-    await this.save(state);
+    await writeSidecar(this.pathFor(projectKey), state);
     return state;
-  }
-  private async save(state: DreamProjectState): Promise<void> {
-    const path = this.pathFor(state.projectKey);
-    await atomicWrite(path, `${JSON.stringify(state, null, 2)}\n`);
   }
 }
 

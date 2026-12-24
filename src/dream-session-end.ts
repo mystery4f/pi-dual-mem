@@ -6,13 +6,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
 import type { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
-import { atomicWrite, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
+import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
 
 export const DREAM_SESSION_END_DEBOUNCE_MS = 30_000;
 export const DREAM_SESSION_END_MIN_INTERVAL_MS = 10 * 60_000;
@@ -30,6 +29,18 @@ export interface SessionEndDreamState {
 
 export interface SessionEndActivityInput {
   readonly captureIds: readonly string[];
+}
+
+function parseSessionEndState(value: unknown): SessionEndDreamState | undefined {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    (value as { version?: unknown }).version !== 2 ||
+    typeof (value as { projectKey?: unknown }).projectKey !== "string"
+  ) {
+    return undefined;
+  }
+  return value as SessionEndDreamState;
 }
 
 /** Stable key of project conversation capture IDs (tool records excluded). */
@@ -55,50 +66,18 @@ export class SessionEndDreamStateStore {
   }
 
   async load(projectKey: string): Promise<SessionEndDreamState | undefined> {
-    let raw: string;
-    try {
-      raw = await readFile(this.pathFor(projectKey), "utf8");
-    } catch {
-      return undefined;
-    }
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        (parsed as { version?: unknown }).version !== 2 ||
-        typeof (parsed as { projectKey?: unknown }).projectKey !== "string"
-      ) {
-        return undefined;
-      }
-      return parsed as SessionEndDreamState;
-    } catch {
-      return undefined;
-    }
+    return readSidecar(this.pathFor(projectKey), parseSessionEndState);
   }
 
   async save(projectKey: string, state: SessionEndDreamState): Promise<void> {
-    const path = this.pathFor(projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    await withFileLock(`${path}.lock`, () => this.writeUnlocked(path, state));
+    await writeSidecar(this.pathFor(projectKey), state);
   }
 
   async update(
     projectKey: string,
     updater: (current: SessionEndDreamState | undefined) => SessionEndDreamState,
   ): Promise<SessionEndDreamState> {
-    const path = this.pathFor(projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    return withFileLock(`${path}.lock`, async () => {
-      const current = await this.load(projectKey);
-      const next = updater(current);
-      await this.writeUnlocked(path, next);
-      return next;
-    });
-  }
-
-  private async writeUnlocked(path: string, state: SessionEndDreamState): Promise<void> {
-    await atomicWrite(path, `${JSON.stringify(state, null, 2)}\n`);
+    return updateSidecar(this.pathFor(projectKey), parseSessionEndState, updater);
   }
 }
 

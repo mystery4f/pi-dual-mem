@@ -7,13 +7,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { mkdir, readFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
 import type { DreamRerunRequestStore } from "./dream-activity.js";
-import { atomicWrite, withFileLock } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
+import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
 
 function sessionIdOf(ctx: ExtensionContext): string {
   try {
@@ -52,6 +51,21 @@ export interface NightlyScheduleState {
   readonly lastFingerprint?: string;
   readonly lastReportPath?: string;
   readonly skipped: readonly NightlySkipRecord[];
+}
+
+function parseNightlyScheduleState(value: unknown): NightlyScheduleState | undefined {
+  if (
+    typeof value !== "object" ||
+    value === null ||
+    (value as { version?: unknown }).version !== 1 ||
+    typeof (value as { projectKey?: unknown }).projectKey !== "string" ||
+    typeof (value as { nextRunAt?: unknown }).nextRunAt !== "string" ||
+    ((value as { nextRunKind?: unknown }).nextRunKind !== "nightly" &&
+      (value as { nextRunKind?: unknown }).nextRunKind !== "retry")
+  ) {
+    return undefined;
+  }
+  return value as NightlyScheduleState;
 }
 
 export interface DreamFingerprintLibrary {
@@ -353,53 +367,18 @@ export class NightlyScheduleStore {
   }
 
   async load(projectKey: string): Promise<NightlyScheduleState | undefined> {
-    let raw: string;
-    try {
-      raw = await readFile(this.pathFor(projectKey), "utf8");
-    } catch {
-      return undefined;
-    }
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        (parsed as { version?: unknown }).version !== 1 ||
-        typeof (parsed as { projectKey?: unknown }).projectKey !== "string" ||
-        typeof (parsed as { nextRunAt?: unknown }).nextRunAt !== "string" ||
-        ((parsed as { nextRunKind?: unknown }).nextRunKind !== "nightly" &&
-          (parsed as { nextRunKind?: unknown }).nextRunKind !== "retry")
-      ) {
-        return undefined;
-      }
-      return parsed as NightlyScheduleState;
-    } catch {
-      return undefined;
-    }
+    return readSidecar(this.pathFor(projectKey), parseNightlyScheduleState);
   }
 
   async save(projectKey: string, state: NightlyScheduleState): Promise<void> {
-    const path = this.pathFor(projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    await withFileLock(`${path}.lock`, () => this.writeUnlocked(path, state));
+    await writeSidecar(this.pathFor(projectKey), state);
   }
 
   async update(
     projectKey: string,
     updater: (current: NightlyScheduleState | undefined) => NightlyScheduleState,
   ): Promise<NightlyScheduleState> {
-    const path = this.pathFor(projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    return withFileLock(`${path}.lock`, async () => {
-      const current = await this.load(projectKey);
-      const next = updater(current);
-      await this.writeUnlocked(path, next);
-      return next;
-    });
-  }
-
-  private async writeUnlocked(path: string, state: NightlyScheduleState): Promise<void> {
-    await atomicWrite(path, `${JSON.stringify(state, null, 2)}\n`);
+    return updateSidecar(this.pathFor(projectKey), parseNightlyScheduleState, updater);
   }
 }
 
