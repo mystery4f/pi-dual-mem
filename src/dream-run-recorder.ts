@@ -6,6 +6,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { join } from "node:path";
 import {
   DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS,
@@ -22,6 +23,7 @@ import {
   type DreamSteerOutcome,
   renderDreamFindings,
 } from "./dream-prompt.js";
+import { errorMessage } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
 import type { PendingSummary } from "./pending.js";
 
@@ -209,10 +211,6 @@ export interface DreamRunRecorder {
   recordExecutorResult(steers?: readonly DreamSteerOutcome[]): void;
   writeJournal(run: DreamJournalRun, success?: DreamJournalSuccess): Promise<string | undefined>;
   writeCompletedJournal(input: DreamCompletedJournalInput): Promise<string | undefined>;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**

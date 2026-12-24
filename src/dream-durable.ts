@@ -5,6 +5,7 @@
  * error when it is missing, but there is no in-process fallback: opening the
  * runtime must succeed or the dream run fails closed.
  */
+
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type {
   AgentChange,
@@ -45,6 +46,7 @@ import {
   type DreamExecutorStage,
   type DreamRunInput,
 } from "./dream-validation.js";
+import { errorText } from "./errors.js";
 
 const DURABLE_MODULE = "@earendil-works/pi-durable";
 const JSONL_MODULE = "@earendil-works/pi-durable/storage/jsonl/node";
@@ -120,10 +122,6 @@ type DreamRuntimeDoc = {
   /** Last dream progress written by this run, read by the dream-view panel. */
   progress?: Record<string, string | number>;
 };
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function defaultLoader(specifier: string): Promise<unknown> {
   return import(specifier);

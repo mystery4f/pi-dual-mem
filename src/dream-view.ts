@@ -8,6 +8,7 @@
  * metadata is projected for every session alongside the durable transcript.
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -18,6 +19,7 @@ import {
   DreamProjectStateStore,
   projectStateProgress,
 } from "./dream-state.js";
+import { errorText } from "./errors.js";
 import { formatDate } from "./format-date.js";
 import { encodeProjectKey } from "./project-key.js";
 
@@ -333,10 +335,6 @@ interface ChordContextModuleLike {
 
 function defaultLoader(specifier: string): Promise<unknown> {
   return import(specifier);
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

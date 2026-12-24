@@ -6,6 +6,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
   type Component,
@@ -17,6 +18,7 @@ import {
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT } from "../config.js";
 import type { MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, indexDetail } from "../entry-file.js";
+import { errorMessage } from "../errors.js";
 import { formatDate } from "../format-date.js";
 import type { ProvenanceLevel } from "../provenance.js";
 import { provenanceLabel } from "../provenance.js";
@@ -102,10 +104,6 @@ function clampInt(value: number, min: number, max: number): number {
   const floored = Math.floor(value);
   if (!Number.isFinite(floored)) return min;
   return Math.max(min, Math.min(max, floored));
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function rowKeyFor(location: MemoryLocation, name: string): string {

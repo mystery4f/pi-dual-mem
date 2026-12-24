@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -48,6 +49,7 @@ import {
   type EntryUpsertInput,
   normalizeEntryFields,
 } from "./entry-store.js";
+import { errorCode, errorText } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
 import { isMemoryCategory } from "./memory.js";
 import {
@@ -142,16 +144,6 @@ class BundleApplyError extends Error {
     this.name = "BundleApplyError";
     this.failure = memoryFailure;
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
 }
 
 function storeFor(options: {
