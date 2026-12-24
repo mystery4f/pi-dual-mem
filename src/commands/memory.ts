@@ -1306,6 +1306,7 @@ async function showPendingPanel(
         theme,
         keybindings,
         pendingReview,
+        overlay: true,
         getTerminalRows: () => {
           const rows = (tui as unknown as { terminal?: { rows?: number } } | undefined)?.terminal
             ?.rows;
@@ -1332,9 +1333,9 @@ async function showPendingPanel(
     {
       overlay: true,
       overlayOptions: {
-        width: "92%",
-        minWidth: 60,
-        maxHeight: "85%",
+        width: "100%",
+        margin: 1,
+        maxHeight: "90%",
         anchor: "center",
       },
     },

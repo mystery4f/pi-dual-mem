@@ -55,6 +55,10 @@ function makeAnsiTheme(options: { missing?: readonly string[] } = {}): Theme {
       return `\u001b[${code}m${text}\u001b[0m`;
     },
     bold: (text: string) => `\u001b[1m${text}\u001b[0m`,
+    bg: (color: string, text: string) => {
+      if (color !== "selectedBg") throw new Error(`Unexpected bg token: ${color}`);
+      return `\u001b[44m${text}\u001b[0m`;
+    },
   } as unknown as Theme;
 }
 
@@ -281,6 +285,53 @@ describe("PendingPanel colour roles and column alignment", () => {
     const raw = themed.render(120).join("\n");
     expect(raw).toContain(`${ESC}[94m[domain]${ESC}[0m`);
     expect(raw).toContain(`${ESC}[93m${ESC}[1mupsert${ESC}[0m${ESC}[0m`);
+  });
+
+  it("draws a divider between stacked cards and none after the last one", () => {
+    const { panel } = makePanel({
+      items: [
+        item("a1", "第一条", { operation: { scope: "self", action: "upsert" } }),
+        item("a2", "第二条", { operation: { scope: "self", action: "upsert" } }),
+        item("a3", "第三条", { operation: { scope: "self", action: "upsert" } }),
+      ],
+    });
+    const lines = plainLines(panel, 120);
+    const isDivider = (line: string) => /^│\s*─{3,}\s*│$/.test(line);
+    const indexes = lines
+      .map((line, index) => (isDivider(line) ? index : -1))
+      .filter((i) => i >= 0);
+    // one divider per gap between three cards; none before the first card or after the last one
+    expect(indexes).toHaveLength(2);
+    for (const index of indexes) {
+      expect(lines[index - 1]).toContain("upsert");
+      expect(lines[index + 1]).toMatch(/^│\s+\[pending\]/);
+    }
+  });
+
+  it("paints a solid background on every row only when mounted as an overlay", () => {
+    const items = [item("a1", "底色测试", { operation: { scope: "global", action: "upsert" } })];
+
+    const overlay = new PendingPanel({
+      theme: makeAnsiTheme(),
+      keybindings,
+      pendingReview: {
+        reconcile: async () => {},
+        refresh: async () => {},
+        listItems: () => items,
+        meta: () => undefined,
+        summary: () => ({ total: 1, shared: 0, local: 1 }),
+        confirm: async () => ({ ok: true, message: "ok" }),
+        reject: async () => ({ ok: true, message: "ok" }),
+      },
+      done: () => {},
+      overlay: true,
+    });
+    for (const line of overlay.render(80)) {
+      // Every row starts from a clean foreground so the previous row's colour cannot leak in.
+      expect(line.startsWith(`${ESC}[44m${ESC}[39m`)).toBe(true);
+      expect(line.endsWith(`${ESC}[0m`)).toBe(true);
+    }
+    expect(makePanel({ items }).panel.render(80).join("\n")).not.toContain(`${ESC}[44m`);
   });
 
   it("renders empty-operation unreadable items without crashing and colours banners", async () => {

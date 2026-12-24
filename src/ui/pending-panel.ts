@@ -41,6 +41,8 @@ import {
   stateBadgeColor,
 } from "./pending-panel-format.js";
 
+const ESC = "\u001b";
+
 export interface PendingPanelKeybindings {
   matches(data: string, binding: string): boolean;
 }
@@ -71,6 +73,8 @@ export interface PendingPanelOptions {
   readonly getTerminalRows?: () => number | undefined;
   /** Clock for the list-row age display. */
   readonly now?: () => number;
+  /** Mounted as a centered overlay: rows get a solid background so the transcript behind them stays hidden. */
+  readonly overlay?: boolean;
 }
 
 interface CardOverride {
@@ -521,6 +525,8 @@ export class PendingPanel implements Component {
           targets.push({ line: lines.length, cardKey: row.card.key });
           lines.push(this.bodyRow(content, safeWidth));
         }
+
+        if (index < end - 1) lines.push(this.bodyRow(this.cardDivider(contentWidth), safeWidth));
       }
       if (windowed && end < cards.length) {
         lines.push(this.bodyRow(this.paint("dim", `↓ ${cards.length - end} more`), safeWidth));
@@ -655,18 +661,49 @@ export class PendingPanel implements Component {
     const filler = Math.max(0, width - 5 - visibleWidth(fitted) - visibleWidth(posPlain));
     const left = this.paint("borderMuted", "╭─ ");
     const right = this.paint("borderMuted", ` ${"─".repeat(filler)}╮`);
-    return `${left}${fitted}${posStyled}${right}`;
+    return this.solidRow(`${left}${fitted}${posStyled}${right}`);
   }
 
   private bottomBorder(width: number): string {
-    return this.paint("borderMuted", `╰${"─".repeat(Math.max(0, width - 2))}╯`);
+    return this.solidRow(this.paint("borderMuted", `╰${"─".repeat(Math.max(0, width - 2))}╯`));
+  }
+
+  /** Thin rule between stacked cards so one entry never reads as part of the next. */
+  private cardDivider(contentWidth: number): string {
+    return this.paint("borderMuted", `  ${"─".repeat(Math.max(0, contentWidth - 4))}`);
   }
 
   private bodyRow(content: string, width: number): string {
+    return this.solidRow(this.frameRow(content, width));
+  }
+
+  /** `│ content │` with the content clipped and padded to the frame's inner width. */
+  private frameRow(content: string, width: number): string {
     const cellWidth = Math.max(1, width - 4);
     const cell = clipCell(content, cellWidth);
     const padded = `${cell}${" ".repeat(Math.max(0, cellWidth - visibleWidth(cell)))}`;
     return `${this.paint("borderMuted", "│ ")}${padded}${this.paint("borderMuted", " │")}`;
+  }
+
+  /**
+   * Paint a full-width row with the overlay background so the transcript behind
+   * the panel does not show through between characters.
+   */
+  private solidRow(row: string): string {
+    const bg = this.background();
+    // The overlay composites rows as independent lines: reset the foreground too, or the
+    // previous row's last colour leaks into this row's border.
+    return bg === undefined ? row : bg(`${ESC}[39m${row}`);
+  }
+
+  private background(): ((text: string) => string) | undefined {
+    if (!this.options.overlay) return undefined;
+    const paint = this.options.theme.bg;
+    try {
+      return (text: string) => paint.call(this.options.theme, "selectedBg", text);
+    } catch {
+      return undefined;
+    }
   }
 
   private terminalRows(): number | undefined {

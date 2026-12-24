@@ -126,9 +126,9 @@ async function openPending(env: Awaited<ReturnType<typeof setup>>) {
   expect(env.ctx.testUi.customOptions.at(-1)).toEqual({
     overlay: true,
     overlayOptions: {
-      width: "92%",
-      minWidth: 60,
-      maxHeight: "85%",
+      width: "100%",
+      margin: 1,
+      maxHeight: "90%",
       anchor: "center",
     },
   });
