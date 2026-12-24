@@ -10,11 +10,13 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { defaultUserConfig, resolveConfig, SCHEMA_URL } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import { domainNameIssue } from "./domain-name.js";
+import { errorText } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
@@ -525,8 +527,4 @@ function parseObject(raw: string, label: string): Record<string, unknown> {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

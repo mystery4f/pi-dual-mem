@@ -6,10 +6,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { findUnsafeContent } from "./content-safety.js";
 import type { MemoryLocation } from "./domain-stores.js";
 import type { DreamProposal } from "./dream-validation.js";
 import { describeLocation } from "./entry-write.js";
+import { errorMessage } from "./errors.js";
 import type { PendingToolResult } from "./pending.js";
 import {
   candidateSignature,
@@ -93,10 +95,6 @@ export interface DreamAdmissionInput {
   readonly rejectCandidate: (candidateId: string) => Promise<void>;
   /** Ownership, lock and abort guard run before every write side effect. */
   readonly beforeWrite?: () => Promise<void>;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 export function proposalLocation(proposal: DreamProposal): MemoryLocation {

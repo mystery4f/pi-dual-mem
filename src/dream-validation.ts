@@ -4,6 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import type { ProposalBundle } from "./bundle-store.js";
 import type { CaptureRecord } from "./capture-store.js";
 import { isValidDomainName } from "./domain-name.js";
@@ -22,6 +23,7 @@ import {
   ENTRY_NAME_LIMIT,
   PROFILE_DOCUMENT_CHAR_LIMIT,
 } from "./entry-file.js";
+import { errorMessage } from "./errors.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 import type { QuarantineRecord } from "./quarantine.js";
@@ -113,10 +115,6 @@ export interface DreamExecutorResult {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function normalizeOptionalDomain(value: unknown): string | null | { error: string } {

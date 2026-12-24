@@ -8,6 +8,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BundleStore, type ProposalBundle } from "./bundle-store.js";
 import {
@@ -19,6 +20,7 @@ import { resolveCaptureProject } from "./capture-store.js";
 import type { ChangeLog } from "./changes.js";
 import type { DualMemConfig } from "./config.js";
 import type { DomainStores } from "./domain-stores.js";
+import { errorMessage } from "./errors.js";
 import {
   type PendingOrigin,
   type PendingProvenance,
@@ -313,10 +315,6 @@ export async function readPendingSummary(
   pendingWrites: PendingWrites | undefined,
 ): Promise<PendingSummary> {
   return pendingSummaryFrom(config, projectKey, pendingWrites);
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isStalePendingResult(details: unknown): boolean {

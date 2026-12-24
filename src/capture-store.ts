@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -20,6 +21,7 @@ import {
   sanitizeCaptureToolField,
 } from "./capture-observation.js";
 import { DEFAULT_CANDIDATE_SUMMARY_WINDOW, DEFAULT_CAPTURE_WINDOW } from "./config.js";
+import { errorText } from "./errors.js";
 import { acquireOwnerLock, atomicWrite } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 import { sanitizeCaptureText } from "./quarantine.js";
@@ -125,10 +127,6 @@ export interface CaptureClearOptions {
   readonly signal?: AbortSignal;
   /** Override the dream-lock heartbeat interval for tests. */
   readonly heartbeatMs?: number;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function isInsideRoot(root: string, candidate: string): boolean {

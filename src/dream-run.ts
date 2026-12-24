@@ -7,6 +7,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
@@ -47,6 +48,7 @@ import type {
 } from "./dream-validation.js";
 import { EntryStore } from "./entry-store.js";
 import { deleteEntry, describeLocation, upsertEntry } from "./entry-write.js";
+import { errorMessage } from "./errors.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   formatPendingBacklogWarningForCount,
@@ -179,10 +181,6 @@ export interface DreamCandidateOptions {
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
 }
 export type { DreamRunReport } from "./dream-run-recorder.js";
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 function abortError(): Error {
   const error = new Error("Dream cancelled.");

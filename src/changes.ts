@@ -5,9 +5,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { errorCode } from "./errors.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import type { MemoryCategory, MemoryScope } from "./memory.js";
 import { withLock } from "./store.js";
@@ -154,10 +156,4 @@ export function isChangeRecord(value: unknown): value is ChangeRecord {
     (record.storePath === undefined || typeof record.storePath === "string") &&
     (record.targetStorePath === undefined || typeof record.targetStorePath === "string")
   );
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
 }

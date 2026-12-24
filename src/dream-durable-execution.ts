@@ -4,6 +4,7 @@
  * classification. The durable runtime supplies the port, tool state and
  * progress sink; tests can drive the same turn with a fake conversation.
  */
+
 import type { ProposalBundle } from "./bundle-store.js";
 import { computeDreamToolResultBudget } from "./dream/tool-state.js";
 import { buildDreamHandoff, type DreamJournalEntry, dreamHandoffBudget } from "./dream-journal.js";
@@ -21,6 +22,7 @@ import {
   type DreamExecutorStage,
   type DreamRunInput,
 } from "./dream-validation.js";
+import { errorText } from "./errors.js";
 
 const DREAM_PROVIDER_RETRY_DELAYS_MS = [1_000, 3_000] as const;
 
@@ -28,10 +30,6 @@ function abortError(): Error {
   const error = new Error("Dream cancelled.");
   error.name = "AbortError";
   return error;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {

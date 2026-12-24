@@ -6,11 +6,13 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { DualMemConfig } from "./config.js";
 import { defaultDescription } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
+import { errorText } from "./errors.js";
 import { encodeProjectKey } from "./project-key.js";
 import {
   buildSearchIdf,
@@ -90,10 +92,6 @@ interface CandidateHit {
 interface LibraryTarget {
   readonly location: string;
   readonly dir: string;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function failedResult(query: string, limit: number, errors: readonly string[]): MemorySearchResult {

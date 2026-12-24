@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
   type Component,
@@ -15,6 +16,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT, DEFAULT_ENTRY_BODY_CHAR_LIMIT } from "../config.js";
 import { clipWidth, sanitizeDisplayText } from "../display-text.js";
+import { errorMessage } from "../errors.js";
 import { formatPendingBacklogWarningForCount, type PendingSummary } from "../pending.js";
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
 import {
@@ -132,10 +134,6 @@ function clampInt(value: number, min: number, max: number): number {
   const floored = Math.floor(value);
   if (!Number.isFinite(floored)) return min;
   return Math.max(min, Math.min(max, floored));
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 interface PendingFrameStyle {

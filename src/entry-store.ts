@@ -6,6 +6,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
@@ -22,6 +23,7 @@ import {
   slugForName,
   trimTrailingBreaks,
 } from "./entry-file.js";
+import { errorCode } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
 import { isSyncConflictName } from "./host-file.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
@@ -651,10 +653,4 @@ function validateNormalizedEntryUpsert(
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
 }

@@ -7,8 +7,10 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { readFile } from "node:fs/promises";
 import { relative, sep } from "node:path";
+import { errorCode } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import { withLock } from "./store.js";
@@ -47,12 +49,6 @@ export interface ProvenanceWriteResult {
 export interface ProvenanceTarget {
   readonly dir: string;
   readonly name: string;
-}
-
-function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
 }
 
 function isLevel(value: unknown): value is ProvenanceLevel {

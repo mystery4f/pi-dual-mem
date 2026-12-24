@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { BundleStore } from "./bundle-store.js";
@@ -20,6 +21,7 @@ import type { NightlyScheduleStore } from "./dream-nightly.js";
 import type { SessionEndDreamStateStore } from "./dream-session-end.js";
 import type { DreamManualRequestStore, DreamProjectStateStore } from "./dream-state.js";
 import { loadDreamViewProject } from "./dream-view.js";
+import { errorText } from "./errors.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import type { PendingWrites } from "./pending.js";
 import { readPendingSummary } from "./pending-review.js";
@@ -85,10 +87,6 @@ async function readTextIfExists(path: string): Promise<TextRead> {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { exists: false };
     return { exists: true, error: error instanceof Error ? error.message : String(error) };
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function oneLine(text: string, limit = 160): string {

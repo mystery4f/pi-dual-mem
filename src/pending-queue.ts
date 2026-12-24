@@ -9,9 +9,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type BundleInvalidFile, BundleStore, type ProposalBundle } from "./bundle-store.js";
+import { errorMessage } from "./errors.js";
 import type { PendingOrigin, PendingProvenance, PendingWrite, PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
 import { type ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
@@ -213,10 +215,6 @@ function isSafeId(value: unknown): value is string {
   return (
     typeof value === "string" && value.length > 0 && value.length <= 200 && SAFE_ID.test(value)
   );
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /** Concatenate every bundle text field that can carry untrusted instructions. */
