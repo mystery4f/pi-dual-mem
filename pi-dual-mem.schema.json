@@ -56,7 +56,7 @@
           "description": "Shared domains this user can activate anywhere: name to one-sentence description. Built-in domains ship without a description; an entry of the same name replaces the built-in definition.",
           "propertyNames": {
             "pattern": "^[a-z][a-z0-9-]{0,63}$",
-            "not": { "enum": ["self", "global"] }
+            "not": { "enum": ["self", "global", "profile"] }
           },
           "additionalProperties": { "type": "string", "minLength": 1 }
         },
@@ -65,7 +65,7 @@
           "description": "Zero-code auto-detection rules for shared domains: name to { description, os, hostname }. Fields are ANDed, array entries are ORed, at least one of os/hostname is required. User-level only; a project file cannot set this key.",
           "propertyNames": {
             "pattern": "^[a-z][a-z0-9-]{0,63}$",
-            "not": { "enum": ["self", "global"] }
+            "not": { "enum": ["self", "global", "profile"] }
           },
           "additionalProperties": {
             "type": "object",

@@ -30,10 +30,8 @@ import {
 } from "./bundle-store.js";
 import { type ChangeLog, changeLogLockPath, changeOriginFor } from "./changes.js";
 import {
-  DOMAIN_NAME_PATTERN,
   loadConfig as loadDualMemConfig,
   projectConfigPath as projectConfigFile,
-  RESERVED_DOMAIN_NAMES,
 } from "./config.js";
 import {
   activateProjectDomainUnlocked,
@@ -42,6 +40,7 @@ import {
   updateDomainDefinitionUnlocked,
 } from "./config-writer.js";
 import { findUnsafeContent } from "./content-safety.js";
+import { domainNameIssue } from "./domain-name.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
 import {
@@ -214,13 +213,14 @@ function staleFailure(label: string, expected: string, current: string): MemoryF
 
 function validateSimDomainName(input: string): MemoryResult<string> {
   const name = input.trim();
-  if (!DOMAIN_NAME_PATTERN.test(name)) {
+  const issue = domainNameIssue(name);
+  if (issue === "pattern") {
     return failure(
       "E_INVALID",
       `Invalid domain name "${input}". Names start with a lowercase letter and contain only lowercase letters, digits and hyphens (max 64 characters).`,
     );
   }
-  if ((RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)) {
+  if (issue === "reserved") {
     return failure(
       "E_INVALID",
       `"${name}" is reserved: global is the shared library, self is each project's own domain and profile is the person profile library. Pick another name.`,

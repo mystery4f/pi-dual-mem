@@ -12,13 +12,8 @@
  */
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import {
-  DOMAIN_NAME_PATTERN,
-  defaultUserConfig,
-  RESERVED_DOMAIN_NAMES,
-  resolveConfig,
-  SCHEMA_URL,
-} from "./config.js";
+import { defaultUserConfig, resolveConfig, SCHEMA_URL } from "./config.js";
+import { domainNameIssue } from "./domain-name.js";
 import { atomicWrite } from "./file-lock.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
@@ -68,13 +63,14 @@ export function withConfigLock<T>(configPath: string, work: () => Promise<T>): P
 }
 function validateDomainName(input: string): MemoryResult<string> {
   const name = input.trim();
-  if (!DOMAIN_NAME_PATTERN.test(name)) {
+  const issue = domainNameIssue(name);
+  if (issue === "pattern") {
     return failure(
       "E_INVALID",
       `Invalid domain name "${input}". Names start with a lowercase letter and contain only lowercase letters, digits and hyphens (max 64 characters).`,
     );
   }
-  if ((RESERVED_DOMAIN_NAMES as readonly string[]).includes(name)) {
+  if (issue === "reserved") {
     return failure(
       "E_INVALID",
       `"${name}" is reserved: global is the shared library and self is each project's own domain. Pick another name.`,
