@@ -8,11 +8,7 @@
 import type { CaptureRecord } from "./capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import type { MemoryLocation } from "./domain-stores.js";
-import {
-  clusterDuplicates,
-  DREAM_DUPLICATE_THRESHOLD,
-  normalizeDuplicateName,
-} from "./dream-duplicates.js";
+import { clusterDuplicates, DREAM_DUPLICATE_THRESHOLD } from "./dream-duplicates.js";
 import { truncateJournalText } from "./dream-journal.js";
 import {
   DEFAULT_DESCRIPTION_LIMIT,
@@ -20,6 +16,7 @@ import {
   ENTRY_NAME_LIMIT,
   PROFILE_DOCUMENT_CHAR_LIMIT,
 } from "./entry-file.js";
+import { normalizeEntryNameKey } from "./entry-name.js";
 import {
   PROFILE_ADMISSION_RULE,
   PROFILE_DOCUMENT_NAME,
@@ -162,10 +159,6 @@ export interface DreamNoticeInput {
   readonly workModeComplaints: readonly string[];
 }
 
-function normalizeName(name: string): string {
-  return name.trim().toLowerCase().replace(/\s+/g, " ");
-}
-
 export function computeDeterministicFindings(
   libraries: readonly DreamLibrarySnapshot[],
   now: Date = new Date(),
@@ -179,7 +172,7 @@ export function computeDeterministicFindings(
   const byName = new Map<string, DreamEntrySnapshot[]>();
   for (const library of libraries) {
     for (const entry of library.entries) {
-      const key = normalizeName(entry.name);
+      const key = normalizeEntryNameKey(entry.name);
       const group = byName.get(key);
       if (group === undefined) byName.set(key, [entry]);
       else group.push(entry);
@@ -217,7 +210,7 @@ export function computeDeterministicFindings(
       .map((index) => allEntries[index])
       .filter((entry): entry is DreamEntrySnapshot => entry !== undefined);
     if (members.length < 2) continue;
-    if (new Set(members.map((entry) => normalizeDuplicateName(entry.name))).size === 1) continue;
+    if (new Set(members.map((entry) => normalizeEntryNameKey(entry.name))).size === 1) continue;
     const listed = members.map((entry) => `${entry.label}: ${entry.name}`).join("; ");
     nearDuplicates.push(
       `similar entries (similarity ${cluster.maxSimilarity.toFixed(2)}): ${listed}`,

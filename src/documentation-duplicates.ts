@@ -9,6 +9,7 @@
  */
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { normalizeEntryNameKey } from "./entry-name.js";
 import { searchTerms } from "./search.js";
 
 export const DOC_MAX_FILE_BYTES = 512 * 1024;
@@ -49,28 +50,26 @@ interface DocumentationChunk {
   readonly tokens: ReadonlySet<string>;
 }
 
-function normalizeForMatch(text: string): string {
-  return text.toLowerCase().replace(/\s+/g, " ").trim();
-}
-
 function normalizeDocWithLineMap(docText: string): { text: string; lines: number[] } {
   let text = "";
   const lines: number[] = [];
   let line = 1;
   let pendingSpace = false;
-  for (const ch of docText.toLowerCase()) {
-    if (ch === "\n") line += 1;
-    if (/\s/.test(ch)) {
-      pendingSpace = text.length > 0;
-      continue;
+  for (const sourceChar of docText) {
+    if (sourceChar === "\n") line += 1;
+    for (const rawChar of sourceChar.normalize("NFKC").toLowerCase()) {
+      if (/\s/.test(rawChar)) {
+        pendingSpace = text.length > 0;
+        continue;
+      }
+      if (pendingSpace) {
+        text += " ";
+        lines.push(line);
+        pendingSpace = false;
+      }
+      text += rawChar;
+      for (let unit = 0; unit < rawChar.length; unit += 1) lines.push(line);
     }
-    if (pendingSpace) {
-      text += " ";
-      lines.push(line);
-      pendingSpace = false;
-    }
-    text += ch;
-    for (let unit = 0; unit < ch.length; unit += 1) lines.push(line);
   }
   return { text, lines };
 }
@@ -329,7 +328,7 @@ export async function findDocumentedDuplicate(
   const entryText = `${entry.name} ${entry.description ?? ""} ${entry.content}`;
   const entryTokens = new Set(searchTerms(entryText));
   if (entryTokens.size < DOCUMENTED_DUPLICATE_MIN_SHARED_TOKENS) return undefined;
-  const normalizedContent = normalizeForMatch(entry.content);
+  const normalizedContent = normalizeEntryNameKey(entry.content);
   let best: DocumentedDuplicateMatch | undefined;
   for (const source of await collectDocumentationSources(projectRoot, options.agentDir)) {
     const info = await stat(source.file).catch(() => undefined);

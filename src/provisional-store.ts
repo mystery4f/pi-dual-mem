@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { normalizeEntryNameKey } from "./entry-name.js";
 import { acquireOwnerLock, atomicWrite } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 
@@ -55,10 +56,8 @@ export type ProvisionalCandidateProposal = Omit<
   "id" | "projectKey" | "status" | "source" | "createdAt" | "updatedAt"
 >;
 
-/** Normalize a candidate name for signature comparisons (NFKC, lowercase, collapsed spaces). */
-export function normalizeCandidateName(name: string): string {
-  return name.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
-}
+/** Compatibility alias for the canonical name key (ADR-0095). */
+export { normalizeEntryNameKey as normalizeCandidateName } from "./entry-name.js";
 
 /** Signature: action + scope + domain + normalized name. */
 export function candidateSignature(proposal: {
@@ -71,7 +70,7 @@ export function candidateSignature(proposal: {
     proposal.action,
     proposal.scope,
     proposal.domain ?? "",
-    normalizeCandidateName(proposal.name),
+    normalizeEntryNameKey(proposal.name),
   ].join("|");
 }
 

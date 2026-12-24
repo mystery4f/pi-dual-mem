@@ -19,6 +19,7 @@ import {
   type EntryRecord,
   firstSentence,
 } from "./entry-file.js";
+import { normalizeEntryNameKey, normalizeEntryNameText } from "./entry-name.js";
 import type { EntryStore } from "./entry-store.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 import { describeLocation, upsertEntry } from "./entry-write.js";
@@ -132,25 +133,7 @@ const CJK_ROUTE_VERBS = [
 const SHARED_DOMAIN_WORD = "\u5171\u4eab\u57df";
 const DOMAIN_WORD = "\u57df";
 
-function normalizeWidth(text: string): string {
-  let result = "";
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    if (code >= 0xff01 && code <= 0xff5e) result += String.fromCodePoint(code - 0xfee0);
-    else if (code === 0x3000) result += " ";
-    else result += char;
-  }
-  return result;
-}
-
-function normalizeForChecks(text: string): string {
-  return normalizeWidth(text).toLowerCase().replace(/\s+/g, " ");
-}
-
-/** Normalization used for duplicate matching: width, case, whitespace. */
-export function normalizeForMatch(text: string): string {
-  return normalizeForChecks(text).trim();
-}
+export { normalizeEntryNameKey as normalizeForMatch } from "./entry-name.js";
 
 export { hasSecretLikeString };
 
@@ -301,7 +284,7 @@ export function analyzeUserPrompt(options: AnalyzePromptOptions): CurateProposal
     if (hasSecretLikeString(rawSentence)) continue;
     if (isQuestionSentence(rawSentence)) continue;
     const masked = maskSentence(rawSentence);
-    const normalized = normalizeForChecks(masked);
+    const normalized = normalizeEntryNameText(masked);
     if (normalized.trim() === "") continue;
     if (isTaskScoped(normalized)) continue;
     if (!hasCue(normalized)) continue;
@@ -332,8 +315,8 @@ export function analyzeUserPrompt(options: AnalyzePromptOptions): CurateProposal
 }
 
 function fieldMatches(left: string, right: string): boolean {
-  const a = normalizeForMatch(left);
-  const b = normalizeForMatch(right);
+  const a = normalizeEntryNameKey(left);
+  const b = normalizeEntryNameKey(right);
   if (a === "" || b === "") return false;
   if (a === b) return true;
   if (a.length < 2 || b.length < 2) return false;
@@ -471,8 +454,8 @@ export async function runHeuristicCuration(
   const pendingDescription = `curate upsert ${label} (${proposal.category}): ${proposal.name}`;
   const duplicateQueued = queuedCandidates.some(
     (item) =>
-      normalizeForMatch(item.evidence ?? "") === normalizeForMatch(proposal.evidence) ||
-      normalizeForMatch(item.description) === normalizeForMatch(pendingDescription),
+      normalizeEntryNameKey(item.evidence ?? "") === normalizeEntryNameKey(proposal.evidence) ||
+      normalizeEntryNameKey(item.description) === normalizeEntryNameKey(pendingDescription),
   );
   if (duplicateQueued) return {};
   const maxPending = config.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING;
