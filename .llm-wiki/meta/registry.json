@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-24T03:43:50.942Z",
+  "last_updated": "2026-12-24T06:00:11.438Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -79,6 +79,15 @@
       "slug": "legacy-memory-migration-curate",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/no-aihead-on-this-windows-host": {
+      "type": "source",
+      "title": "这台 Windows 环境没有 aihead 命令",
+      "category": "gotcha",
+      "status": "insight",
+      "slug": "no-aihead-on-this-windows-host",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
     },
     "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": {
       "type": "source",
@@ -1391,6 +1400,15 @@
       "created": "2026-12-16",
       "updated": "2026-12-16"
     },
+    "sources/pending-review-module-adr-0075": {
+      "type": "source",
+      "title": "待确认审核模块（ADR-0075）落地",
+      "category": "architecture",
+      "status": "insight",
+      "slug": "pending-review-module-adr-0075",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
+    },
     "sources/pi-better-helper-process-pattern": {
       "type": "source",
       "title": "pi-better /better helper subprocess pattern",
@@ -1497,6 +1515,15 @@
       "slug": "pi-frozen-prompt-append-missing-sections",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/pre-commit-biome-fails-on-main": {
+      "type": "source",
+      "title": "主目录 pre-commit 因既有 Biome 格式问题失败",
+      "category": "gotcha",
+      "status": "insight",
+      "slug": "pre-commit-biome-fails-on-main",
+      "created": "2026-12-24",
+      "updated": "2026-12-24"
     },
     "sources/pre-commit-cannot-verify-split-commits": {
       "type": "source",

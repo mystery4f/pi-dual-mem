@@ -13,6 +13,7 @@
 - [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
 - [[sources/legacy-memory-migration-curate]] — 旧记忆迁移靠逐库提炼而不是脚本导入 *(created: 2026-12-13)*
+- [[sources/no-aihead-on-this-windows-host]] — 这台 Windows 环境没有 aihead 命令 *(created: 2026-12-24)*
 - [[sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定]] — Observation: pi-dual-mem 工具卡片与第三个读取工具已定 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-pi-dual-mem-规则未注入根因-factory-阶段调-getsettings-导致扩展加载失败]] — Observation: pi-dual-mem 规则未注入根因：factory 阶段调 getSettings 导致扩展加载失败 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section]] — Observation: pi-dual-mem 注入位置：index.ts before_agent_start 挂三段 section *(created: 2026-12-12)*
@@ -89,6 +90,7 @@
 - [[sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符]] — Observation: user-persona 画像文档改为白话短摘要（注入 206 字符） *(created: 2026-12-23)*
 - [[sources/obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c]] — Observation: dual-mem show renders injected prompt via shared injection code *(created: 2026-12-24)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
+- [[sources/pending-review-module-adr-0075]] — 待确认审核模块（ADR-0075）落地 *(created: 2026-12-24)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
 - [[sources/pi-core-section-tags-no-attributes]] — pi core builds custom section tags itself; no tag attributes *(created: 2026-12-23)*
 - [[sources/pi-dual-mem-budget-keys-truth]] — pi-dual-mem 四个预算键中三个从未生效 *(created: 2026-12-14)*
@@ -101,6 +103,7 @@
 - [[sources/pi-dual-mem-windows-ci-flaky-c395eef]] — pi-dual-mem Windows CI remains flaky across adjacent commits *(created: 2026-12-22)*
 - [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
+- [[sources/pre-commit-biome-fails-on-main]] — 主目录 pre-commit 因既有 Biome 格式问题失败 *(created: 2026-12-24)*
 - [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
 - [[sources/profile-library-describes-person-not-workflow]] — Profile library describes the person, not operational workflow *(created: 2026-12-23)*
 - [[sources/prompt-injection-verify-on-the-wire]] — 提示词注入类改动只认线路证据 *(created: 2026-12-13)*
@@ -112,4 +115,4 @@
 - [[syntheses/pi-dual-mem-评审-v1-处理清单共识版]] — pi-dual-mem 评审 v1 处理清单（共识版） *(created: 2026-12-12)*
 
 ---
-*Last updated: 2026-12-24T03:43:50.942Z* | *Total pages: 103*
+*Last updated: 2026-12-24T06:00:11.438Z* | *Total pages: 106*

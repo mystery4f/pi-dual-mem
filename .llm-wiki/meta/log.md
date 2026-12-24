@@ -314,3 +314,12 @@
 ## [2026-12-24T03:43:50.912Z] observe
 - slug: "obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c", title: "dual-mem show renders injected prompt via shared injection code", relevance: "high"
 
+## [2026-12-24T06:00:11.370Z] retro
+- slug: "no-aihead-on-this-windows-host", title: "这台 Windows 环境没有 aihead 命令", category: "gotcha"
+
+## [2026-12-24T06:00:11.379Z] retro
+- slug: "pre-commit-biome-fails-on-main", title: "主目录 pre-commit 因既有 Biome 格式问题失败", category: "gotcha"
+
+## [2026-12-24T06:00:11.386Z] retro
+- slug: "pending-review-module-adr-0075", title: "待确认审核模块（ADR-0075）落地", category: "architecture"
+

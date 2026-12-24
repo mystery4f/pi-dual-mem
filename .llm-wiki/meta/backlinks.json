@@ -8,6 +8,7 @@
   "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
   "sources/legacy-memory-migration-curate": [],
+  "sources/no-aihead-on-this-windows-host": [],
   "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": [],
   "sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定": [],
   "sources/obs-2026-12-12-pi-dual-mem-注入位置-index-ts-before-agent-start-挂三段-section": [
@@ -124,6 +125,7 @@
   "sources/obs-2026-12-23-user-persona-画像文档改为白话短摘要-注入-206-字符": [],
   "sources/obs-2026-12-24-dual-mem-show-renders-injected-prompt-via-shared-injection-c": [],
   "sources/old-memory-plugins-background-not-daemon": [],
+  "sources/pending-review-module-adr-0075": [],
   "sources/pi-better-helper-process-pattern": [
     "sources/old-memory-plugins-background-not-daemon",
     "sources/pi-dual-mem-model-collector-config-and-process"
@@ -142,6 +144,7 @@
   "sources/pi-dual-mem-windows-ci-flaky-c395eef": [],
   "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],
+  "sources/pre-commit-biome-fails-on-main": [],
   "sources/pre-commit-cannot-verify-split-commits": [],
   "sources/profile-library-describes-person-not-workflow": [],
   "sources/prompt-injection-verify-on-the-wire": [],
