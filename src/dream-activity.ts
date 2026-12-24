@@ -6,11 +6,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { atomicWrite, renameWithRetry, withFileLock } from "./file-lock.js";
+import { renameWithRetry, withFileLock } from "./file-lock.js";
 import { hostScopedName, isSyncConflictName } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
+import { readSidecar, readSidecarFamily, updateSidecar } from "./project-sidecar.js";
 
 export const DREAM_PROJECT_ACTIVITY_VERSION = 1 as const;
 export const DREAM_RERUN_REQUEST_VERSION = 1 as const;
@@ -53,32 +54,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function parseActivity(raw: string, projectKey: string): DreamProjectActivity | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
-  if (parsed.version !== DREAM_PROJECT_ACTIVITY_VERSION || parsed.projectKey !== projectKey) {
+function parseActivity(value: unknown, projectKey: string): DreamProjectActivity | undefined {
+  if (!isRecord(value)) return undefined;
+  if (value.version !== DREAM_PROJECT_ACTIVITY_VERSION || value.projectKey !== projectKey) {
     return undefined;
   }
   if (
-    typeof parsed.revision !== "number" ||
-    !Number.isFinite(parsed.revision) ||
-    typeof parsed.lastSettleAt !== "string" ||
-    typeof parsed.lastSettleSessionId !== "string" ||
-    typeof parsed.activityKey !== "string" ||
-    typeof parsed.captureCount !== "number" ||
-    !Number.isFinite(parsed.captureCount) ||
-    typeof parsed.observedAtMs !== "number" ||
-    !Number.isFinite(parsed.observedAtMs) ||
-    typeof parsed.updatedAt !== "string"
+    typeof value.revision !== "number" ||
+    !Number.isFinite(value.revision) ||
+    typeof value.lastSettleAt !== "string" ||
+    typeof value.lastSettleSessionId !== "string" ||
+    typeof value.activityKey !== "string" ||
+    typeof value.captureCount !== "number" ||
+    !Number.isFinite(value.captureCount) ||
+    typeof value.observedAtMs !== "number" ||
+    !Number.isFinite(value.observedAtMs) ||
+    typeof value.updatedAt !== "string"
   ) {
     return undefined;
   }
-  return parsed as unknown as DreamProjectActivity;
+  return value as unknown as DreamProjectActivity;
 }
 
 export function dreamActivitySignature(
@@ -124,45 +119,37 @@ export class DreamProjectActivityStore {
     } catch {
       return undefined;
     }
-    let latest: DreamProjectActivity | undefined;
-    for (const name of names) {
-      if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
-      let activity: DreamProjectActivity | undefined;
-      try {
-        activity = parseActivity(await readFile(join(dir, name), "utf8"), projectKey);
-      } catch {
-        continue;
-      }
-      if (activity === undefined) continue;
-      if (latest === undefined || isNewerActivity(activity, latest)) latest = activity;
-    }
-    return latest;
+    const paths = names
+      .filter((name) => name.endsWith(".json") && !isSyncConflictName(name))
+      .map((name) => join(dir, name));
+    return readSidecarFamily(paths, (value) => parseActivity(value, projectKey), isNewerActivity);
   }
 
   async recordSettled(options: RecordSettledOptions): Promise<DreamProjectActivity> {
     const path = this.pathFor(options.projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    return withFileLock(`${path}.lock`, async () => {
-      const current = await this.load(options.projectKey);
-      const now = options.now ?? (() => new Date());
-      const settledAt = now().toISOString();
-      const next: DreamProjectActivity = {
-        version: DREAM_PROJECT_ACTIVITY_VERSION,
-        projectKey: options.projectKey,
-        revision: (current?.revision ?? 0) + 1,
-        lastSettleAt:
-          current !== undefined && Date.parse(current.lastSettleAt) > Date.parse(settledAt)
-            ? current.lastSettleAt
-            : settledAt,
-        lastSettleSessionId: options.sessionId,
-        activityKey: options.activityKey,
-        captureCount: options.captureCount,
-        observedAtMs: options.observedAtMs ?? Date.now(),
-        updatedAt: settledAt,
-      };
-      await atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`);
-      return next;
-    });
+    return updateSidecar(
+      path,
+      (value) => parseActivity(value, options.projectKey),
+      (current) => {
+        const now = options.now ?? (() => new Date());
+        const settledAt = now().toISOString();
+        return {
+          version: DREAM_PROJECT_ACTIVITY_VERSION,
+          projectKey: options.projectKey,
+          revision: (current?.revision ?? 0) + 1,
+          lastSettleAt:
+            current !== undefined && Date.parse(current.lastSettleAt) > Date.parse(settledAt)
+              ? current.lastSettleAt
+              : settledAt,
+          lastSettleSessionId: options.sessionId,
+          activityKey: options.activityKey,
+          captureCount: options.captureCount,
+          observedAtMs: options.observedAtMs ?? Date.now(),
+          updatedAt: settledAt,
+        };
+      },
+      { read: () => this.load(options.projectKey) },
+    );
   }
 }
 
@@ -179,38 +166,31 @@ function isNewerActivity(candidate: DreamProjectActivity, current: DreamProjectA
   return candidate.observedAtMs > current.observedAtMs;
 }
 
-function parseRerunRequest(raw: string, projectKey: string): DreamRerunRequest | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed)) return undefined;
+function parseRerunRequest(value: unknown, projectKey: string): DreamRerunRequest | undefined {
+  if (!isRecord(value)) return undefined;
   if (
-    parsed.version !== DREAM_RERUN_REQUEST_VERSION ||
-    parsed.projectKey !== projectKey ||
-    typeof parsed.requestId !== "string" ||
-    typeof parsed.requestedAt !== "string" ||
-    typeof parsed.sessionId !== "string" ||
-    !Array.isArray(parsed.reasons)
+    value.version !== DREAM_RERUN_REQUEST_VERSION ||
+    value.projectKey !== projectKey ||
+    typeof value.requestId !== "string" ||
+    typeof value.requestedAt !== "string" ||
+    typeof value.sessionId !== "string" ||
+    !Array.isArray(value.reasons)
   ) {
     return undefined;
   }
-  const reasons = parsed.reasons.filter(
+  const reasons = value.reasons.filter(
     (reason): reason is DreamRerunReason => reason === "nightly" || reason === "session-end",
   );
-  if (reasons.length !== parsed.reasons.length) return undefined;
-  if (parsed.scheduledFor !== undefined && typeof parsed.scheduledFor !== "string")
-    return undefined;
+  if (reasons.length !== value.reasons.length) return undefined;
+  if (value.scheduledFor !== undefined && typeof value.scheduledFor !== "string") return undefined;
   return {
     version: DREAM_RERUN_REQUEST_VERSION,
     projectKey,
-    requestId: parsed.requestId,
-    requestedAt: parsed.requestedAt,
-    sessionId: parsed.sessionId,
+    requestId: value.requestId,
+    requestedAt: value.requestedAt,
+    sessionId: value.sessionId,
     reasons: [...new Set(reasons)],
-    ...(parsed.scheduledFor === undefined ? {} : { scheduledFor: parsed.scheduledFor }),
+    ...(value.scheduledFor === undefined ? {} : { scheduledFor: value.scheduledFor }),
   };
 }
 
@@ -239,63 +219,57 @@ export class DreamRerunRequestStore {
   }
 
   async load(projectKey: string): Promise<DreamRerunRequest | undefined> {
-    try {
-      return parseRerunRequest(await readFile(this.pathFor(projectKey), "utf8"), projectKey);
-    } catch {
-      return undefined;
-    }
+    return readSidecar(this.pathFor(projectKey), (value) => parseRerunRequest(value, projectKey));
   }
 
   async enqueue(options: EnqueueRerunOptions): Promise<DreamRerunRequest> {
     const path = this.pathFor(options.projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    return withFileLock(`${path}.lock`, async () => {
-      const current = await this.load(options.projectKey);
-      const reasons = new Set<DreamRerunReason>(current?.reasons ?? []);
-      reasons.add(options.reason);
-      const next: DreamRerunRequest = {
-        version: DREAM_RERUN_REQUEST_VERSION,
-        projectKey: options.projectKey,
-        requestId: current?.requestId ?? randomUUID(),
-        requestedAt: current?.requestedAt ?? (options.now ?? (() => new Date()))().toISOString(),
-        sessionId: current?.sessionId ?? options.sessionId,
-        reasons: [...reasons].sort(),
-        ...(current?.scheduledFor !== undefined
-          ? { scheduledFor: current.scheduledFor }
-          : options.scheduledFor === undefined
-            ? {}
-            : { scheduledFor: options.scheduledFor }),
-      };
-      await atomicWrite(path, `${JSON.stringify(next, null, 2)}\n`);
-      return next;
-    });
+    return updateSidecar(
+      path,
+      (value) => parseRerunRequest(value, options.projectKey),
+      (current) => {
+        const reasons = new Set<DreamRerunReason>(current?.reasons ?? []);
+        reasons.add(options.reason);
+        return {
+          version: DREAM_RERUN_REQUEST_VERSION,
+          projectKey: options.projectKey,
+          requestId: current?.requestId ?? randomUUID(),
+          requestedAt: current?.requestedAt ?? (options.now ?? (() => new Date()))().toISOString(),
+          sessionId: current?.sessionId ?? options.sessionId,
+          reasons: [...reasons].sort(),
+          ...(current?.scheduledFor !== undefined
+            ? { scheduledFor: current.scheduledFor }
+            : options.scheduledFor === undefined
+              ? {}
+              : { scheduledFor: options.scheduledFor }),
+        };
+      },
+    );
   }
 
   async restore(request: DreamRerunRequest): Promise<void> {
     const path = this.pathFor(request.projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    await withFileLock(`${path}.lock`, async () => {
-      const current = await this.load(request.projectKey);
-      if (current === undefined) {
-        await atomicWrite(path, `${JSON.stringify(request, null, 2)}\n`);
-        return;
-      }
-      const merged: DreamRerunRequest = {
-        ...current,
-        requestedAt:
-          Date.parse(request.requestedAt) < Date.parse(current.requestedAt)
-            ? request.requestedAt
-            : current.requestedAt,
-        sessionId: request.sessionId,
-        reasons: [...new Set([...request.reasons, ...current.reasons])].sort(),
-        ...(request.scheduledFor !== undefined
-          ? { scheduledFor: request.scheduledFor }
-          : current.scheduledFor === undefined
-            ? {}
-            : { scheduledFor: current.scheduledFor }),
-      };
-      await atomicWrite(path, `${JSON.stringify(merged, null, 2)}\n`);
-    });
+    await updateSidecar(
+      path,
+      (value) => parseRerunRequest(value, request.projectKey),
+      (current) => {
+        if (current === undefined) return request;
+        return {
+          ...current,
+          requestedAt:
+            Date.parse(request.requestedAt) < Date.parse(current.requestedAt)
+              ? request.requestedAt
+              : current.requestedAt,
+          sessionId: request.sessionId,
+          reasons: [...new Set([...request.reasons, ...current.reasons])].sort(),
+          ...(request.scheduledFor !== undefined
+            ? { scheduledFor: request.scheduledFor }
+            : current.scheduledFor === undefined
+              ? {}
+              : { scheduledFor: current.scheduledFor }),
+        };
+      },
+    );
   }
 
   async take(projectKey: string): Promise<DreamRerunRequest | undefined> {
@@ -309,9 +283,7 @@ export class DreamRerunRequestStore {
         return undefined;
       }
       try {
-        return parseRerunRequest(await readFile(claimed, "utf8"), projectKey);
-      } catch {
-        return undefined;
+        return await readSidecar(claimed, (value) => parseRerunRequest(value, projectKey));
       } finally {
         await rm(claimed, { force: true }).catch(() => undefined);
       }
