@@ -348,7 +348,7 @@ describe("manual dream integration", () => {
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
     expect(result.type).toBe("warning");
-    expect(result.message).toContain("quarantined 1");
+    expect(result.message).toContain("1 quarantined");
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
     const quarantine = await runCommand(fake, ctx, "quarantine list");
     expect(quarantine.message).toContain("model");
@@ -552,7 +552,7 @@ describe("manual dream integration", () => {
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
     expect(result.message).toContain("Dream report:");
-    expect(result.message).toContain("skipped 1");
+    expect(result.message).toContain("1 skipped");
     expect((await runCommand(fake, ctx, "status")).message).toContain("pending: 0");
     const files = await listFiles(dataDir);
     const report = files.find(
@@ -689,7 +689,7 @@ describe("manual dream integration", () => {
     );
     const finished = await waitForDream(ctx);
     expect(finished.message).toContain("Dream report:");
-    expect(finished.message).toContain("queued 1");
+    expect(finished.message).toContain("1 new candidate queued");
     expect(ctx.testUi.widgets.get("pi-dual-mem-dream-progress")).toBeUndefined();
     expect(ctx.testUi.widgetComponents.has("pi-dual-mem-dream-progress")).toBe(false);
 

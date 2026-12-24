@@ -1276,6 +1276,76 @@ function buildReportFile(input: {
   return lines.join("\n");
 }
 
+export interface DreamNoticeInput {
+  readonly reportPath: string;
+  readonly reportSummary?: string;
+  readonly scanned: number;
+  readonly consumed: number;
+  readonly remaining: number;
+  readonly unreadable: number;
+  readonly queued: number;
+  readonly duplicates: number;
+  readonly refusedCollision: number;
+  readonly quarantined: number;
+  readonly skipped: number;
+  readonly steers: readonly DreamSteerOutcome[];
+  readonly workModeComplaints: readonly string[];
+}
+
+/** Build the one-line chat notice for a finished dream run. */
+export function formatDreamNotice(input: DreamNoticeInput): string {
+  const count = (amount: number, word: string): string =>
+    `${amount} ${word}${amount === 1 ? "" : "s"}`;
+  const summary: string[] = [
+    `${count(input.scanned, "capture")} scanned`,
+    `${input.consumed} consumed`,
+  ];
+  if (input.remaining > 0) summary.push(`${input.remaining} remaining`);
+  if (input.unreadable > 0) summary.push(count(input.unreadable, "unreadable capture"));
+  if (input.queued > 0) {
+    summary.push(`${count(input.queued, "new candidate")} queued, review in /dual-mem pending`);
+  } else {
+    summary.push("no new candidates");
+  }
+  if (input.duplicates > 0) summary.push(`${count(input.duplicates, "duplicate")} already pending`);
+  if (input.refusedCollision > 0) {
+    summary.push(count(input.refusedCollision, "refused collision"));
+  }
+  if (input.quarantined > 0) summary.push(`${input.quarantined} quarantined`);
+  if (input.skipped > 0) summary.push(`${input.skipped} skipped`);
+
+  let message = `[pi-dual-mem] Dream report: ${input.reportPath} — ${summary.join(", ")}.`;
+  if (input.reportSummary !== undefined && input.reportSummary !== "") {
+    message += ` ${input.reportSummary}`;
+  }
+  if (input.steers.length > 0) {
+    const placed = input.steers.filter((steer) => steer.placed).length;
+    const carried = input.steers.length - placed;
+    message +=
+      carried === 0
+        ? ` Steers: ${placed} placed.`
+        : ` Steers: ${placed} placed, ${carried} carried to the next round.`;
+  }
+  if (input.workModeComplaints.length > 0) {
+    const first = truncateJournalText(input.workModeComplaints[0] ?? "", 160);
+    const more = input.workModeComplaints.length > 1 ? " ..." : "";
+    message += ` Work mode complaints (${input.workModeComplaints.length}): ${first}${more}`;
+  }
+  return message;
+}
+
+/** First prose line of the model report, skipping Markdown headings and blank lines. */
+export function summarizeDreamReport(report: string, maxChars = 160): string {
+  const prose =
+    report
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line !== "" && !line.startsWith("#")) ?? "";
+  const cleaned = prose.replaceAll("**", "").replaceAll("`", "");
+  if (cleaned === "") return "";
+  return truncateJournalText(cleaned, maxChars);
+}
+
 export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamCheckpoint {
   const now = new Date().toISOString();
   if (!isRecord(raw)) {
@@ -2473,49 +2543,21 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     };
     await assertWritable();
     await checkpointStore.save(options.projectKey, checkpoint);
-    const excerpt =
-      result.report
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .find((line) => line !== "") ?? "";
-    const summary = excerpt.length > 160 ? `${excerpt.slice(0, 157)}...` : excerpt;
-    const message =
-      "[pi-dual-mem] Dream report: " +
-      reportPath +
-      " (t0 total " +
-      snapshot.total +
-      ", scanned " +
-      snapshot.records.length +
-      ", outsideWindow " +
-      snapshot.outsideWindow +
-      ", consumed " +
-      consumed +
-      ", remaining " +
-      remaining +
-      ", unreadable " +
-      snapshot.unreadable +
-      "; queued " +
-      queued +
-      ", duplicates " +
-      duplicates +
-      ", refusedCollision " +
-      refusedCollision +
-      ", quarantined " +
-      quarantined +
-      ", skipped " +
-      skipped +
-      ")." +
-      (summary === "" ? "" : ` ${summary}`) +
-      (runSteers.length === 0
-        ? ""
-        : ` Steers: ${runSteers.filter((steer) => steer.placed).length} placed${
-            runSteers.some((steer) => !steer.placed)
-              ? `, ${runSteers.filter((steer) => !steer.placed).length} carried to the next round`
-              : ""
-          }.`) +
-      (workModeComplaints.length === 0
-        ? ""
-        : ` Work mode complaints (${workModeComplaints.length}): ${truncateJournalText(workModeComplaints[0] ?? "", 160)}${workModeComplaints.length > 1 ? " ..." : ""}`);
+    const message = formatDreamNotice({
+      reportPath,
+      scanned: snapshot.records.length,
+      consumed,
+      remaining,
+      unreadable: snapshot.unreadable,
+      queued,
+      duplicates,
+      refusedCollision,
+      quarantined,
+      skipped,
+      steers: runSteers,
+      workModeComplaints,
+      reportSummary: summarizeDreamReport(result.report),
+    });
     const journalWarning = await writeJournal(
       {
         at: timestamp,

@@ -14,7 +14,9 @@ import {
   DREAM_REJECTION_FEEDBACK_MAX_CHARS,
   type DreamEntrySnapshot,
   type DreamLibrarySnapshot,
+  formatDreamNotice,
   renderRejectionFeedbackBlock,
+  summarizeDreamReport,
   validateDreamOutput,
 } from "../../src/dream.js";
 import { MEMORY_GUIDANCE } from "../../src/injection.js";
@@ -684,5 +686,73 @@ describe("dream output validation", () => {
       expect(instructions).toContain("names a specific fix");
       expect(instructions).toContain("stays rejected");
     });
+  });
+});
+
+describe("dream report notice", () => {
+  const base = {
+    reportPath: "dreams/report.md",
+    scanned: 3,
+    consumed: 3,
+    remaining: 0,
+    unreadable: 0,
+    queued: 0,
+    duplicates: 0,
+    refusedCollision: 0,
+    quarantined: 0,
+    skipped: 0,
+    steers: [],
+    workModeComplaints: [],
+  };
+
+  it("summarizes a quiet run without raw counter names or the report heading", () => {
+    const notice = formatDreamNotice(base);
+    expect(notice).toBe(
+      "[pi-dual-mem] Dream report: dreams/report.md — 3 captures scanned, 3 consumed, no new candidates.",
+    );
+    expect(notice).not.toContain("outsideWindow");
+    expect(notice).not.toContain("refusedCollision");
+  });
+
+  it("appends the first prose line of the model report and skips its heading", () => {
+    const report = "# 梦境周期报告 — demo\n\n结果：**无新提案**，`done`。\n\n更多内容";
+    const notice = formatDreamNotice({
+      ...base,
+      reportSummary: summarizeDreamReport(report),
+    });
+    expect(notice).toContain("no new candidates. 结果：无新提案，done。");
+    expect(notice).not.toContain("# 梦境周期报告");
+    expect(notice).not.toContain("更多内容");
+  });
+
+  it("truncates a long report summary with an ASCII ellipsis", () => {
+    const summary = summarizeDreamReport(`# H\n${"a".repeat(200)}`);
+    expect(summary).toBe(`${"a".repeat(157)}...`);
+  });
+
+  it("names only the non-zero candidate counts and points at pending review", () => {
+    const notice = formatDreamNotice({
+      ...base,
+      scanned: 5,
+      consumed: 4,
+      remaining: 1,
+      unreadable: 1,
+      queued: 1,
+      duplicates: 2,
+      quarantined: 1,
+      skipped: 1,
+      steers: [
+        { text: "a", placed: true },
+        { text: "b", placed: false },
+      ],
+      workModeComplaints: ["first complaint", "second complaint"],
+    });
+    expect(notice).toContain("5 captures scanned, 4 consumed, 1 remaining, 1 unreadable capture");
+    expect(notice).toContain("1 new candidate queued, review in /dual-mem pending");
+    expect(notice).toContain("2 duplicates already pending");
+    expect(notice).toContain("1 quarantined, 1 skipped");
+    expect(notice).not.toContain("0 ");
+    expect(notice).toContain("Steers: 1 placed, 1 carried to the next round.");
+    expect(notice).toContain("Work mode complaints (2): first complaint ...");
   });
 });
