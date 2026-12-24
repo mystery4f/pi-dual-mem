@@ -972,12 +972,6 @@ export class DreamProposalTools extends DreamToolboxGroup {
   ): Promise<string | TextToolResult> {
     const run = state;
     const input = this.input;
-    if (run.finished !== undefined) {
-      return textResult(
-        "Dream already finished in this run; no more proposals can be staged.",
-        true,
-      );
-    }
     const service = this.context.proposals;
     if (service === undefined) return proposalServiceError();
     const bundleArg = optionalBundleArg(args.bundle);
@@ -1060,337 +1054,206 @@ export class DreamProposalTools extends DreamToolboxGroup {
     ].join("\n");
   }
 
+  private async stageProposalRequest(
+    state: DreamToolRunState,
+    args: Record<string, unknown>,
+    spec: ProposalRequestSpec,
+  ): Promise<string | TextToolResult> {
+    if (state.finished !== undefined) {
+      return textResult(
+        "Dream already finished in this run; no more proposals can be staged.",
+        true,
+      );
+    }
+    let request: ProposalRequestPayload;
+    try {
+      request = spec(new ProposalRequestReader(args, this.input));
+    } catch (error) {
+      if (error instanceof ProposalRequestRefusal) return textResult(error.message, true);
+      throw error;
+    }
+    return this.stageProposal(state, args, request.operations, request.summary, request.reason);
+  }
+
   proposeUpsert(
     state: DreamToolRunState,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
-      const run = state;
-      if (run.finished !== undefined) {
-        return textResult(
-          "Dream already finished in this run; no more proposals can be staged.",
-          true,
-        );
-      }
-      const scope = readEntryScope(args, "scope", "domain");
-      if (isErrorBox(scope)) return textResult(scope.error, true);
-      const category = requireTrimmedArg(args.category, "category");
-      if (isErrorBox(category)) return textResult(category.error, true);
-      if (!isMemoryCategory(category)) {
-        return textResult(
-          `Proposal refused [E_INVALID]: unknown entry category "${category}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
-          true,
-        );
-      }
-      const name = requireTrimmedArg(args.name, "name");
-      if (isErrorBox(name)) return textResult(name.error, true);
-      const description = requireTrimmedArg(args.description, "description");
-      if (isErrorBox(description)) return textResult(description.error, true);
-      const content = requireRawArg(args.content, "content");
-      if (isErrorBox(content)) return textResult(content.error, true);
-      const reason = optionalReasonArg(args.reason, "operation");
-      if (isErrorBox(reason)) return textResult(reason.error, true);
-      const typedCategory = category as MemoryCategory;
-      const operation: BundleOperationInput = {
-        action: "upsert",
-        scope: scope.scope,
-        ...(scope.domain === undefined ? {} : { domain: scope.domain }),
-        category: typedCategory,
-        name,
-        description,
-        content,
-        ...(reason === undefined ? {} : { reason }),
-      };
-      return this.stageProposal(
-        state,
-        args,
-        [operation],
-        `Upsert ${scope.location}:${name}`,
-        reason,
-      );
-    });
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, () =>
+      this.stageProposalRequest(state, args, (request) => {
+        const scope = request.scope("scope", "domain");
+        const category = request.category();
+        const name = request.name();
+        const description = request.description();
+        const content = request.content();
+        const reason = request.reason();
+        return {
+          operations: [upsertOperation(scope, { category, name, description, content, reason })],
+          summary: `Upsert ${scope.location}:${name}`,
+          reason,
+        };
+      }),
+    );
   }
 
   proposeDelete(
     state: DreamToolRunState,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
-      const run = state;
-      if (run.finished !== undefined) {
-        return textResult(
-          "Dream already finished in this run; no more proposals can be staged.",
-          true,
-        );
-      }
-      const scope = readEntryScope(args, "scope", "domain");
-      if (isErrorBox(scope)) return textResult(scope.error, true);
-      const name = requireTrimmedArg(args.name, "name");
-      if (isErrorBox(name)) return textResult(name.error, true);
-      const reason = optionalReasonArg(args.reason, "operation");
-      if (isErrorBox(reason)) return textResult(reason.error, true);
-      const operation: BundleOperationInput = {
-        action: "delete",
-        scope: scope.scope,
-        ...(scope.domain === undefined ? {} : { domain: scope.domain }),
-        name,
-        ...(reason === undefined ? {} : { reason }),
-      };
-      return this.stageProposal(
-        state,
-        args,
-        [operation],
-        `Delete ${scope.location}:${name}`,
-        reason,
-      );
-    });
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, () =>
+      this.stageProposalRequest(state, args, (request) => {
+        const scope = request.scope("scope", "domain");
+        const name = request.name();
+        const reason = request.reason();
+        return {
+          operations: [deleteOperation(scope, name, reason)],
+          summary: `Delete ${scope.location}:${name}`,
+          reason,
+        };
+      }),
+    );
   }
 
   proposeMerge(
     state: DreamToolRunState,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
-      const run = state;
-      if (run.finished !== undefined) {
-        return textResult(
-          "Dream already finished in this run; no more proposals can be staged.",
-          true,
-        );
-      }
-      const scope = readEntryScope(args, "scope", "domain");
-      if (isErrorBox(scope)) return textResult(scope.error, true);
-      const category = requireTrimmedArg(args.category, "category");
-      if (isErrorBox(category)) return textResult(category.error, true);
-      if (!isMemoryCategory(category)) {
-        return textResult(
-          `Proposal refused [E_INVALID]: unknown entry category "${category}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
-          true,
-        );
-      }
-      const name = requireTrimmedArg(args.name, "name");
-      if (isErrorBox(name)) return textResult(name.error, true);
-      const description = requireTrimmedArg(args.description, "description");
-      if (isErrorBox(description)) return textResult(description.error, true);
-      const content = requireRawArg(args.content, "content");
-      if (isErrorBox(content)) return textResult(content.error, true);
-      const removeArg = args.remove;
-      if (!Array.isArray(removeArg)) {
-        return textResult(
-          "Proposal refused [E_INVALID]: remove must be a non-empty array of entry names to delete after the merge.",
-          true,
-        );
-      }
-      const remove: string[] = [];
-      for (const raw of removeArg) {
-        if (typeof raw !== "string") {
-          return textResult(
-            "Proposal refused [E_INVALID]: remove must be a non-empty array of entry names to delete after the merge.",
-            true,
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, () =>
+      this.stageProposalRequest(state, args, (request) => {
+        const scope = request.scope("scope", "domain");
+        const category = request.category();
+        const name = request.name();
+        const description = request.description();
+        const content = request.content();
+        const removeArg = request.args.remove;
+        if (!Array.isArray(removeArg)) {
+          throw request.refuse(
+            "E_INVALID",
+            "remove must be a non-empty array of entry names to delete after the merge.",
           );
         }
-        const trimmed = raw.trim();
-        if (trimmed === "") continue;
-        if (trimmed === name) {
-          return textResult(
-            `Proposal refused [E_INVALID]: remove must not include the merged entry name "${name}".`,
-            true,
+        const remove: string[] = [];
+        for (const raw of removeArg) {
+          if (typeof raw !== "string") {
+            throw request.refuse(
+              "E_INVALID",
+              "remove must be a non-empty array of entry names to delete after the merge.",
+            );
+          }
+          const trimmed = raw.trim();
+          if (trimmed === "") continue;
+          if (trimmed === name) {
+            throw request.refuse(
+              "E_INVALID",
+              `remove must not include the merged entry name "${name}".`,
+            );
+          }
+          if (!remove.includes(trimmed)) remove.push(trimmed);
+        }
+        if (remove.length === 0) {
+          throw request.refuse(
+            "E_INVALID",
+            "remove must name at least one entry to delete after the merge.",
           );
         }
-        if (!remove.includes(trimmed)) remove.push(trimmed);
-      }
-      if (remove.length === 0) {
-        return textResult(
-          "Proposal refused [E_INVALID]: remove must name at least one entry to delete after the merge.",
-          true,
-        );
-      }
-      const reason = optionalReasonArg(args.reason, "operation");
-      if (isErrorBox(reason)) return textResult(reason.error, true);
-      const typedCategory = category as MemoryCategory;
-      const scopeFields =
-        scope.scope === "global"
-          ? { scope: "global" as const }
-          : scope.scope === "profile"
-            ? { scope: "profile" as const }
-            : {
-                scope: "domain" as const,
-                ...(scope.domain === undefined ? {} : { domain: scope.domain }),
-              };
-      const operations: BundleOperationInput[] = [
-        {
-          action: "upsert",
-          ...scopeFields,
-          category: typedCategory,
-          name,
-          description,
-          content,
-          ...(reason === undefined ? {} : { reason }),
-        },
-        ...remove.map(
-          (removed): BundleOperationInput => ({
-            action: "delete",
-            ...scopeFields,
-            name: removed,
-            ...(reason === undefined ? {} : { reason }),
-          }),
-        ),
-      ];
-      return this.stageProposal(
-        state,
-        args,
-        operations,
-        `Merge ${remove.join(", ")} into ${name}`,
-        reason,
-      );
-    });
+        const reason = request.reason();
+        return {
+          operations: [
+            upsertOperation(scope, { category, name, description, content, reason }),
+            ...remove.map((removed) => deleteOperation(scope, removed, reason)),
+          ],
+          summary: `Merge ${remove.join(", ")} into ${name}`,
+          reason,
+        };
+      }),
+    );
   }
 
   proposeMove(
     state: DreamToolRunState,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
-      const run = state;
-      const input = this.input;
-      if (run.finished !== undefined) {
-        return textResult(
-          "Dream already finished in this run; no more proposals can be staged.",
-          true,
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, () =>
+      this.stageProposalRequest(state, args, (request) => {
+        const fromScope = request.scope("fromScope", "fromDomain");
+        const toScope = request.scope("toScope", "toDomain");
+        const name = request.name();
+        const reason = request.reason();
+        const sourceLibrary = request.input.libraries.find(
+          (library) => library.location === fromScope.location,
         );
-      }
-      const fromScope = readEntryScope(args, "fromScope", "fromDomain");
-      if (isErrorBox(fromScope)) return textResult(fromScope.error, true);
-      const toScope = readEntryScope(args, "toScope", "toDomain");
-      if (isErrorBox(toScope)) return textResult(toScope.error, true);
-      const name = requireTrimmedArg(args.name, "name");
-      if (isErrorBox(name)) return textResult(name.error, true);
-      const reason = optionalReasonArg(args.reason, "operation");
-      if (isErrorBox(reason)) return textResult(reason.error, true);
-      const sourceLibrary = input.libraries.find(
-        (library) => library.location === fromScope.location,
-      );
-      if (sourceLibrary === undefined) {
-        return textResult(
-          `Proposal refused [E_INVALID]: move source location "${fromScope.location}" is not accessible in this round (only active libraries are readable). Check ${DREAM_TOOL_NAMES.listDomains} and ${DREAM_TOOL_NAMES.projectContext}.`,
-          true,
-        );
-      }
-      const source = sourceLibrary.entries.find((entry) => entry.name === name);
-      if (source === undefined) {
-        const available = sourceLibrary.entries.slice(0, 10).map((entry) => entry.name);
-        return textResult(
-          `Proposal refused [E_CONFLICT]: move source entry "${name}" was not found in ${fromScope.location}.${available.length === 0 ? " The library is empty." : ` Existing entries: ${available.join(", ")}${sourceLibrary.entries.length > available.length ? ", ..." : ""}.`}`,
-          true,
-        );
-      }
-      let category: MemoryCategory = source.category;
-      if (args.category !== undefined && args.category !== null) {
-        const parsedCategory = requireTrimmedArg(args.category, "category");
-        if (isErrorBox(parsedCategory)) return textResult(parsedCategory.error, true);
-        if (!isMemoryCategory(parsedCategory)) {
-          return textResult(
-            `Proposal refused [E_INVALID]: unknown entry category "${parsedCategory}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
-            true,
+        if (sourceLibrary === undefined) {
+          throw request.refuse(
+            "E_INVALID",
+            `move source location "${fromScope.location}" is not accessible in this round (only active libraries are readable). Check ${DREAM_TOOL_NAMES.listDomains} and ${DREAM_TOOL_NAMES.projectContext}.`,
           );
         }
-        category = parsedCategory;
-      }
-      let description = source.description;
-      if (args.description !== undefined && args.description !== null) {
-        const parsedDescription = requireTrimmedArg(args.description, "description");
-        if (isErrorBox(parsedDescription)) return textResult(parsedDescription.error, true);
-        description = parsedDescription;
-      }
-      let content = source.body;
-      if (args.content !== undefined && args.content !== null) {
-        const parsedContent = requireRawArg(args.content, "content");
-        if (isErrorBox(parsedContent)) return textResult(parsedContent.error, true);
-        content = parsedContent;
-      }
-      const operations: BundleOperationInput[] = [
-        {
-          action: "delete",
-          scope: fromScope.scope,
-          ...(fromScope.domain === undefined ? {} : { domain: fromScope.domain }),
-          name,
-          ...(reason === undefined ? {} : { reason }),
-        },
-        {
-          action: "upsert",
-          scope: toScope.scope,
-          ...(toScope.domain === undefined ? {} : { domain: toScope.domain }),
-          category,
-          name,
-          description,
-          content,
-          ...(reason === undefined ? {} : { reason }),
-        },
-      ];
-      return this.stageProposal(
-        state,
-        args,
-        operations,
-        `Move ${name} from ${fromScope.location} to ${toScope.location}`,
-        reason,
-      );
-    });
+        const source = sourceLibrary.entries.find((entry) => entry.name === name);
+        if (source === undefined) {
+          const available = sourceLibrary.entries.slice(0, 10).map((entry) => entry.name);
+          throw request.refuse(
+            "E_CONFLICT",
+            `move source entry "${name}" was not found in ${fromScope.location}.${available.length === 0 ? " The library is empty." : ` Existing entries: ${available.join(", ")}${sourceLibrary.entries.length > available.length ? ", ..." : ""}.`}`,
+          );
+        }
+        let category = source.category;
+        if (request.args.category !== undefined && request.args.category !== null) {
+          category = request.category();
+        }
+        let description = source.description;
+        if (request.args.description !== undefined && request.args.description !== null) {
+          description = request.description();
+        }
+        let content = source.body;
+        if (request.args.content !== undefined && request.args.content !== null) {
+          content = request.content();
+        }
+        return {
+          operations: [
+            deleteOperation(fromScope, name, reason),
+            upsertOperation(toScope, { category, name, description, content, reason }),
+          ],
+          summary: `Move ${name} from ${fromScope.location} to ${toScope.location}`,
+          reason,
+        };
+      }),
+    );
   }
 
   proposeCreateDomain(
     state: DreamToolRunState,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
-      const run = state;
-      if (run.finished !== undefined) {
-        return textResult(
-          "Dream already finished in this run; no more proposals can be staged.",
-          true,
-        );
-      }
-      const name = requireTrimmedArg(args.name, "name");
-      if (isErrorBox(name)) return textResult(name.error, true);
-      const description = requireTrimmedArg(args.description, "description");
-      if (isErrorBox(description)) return textResult(description.error, true);
-      const reason = optionalReasonArg(args.reason, "operation");
-      if (isErrorBox(reason)) return textResult(reason.error, true);
-      const operation: BundleOperationInput = {
-        action: "create_domain",
-        name,
-        description,
-        ...(reason === undefined ? {} : { reason }),
-      };
-      return this.stageProposal(state, args, [operation], `Create shared domain ${name}`, reason);
-    });
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, () =>
+      this.stageProposalRequest(state, args, (request) => {
+        const name = request.name();
+        const description = request.description();
+        const reason = request.reason();
+        return {
+          operations: [createDomainOperation(name, description, reason)],
+          summary: `Create shared domain ${name}`,
+          reason,
+        };
+      }),
+    );
   }
 
   proposeUpdateDomain(
     state: DreamToolRunState,
     args: Record<string, unknown>,
   ): Promise<ToolExecutionResult> {
-    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
-      const run = state;
-      if (run.finished !== undefined) {
-        return textResult(
-          "Dream already finished in this run; no more proposals can be staged.",
-          true,
-        );
-      }
-      const name = requireTrimmedArg(args.name, "name");
-      if (isErrorBox(name)) return textResult(name.error, true);
-      const description = requireTrimmedArg(args.description, "description");
-      if (isErrorBox(description)) return textResult(description.error, true);
-      const reason = optionalReasonArg(args.reason, "operation");
-      if (isErrorBox(reason)) return textResult(reason.error, true);
-      const operation: BundleOperationInput = {
-        action: "update_domain",
-        name,
-        description,
-        ...(reason === undefined ? {} : { reason }),
-      };
-      return this.stageProposal(state, args, [operation], `Update shared domain ${name}`, reason);
-    });
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, () =>
+      this.stageProposalRequest(state, args, (request) => {
+        const name = request.name();
+        const description = request.description();
+        const reason = request.reason();
+        return {
+          operations: [updateDomainOperation(name, description, reason)],
+          summary: `Update shared domain ${name}`,
+          reason,
+        };
+      }),
+    );
   }
 
   withdrawProposal(
@@ -1915,6 +1778,140 @@ function readEntryScope(
     scope,
     ...(domain === undefined ? {} : { domain }),
     location: scope === "global" || scope === "profile" ? scope : (domain ?? "self"),
+  };
+}
+
+/**
+ * Shared staging protocol for the proposal-writing tools: one reader parses the
+ * common request fields in the order the descriptors call them, and one refusal
+ * signal carries either a plain error-box message or the "Proposal refused
+ * [CODE]: ..." protocol to stageProposalRequest.
+ */
+interface ProposalRequestPayload {
+  readonly operations: readonly BundleOperationInput[];
+  readonly summary: string;
+  readonly reason: string | undefined;
+}
+
+type ProposalRequestSpec = (request: ProposalRequestReader) => ProposalRequestPayload;
+
+class ProposalRequestRefusal extends Error {}
+
+class ProposalRequestReader {
+  constructor(
+    readonly args: Record<string, unknown>,
+    readonly input: DreamRunInput,
+  ) {}
+
+  scope(scopeKey: string, domainKey: string): EntryScopeArgs {
+    return this.unwrap(readEntryScope(this.args, scopeKey, domainKey));
+  }
+
+  category(): MemoryCategory {
+    const category = this.trimmed("category");
+    if (!isMemoryCategory(category)) {
+      throw this.refuse(
+        "E_INVALID",
+        `unknown entry category "${category}"; allowed: ${MEMORY_CATEGORIES.join(", ")}.`,
+      );
+    }
+    return category;
+  }
+
+  name(): string {
+    return this.trimmed("name");
+  }
+
+  description(): string {
+    return this.trimmed("description");
+  }
+
+  content(): string {
+    return this.unwrap(requireRawArg(this.args.content, "content"));
+  }
+
+  reason(): string | undefined {
+    return this.unwrap(optionalReasonArg(this.args.reason, "operation"));
+  }
+
+  refuse(code: string, message: string): ProposalRequestRefusal {
+    return new ProposalRequestRefusal(`Proposal refused [${code}]: ${message}`);
+  }
+
+  private trimmed(label: string): string {
+    return this.unwrap(requireTrimmedArg(this.args[label], label));
+  }
+
+  private unwrap<T>(value: T | { error: string }): T {
+    if (isErrorBox(value)) throw new ProposalRequestRefusal(value.error);
+    return value;
+  }
+}
+
+function entryScopeFields(scope: EntryScopeArgs): Pick<EntryScopeArgs, "scope" | "domain"> {
+  return {
+    scope: scope.scope,
+    ...(scope.domain === undefined ? {} : { domain: scope.domain }),
+  };
+}
+
+function upsertOperation(
+  scope: EntryScopeArgs,
+  fields: {
+    readonly category: MemoryCategory;
+    readonly name: string;
+    readonly description: string;
+    readonly content: string;
+    readonly reason: string | undefined;
+  },
+): BundleOperationInput {
+  return {
+    action: "upsert",
+    ...entryScopeFields(scope),
+    category: fields.category,
+    name: fields.name,
+    description: fields.description,
+    content: fields.content,
+    ...(fields.reason === undefined ? {} : { reason: fields.reason }),
+  };
+}
+
+function deleteOperation(
+  scope: EntryScopeArgs,
+  name: string,
+  reason: string | undefined,
+): BundleOperationInput {
+  return {
+    action: "delete",
+    ...entryScopeFields(scope),
+    name,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+function createDomainOperation(
+  name: string,
+  description: string,
+  reason: string | undefined,
+): BundleOperationInput {
+  return {
+    action: "create_domain",
+    name,
+    description,
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+function updateDomainOperation(
+  name: string,
+  description: string,
+  reason: string | undefined,
+): BundleOperationInput {
+  return {
+    action: "update_domain",
+    name,
+    description,
+    ...(reason === undefined ? {} : { reason }),
   };
 }
 
