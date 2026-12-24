@@ -13,6 +13,7 @@
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { defaultUserConfig, resolveConfig, SCHEMA_URL } from "./config.js";
+import { findUnsafeContent } from "./content-safety.js";
 import { domainNameIssue } from "./domain-name.js";
 import { atomicWrite } from "./file-lock.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
@@ -61,7 +62,24 @@ export function configLockPath(configPath: string): string {
 export function withConfigLock<T>(configPath: string, work: () => Promise<T>): Promise<T> {
   return withLock(configLockPath(configPath), work);
 }
-function validateDomainName(input: string): MemoryResult<string> {
+
+/** Default sentence fragment naming the built-in libraries in a reserved-name refusal. */
+const DEFAULT_RESERVED_LIBRARIES =
+  "global is the shared library and self is each project's own domain";
+
+/** Options shared by the domain-definition validators. */
+export interface DomainDefinitionValidationOptions {
+  /** Sentence fragment naming the libraries a reserved-name refusal lists. */
+  readonly reservedLibraries?: string;
+  /** Also reject prompt-shaped content in the description (proposal dry runs). */
+  readonly checkDescriptionSafety?: boolean;
+}
+
+/** Validate and normalize one shared-domain name; used by writers and bundle dry runs. */
+export function validateDomainName(
+  input: string,
+  options: DomainDefinitionValidationOptions = {},
+): MemoryResult<string> {
   const name = input.trim();
   const issue = domainNameIssue(name);
   if (issue === "pattern") {
@@ -73,26 +91,42 @@ function validateDomainName(input: string): MemoryResult<string> {
   if (issue === "reserved") {
     return failure(
       "E_INVALID",
-      `"${name}" is reserved: global is the shared library and self is each project's own domain. Pick another name.`,
+      `"${name}" is reserved: ${options.reservedLibraries ?? DEFAULT_RESERVED_LIBRARIES}. Pick another name.`,
     );
   }
   return { ok: true, value: name };
 }
 
-function validateDomainFields(
-  inputName: string,
-  inputDescription: string,
-): MemoryResult<{ name: string; description: string }> {
-  const name = validateDomainName(inputName);
-  if (!name.ok) return name;
-  const description = inputDescription.trim();
+/** Validate and normalize one shared-domain description. */
+export function validateDomainDescription(
+  input: string,
+  options: DomainDefinitionValidationOptions = {},
+): MemoryResult<string> {
+  const description = input.trim();
   if (description === "") {
     return failure(
       "E_INVALID",
       "The domain description must not be empty; one sentence on what belongs here.",
     );
   }
-  return { ok: true, value: { name: name.value, description } };
+  if (options.checkDescriptionSafety === true) {
+    const unsafe = findUnsafeContent("description", description);
+    if (unsafe !== undefined) return failure("E_INVALID", unsafe);
+  }
+  return { ok: true, value: description };
+}
+
+/** Validate both fields of one shared-domain definition. */
+export function validateDomainFields(
+  inputName: string,
+  inputDescription: string,
+  options: DomainDefinitionValidationOptions = {},
+): MemoryResult<{ name: string; description: string }> {
+  const name = validateDomainName(inputName, options);
+  if (!name.ok) return name;
+  const description = validateDomainDescription(inputDescription, options);
+  if (!description.ok) return description;
+  return { ok: true, value: { name: name.value, description: description.value } };
 }
 
 /**

@@ -311,6 +311,99 @@ describe("EntryStore index budget", () => {
   });
 });
 
+describe("EntryStore dry run", () => {
+  it("plans the same upsert action and record as the live store without writing", async () => {
+    const seeded = await store.upsert({
+      name: "fact",
+      description: "old description",
+      type: "gotcha",
+      body: "old body",
+    });
+    if (!seeded.ok) throw new Error("expected ok");
+    const before = await readFile(seeded.value.file, "utf8");
+
+    const dry = await store.beginDryRun();
+    const planned = dry.planUpsert({
+      name: "fact",
+      description: "new description",
+      type: "gotcha",
+      body: "new body",
+    });
+    expect(planned.ok).toBe(true);
+    if (!planned.ok) return;
+    expect(planned.value.action).toBe("replaced");
+    if (planned.value.action !== "replaced") return;
+    expect(planned.value.previous.body).toBe("old body");
+    expect(await readFile(seeded.value.file, "utf8")).toBe(before);
+    expect(dry.indexUsage).toBe(planned.value.indexUsage);
+
+    const live = await store.upsert({
+      name: "fact",
+      description: "new description",
+      type: "gotcha",
+      body: "new body",
+    });
+    if (!live.ok) throw new Error("expected ok");
+    expect(live.value.action).toBe(planned.value.action);
+    expect(planned.value.entry).toMatchObject({
+      name: "fact",
+      description: "new description",
+      type: "gotcha",
+      body: "new body",
+    });
+    expect(live.value.entry).toMatchObject({
+      name: "fact",
+      description: "new description",
+      type: "gotcha",
+      body: "new body",
+    });
+  });
+
+  it("reports unchanged upserts exactly like the live store", async () => {
+    const seeded = await store.upsert({ name: "stable", type: "gotcha", body: "stable body" });
+    if (!seeded.ok) throw new Error("expected ok");
+    const dry = await store.beginDryRun();
+    const planned = dry.planUpsert({ name: "stable", type: "gotcha", body: "stable body" });
+    expect(planned.ok).toBe(true);
+    if (!planned.ok) return;
+    expect(planned.value.action).toBe("unchanged");
+
+    const live = await store.upsert({ name: "stable", type: "gotcha", body: "stable body" });
+    expect(live.ok).toBe(true);
+    if (!live.ok) return;
+    expect(live.value.action).toBe("unchanged");
+    expect(planned.value.entry).toEqual(live.value.entry);
+  });
+
+  it("deletes exact names in memory and applies the bundle-level index budget", async () => {
+    await store.upsert({ name: "one", type: "gotcha", body: "first fact" });
+    const dry = await store.beginDryRun();
+    expect(dry.deleteExact("missing").ok).toBe(false);
+    const deleted = dry.deleteExact("one");
+    expect(deleted.ok).toBe(true);
+    if (deleted.ok) expect(deleted.value.deleted.name).toBe("one");
+    expect(dry.indexUsage).toBe(0);
+    expect((await store.read()).entries).toHaveLength(1);
+
+    const budgeted = new EntryStore({
+      dir,
+      bodyLimit: 4_000,
+      descriptionLimit: 200,
+      indexLimit: 45,
+    });
+    const first = await budgeted.upsert({ name: "one", type: "gotcha", body: "first fact" });
+    expect(first.ok).toBe(true);
+    const budgetDry = await budgeted.beginDryRun();
+    const second = budgetDry.planUpsert({ name: "two", type: "gotcha", body: "second fact" });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    budgetDry.applyUpsert(second.value);
+    const budget = budgetDry.checkIndexBudget();
+    expect(budget.ok).toBe(false);
+    if (!budget.ok) expect(budget.message).toContain("The bundle would grow the index");
+  });
+});
+
 describe("EntryStore with an absent directory", () => {
   it("reads an absent directory as an empty library", async () => {
     const state = await store.read();

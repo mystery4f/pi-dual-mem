@@ -75,17 +75,67 @@ export interface NormalizedEntryFields {
   readonly body: string;
 }
 
-/** Canonical field normalization shared by entry writes and bundle simulation. */
+/** Limits that decide whether one entry write is valid and how its index line renders. */
+export interface EntryWriteLimits {
+  readonly bodyLimit: number;
+  readonly descriptionLimit: number;
+}
+
+/** The canonical entry name stored in frontmatter and matched by writes. */
+export function normalizeEntryName(name: string): string {
+  return trimTrailingBreaks(foldSingleLine(name));
+}
+
+/** Canonical field normalization shared by entry writes and bundle dry runs. */
 export function normalizeEntryFields(input: {
   readonly name: string;
   readonly description?: string;
   readonly body: string;
 }): NormalizedEntryFields {
   return {
-    name: trimTrailingBreaks(foldSingleLine(input.name)),
+    name: normalizeEntryName(input.name),
     description: input.description === undefined ? undefined : foldSingleLine(input.description),
     body: input.body.replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim(),
   };
+}
+
+/**
+ * One planned entry write: the action a live store would take, the record it
+ * would store and the index usage before and after it. Planning never touches
+ * disk, so a bundle dry run and the live write path decide from the same rules.
+ */
+export type EntryUpsertPlan<T extends EntryRecord = EntryRecord> =
+  | {
+      readonly action: "unchanged";
+      readonly entry: T;
+      readonly previous: T;
+      readonly indexUsage: number;
+      readonly projectedIndexUsage: number;
+    }
+  | {
+      readonly action: "added";
+      readonly entry: EntryRecord;
+      readonly indexUsage: number;
+      readonly projectedIndexUsage: number;
+    }
+  | {
+      readonly action: "replaced";
+      readonly entry: EntryRecord;
+      readonly previous: T;
+      readonly indexUsage: number;
+      readonly projectedIndexUsage: number;
+    };
+
+/**
+ * Validate one upsert payload with the exact checks the live store applies
+ * before touching disk. Shared by direct writes, bundle dry runs and the
+ * bundle preflight.
+ */
+export function validateEntryUpsertInput(
+  input: EntryUpsertInput,
+  limits: EntryWriteLimits,
+): MemoryResult<void> {
+  return validateNormalizedEntryUpsert(normalizeEntryFields(input), input.type, limits);
 }
 export class EntryStore {
   readonly dir: string;
@@ -170,119 +220,55 @@ export class EntryStore {
    * applies before touching disk, usable by transaction preflight.
    */
   validateUpsertInput(input: EntryUpsertInput): MemoryResult<void> {
-    return this.validateNormalizedUpsert(this.normalizeUpsert(input), input.type);
+    return validateEntryUpsertInput(input, this);
   }
 
-  private normalizeUpsert(input: EntryUpsertInput): NormalizedEntryFields {
-    return normalizeEntryFields(input);
-  }
-
-  private validateNormalizedUpsert(
-    normalized: { name: string; description: string | undefined; body: string },
-    type: MemoryCategory,
-  ): MemoryResult<void> {
-    const { name, description, body } = normalized;
-    if (name === "") return failure("E_INVALID", "The entry name must not be empty.");
-    if (name.length > ENTRY_NAME_LIMIT) {
-      return failure(
-        "E_INVALID",
-        `The entry name is ${name.length} characters; the limit is ${ENTRY_NAME_LIMIT}. Shorten the name.`,
-      );
-    }
-    if (body === "") return failure("E_INVALID", "The entry body must not be empty.");
-    if (body.length > this.bodyLimit) {
-      return failure(
-        "E_INVALID",
-        `The entry body is ${body.length} characters; the limit is ${this.bodyLimit}. Write the overflow into repository docs instead.`,
-      );
-    }
-    if (description !== undefined && description === "") {
-      return failure(
-        "E_INVALID",
-        "The description must not be empty; omit it to derive one from the body.",
-      );
-    }
-    if (description !== undefined && description.length > this.descriptionLimit) {
-      return failure(
-        "E_INVALID",
-        `The description is ${description.length} characters; the limit is ${this.descriptionLimit}.`,
-      );
-    }
-    const unsafeFields: readonly (readonly [string, string | undefined])[] = [
-      ["name", name],
-      ["description", description],
-      ["body", body],
-    ];
-    for (const [field, text] of unsafeFields) {
-      if (text === undefined) continue;
-      const unsafe = findUnsafeContent(field, text);
-      if (unsafe !== undefined) return failure("E_INVALID", unsafe);
-    }
-    if (!isMemoryCategory(type)) {
-      return failure("E_INVALID", `Unknown entry type "${type}".`);
-    }
-    return { ok: true, value: undefined };
+  /**
+   * Snapshot this library into an in-memory candidate layer. The dry run
+   * reuses this store's validation, matching and index rules; it never writes.
+   */
+  async beginDryRun(): Promise<EntryStoreDryRun> {
+    return EntryStoreDryRun.begin(this);
   }
 
   private async upsertLocked(
     input: EntryUpsertInput,
     skipIndexLimitCheck = false,
   ): Promise<MemoryResult<EntryUpsertOutcome>> {
-    const normalized = this.normalizeUpsert(input);
-    const valid = this.validateNormalizedUpsert(normalized, input.type);
-    if (!valid.ok) return valid;
-    const { name, description, body } = normalized;
     const { entries } = await this.readAll();
-    const existing = entries.find((candidate) => candidate.name === name);
-    const now = new Date().toISOString();
-    const record: EntryRecord = {
-      name,
-      description,
-      type: input.type,
-      createdAt: input.createdAt ?? existing?.createdAt ?? now,
-      modifiedAt: input.modifiedAt ?? now,
-      body,
-    };
-
-    const unchanged =
-      existing !== undefined &&
-      existing.type === record.type &&
-      existing.body === record.body &&
-      existing.description === record.description;
-    if (unchanged && existing) {
-      const state = await this.read();
+    const planned = planEntryUpsert(input, entries, this);
+    if (!planned.ok) return planned;
+    const plan = planned.value;
+    if (plan.action === "unchanged") {
       return {
         ok: true,
         value: {
           action: "unchanged",
-          entry: existing,
-          indexUsage: state.indexUsage,
-          file: existing.file,
+          entry: plan.entry,
+          indexUsage: plan.indexUsage,
+          file: plan.previous.file,
         },
       };
     }
-
-    const projected = renderEntryIndexBlock(
-      sortEntryRecords([...entries.filter((candidate) => candidate.name !== name), record]),
-      this.descriptionLimit,
-    ).length;
-    const current = renderEntryIndexBlock(sortEntryRecords(entries), this.descriptionLimit).length;
-    if (!skipIndexLimitCheck && projected > this.indexLimit && projected > current) {
+    if (
+      !skipIndexLimitCheck &&
+      exceedsIndexBudget(plan.projectedIndexUsage, this.indexLimit, plan.indexUsage)
+    ) {
       return failure(
         "E_CAPACITY",
-        `The index would reach ${projected} characters and pass its ${this.indexLimit}-character budget. Merge or delete entries first; /dual-mem audit lists candidates.`,
+        `The index would reach ${plan.projectedIndexUsage} characters and pass its ${this.indexLimit}-character budget. Merge or delete entries first; /dual-mem audit lists candidates.`,
       );
     }
 
     let file: string;
-    if (existing) {
-      file = existing.file;
+    if (plan.action === "replaced") {
+      file = plan.previous.file;
     } else {
-      file = await this.freeSlugPath(slugForName(name));
+      file = await this.freeSlugPath(slugForName(plan.entry.name));
     }
     try {
       await mkdir(this.dir, { recursive: true });
-      await atomicWrite(file, serializeEntryFile(record));
+      await atomicWrite(file, serializeEntryFile(plan.entry));
     } catch (error) {
       throw new MemoryUnavailableError(file, error);
     }
@@ -290,9 +276,9 @@ export class EntryStore {
     return {
       ok: true,
       value: {
-        action: existing ? "replaced" : "added",
-        entry: record,
-        previous: existing,
+        action: plan.action,
+        entry: plan.entry,
+        previous: plan.action === "replaced" ? plan.previous : undefined,
         indexUsage: state.indexUsage,
         file,
       },
@@ -388,6 +374,108 @@ export class EntryStore {
   }
 }
 
+/** Timestamp a dry run stamps on newly created or rewritten entries. */
+const DRY_RUN_NOW = new Date(0).toISOString();
+
+/**
+ * In-memory candidate layer over one `EntryStore`. Validation, name matching,
+ * unchanged detection and index projection all call the same functions as the
+ * live store; a bundle dry run only records the planned records in memory.
+ * The final index-budget check is bundle-scoped: a bundle may pass through an
+ * over-budget intermediate state and must end within the budget.
+ */
+export class EntryStoreDryRun {
+  readonly store: EntryStore;
+  private entries: (EntryRecord & { readonly file?: string })[];
+  private readonly initialUsage: number;
+  private readonly invalid: readonly InvalidEntryFile[];
+
+  private constructor(store: EntryStore, state: EntryReadState) {
+    this.store = store;
+    this.entries = [...state.entries];
+    this.initialUsage = state.indexUsage;
+    this.invalid = state.invalid;
+  }
+
+  static async begin(store: EntryStore): Promise<EntryStoreDryRun> {
+    return new EntryStoreDryRun(store, await store.read());
+  }
+
+  get dir(): string {
+    return this.store.dir;
+  }
+
+  /** Index usage of the library before the dry run started. */
+  get initialIndexUsage(): number {
+    return this.initialUsage;
+  }
+
+  /** Index usage of the current candidate state. */
+  get indexUsage(): number {
+    return renderEntryIndexBlock(this.entries, this.store.descriptionLimit).length;
+  }
+
+  read(): EntryReadState {
+    const entries = sortEntryRecords(this.entries);
+    return {
+      entries,
+      invalid: [...this.invalid],
+      indexUsage: renderEntryIndexBlock(entries, this.store.descriptionLimit).length,
+      path: this.dir,
+    };
+  }
+
+  find(name: string): (EntryRecord & { readonly file?: string }) | undefined {
+    return findEntryByName(this.entries, name);
+  }
+
+  has(name: string): boolean {
+    return this.find(name) !== undefined;
+  }
+
+  /** Plan one upsert against the candidate state without changing it. */
+  planUpsert(
+    input: EntryUpsertInput,
+  ): MemoryResult<EntryUpsertPlan<EntryRecord & { readonly file?: string }>> {
+    return planEntryUpsert(input, this.entries, this.store, DRY_RUN_NOW);
+  }
+
+  /** Record one planned upsert in the candidate state. */
+  applyUpsert(plan: EntryUpsertPlan<EntryRecord & { readonly file?: string }>): void {
+    this.entries = [...this.entries.filter((entry) => entry.name !== plan.entry.name), plan.entry];
+  }
+
+  /** Delete one exactly named entry from the candidate state. */
+  deleteExact(name: string): MemoryResult<EntryDeleteOutcome> {
+    const targetName = name.trim();
+    if (targetName === "") return failure("E_INVALID", "The entry name must not be empty.");
+    const target = findEntryByName(this.entries, targetName);
+    if (target === undefined) {
+      return failure(
+        "E_NO_MATCH",
+        `No entry named "${targetName}" exists. The library is unchanged.`,
+      );
+    }
+    this.entries = this.entries.filter((entry) => entry.name !== target.name);
+    return { ok: true, value: { deleted: target, indexUsage: this.indexUsage } };
+  }
+
+  /**
+   * Refuse a candidate state that grows this library's index past its budget.
+   * Bundle application skips the per-write check and relies on this one.
+   */
+  checkIndexBudget(): MemoryResult<void> {
+    const projected = this.indexUsage;
+    if (exceedsIndexBudget(projected, this.store.indexLimit, this.initialUsage)) {
+      return failure(
+        "E_CAPACITY",
+        `The bundle would grow the index at ${this.store.dir} to ${projected} characters, past its ${this.store.indexLimit}-character budget. Merge or delete entries first; nothing was applied.`,
+      );
+    }
+    return { ok: true, value: undefined };
+  }
+}
+
 function foldSingleLine(text: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, " ").trim();
 }
@@ -423,6 +511,142 @@ export function renderEntryIndexBlock(
     groups.set(entry.type, lines);
   }
   return [...groups].map(([type, lines]) => [`${type}:`, ...lines].join("\n")).join("\n\n");
+}
+
+/** Find one entry by its exact name; every write path matches names this way. */
+export function findEntryByName<T extends EntryRecord>(
+  entries: readonly T[],
+  name: string,
+): T | undefined {
+  const targetName = name.trim();
+  return entries.find((candidate) => candidate.name === targetName);
+}
+
+/**
+ * Whether an index projection grows past its budget from the current usage.
+ * Shrinking writes stay allowed while the index is already over budget.
+ */
+export function exceedsIndexBudget(
+  projected: number,
+  indexLimit: number,
+  currentUsage: number,
+): boolean {
+  return projected > indexLimit && projected > currentUsage;
+}
+
+/**
+ * Plan one entry upsert against a candidate list. The live store and its dry
+ * run both call this function, so the action, replacement record, unchanged
+ * detection and index projections cannot drift.
+ */
+export function planEntryUpsert<T extends EntryRecord>(
+  input: EntryUpsertInput,
+  entries: readonly T[],
+  limits: EntryWriteLimits,
+  now: string = new Date().toISOString(),
+): MemoryResult<EntryUpsertPlan<T>> {
+  const normalized = normalizeEntryFields(input);
+  const valid = validateNormalizedEntryUpsert(normalized, input.type, limits);
+  if (!valid.ok) return valid;
+  const { name, description, body } = normalized;
+  const existing = findEntryByName(entries, name);
+  const record: EntryRecord = {
+    name,
+    description,
+    type: input.type,
+    createdAt: input.createdAt ?? existing?.createdAt ?? now,
+    modifiedAt: input.modifiedAt ?? now,
+    body,
+  };
+  const indexUsage = renderEntryIndexBlock(
+    sortEntryRecords(entries),
+    limits.descriptionLimit,
+  ).length;
+  const unchanged =
+    existing !== undefined &&
+    existing.type === record.type &&
+    existing.body === record.body &&
+    existing.description === record.description;
+  if (unchanged && existing !== undefined) {
+    return {
+      ok: true,
+      value: {
+        action: "unchanged",
+        entry: existing,
+        previous: existing,
+        indexUsage,
+        projectedIndexUsage: indexUsage,
+      },
+    };
+  }
+  const projectedIndexUsage = renderEntryIndexBlock(
+    sortEntryRecords([...entries.filter((candidate) => candidate.name !== name), record]),
+    limits.descriptionLimit,
+  ).length;
+  if (existing === undefined) {
+    return {
+      ok: true,
+      value: { action: "added", entry: record, indexUsage, projectedIndexUsage },
+    };
+  }
+  return {
+    ok: true,
+    value: {
+      action: "replaced",
+      entry: record,
+      previous: existing,
+      indexUsage,
+      projectedIndexUsage,
+    },
+  };
+}
+
+function validateNormalizedEntryUpsert(
+  normalized: NormalizedEntryFields,
+  type: MemoryCategory,
+  limits: EntryWriteLimits,
+): MemoryResult<void> {
+  const { name, description, body } = normalized;
+  if (name === "") return failure("E_INVALID", "The entry name must not be empty.");
+  if (name.length > ENTRY_NAME_LIMIT) {
+    return failure(
+      "E_INVALID",
+      `The entry name is ${name.length} characters; the limit is ${ENTRY_NAME_LIMIT}. Shorten the name.`,
+    );
+  }
+  if (body === "") return failure("E_INVALID", "The entry body must not be empty.");
+  if (body.length > limits.bodyLimit) {
+    return failure(
+      "E_INVALID",
+      `The entry body is ${body.length} characters; the limit is ${limits.bodyLimit}. Write the overflow into repository docs instead.`,
+    );
+  }
+  if (description !== undefined && description === "") {
+    return failure(
+      "E_INVALID",
+      "The description must not be empty; omit it to derive one from the body.",
+    );
+  }
+  if (description !== undefined && description.length > limits.descriptionLimit) {
+    return failure(
+      "E_INVALID",
+      `The description is ${description.length} characters; the limit is ${limits.descriptionLimit}.`,
+    );
+  }
+  const unsafeFields: readonly (readonly [string, string | undefined])[] = [
+    ["name", name],
+    ["description", description],
+    ["body", body],
+  ];
+  for (const [field, text] of unsafeFields) {
+    if (text === undefined) continue;
+    const unsafe = findUnsafeContent(field, text);
+    if (unsafe !== undefined) return failure("E_INVALID", unsafe);
+  }
+  if (!isMemoryCategory(type)) {
+    return failure("E_INVALID", `Unknown entry type "${type}".`);
+  }
+  return { ok: true, value: undefined };
 }
 
 function compare(left: string, right: string): number {

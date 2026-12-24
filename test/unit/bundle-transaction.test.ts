@@ -715,6 +715,103 @@ describe("bundle transactions", () => {
     expect((await env.selfStore.read()).entries).toEqual([]);
   });
 
+  it("checks the bundle budget on the dry-run's final state, not each intermediate write", async () => {
+    const env = await setup({ user: { limits: { index: 60 } } });
+    const created = await createBundleProposal(env.options, {
+      summary: "Shrink in two steps",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "same",
+          description: "d".repeat(80),
+          content: "first body",
+        },
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "same",
+          description: "ok",
+          content: "second body",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(true);
+    if (!confirmed.ok) return;
+    expect(confirmed.value.applied.map((operation) => operation.result)).toEqual([
+      "added",
+      "replaced",
+    ]);
+    expect((await env.selfStore.read()).entries[0]).toMatchObject({
+      name: "same",
+      description: "ok",
+      body: "second body",
+    });
+  });
+
+  it("keeps dry-run validation and applied outcomes in step", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({
+      name: "stable",
+      description: "stable description",
+      type: "convention",
+      body: "stable body",
+    });
+    const input = {
+      summary: "Parity check",
+      operations: [
+        {
+          action: "upsert" as const,
+          scope: "domain" as const,
+          category: "convention" as const,
+          name: "stable",
+          description: "stable description",
+          content: "stable body",
+        },
+        {
+          action: "upsert" as const,
+          scope: "global" as const,
+          category: "gotcha" as const,
+          name: "fresh",
+          content: "fresh body",
+        },
+        {
+          action: "upsert" as const,
+          scope: "domain" as const,
+          category: "convention" as const,
+          name: "stable",
+          description: "stable description",
+          content: "updated body",
+        },
+      ],
+    };
+    const preview = await validateBundleProposal(env.options, input);
+    const created = await createBundleProposal(env.options, input);
+    expect(preview.ok).toBe(true);
+    expect(created.ok).toBe(true);
+    if (!preview.ok || !created.ok) return;
+    expect(preview.value.operations).toEqual(created.value.operations);
+
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(true);
+    if (!confirmed.ok) return;
+    expect(confirmed.value.applied.map((operation) => operation.result)).toEqual([
+      "unchanged",
+      "added",
+      "replaced",
+    ]);
+    expect(confirmed.value.changeCount).toBe(2);
+    expect((await env.selfStore.read()).entries[0]).toMatchObject({
+      name: "stable",
+      body: "updated body",
+    });
+  });
+
   it("rolls back applied operations when a later operation fails", async () => {
     const env = await setup();
     const created = await createBundleProposal(env.options, {
