@@ -7,14 +7,16 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import type { BundleStore, ProposalBundle } from "../../src/bundle-store.js";
 import type { DualMemConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
 import { PendingWrites, pendingCounts } from "../../src/pending.js";
 import { PendingReviewService } from "../../src/pending-review.js";
-import type { ProvisionalCandidate, ProvisionalStore } from "../../src/provisional-store.js";
+import { encodeProjectKey } from "../../src/project-key.js";
+import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import type { QuarantineStore } from "../../src/quarantine.js";
 import type { ReviewItem, ReviewListing, ReviewStore } from "../../src/review-store.js";
 import type { SnapshotService } from "../../src/snapshot.js";
@@ -24,32 +26,6 @@ const CWD = process.cwd();
 
 function ctx(): ExtensionContext {
   return { cwd: CWD } as unknown as ExtensionContext;
-}
-
-function makeBundle(id: string, overrides: Partial<ProposalBundle> = {}): ProposalBundle {
-  return {
-    version: 1,
-    id,
-    projectKey: PROJECT_KEY,
-    summary: `summary ${id}`,
-    reason: "bundle reason",
-    status: "pending",
-    source: "dream",
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
-    operations: [
-      {
-        action: "upsert",
-        scope: "global",
-        category: "gotcha",
-        name: "rule-1",
-        description: "rule description",
-        content: "rule body",
-        baseline: "absent",
-      },
-    ],
-    ...overrides,
-  };
 }
 
 function makeReviewItem(id: string, overrides: Partial<ReviewItem> = {}): ReviewItem {
@@ -107,25 +83,10 @@ function setup(
   overrides: {
     dataDir?: string;
     active?: readonly ProvisionalCandidate[];
-    bundleListing?: () => Promise<{
-      bundles: ProposalBundle[];
-      invalid: Array<{ id: string; fileName: string; reason: string }>;
-    }>;
     reviewListing?: ReviewListing;
     reviewListError?: Error;
     reviewLockError?: Error;
     recordResult?: Awaited<ReturnType<ReviewStore["recordDecision"]>>;
-    provisionalGet?: ProvisionalCandidate | undefined;
-    markRefusedResult?: ProvisionalCandidate | undefined;
-    withPendingCandidate?: () => Promise<{
-      readonly ok: true;
-      readonly value: {
-        readonly content: Array<{ type: "text"; text: string }>;
-        readonly details: unknown;
-        readonly isError?: boolean;
-      };
-    }>;
-    counts?: { pending: number; refused: number };
     quarantineRecords?: number;
     pendingWrites?: PendingWrites;
   } = {},
@@ -144,10 +105,13 @@ function setup(
     projectAliases: [],
   } as unknown as DualMemConfig;
   const reviewStore = {
+    dataRoot: () => config.dataDir,
     listDetailed: vi.fn(async () => {
       if (overrides.reviewListError !== undefined) throw overrides.reviewListError;
       return reviewListing;
     }),
+    listCandidates: vi.fn(async () => [...active]),
+    lookup: vi.fn(async () => undefined),
     withProjectLock: vi.fn(async (_key: string, work: () => Promise<unknown>) => {
       if (overrides.reviewLockError !== undefined) throw overrides.reviewLockError;
       return work();
@@ -160,29 +124,6 @@ function setup(
         },
     ),
   } as unknown as ReviewStore;
-  const provisionalStore = {
-    readActive: vi.fn(async () => ({ ok: true as const, candidates: [...active] })),
-    counts: vi.fn(async () => overrides.counts ?? { pending: active.length, refused: 0 }),
-    get: vi.fn(async () => overrides.provisionalGet),
-    markRefused: vi.fn(async () => overrides.markRefusedResult ?? makeCandidate("refused")),
-    withPendingCandidate: vi.fn(async () =>
-      (
-        overrides.withPendingCandidate ??
-        (async () => ({
-          ok: true as const,
-          value: {
-            content: [{ type: "text" as const, text: "shared executed" }],
-            details: { ok: true },
-          },
-        }))
-      )(),
-    ),
-  } as unknown as ProvisionalStore;
-  const bundleStore = {
-    listActiveDetailed: vi.fn(
-      overrides.bundleListing ?? (async () => ({ bundles: [], invalid: [] })),
-    ),
-  } as unknown as BundleStore;
   const quarantine = {
     list: vi.fn(async () => ({
       ok: true as const,
@@ -195,8 +136,6 @@ function setup(
   const snapshots = { refresh: vi.fn(async () => {}) } as unknown as SnapshotService;
   const module = new PendingReviewService({
     pendingWrites,
-    provisionalStore,
-    bundleStore,
     reviewStore,
     quarantine,
     domainStores: {} as DomainStores,
@@ -214,8 +153,7 @@ function setup(
   return {
     module,
     pendingWrites,
-    provisionalStore,
-    bundleStore,
+    dataDir: config.dataDir,
     reviewStore,
     quarantine,
     snapshots,
@@ -261,6 +199,13 @@ function localPending(
 describe("PendingReviewService", () => {
   it("reconciles the shared pool and exposes one plain pending-write item shape", async () => {
     const env = setup({ active: [makeCandidate("dream-1")] });
+    const pendingDir = join(env.dataDir, "reviews", encodeProjectKey(PROJECT_KEY), "pending");
+    await mkdir(pendingDir, { recursive: true });
+    await writeFile(
+      join(pendingDir, "dream-1.json"),
+      JSON.stringify(makeReviewItem("dream-1")),
+      "utf8",
+    );
     env.pendingWrites.add(localPending("local-1"));
     await env.module.reconcile(ctx());
     const items = env.module.listItems();
@@ -288,53 +233,73 @@ describe("PendingReviewService", () => {
   });
 
   it("refreshes bundle, review and pending items into one list with metadata", async () => {
+    const secretBundle = makeReviewItem("bundle-secret", {
+      kind: "bundle",
+      title: "Secret bundle",
+      summary: "Secret bundle",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "gotcha",
+          name: "secret",
+          description: "secret entry",
+          content: "api_key = supersecretvalue",
+          baseline: "absent",
+          diff: { added: 1, removed: 0, summary: "new content" },
+        },
+      ],
+    });
+    const bundleOne = makeReviewItem("bundle-1", {
+      kind: "bundle",
+      title: "Bundle 1",
+      summary: "Bundle 1",
+    });
+    const reviewOne = makeReviewItem("review-1");
+    const reviewTwo = makeReviewItem("review-2", {
+      kind: "bundle",
+      status: "rejected",
+      title: "Rejected bundle",
+      decision: {
+        outcome: "rejected",
+        code: "not-worth",
+        at: "2026-12-17T00:02:00.000Z",
+        by: "user",
+      },
+    });
     const env = setup({
-      bundleListing: async () => ({
-        bundles: [
-          makeBundle("bundle-1"),
-          makeBundle("bundle-secret", {
-            operations: [
-              {
-                action: "upsert",
-                scope: "global",
-                category: "gotcha",
-                name: "secret",
-                content: "api_key = supersecretvalue",
-                baseline: "absent",
-              },
-            ],
-          }),
-        ],
-        invalid: [{ id: "bundle-bad", fileName: "bundle-bad.json", reason: "Invalid JSON" }],
-      }),
       reviewListing: {
-        pending: [makeReviewItem("review-1")],
-        history: [
-          makeReviewItem("review-2", {
-            kind: "bundle",
-            status: "rejected",
-            title: "Rejected bundle",
-            decision: {
-              outcome: "rejected",
-              code: "not-worth",
-              at: "2026-12-17T00:02:00.000Z",
-              by: "user",
-            },
-          }),
-        ],
+        pending: [reviewOne, bundleOne, secretBundle],
+        history: [reviewTwo],
         invalid: [],
       },
-      counts: { pending: 0, refused: 2 },
       quarantineRecords: 3,
     });
+    const encoded = encodeProjectKey(PROJECT_KEY);
+    const pendingDir = join(env.dataDir, "reviews", encoded, "pending");
+    await mkdir(pendingDir, { recursive: true });
+    for (const item of [reviewOne, bundleOne, secretBundle]) {
+      await writeFile(join(pendingDir, `${item.id}.json`), JSON.stringify(item), "utf8");
+    }
+    const legacyBase = join(env.dataDir, "provisional", encoded);
+    await mkdir(join(legacyBase, "bundles", "active"), { recursive: true });
+    await writeFile(join(legacyBase, "bundles", "active", "bundle-bad.json"), "{bad", "utf8");
+    await mkdir(join(legacyBase, "active"), { recursive: true });
+    for (const id of ["legacy-refused-1", "legacy-refused-2"]) {
+      await writeFile(
+        join(legacyBase, "active", `${id}.json`),
+        JSON.stringify(makeCandidate(id, { status: "refused" })),
+        "utf8",
+      );
+    }
     env.pendingWrites.add(localPending("local-1"));
     await env.module.refresh(ctx());
     const items = env.module.listItems();
     expect(items.map((item) => [item.id, item.kind, item.shape, item.state])).toEqual([
       ["review-1", "review-item", "single", "pending"],
+      ["bundle-1", "review-item", "bundle", "pending"],
+      ["bundle-secret", "review-item", "bundle", "quarantine"],
       ["review-2", "review-item", "bundle", "rejected"],
-      ["bundle-1", "bundle", "bundle", "pending"],
-      ["bundle-secret", "bundle", "bundle", "quarantine"],
       ["bundle-bad", "bundle", "bundle", "invalid"],
       ["local-1", "pending-write", "single", "pending"],
     ]);
@@ -346,41 +311,18 @@ describe("PendingReviewService", () => {
       target: "global:rule-a",
       diffSummary: "+1 / -0",
     });
-    expect(items[1]?.decision).toMatchObject({ outcome: "rejected", code: "not-worth" });
-    expect(items[3]?.risks).toEqual(["quarantine"]);
-    expect(items[3]?.quarantine).toContain("Quarantine rule secret-assignment");
-    expect(items[3]?.quarantine).not.toContain("supersecretvalue");
+    expect(items[3]?.decision).toMatchObject({ outcome: "rejected", code: "not-worth" });
+    expect(items[2]?.risks).toEqual(["quarantine"]);
+    expect(items[2]?.quarantine).toContain("Quarantine rule secret-assignment");
+    expect(items[2]?.quarantine).not.toContain("supersecretvalue");
     expect(items[4]?.unreadable).toBe(true);
     expect(items[4]?.stateDetail).toBe("bundle-bad.json: Invalid JSON");
     expect(env.module.meta()).toEqual({ provisionalRefused: 2, quarantine: 3 });
     expect(env.module.listItems("pending-write").map((item) => item.id)).toEqual(["local-1"]);
-    expect(env.module.summary()).toEqual({ total: 3, shared: 2, local: 1 });
+    expect(env.module.summary()).toEqual({ total: 4, shared: 3, local: 1 });
   });
 
-  it("surfaces load failures in metadata and clears stale bundle and review rows", async () => {
-    const env = setup({
-      bundleListing: async () => ({
-        bundles: [
-          {
-            ...makeBundle("bundle-throw"),
-            get createdAt(): string {
-              throw new Error("reload boom");
-            },
-          },
-          {
-            ...makeBundle("bundle-throw-2"),
-            get createdAt(): string {
-              throw new Error("reload boom");
-            },
-          },
-        ],
-        invalid: [],
-      }),
-    });
-    await env.module.refresh(ctx());
-    expect(env.module.listItems()).toEqual([]);
-    expect(env.module.meta()?.loadError).toContain("reload boom");
-
+  it("surfaces load failures in metadata and clears stale rows", async () => {
     const reviewError = setup({ reviewListError: new Error("reviews offline") });
     await reviewError.module.refresh(ctx());
     expect(reviewError.module.listItems()).toEqual([]);
@@ -516,10 +458,7 @@ describe("PendingReviewService", () => {
     });
     expect(locked.pendingWrites.has("dream-locked")).toBe(true);
 
-    const rejected = setup({
-      active: [makeCandidate("dream-reject")],
-      markRefusedResult: makeCandidate("dream-reject", { status: "refused" }),
-    });
+    const rejected = setup({ active: [makeCandidate("dream-reject")] });
     await rejected.module.reconcile(ctx());
     expect(
       await rejected.module.reject("dream-reject", {
@@ -530,7 +469,6 @@ describe("PendingReviewService", () => {
       ok: true,
       message: "Rejected pending write dream-reject; nothing was written.",
     });
-    expect(rejected.provisionalStore.markRefused).toHaveBeenCalledWith(PROJECT_KEY, "dream-reject");
     expect(rejected.reviewStore.recordDecision).toHaveBeenCalledWith(
       PROJECT_KEY,
       "dream-reject",
@@ -543,15 +481,13 @@ describe("PendingReviewService", () => {
     );
   });
 
-  it("rejects canonical review items under the review lock and marks a legacy candidate refused", async () => {
+  it("rejects canonical review items under the review lock", async () => {
     const env = setup({
       reviewListing: {
         pending: [makeReviewItem("review-1")],
         history: [],
         invalid: [],
       },
-      provisionalGet: makeCandidate("review-1"),
-      markRefusedResult: makeCandidate("review-1", { status: "refused" }),
     });
     await env.module.refresh(ctx());
     const result = await env.module.reject("review-1", { code: "duplicate", note: "done" });
@@ -560,7 +496,6 @@ describe("PendingReviewService", () => {
       message: "Rejected review item review-1; nothing was written.",
     });
     expect(env.reviewStore.withProjectLock).toHaveBeenCalledWith(PROJECT_KEY, expect.any(Function));
-    expect(env.provisionalStore.markRefused).toHaveBeenCalledWith(PROJECT_KEY, "review-1");
     expect(env.reviewStore.recordDecision).toHaveBeenCalledWith(
       PROJECT_KEY,
       "review-1",
@@ -586,11 +521,11 @@ describe("PendingReviewService", () => {
         ],
         invalid: [],
       },
-      bundleListing: async () => ({
-        bundles: [],
-        invalid: [{ id: "bundle-bad", fileName: "bundle-bad.json", reason: "Invalid JSON" }],
-      }),
     });
+    const encoded = encodeProjectKey(PROJECT_KEY);
+    const activeDir = join(env.dataDir, "provisional", encoded, "bundles", "active");
+    await mkdir(activeDir, { recursive: true });
+    await writeFile(join(activeDir, "bundle-bad.json"), "{bad", "utf8");
     await env.module.refresh(ctx());
     expect(await env.module.confirm("review-done")).toEqual({
       ok: false,
@@ -604,6 +539,24 @@ describe("PendingReviewService", () => {
       ok: false,
       message:
         "Bundle bundle-bad is invalid and cannot be confirmed; repair or remove the active bundle file.",
+    });
+  });
+
+  it("blocks actions on an unreadable canonical pending file with plain messages", async () => {
+    const env = setup();
+    const pendingDir = join(env.dataDir, "reviews", encodeProjectKey(PROJECT_KEY), "pending");
+    await mkdir(pendingDir, { recursive: true });
+    await writeFile(join(pendingDir, "broken.json"), "{bad", "utf8");
+    await env.module.refresh(ctx());
+    expect(env.module.meta()?.loadError).toBeUndefined();
+    expect(await env.module.confirm("broken")).toEqual({
+      ok: false,
+      message:
+        "Bundle broken is invalid and cannot be confirmed; repair or remove the active bundle file.",
+    });
+    expect(await env.module.reject("broken")).toEqual({
+      ok: false,
+      message: "Bundle broken is invalid and cannot be rejected.",
     });
   });
 

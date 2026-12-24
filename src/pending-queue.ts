@@ -9,12 +9,20 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type BundleInvalidFile, BundleStore, type ProposalBundle } from "./bundle-store.js";
+import {
+  type BundleInvalidFile,
+  listLegacyActiveBundles,
+  type ProposalBundle,
+} from "./bundle-store.js";
 import type { PendingOrigin, PendingProvenance, PendingWrite, PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
-import { type ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
+import {
+  countLegacyProvisional,
+  type ProvisionalCandidate,
+  readLegacyProvisionalActive,
+} from "./provisional-store.js";
 import {
   type QuarantineFinding,
   type QuarantineStore,
@@ -162,10 +170,8 @@ export interface PendingQueueRead {
 
 export interface PendingQueueOptions {
   readonly dataDir?: string;
-  readonly bundleStore?: BundleStore;
-  readonly provisionalStore?: ProvisionalStore;
   readonly quarantine?: QuarantineStore;
-  /** Construct missing legacy stores from dataDir; disable for partial read models. */
+  /** Read retired legacy directories before migration; disable for partial read models. */
   readonly readLegacySources?: boolean;
 }
 
@@ -258,7 +264,7 @@ export function pendingQueueMeta(summary: PendingQueueSummary): PendingMeta {
 /** Pending bundle queue items in the panel's historical state-first order. */
 export function pendingBundleQueueItems(items: readonly PendingQueueItem[]): PendingQueueItem[] {
   return items
-    .filter((item) => item.origin === "legacy-bundle")
+    .filter((item) => item.kind === "bundle" || item.origin === "legacy-bundle")
     .sort((left, right) => {
       const rank = STATE_RANK[left.state] - STATE_RANK[right.state];
       if (rank !== 0) return rank;
@@ -267,17 +273,6 @@ export function pendingBundleQueueItems(items: readonly PendingQueueItem[]): Pen
       if (leftCreated !== rightCreated) return leftCreated.localeCompare(rightCreated);
       return left.id.localeCompare(right.id);
     });
-}
-
-function isCanonicalPending(
-  parsed: unknown,
-  projectKey: string,
-  fileName: string,
-): parsed is ReviewItem {
-  if (!isReviewItem(parsed)) return false;
-  if (!isSafeId(parsed.id) || parsed.projectKey !== projectKey) return false;
-  if (fileName !== `${parsed.id}.json`) return false;
-  return parsed.status === "pending";
 }
 
 function collectDomains(operations: readonly PendingQueueOperation[]): string[] {
@@ -331,6 +326,26 @@ function queueOperationFromPendingWrite(item: PendingWrite): PendingQueueOperati
     added: 0,
     removed: 0,
   };
+}
+
+function reviewItemScanText(item: ReviewItem): string {
+  const parts: string[] = [item.summary];
+  if (item.reason !== undefined && item.reason !== "") parts.push(item.reason);
+  for (const operation of item.operations) {
+    if (operation.reason !== undefined && operation.reason !== "") parts.push(operation.reason);
+    if (operation.action === "create_domain" || operation.action === "update_domain") {
+      parts.push(operation.name, operation.description ?? "");
+      continue;
+    }
+    parts.push(operation.name);
+    if (operation.action === "upsert") {
+      if (operation.description !== undefined && operation.description !== "") {
+        parts.push(operation.description);
+      }
+      parts.push(operation.content ?? "");
+    }
+  }
+  return parts.join("\n");
 }
 
 function reviewStatusState(item: ReviewItem): PendingBundleState {
@@ -405,7 +420,16 @@ export function pendingQueueItemFromReview(
   } = {},
 ): PendingQueueItem {
   const origin = options.origin ?? "canonical";
-  const reviewState = reviewStatusState(item);
+  let reviewState = reviewStatusState(item);
+  const scanFinding =
+    item.kind === "bundle" && item.status === "pending" && item.quarantine === undefined
+      ? scanTextForQuarantine(reviewItemScanText(item))
+      : undefined;
+  const scanDetail =
+    scanFinding === undefined
+      ? undefined
+      : `Quarantine rule ${scanFinding.rule}: ${scanFinding.preview}`;
+  if (reviewState === "pending" && scanDetail !== undefined) reviewState = "quarantine";
   const overlayState = options.overlay?.state;
   const state =
     reviewState === "pending" && overlayState !== undefined && overlayState !== "pending"
@@ -415,7 +439,7 @@ export function pendingQueueItemFromReview(
   const risks =
     item.risks !== undefined ? [...item.risks] : state === "quarantine" ? ["quarantine"] : [];
   const sourceMeta = sourceMetaFor(item.source);
-  const detail = options.overlay?.detail;
+  const detail = options.overlay?.detail ?? scanDetail;
   const revision = options.overlay?.revision ?? item.revision;
   return {
     id: item.id,
@@ -434,7 +458,11 @@ export function pendingQueueItemFromReview(
     source: item.source,
     ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
     risks,
-    ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
+    ...(item.quarantine === undefined
+      ? detail !== undefined && state === "quarantine"
+        ? { quarantine: detail }
+        : {}
+      : { quarantine: item.quarantine }),
     ...(detail === undefined ? {} : { detail }),
     ...(item.decision === undefined ? {} : { decision: item.decision }),
     ...(item.legacyId === undefined ? {} : { legacyId: item.legacyId }),
@@ -554,6 +582,34 @@ interface CanonicalRead {
   readonly skippedFiles: number;
 }
 
+function itemFromInvalidCanonicalFile(fileName: string, reason: string): PendingQueueItem {
+  const detail = `${fileName}: ${reason}`;
+  const id = fileName.replace(/\.json$/, "");
+  return {
+    id,
+    signature: "",
+    kind: "bundle",
+    origin: "canonical",
+    sourceOrder: 0,
+    title: "(unreadable review item)",
+    description: "(unreadable review item)",
+    status: "invalid",
+    createdAt: "",
+    updatedAt: "",
+    revision: `invalid:${fileName}:${reason}`,
+    operations: [],
+    source: { kind: "dream" },
+    detail,
+    unreadable: true,
+    state: "invalid",
+    displayTitle: "(unreadable review item)",
+    displaySummary: "(unreadable review item)",
+    domains: [],
+    sourceLabel: "canonical",
+    risks: [],
+  };
+}
+
 async function readCanonicalPending(
   dir: string,
   projectKey: string,
@@ -576,17 +632,29 @@ async function readCanonicalPending(
   let order = startOrder;
   for (const fileName of names) {
     let parsed: unknown;
+    let reason: string | undefined;
     try {
       parsed = JSON.parse(await readFile(join(dir, fileName), "utf8"));
     } catch {
+      reason = "Invalid JSON";
+    }
+    if (reason === undefined) {
+      if (!isReviewItem(parsed)) reason = "Invalid ReviewItem v2 shape";
+      else if (!isSafeId(parsed.id) || parsed.projectKey !== projectKey) {
+        reason = "Invalid ReviewItem v2 shape";
+      } else if (fileName !== `${parsed.id}.json`) {
+        reason = "File name does not match ReviewItem id";
+      } else if (parsed.status !== "pending") {
+        reason = "ReviewItem is not pending";
+      }
+    }
+    if (reason !== undefined) {
       invalidFiles += 1;
+      items.push(itemFromInvalidCanonicalFile(fileName, reason));
       continue;
     }
-    if (!isCanonicalPending(parsed, projectKey, fileName)) {
-      invalidFiles += 1;
-      continue;
-    }
-    items.push(pendingQueueItemFromReview(parsed, { origin: "canonical", sourceOrder: order }));
+    const valid = parsed as ReviewItem;
+    items.push(pendingQueueItemFromReview(valid, { origin: "canonical", sourceOrder: order }));
     order += 1;
   }
   return { items, invalidFiles, skippedFiles };
@@ -681,7 +749,16 @@ function buildReadItems(
   }
   const items: PendingQueueItem[] = [];
   const seen = new Set<string>();
+  const writesById = new Map(writes.map((write) => [write.id, write]));
   for (const reviewItem of reviewItems) {
+    const matchingWrite =
+      reviewItem.status === "pending" ? writesById.get(reviewItem.id) : undefined;
+    if (matchingWrite !== undefined) {
+      const converted = itemFromPendingWrite(matchingWrite, items.length);
+      items.push(converted);
+      seen.add(converted.id);
+      continue;
+    }
     const queued = reviewItem.status === "pending" ? canonicalById.get(reviewItem.id) : undefined;
     if (queued !== undefined) {
       items.push(queued);
@@ -725,25 +802,50 @@ function buildReadItems(
  * of throwing so callers can keep their last view; per-item conversion failures
  * still propagate to the caller that owns the view.
  */
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readCanonicalRefusedCount(dir: string, projectKey: string): Promise<number> {
+  let names: string[];
+  try {
+    names = await readdir(dir);
+  } catch {
+    return 0;
+  }
+  let refused = 0;
+  for (const name of names) {
+    if (!name.endsWith(".json")) continue;
+    try {
+      const parsed: unknown = JSON.parse(await readFile(join(dir, name), "utf8"));
+      if (
+        isReviewItem(parsed) &&
+        parsed.projectKey === projectKey &&
+        parsed.kind === "single" &&
+        (parsed.status === "refused" || parsed.status === "rejected")
+      ) {
+        refused += 1;
+      }
+    } catch {
+      // Invalid canonical files are reported by the review store, not counts.
+    }
+  }
+  return refused;
+}
+
 export class PendingQueue {
   private readonly dataDir: string | undefined;
-  private readonly bundleStore: BundleStore | undefined;
-  private readonly provisionalStore: ProvisionalStore | undefined;
+  private readonly readLegacySources: boolean;
   private readonly quarantine: QuarantineStore | undefined;
 
   constructor(options: PendingQueueOptions = {}) {
     this.dataDir = options.dataDir;
-    const readLegacySources = options.readLegacySources !== false;
-    this.bundleStore =
-      options.bundleStore ??
-      (readLegacySources && options.dataDir !== undefined
-        ? new BundleStore(options.dataDir)
-        : undefined);
-    this.provisionalStore =
-      options.provisionalStore ??
-      (readLegacySources && options.dataDir !== undefined
-        ? new ProvisionalStore(options.dataDir)
-        : undefined);
+    this.readLegacySources = options.readLegacySources !== false;
     this.quarantine = options.quarantine;
   }
 
@@ -782,8 +884,11 @@ export class PendingQueue {
     const valid: PendingQueueItem[] = [];
     const invalid: PendingQueueItem[] = [];
 
+    let migrated = false;
     if (this.dataDir !== undefined) {
-      const canonicalDir = join(this.dataDir, "reviews", encodeProjectKey(projectKey), "pending");
+      const root = join(this.dataDir, "reviews", encodeProjectKey(projectKey));
+      migrated = await pathExists(join(root, "migrated-v2.json"));
+      const canonicalDir = join(root, "pending");
       const canonical = await readCanonicalPending(canonicalDir, projectKey, order);
       valid.push(...canonical.items);
       invalidFiles += canonical.invalidFiles;
@@ -791,15 +896,10 @@ export class PendingQueue {
       order += canonical.items.length;
     }
 
-    if (this.bundleStore !== undefined) {
-      let listing: Awaited<ReturnType<BundleStore["listActiveDetailed"]>> | undefined;
+    const readLegacy = this.dataDir !== undefined && this.readLegacySources && !migrated;
+    if (readLegacy && this.dataDir !== undefined) {
       try {
-        listing = await this.bundleStore.listActiveDetailed(projectKey);
-      } catch (error) {
-        invalidFiles += 1;
-        errors.push(`Could not read proposal bundles: ${errorMessage(error)}`);
-      }
-      if (listing !== undefined) {
+        const listing = await listLegacyActiveBundles(this.dataDir, projectKey);
         invalidFiles += listing.invalid.length;
         for (const bundle of listing.bundles) {
           const pending = bundle.status === "pending";
@@ -807,48 +907,38 @@ export class PendingQueue {
           if (pending) order += 1;
         }
         for (const entry of listing.invalid) invalid.push(itemFromInvalidBundle(entry));
+      } catch (error) {
+        invalidFiles += 1;
+        errors.push(`Could not read proposal bundles: ${errorMessage(error)}`);
       }
     }
 
     let provisionalRefused: number | undefined;
-    if (this.provisionalStore !== undefined) {
-      const store = this.provisionalStore;
+    if (readLegacy && this.dataDir !== undefined) {
       let countsError: string | undefined;
-      let readError: string | undefined;
       let candidates: readonly ProvisionalCandidate[] | undefined;
-      if (typeof store.counts === "function") {
-        try {
-          provisionalRefused = (await store.counts(projectKey)).refused;
-        } catch (error) {
-          countsError = errorMessage(error);
-        }
+      try {
+        provisionalRefused = (await countLegacyProvisional(this.dataDir, projectKey)).refused;
+      } catch (error) {
+        countsError = errorMessage(error);
       }
-      if (typeof store.readActive === "function") {
-        try {
-          const result = await store.readActive(projectKey);
-          if (result.ok) {
-            candidates = result.candidates;
-            if (provisionalRefused === undefined) {
-              provisionalRefused = result.candidates.filter(
-                (candidate) => candidate.status !== "pending",
-              ).length;
-            }
-          } else {
-            invalidFiles += 1;
-            if (countsError === undefined && typeof store.counts !== "function") {
-              readError = `Provisional candidate pool for ${projectKey} is unreadable.`;
-            }
+      try {
+        const result = await readLegacyProvisionalActive(this.dataDir, projectKey);
+        if (result.ok) {
+          candidates = result.candidates;
+          if (provisionalRefused === undefined) {
+            provisionalRefused = result.candidates.filter(
+              (candidate) => candidate.status !== "pending",
+            ).length;
           }
-        } catch (error) {
+        } else {
           invalidFiles += 1;
-          if (countsError === undefined && typeof store.counts !== "function") {
-            readError = errorMessage(error);
-          }
         }
+      } catch {
+        invalidFiles += 1;
       }
-      const sourceError = countsError ?? readError;
-      if (sourceError !== undefined) {
-        errors.push(`Could not read provisional counts: ${sourceError}`);
+      if (countsError !== undefined) {
+        errors.push(`Could not read provisional counts: ${countsError}`);
       }
       if (candidates !== undefined) {
         for (const candidate of candidates) {
@@ -856,6 +946,18 @@ export class PendingQueue {
           valid.push(itemFromCandidate(candidate, order));
           order += 1;
         }
+      }
+    } else if (this.dataDir !== undefined) {
+      if (options.reviewItems !== undefined) {
+        provisionalRefused = options.reviewItems.filter(
+          (item) =>
+            item.kind === "single" && (item.status === "refused" || item.status === "rejected"),
+        ).length;
+      } else {
+        provisionalRefused = await readCanonicalRefusedCount(
+          join(this.dataDir, "reviews", encodeProjectKey(projectKey), "history"),
+          projectKey,
+        );
       }
     }
 

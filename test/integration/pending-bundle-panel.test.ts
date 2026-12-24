@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type BundleOperationInput, BundleStore } from "../../src/bundle-store.js";
+import { type BundleOperationInput, legacyBundleActiveDir } from "../../src/bundle-store.js";
 import {
   type BundleTransactionOptions,
   createBundleProposal,
@@ -21,8 +21,13 @@ import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import piDualMemExtension from "../../src/index.js";
 import { PendingWrites } from "../../src/pending.js";
-import { ProvisionalStore } from "../../src/provisional-store.js";
-import { ReviewStore, reviewOperationFromBundle } from "../../src/review-store.js";
+import { encodeProjectKey } from "../../src/project-key.js";
+import { candidateSignature, provisionalCandidateId } from "../../src/provisional-store.js";
+import {
+  proposalBundleFromReviewItem,
+  ReviewStore,
+  reviewOperationFromBundle,
+} from "../../src/review-store.js";
 import { MemoryLockTimeoutError } from "../../src/store.js";
 import { seedUserConfig } from "../support/config.js";
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
@@ -74,7 +79,7 @@ async function setup() {
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
   });
-  const bundleStore = new BundleStore(config.dataDir);
+  const reviewStore = new ReviewStore(config.dataDir);
   const changeLog = new ChangeLog(config.dataDir);
   const fake = createFakePi();
   piDualMemExtension(fake.api, { agentDir, cwd: root });
@@ -83,7 +88,7 @@ async function setup() {
     ctx: ctx as unknown as ExtensionCommandContext,
     projectKey: PROJECT_KEY,
     dataDir: config.dataDir,
-    bundleStore,
+    reviewStore,
     userConfigPath,
     domainStores,
     changeLog,
@@ -95,7 +100,7 @@ async function setup() {
     userConfigPath,
     config,
     domainStores,
-    bundleStore,
+    reviewStore,
     changeLog,
     fake,
     ctx,
@@ -135,6 +140,12 @@ async function openPending(env: Awaited<ReturnType<typeof setup>>) {
   return { panel, running };
 }
 
+async function activeBundle(env: { readonly reviewStore: ReviewStore }, id: string) {
+  const item = await env.reviewStore.lookup(PROJECT_KEY, id);
+  if (item === undefined || item.kind !== "bundle" || item.status === "applied") return undefined;
+  return proposalBundleFromReviewItem(item);
+}
+
 async function listEntryFiles(dataDir: string): Promise<string[]> {
   const names = await readdir(join(dataDir, "global", "entries")).catch(() => [] as string[]);
   return names.filter((name) => name.endsWith(".md"));
@@ -169,7 +180,7 @@ describe("pending review bundle panel", () => {
     expect(files).toHaveLength(1);
     const content = await readFile(join(env.dataDir, "global", "entries", files[0] ?? ""), "utf8");
     expect(content).toContain("use pnpm");
-    expect(await env.bundleStore.get(PROJECT_KEY, id)).toBeUndefined();
+    expect(await activeBundle(env, id)).toBeUndefined();
     expect(env.ctx.testUi.notifications.at(-1)?.message).toBe("No pending writes.");
   });
 
@@ -195,7 +206,7 @@ describe("pending review bundle panel", () => {
     panel.handleInput("\x1b");
     await running;
     expect(await listEntryFiles(env.dataDir)).toEqual([]);
-    expect((await env.bundleStore.get(PROJECT_KEY, id))?.status).toBe("refused");
+    expect((await env.reviewStore.lookup(PROJECT_KEY, id))?.status).toBe("rejected");
     expect((await new ReviewStore(env.dataDir).get(PROJECT_KEY, id))?.decision).toMatchObject({
       outcome: "rejected",
       by: "user",
@@ -306,21 +317,9 @@ describe("pending review bundle panel", () => {
     ]);
     const { panel, running } = await openPending(env);
     expect(panel.render(120).join("\n")).toContain(`[pending] Reload failure`);
-    const bundle = await env.bundleStore.get(PROJECT_KEY, id);
-    if (bundle === undefined) throw new Error("missing proposal bundle");
-    const throwing = { ...bundle };
-    const throwingOther = { ...bundle, id: `${id}-other` };
-    for (const bad of [throwing, throwingOther]) {
-      Object.defineProperty(bad, "createdAt", {
-        enumerable: true,
-        get() {
-          throw new Error("reload boom");
-        },
-      });
-    }
     const spy = vi
-      .spyOn(BundleStore.prototype, "listActiveDetailed")
-      .mockResolvedValueOnce({ bundles: [throwing, throwingOther], invalid: [] });
+      .spyOn(ReviewStore.prototype, "listDetailed")
+      .mockRejectedValueOnce(new Error("reload boom"));
     try {
       await panel.refresh();
       const text = panel.render(140).join("\n");
@@ -335,12 +334,9 @@ describe("pending review bundle panel", () => {
 
   it("surfaces unreadable active bundle files and blocks confirmation", async () => {
     const env = await setup();
-    await mkdir(env.bundleStore.activeDir(PROJECT_KEY), { recursive: true });
-    await writeFile(
-      join(env.bundleStore.activeDir(PROJECT_KEY), "bundle-broken.json"),
-      "{bad json",
-      "utf8",
-    );
+    const activeDir = legacyBundleActiveDir(env.dataDir, PROJECT_KEY);
+    await mkdir(activeDir, { recursive: true });
+    await writeFile(join(activeDir, "bundle-broken.json"), "{bad json", "utf8");
     const { panel, running } = await openPending(env);
     const rendered = panel.render(140).join("\n");
     expect(rendered).toContain("[invalid]");
@@ -406,8 +402,8 @@ describe("pending review bundle panel", () => {
 
   it("confirms a shared provisional candidate through the pending write path and writes the entry", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const reviewStore = env.reviewStore;
+    const candidate = await reviewStore.saveCandidate(PROJECT_KEY, {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -486,8 +482,8 @@ describe("pending review bundle panel", () => {
   });
   it("keeps a pending write queued when the review lock times out and confirms on retry", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const reviewStore = env.reviewStore;
+    const candidate = await reviewStore.saveCandidate(PROJECT_KEY, {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -499,7 +495,7 @@ describe("pending review bundle panel", () => {
     const { panel, running } = await openPending(env);
     const spy = vi
       .spyOn(ReviewStore.prototype, "withProjectLock")
-      .mockRejectedValueOnce(new MemoryLockTimeoutError(join(env.dataDir, "reviews.lock")));
+      .mockRejectedValue(new MemoryLockTimeoutError(join(env.dataDir, "reviews.lock")));
     try {
       panel.handleInput("y");
       await vi.waitFor(
@@ -524,8 +520,8 @@ describe("pending review bundle panel", () => {
 
   it("keeps a pending write queued when the reject lock times out and rejects on retry", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const reviewStore = env.reviewStore;
+    const candidate = await reviewStore.saveCandidate(PROJECT_KEY, {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -537,7 +533,7 @@ describe("pending review bundle panel", () => {
     const { panel, running } = await openPending(env);
     const spy = vi
       .spyOn(ReviewStore.prototype, "withProjectLock")
-      .mockRejectedValueOnce(new MemoryLockTimeoutError(join(env.dataDir, "reviews.lock")));
+      .mockRejectedValue(new MemoryLockTimeoutError(join(env.dataDir, "reviews.lock")));
     try {
       panel.handleInput("r");
       panel.handleInput("0");
@@ -561,59 +557,61 @@ describe("pending review bundle panel", () => {
     expect(panel.isFinished).toBe(true);
     panel.handleInput("\x1b");
     await running;
-    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
-    expect(
-      (await new ReviewStore(env.dataDir).get(PROJECT_KEY, candidate.id))?.decision,
-    ).toMatchObject({
+    expect((await reviewStore.lookup(PROJECT_KEY, candidate.id))?.status).toBe("rejected");
+    expect((await reviewStore.lookup(PROJECT_KEY, candidate.id))?.decision).toMatchObject({
       outcome: "rejected",
       by: "user",
     });
   });
-  it("marks a same-id legacy provisional candidate refused when rejecting a canonical-only item", async () => {
+  it("rejects a migrated legacy provisional candidate through the canonical store", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const legacyDir = join(env.dataDir, "provisional", encodeProjectKey(PROJECT_KEY), "active");
+    await mkdir(legacyDir, { recursive: true });
+    const signature = candidateSignature({
       action: "upsert",
       scope: "global",
-      category: "convention",
       name: "legacy-refusal",
-      description: "legacy refusal",
-      content: "legacy refusal body",
-      reason: "test",
     });
-    const reviewStore = new ReviewStore(env.dataDir);
-    await reviewStore.listDetailed(PROJECT_KEY);
-    const readActiveSpy = vi
-      .spyOn(ProvisionalStore.prototype, "readActive")
-      .mockResolvedValue({ ok: true, candidates: [] });
-    let opened: Awaited<ReturnType<typeof openPending>>;
-    try {
-      opened = await openPending(env);
-    } finally {
-      readActiveSpy.mockRestore();
-    }
-    const { panel, running } = opened;
+    const id = provisionalCandidateId(PROJECT_KEY, signature);
+    await writeFile(
+      join(legacyDir, `${id}.json`),
+      JSON.stringify({
+        id,
+        projectKey: PROJECT_KEY,
+        action: "upsert",
+        scope: "global",
+        category: "convention",
+        name: "legacy-refusal",
+        description: "legacy refusal",
+        content: "legacy refusal body",
+        reason: "test",
+        status: "pending",
+        source: "dream",
+        createdAt: "2026-12-17T00:00:00.000Z",
+        updatedAt: "2026-12-17T00:00:00.000Z",
+      }),
+      "utf8",
+    );
+    const { panel, running } = await openPending(env);
     expect(panel.render(120).join("\n")).toContain("[pending]");
     panel.handleInput("r");
     panel.handleInput("0");
-    await vi.waitFor(
-      () => expect(panel.resultMessage).toContain(`Rejected review item ${candidate.id}`),
-      { timeout: 5_000 },
-    );
+    await vi.waitFor(() => expect(panel.resultMessage).toContain(`Rejected pending write ${id}`), {
+      timeout: 5_000,
+    });
     expect(panel.isFinished).toBe(true);
     panel.handleInput("\x1b");
     await running;
-    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
-    expect((await reviewStore.get(PROJECT_KEY, candidate.id))?.decision).toMatchObject({
+    expect((await env.reviewStore.lookup(PROJECT_KEY, id))?.decision).toMatchObject({
       outcome: "rejected",
       by: "user",
     });
   });
 
-  it("serializes a concurrent listDetailed behind rejectReviewItem so the user rejection is preserved", async () => {
+  it("serializes a concurrent listDetailed behind reject so the user rejection is preserved", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const reviewStore = env.reviewStore;
+    const candidate = await reviewStore.saveCandidate(PROJECT_KEY, {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -622,18 +620,7 @@ describe("pending review bundle panel", () => {
       content: "reject race body",
       reason: "test",
     });
-    const reviewStore = new ReviewStore(env.dataDir);
-    await reviewStore.listDetailed(PROJECT_KEY);
-    const readActiveSpy = vi
-      .spyOn(ProvisionalStore.prototype, "readActive")
-      .mockResolvedValue({ ok: true, candidates: [] });
-    let opened: Awaited<ReturnType<typeof openPending>>;
-    try {
-      opened = await openPending(env);
-    } finally {
-      readActiveSpy.mockRestore();
-    }
-    const { panel, running } = opened;
+    const { panel, running } = await openPending(env);
     expect(panel.render(120).join("\n")).toContain("[pending]");
 
     let releaseListing: () => void = () => undefined;
@@ -661,7 +648,7 @@ describe("pending review bundle panel", () => {
       for (const character of "race note") panel.handleInput(character);
       panel.handleInput("\r");
       await vi.waitFor(
-        () => expect(panel.resultMessage).toContain(`Rejected review item ${candidate.id}`),
+        () => expect(panel.resultMessage).toContain(`Rejected pending write ${candidate.id}`),
         { timeout: 5_000 },
       );
     } finally {
@@ -677,13 +664,12 @@ describe("pending review bundle panel", () => {
       code: "duplicate",
       note: "race note",
     });
-    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
   });
 
   it("reports unexpected confirm run failures as pending write failures instead of lock failures", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const reviewStore = env.reviewStore;
+    const candidate = await reviewStore.saveCandidate(PROJECT_KEY, {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -718,8 +704,8 @@ describe("pending review bundle panel", () => {
 
   it("reports unexpected reject run failures as pending write failures instead of lock failures", async () => {
     const env = await setup();
-    const provisionalStore = new ProvisionalStore(env.dataDir);
-    const candidate = await provisionalStore.save(PROJECT_KEY, {
+    const reviewStore = env.reviewStore;
+    const candidate = await reviewStore.saveCandidate(PROJECT_KEY, {
       action: "upsert",
       scope: "global",
       category: "convention",
@@ -755,6 +741,6 @@ describe("pending review bundle panel", () => {
     );
     panel.handleInput("\x1b");
     await running;
-    expect((await provisionalStore.get(PROJECT_KEY, candidate.id))?.status).toBe("refused");
+    expect((await reviewStore.lookup(PROJECT_KEY, candidate.id))?.status).toBe("rejected");
   });
 });

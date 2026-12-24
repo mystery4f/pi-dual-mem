@@ -21,7 +21,7 @@ import {
   type QuarantineWriteResult,
   scanTextForQuarantine,
 } from "./quarantine.js";
-import type { RejectionFeedback } from "./review-store.js";
+import type { RejectionFeedback, RejectionInput } from "./review-store.js";
 import type { MemoryResult } from "./store.js";
 
 export interface DreamAdmissionScan {
@@ -54,11 +54,11 @@ export interface DreamAdmissionPendingWrite {
   readonly provenance: "model";
   readonly proposalOnly: true;
   readonly execute: () => Promise<PendingToolResult>;
-  readonly onReject: () => Promise<void>;
+  readonly onReject: (rejection?: RejectionInput) => Promise<void>;
 }
 
-export interface DreamAdmissionProvisionalStore {
-  save(
+export interface DreamAdmissionReviewStore {
+  saveCandidate(
     projectKey: string,
     proposal: ProvisionalCandidateProposal,
     scan: DreamAdmissionScan,
@@ -83,14 +83,14 @@ export interface DreamAdmissionInput {
   readonly recentRejections: readonly RejectionFeedback[];
   readonly initialActiveSignatures: ReadonlySet<string>;
   readonly resolveLocation: (location: MemoryLocation) => Promise<MemoryResult<unknown>>;
-  readonly provisionalStore: DreamAdmissionProvisionalStore;
+  readonly reviewStore: DreamAdmissionReviewStore;
   readonly pendingWrites: DreamAdmissionPendingQueue;
   readonly quarantine: DreamAdmissionQuarantine;
   readonly scan: DreamAdmissionScan;
   /** Runs the candidate confirmation path built into each queued pending write. */
   readonly executeCandidate: (candidateId: string) => Promise<PendingToolResult>;
   /** Runs the candidate rejection hook built into each queued pending write. */
-  readonly rejectCandidate: (candidateId: string) => Promise<void>;
+  readonly rejectCandidate: (candidateId: string, rejection?: RejectionInput) => Promise<void>;
   /** Ownership, lock and abort guard run before every write side effect. */
   readonly beforeWrite?: () => Promise<void>;
 }
@@ -128,7 +128,7 @@ export async function admitDreamProposals(
     recentRejections,
     initialActiveSignatures,
     resolveLocation,
-    provisionalStore,
+    reviewStore,
     pendingWrites,
     quarantine,
     scan,
@@ -259,7 +259,7 @@ export async function admitDreamProposals(
     let saved: ProvisionalCandidate;
     try {
       await beforeWrite();
-      saved = await provisionalStore.save(projectKey, proposalRecord, scan);
+      saved = await reviewStore.saveCandidate(projectKey, proposalRecord, scan);
     } catch (error) {
       skipped += 1;
       const warning = `${label} skipped: provisional candidate could not be saved: ${errorMessage(error)}`;
@@ -284,7 +284,7 @@ export async function admitDreamProposals(
       provenance: "model",
       proposalOnly: true,
       execute: () => executeCandidate(saved.id),
-      onReject: () => rejectCandidate(saved.id),
+      onReject: (rejection) => rejectCandidate(saved.id, rejection),
     });
     queued += 1;
     savedIds.push(saved.id);

@@ -585,16 +585,13 @@ describe("manual dream integration", () => {
     const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
     expect(pendingId).toBeDefined();
     const files = await listFiles(dataDir);
-    const provisionalPath = files.find((file) =>
-      file.endsWith(join("active", `${pendingId}.json`)),
-    );
-    expect(provisionalPath).toBeDefined();
-    const candidate = JSON.parse(await readFile(provisionalPath ?? "", "utf8")) as Record<
-      string,
-      unknown
-    >;
-    candidate.name = "retry <dataDir>";
-    await writeFile(provisionalPath ?? "", JSON.stringify(candidate), "utf8");
+    const candidatePath = files.find((file) => file.endsWith(join("pending", `${pendingId}.json`)));
+    expect(candidatePath).toBeDefined();
+    const candidate = JSON.parse(await readFile(candidatePath ?? "", "utf8")) as {
+      operations: Array<{ name: string }>;
+    };
+    candidate.operations[0] = { ...candidate.operations[0], name: "retry <dataDir>" };
+    await writeFile(candidatePath ?? "", JSON.stringify(candidate), "utf8");
 
     const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
     expect(confirmed.type).toBe("error");

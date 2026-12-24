@@ -1,6 +1,6 @@
 /**
- * Provisional candidate store: stable ids, pending/refused transitions,
- * archive movement and scan metadata.
+ * Provisional candidate model, signature helpers, canonical candidate storage
+ * through ReviewStore and read-only legacy provisional file readers.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -10,10 +10,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   candidateSignature,
+  countLegacyProvisional,
+  listLegacyProvisionalDetailed,
   normalizeCandidateName,
-  ProvisionalStore,
   provisionalCandidateId,
+  readLegacyProvisionalActive,
 } from "../../src/provisional-store.js";
+import { ReviewStore } from "../../src/review-store.js";
 
 const roots: string[] = [];
 
@@ -22,10 +25,12 @@ afterEach(async () => {
   roots.length = 0;
 });
 
+const PROJECT_KEY = "project-key";
+
 async function setup() {
   const dataDir = await mkdtemp(join(tmpdir(), "pi-dual-mem-provisional-"));
   roots.push(dataDir);
-  return { dataDir, store: new ProvisionalStore(dataDir) };
+  return { dataDir, store: new ReviewStore(dataDir) };
 }
 
 const proposal = {
@@ -38,7 +43,25 @@ const proposal = {
   reason: "repeated",
 };
 
-describe("provisional store", () => {
+function legacyCandidate(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "legacy-candidate-1",
+    projectKey: PROJECT_KEY,
+    action: "upsert",
+    scope: "global",
+    category: "convention",
+    name: "legacy-rule",
+    description: "legacy description",
+    content: "legacy body",
+    status: "pending",
+    source: "dream",
+    createdAt: "2026-12-16T00:00:00.000Z",
+    updatedAt: "2026-12-16T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("provisional candidates", () => {
   it("normalizes signatures and keeps ids stable per project", () => {
     const normalized = normalizeCandidateName("  Use   PNPM ");
     expect(normalized).toBe("use pnpm");
@@ -54,9 +77,9 @@ describe("provisional store", () => {
     );
   });
 
-  it("saves pending candidates with scan metadata, marks refused, and archives confirmed ones", async () => {
+  it("saves pending candidates canonically, preserves createdAt and maps decisions", async () => {
     const { store } = await setup();
-    const saved = await store.save("project-key", proposal, {
+    const saved = await store.saveCandidate(PROJECT_KEY, proposal, {
       total: 3,
       scanned: 3,
       outsideWindow: 0,
@@ -64,134 +87,129 @@ describe("provisional store", () => {
     expect(saved.id).toMatch(/^dream-[0-9a-f]{8}$/);
     expect(saved.status).toBe("pending");
     expect(saved.source).toBe("dream");
-    expect(saved.scan).toEqual({ total: 3, scanned: 3, outsideWindow: 0 });
 
-    const updated = await store.save("project-key", proposal);
+    const updated = await store.saveCandidate(PROJECT_KEY, proposal);
     expect(updated.id).toBe(saved.id);
     expect(updated.createdAt).toBe(saved.createdAt);
     expect(updated.status).toBe("pending");
+    expect((await store.listPending(PROJECT_KEY)).map((item) => item.id)).toEqual([saved.id]);
 
-    const refused = await store.save("project-key", {
+    const deleteProposal = {
       ...proposal,
-      action: "delete",
-      scope: "domain",
+      action: "delete" as const,
+      scope: "domain" as const,
       domain: undefined,
       category: undefined,
       content: undefined,
       description: "gone",
       name: "old",
+    };
+    const refused = await store.saveCandidate(PROJECT_KEY, deleteProposal);
+    const rejected = await store.recordDecision(PROJECT_KEY, refused.id, {
+      outcome: "rejected",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "user",
     });
-    const marked = await store.markRefused("project-key", refused.id);
-    expect(marked?.status).toBe("refused");
-    const resaved = await store.save("project-key", {
-      ...proposal,
-      action: "delete",
-      scope: "domain",
-      domain: undefined,
-      category: undefined,
-      content: undefined,
-      description: "gone",
-      name: "old",
-    });
+    expect(rejected.ok).toBe(true);
+    const resaved = await store.saveCandidate(PROJECT_KEY, deleteProposal);
     expect(resaved.status).toBe("refused");
-    expect(await store.markRefused("project-key", "dream-missing")).toBeUndefined();
-
-    expect(await store.archive("project-key", saved.id)).toBe(true);
-    expect(await store.archive("project-key", saved.id)).toBe(false);
-    expect(await store.get("project-key", saved.id)).toBeUndefined();
-    const active = await store.listActive("project-key");
-    expect(active.map((item) => item.id)).toEqual([marked?.id]);
-    expect(await store.listActive("other-project")).toEqual([]);
-    const activeFiles = await readdir(store.activeDir("project-key"));
-    expect(activeFiles).toContain(`${marked?.id}.json`);
+    expect((await store.listCandidates(PROJECT_KEY)).map((item) => [item.id, item.status])).toEqual(
+      [
+        [saved.id, "pending"],
+        [refused.id, "refused"],
+      ],
+    );
+    expect(await store.candidateCounts(PROJECT_KEY)).toEqual({ pending: 1, refused: 1 });
+    const confirmed = await store.recordDecision(PROJECT_KEY, saved.id, {
+      outcome: "confirmed",
+      at: "2026-12-17T06:00:00.000Z",
+      by: "user",
+    });
+    expect(confirmed.ok).toBe(true);
+    expect(await store.listCandidates(PROJECT_KEY)).toEqual([resaved]);
+    expect(await store.listCandidates("other-project")).toEqual([]);
   });
 
-  it("serializes concurrent confirm and reject so only one wins", async () => {
+  it("archives decided candidates out of the active pool", async () => {
     const { store } = await setup();
-    const saved = await store.save("project-key", proposal);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    let handlerCalls = 0;
-    const confirm = store.withPendingCandidate("project-key", saved.id, async () => {
-      handlerCalls += 1;
-      markStarted();
-      await gate;
-      return { value: "confirmed", archive: true };
-    });
-    await started;
-    const reject = store.markRefused("project-key", saved.id);
-    release();
-    const [confirmResult, rejectResult] = await Promise.all([confirm, reject]);
-
-    expect(confirmResult).toEqual({ ok: true, value: "confirmed" });
-    expect(rejectResult).toBeUndefined();
-    expect(handlerCalls).toBe(1);
-    expect(await store.get("project-key", saved.id)).toBeUndefined();
-    expect(await readdir(store.archiveDir("project-key"))).toContain(`${saved.id}.json`);
-    expect(await store.markRefused("project-key", saved.id)).toBeUndefined();
+    const saved = await store.saveCandidate(PROJECT_KEY, proposal);
+    const withdrawn = await store.withdrawPending(PROJECT_KEY, saved.id);
+    expect(withdrawn.ok).toBe(true);
+    expect(await store.listCandidates(PROJECT_KEY)).toEqual([]);
+    const history = await store.listHistory(PROJECT_KEY);
+    expect(history.map((item) => [item.id, item.status])).toEqual([[saved.id, "withdrawn"]]);
   });
 
-  it("rejects a second concurrent confirm as stale without running it twice", async () => {
-    const { store } = await setup();
-    const saved = await store.save("project-key", proposal);
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
+  it("reads legacy active candidates and counts them read-only", async () => {
+    const { dataDir } = await setup();
+    const active = join(dataDir, "provisional", "project-key", "active");
+    await mkdir(active, { recursive: true });
+    await writeFile(
+      join(active, "legacy-candidate-1.json"),
+      JSON.stringify(legacyCandidate()),
+      "utf8",
+    );
+    await writeFile(
+      join(active, "legacy-refused.json"),
+      JSON.stringify(legacyCandidate({ id: "legacy-refused", status: "refused" })),
+      "utf8",
+    );
+    expect(await readLegacyProvisionalActive(dataDir, PROJECT_KEY)).toEqual({
+      ok: true,
+      candidates: expect.arrayContaining([
+        expect.objectContaining({ id: "legacy-candidate-1", status: "pending" }),
+        expect.objectContaining({ id: "legacy-refused", status: "refused" }),
+      ]),
     });
-    let firstStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      firstStarted = resolve;
+    expect(await countLegacyProvisional(dataDir, PROJECT_KEY)).toEqual({
+      pending: 1,
+      refused: 1,
     });
-    let handlerCalls = 0;
-    const first = store.withPendingCandidate("project-key", saved.id, async () => {
-      handlerCalls += 1;
-      firstStarted();
-      await gate;
-      return { value: "first", archive: true };
-    });
-    await started;
-    const second = store.withPendingCandidate("project-key", saved.id, async () => {
-      handlerCalls += 1;
-      return { value: "second", archive: true };
-    });
-    release();
-    const [firstResult, secondResult] = await Promise.all([first, second]);
-
-    expect(firstResult).toEqual({ ok: true, value: "first" });
-    expect(secondResult).toEqual({ ok: false, stale: true });
-    expect(handlerCalls).toBe(1);
+    const listing = await listLegacyProvisionalDetailed(dataDir, PROJECT_KEY);
+    expect(listing.invalid).toEqual([]);
+    expect(listing.candidates).toHaveLength(2);
   });
 
-  it("lists readable candidates alongside unreadable and malformed files", async () => {
-    const { store } = await setup();
-    expect(await store.listDetailed("project-key")).toEqual({ candidates: [], invalid: [] });
-    const saved = await store.save("project-key", proposal);
-    const dir = store.activeDir("project-key");
-    await writeFile(join(dir, "broken.json"), "{not json", "utf8");
-    await writeFile(join(dir, "partial.json"), JSON.stringify({ status: "pending" }), "utf8");
-    const listing = await store.listDetailed("project-key");
-    expect(listing.candidates.map((candidate) => candidate.id)).toEqual([saved.id]);
-    expect(listing.invalid).toEqual([{ path: join(dir, "broken.json"), reason: "Invalid JSON" }]);
-    await mkdir(join(dir, "json-dir.json"));
-    const withDirectory = await store.listDetailed("project-key");
-    expect(withDirectory.invalid.map((entry) => entry.path)).toEqual([
-      join(dir, "broken.json"),
-      join(dir, "json-dir.json"),
+  it("lists readable legacy candidates alongside unreadable and malformed files", async () => {
+    const { dataDir } = await setup();
+    const active = join(dataDir, "provisional", "project-key", "active");
+    await mkdir(active, { recursive: true });
+    expect(await listLegacyProvisionalDetailed(dataDir, PROJECT_KEY)).toEqual({
+      candidates: [],
+      invalid: [],
+    });
+    await writeFile(
+      join(active, "legacy-candidate-1.json"),
+      JSON.stringify(legacyCandidate()),
+      "utf8",
+    );
+    await writeFile(join(active, "broken.json"), "{not json", "utf8");
+    await writeFile(join(active, "partial.json"), JSON.stringify({ status: "pending" }), "utf8");
+    const listing = await listLegacyProvisionalDetailed(dataDir, PROJECT_KEY);
+    expect(listing.candidates.map((candidate) => candidate.id)).toEqual(["legacy-candidate-1"]);
+    expect(listing.invalid).toEqual([
+      { path: join(active, "broken.json"), reason: "Invalid JSON" },
     ]);
+    await mkdir(join(active, "json-dir.json"));
+    const withDirectory = await listLegacyProvisionalDetailed(dataDir, PROJECT_KEY);
+    expect(withDirectory.invalid.map((entry) => entry.path)).toEqual([
+      join(active, "broken.json"),
+      join(active, "json-dir.json"),
+    ]);
+    expect((await readdir(active)).filter((name) => name.endsWith(".json")).length).toBeGreaterThan(
+      0,
+    );
   });
 
-  it("treats a repeated refusal as stale and keeps the original refused verdict", async () => {
-    const { store } = await setup();
-    const saved = await store.save("project-key", proposal);
-    const first = await store.markRefused("project-key", saved.id);
-    expect(first?.status).toBe("refused");
-    expect(await store.markRefused("project-key", saved.id)).toBeUndefined();
-    expect((await store.get("project-key", saved.id))?.status).toBe("refused");
+  it("reports an unreadable legacy active directory as failed reads", async () => {
+    const { dataDir } = await setup();
+    await mkdir(join(dataDir, "provisional"), { recursive: true });
+    await writeFile(join(dataDir, "provisional", "project-key"), "not a directory", "utf8");
+    expect(await readLegacyProvisionalActive(dataDir, PROJECT_KEY)).toEqual({ ok: false });
+    expect(await listLegacyProvisionalDetailed(dataDir, PROJECT_KEY)).toMatchObject({
+      candidates: [],
+      invalid: [expect.objectContaining({ path: expect.any(String) })],
+    });
+    await expect(countLegacyProvisional(dataDir, PROJECT_KEY)).rejects.toThrow("unreadable");
   });
 });

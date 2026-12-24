@@ -8,7 +8,6 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BundleStore } from "../../src/bundle-store.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig } from "../../src/config.js";
 import { DomainLayout } from "../../src/domain-store.js";
@@ -20,6 +19,7 @@ import { createDreamToolExtension } from "../../src/dream-tools.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import piDualMemExtension from "../../src/index.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
 import {
   createBeforeAgentStartEvent,
@@ -309,13 +309,13 @@ async function setupDreamEnv() {
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
   });
-  const bundleStore = new BundleStore(config.dataDir);
+  const reviewStore = new ReviewStore(config.dataDir);
   const changeLog = new ChangeLog(config.dataDir);
   const options = {
     ctx: createFakeContext({ cwd: projectDir }) as never,
     projectKey: "project-a",
     dataDir: config.dataDir,
-    bundleStore,
+    reviewStore,
     userConfigPath,
     projectConfigPath,
     domainStores,
@@ -332,7 +332,7 @@ async function setupDreamEnv() {
   return {
     dataDir,
     profileEntriesDir: join(config.dataDir, "profile", "entries"),
-    bundleStore,
+    reviewStore,
     state,
     tool,
   };
@@ -356,13 +356,21 @@ describe("profile persona document in dream proposals", () => {
       summary: "Update persona document",
     });
     expect(staged.isError).toBeUndefined();
-    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+    expect(
+      (await env.reviewStore.listProposalBundles("project-a")).filter(
+        (bundle) => bundle.status === "pending",
+      ),
+    ).toHaveLength(0);
 
     const finished = await finish({ report: "Updated persona document from captures." });
     expect(finished.isError).toBeUndefined();
     expect(resultText(finished)).toContain("Applied directly (profile document)");
     expect(resultText(finished)).toContain("Pending proposal bundles (0)");
-    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+    expect(
+      (await env.reviewStore.listProposalBundles("project-a")).filter(
+        (bundle) => bundle.status === "pending",
+      ),
+    ).toHaveLength(0);
 
     const files = (await readdir(env.profileEntriesDir)).filter((file) => file.endsWith(".md"));
     expect(files).toHaveLength(1);

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
-import { ProvisionalStore } from "../../src/provisional-store.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
 import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
@@ -232,7 +232,7 @@ describe("session-end dream integration", () => {
         "Session-end report from the test provider.",
       );
     }
-    const pending = await new ProvisionalStore(dataDir).listActive(PROJECT_KEY);
+    const pending = await new ReviewStore(dataDir).listCandidates(PROJECT_KEY);
     expect(pending).toHaveLength(1);
     expect(pending[0]).toMatchObject({
       name: "dream-session-candidate",

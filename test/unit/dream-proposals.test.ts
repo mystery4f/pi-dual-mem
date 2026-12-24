@@ -8,7 +8,6 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BundleStore } from "../../src/bundle-store.js";
 import {
   type BundleTransactionOptions,
   rejectBundle,
@@ -25,6 +24,7 @@ import { createDreamToolExtension } from "../../src/dream-tools.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import type { EntryStore } from "../../src/entry-store.js";
 import { QuarantineStore } from "../../src/quarantine.js";
+import { proposalBundleFromReviewItem, ReviewStore } from "../../src/review-store.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
@@ -96,13 +96,13 @@ async function setup(
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
   });
-  const bundleStore = new BundleStore(config.dataDir);
+  const reviewStore = new ReviewStore(config.dataDir);
   const changeLog = new ChangeLog(config.dataDir);
   const options: BundleTransactionOptions = {
     ctx: createFakeContext({ cwd: projectDir }) as unknown as BundleTransactionOptions["ctx"],
     projectKey: "project-a",
     dataDir: config.dataDir,
-    bundleStore,
+    reviewStore,
     userConfigPath,
     projectConfigPath,
     domainStores,
@@ -129,7 +129,7 @@ async function setup(
     agentDir,
     userConfigPath,
     projectConfigPath,
-    bundleStore,
+    reviewStore,
     options,
     state,
     tool,
@@ -142,6 +142,22 @@ function textOf(result: { output?: readonly { type: string; text?: string }[] })
   return (result.output ?? [])
     .map((part) => (part.type === "text" ? (part.text ?? "") : ""))
     .join("\n");
+}
+
+async function pendingBundles(env: { readonly reviewStore: ReviewStore }) {
+  return (await env.reviewStore.listProposalBundles("project-a")).filter(
+    (bundle) => bundle.status === "pending",
+  );
+}
+
+async function activeBundles(env: { readonly reviewStore: ReviewStore }) {
+  return env.reviewStore.listProposalBundles("project-a");
+}
+
+async function getBundle(env: { readonly reviewStore: ReviewStore }, id: string) {
+  const item = await env.reviewStore.lookup("project-a", id);
+  if (item === undefined || item.kind !== "bundle" || item.status === "applied") return undefined;
+  return proposalBundleFromReviewItem(item);
 }
 
 describe("dream proposal tools with bundle backend", () => {
@@ -188,7 +204,7 @@ describe("dream proposal tools with bundle backend", () => {
     const configAfter = loadConfig({ agentDir: env.agentDir, cwd: env.projectDir });
     expect(configAfter.domainDefinitions["creative-writing"]).toBeUndefined();
     expect(configAfter.activeDomains).not.toContain("creative-writing");
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(1);
     expect(pending[0]?.status).toBe("pending");
     expect(pending[0]?.source).toBe("dream");
@@ -260,7 +276,7 @@ describe("dream proposal tools with bundle backend", () => {
 
     const finished = await finish({ report: "Move pnpm convention to global." });
     expect(finished.isError).toBeUndefined();
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(1);
     expect(pending[0]?.operations).toMatchObject([
       {
@@ -304,7 +320,7 @@ describe("dream proposal tools with bundle backend", () => {
     const validated = await validate({});
     expect(validated.isError).toBe(true);
     expect(textOf(validated)).toContain("No proposals are staged");
-    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+    expect(await pendingBundles(env)).toHaveLength(0);
   });
   it("quarantines unsafe proposal content and refuses re-proposing refused bundles", async () => {
     const env = await setup();
@@ -349,7 +365,7 @@ describe("dream proposal tools with bundle backend", () => {
         "secret-assignment",
       ]);
     }
-    expect(await env.bundleStore.listPending("project-a")).toEqual([]);
+    expect(await pendingBundles(env)).toEqual([]);
 
     const input = {
       scope: "global",
@@ -363,10 +379,10 @@ describe("dream proposal tools with bundle backend", () => {
     expect(staged.isError).toBeUndefined();
     const finished = await finish({ report: "Refuse once after review." });
     expect(finished.isError).toBeUndefined();
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(1);
     env.state.current = runInput({
-      proposalBundles: await env.bundleStore.listActive("project-a"),
+      proposalBundles: await activeBundles(env),
     });
     const pendingList = await listCandidates({ status: "pending" });
     expect(textOf(pendingList)).toContain("[pending bundle] signature=");
@@ -378,7 +394,7 @@ describe("dream proposal tools with bundle backend", () => {
     const rejected = await rejectBundle(env.options, target.id);
     expect(rejected.ok).toBe(true);
     env.state.current = runInput({
-      proposalBundles: await env.bundleStore.listActive("project-a"),
+      proposalBundles: await activeBundles(env),
     });
     const refused = await proposeUpsert(input);
     expect(refused.isError).toBe(true);
@@ -408,7 +424,7 @@ describe("dream proposal tools with bundle backend", () => {
     expect(staged.isError).toBeUndefined();
     const finished = await finish({ report: "Withdraw once after review." });
     expect(finished.isError).toBeUndefined();
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(1);
     const target = pending[0];
     if (target === undefined) return;
@@ -418,7 +434,7 @@ describe("dream proposal tools with bundle backend", () => {
     expect(withdrawn.ok).toBe(true);
 
     env.state.current = runInput({
-      proposalBundles: await env.bundleStore.listActive("project-a"),
+      proposalBundles: await activeBundles(env),
     });
     const again = await proposeUpsert(inputArgs);
     expect(again.isError).toBe(true);
@@ -444,14 +460,14 @@ describe("dream proposal tools with bundle backend", () => {
     expect(first.isError).toBeUndefined();
     const firstFinish = await finish({ report: "First report." });
     expect(firstFinish.isError).toBeUndefined();
-    const afterFirst = await env.bundleStore.listPending("project-a");
+    const afterFirst = await pendingBundles(env);
     expect(afterFirst).toHaveLength(1);
     const firstBundle = afterFirst[0];
     expect(firstBundle).toBeDefined();
     if (firstBundle === undefined) return;
 
     env.state.current = runInput({
-      proposalBundles: await env.bundleStore.listActive("project-a"),
+      proposalBundles: await activeBundles(env),
     });
     const second = await proposeUpsert({ ...base, content: "Always use pnpm v9 for installs." });
     expect(second.isError).toBeUndefined();
@@ -460,10 +476,10 @@ describe("dream proposal tools with bundle backend", () => {
     expect(secondFinish.isError).toBeUndefined();
     expect(textOf(secondFinish)).toContain("Pending proposal bundles (1)");
 
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(2);
     expect(new Set(pending.map((bundle) => bundle.id)).size).toBe(2);
-    const original = await env.bundleStore.get("project-a", firstBundle.id);
+    const original = await getBundle(env, firstBundle.id);
     expect(original?.operations[0]).toMatchObject({ content: "Always use pnpm for installs." });
     const modified = pending.find((bundle) => bundle.id !== firstBundle.id);
     expect(modified?.operations[0]).toMatchObject({ content: "Always use pnpm v9 for installs." });
@@ -485,7 +501,7 @@ describe("dream proposal tools with bundle backend", () => {
     expect(first.isError).toBeUndefined();
     const firstFinish = await finish({ report: "First." });
     expect(firstFinish.isError).toBeUndefined();
-    const staged = await env.bundleStore.listPending("project-a");
+    const staged = await pendingBundles(env);
     expect(staged).toHaveLength(1);
     const target = staged[0];
     if (target === undefined) return;
@@ -493,7 +509,7 @@ describe("dream proposal tools with bundle backend", () => {
     expect(rejected.ok).toBe(true);
 
     env.state.current = runInput({
-      proposalBundles: await env.bundleStore.listActive("project-a"),
+      proposalBundles: await activeBundles(env),
     });
     const exact = await proposeUpsert({ ...base, content: "Original content." });
     expect(exact.isError).toBe(true);
@@ -506,11 +522,11 @@ describe("dream proposal tools with bundle backend", () => {
     expect(modifiedFinish.isError).toBeUndefined();
     expect(textOf(modifiedFinish)).toContain("Pending proposal bundles (1)");
 
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(1);
     expect(pending[0]?.id).not.toBe(target.id);
     expect(pending[0]?.operations[0]).toMatchObject({ content: "Modified content." });
-    expect((await env.bundleStore.get("project-a", target.id))?.status).toBe("refused");
+    expect((await getBundle(env, target.id))?.status).toBe("refused");
   });
   it("refuses dated log proposals but stages a timeless rewrite whose provenance stays in reason", async () => {
     const env = await setup();
@@ -534,7 +550,7 @@ describe("dream proposal tools with bundle backend", () => {
     expect(refusedText).toContain("reason argument");
     expect(refusedText).toContain("llm-wiki");
     expect(refusedText).toContain("Nothing was applied or staged");
-    expect(await env.bundleStore.listPending("project-a")).toHaveLength(0);
+    expect(await pendingBundles(env)).toHaveLength(0);
 
     const accepted = await proposeUpsert({
       scope: "domain",
@@ -551,7 +567,7 @@ describe("dream proposal tools with bundle backend", () => {
       report: "Proposed the timeless panel preference; logs stayed out of memory.",
     });
     expect(finished.isError).toBeUndefined();
-    const pending = await env.bundleStore.listPending("project-a");
+    const pending = await pendingBundles(env);
     expect(pending).toHaveLength(1);
     expect(pending[0]?.operations[0]).toMatchObject({
       name: "Pending panel uses a single accent color",

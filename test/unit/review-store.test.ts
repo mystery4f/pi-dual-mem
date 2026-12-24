@@ -5,11 +5,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BundleOperation } from "../../src/bundle-store.js";
+import { PendingQueue } from "../../src/pending-queue.js";
 import { encodeProjectKey } from "../../src/project-key.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import {
@@ -334,7 +335,7 @@ describe("ReviewStore", () => {
     expect(await readFile(legacyPath, "utf8")).toContain("legacy-candidate-1");
   });
 
-  it("fails closed when a legacy record becomes corrupt after migration", async () => {
+  it("ignores legacy files after the one-time migration", async () => {
     const dataDir = await makeDataDir();
     const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
     await mkdir(join(base, "active"), { recursive: true });
@@ -344,9 +345,17 @@ describe("ReviewStore", () => {
       "utf8",
     );
     const store = new ReviewStore(dataDir);
-    await store.listDetailed(PROJECT_KEY);
+    const initial = await store.listDetailed(PROJECT_KEY);
+    expect(initial.pending.map((item) => item.id)).toEqual(["legacy-candidate-1"]);
     await writeFile(join(base, "active", "broken.json"), "{bad json", "utf8");
-    await expect(store.listDetailed(PROJECT_KEY)).rejects.toBeInstanceOf(ReviewMigrationError);
+    await writeFile(
+      join(base, "active", "legacy-candidate-1.json"),
+      JSON.stringify(legacyCandidate({ status: "refused" })),
+      "utf8",
+    );
+    const second = await store.listDetailed(PROJECT_KEY);
+    expect(second.pending.map((item) => item.id)).toEqual(["legacy-candidate-1"]);
+    expect(second.invalid).toEqual([]);
   });
 
   it("ignores Syncthing conflict copies in canonical pending and history directories", async () => {
@@ -402,10 +411,9 @@ describe("ReviewStore", () => {
       JSON.stringify(legacyCandidate()),
       "utf8",
     );
-    const store = new ReviewStore(dataDir);
-    await store.listDetailed(PROJECT_KEY);
     await writeFile(join(base, "active", "broken.json"), "{bad json", "utf8");
-    const result = await store.recordDecision(PROJECT_KEY, "new-item", {
+    const store = new ReviewStore(dataDir);
+    const result = await store.recordDecision(PROJECT_KEY, "legacy-candidate-1", {
       outcome: "confirmed",
       at: "2026-12-17T05:00:00.000Z",
       by: "user",
@@ -635,7 +643,7 @@ describe("ReviewStore", () => {
     await expect(readFile(store.markerPath(PROJECT_KEY), "utf8")).rejects.toThrow();
   });
 
-  it("syncs legacy changes after migration without duplicating collided ids", async () => {
+  it("does not re-mirror legacy changes after migration without duplicating collided ids", async () => {
     const dataDir = await makeDataDir();
     const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
     await mkdir(join(base, "active"), { recursive: true });
@@ -696,11 +704,10 @@ describe("ReviewStore", () => {
       "utf8",
     );
     const synced = await store.listDetailed(PROJECT_KEY);
-    expect(synced.pending).toEqual([]);
-    expect(synced.history.map((item) => [item.id, item.status])).toEqual([
-      ["dream-sync", "refused"],
-      ["dream-sync-archive", "applied"],
-    ]);
+    expect(synced.pending.map((item) => item.id)).toEqual(["dream-sync"]);
+    expect(synced.history.map((item) => item.id)).toEqual(["dream-sync-archive"]);
+    expect(await readFile(pendingPath, "utf8")).toBe(pendingBefore);
+    expect(await readFile(archivePath, "utf8")).toBe(archiveBefore);
   });
 
   it("withdraws a dream pending item with an immutable withdrawn decision and no rejection feedback", async () => {
@@ -796,7 +803,7 @@ describe("ReviewStore", () => {
     expect(await readFile(brokenPath, "utf8")).toBe("{not json");
   });
 
-  it("maps a legacy withdrawn proposal bundle into history on sync", async () => {
+  it("maps a legacy withdrawn proposal bundle into history during migration", async () => {
     const dataDir = await makeDataDir();
     const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
     await mkdir(join(base, "bundles", "active"), { recursive: true });
@@ -822,5 +829,63 @@ describe("ReviewStore", () => {
         item.decision?.by,
       ]),
     ).toEqual([["legacy-withdrawn", "withdrawn", "withdrawn", "dream"]]);
+  });
+
+  it("migrates legacy files once into canonical storage and reports canonical pending origins", async () => {
+    const dataDir = await makeDataDir();
+    const base = join(dataDir, "provisional", encodeProjectKey(PROJECT_KEY));
+    await mkdir(join(base, "active"), { recursive: true });
+    await mkdir(join(base, "archive"), { recursive: true });
+    await mkdir(join(base, "bundles", "active"), { recursive: true });
+    await mkdir(join(base, "bundles", "archive"), { recursive: true });
+    const legacyCandidatePath = join(base, "active", "legacy-candidate-1.json");
+    const legacyBundlePath = join(base, "bundles", "active", "legacy-bundle-1.json");
+    const legacyArchivePath = join(base, "bundles", "archive", "legacy-bundle-applied.json");
+    await writeFile(legacyCandidatePath, JSON.stringify(legacyCandidate()), "utf8");
+    await writeFile(legacyBundlePath, JSON.stringify(legacyBundle()), "utf8");
+    await writeFile(
+      legacyArchivePath,
+      JSON.stringify(legacyBundle({ id: "legacy-bundle-applied", summary: "Applied" })),
+      "utf8",
+    );
+
+    const store = new ReviewStore(dataDir);
+    const first = await store.migrate(PROJECT_KEY);
+    expect(first).toEqual({ migrated: true, pending: 2, history: 1 });
+    const pendingDir = store.pendingDir(PROJECT_KEY);
+    const historyDir = store.historyDir(PROJECT_KEY);
+    expect((await readdir(pendingDir)).sort()).toEqual([
+      "legacy-bundle-1.json",
+      "legacy-candidate-1.json",
+    ]);
+    expect((await readdir(historyDir)).sort()).toEqual(["legacy-bundle-applied.json"]);
+    const marker = await readFile(store.markerPath(PROJECT_KEY), "utf8");
+    const pendingCandidate = await readFile(join(pendingDir, "legacy-candidate-1.json"), "utf8");
+
+    const second = await store.migrate(PROJECT_KEY);
+    expect(second).toEqual({ migrated: false, pending: 0, history: 0 });
+    expect(await readFile(store.markerPath(PROJECT_KEY), "utf8")).toBe(marker);
+    expect(await readFile(join(pendingDir, "legacy-candidate-1.json"), "utf8")).toBe(
+      pendingCandidate,
+    );
+    expect(await readFile(legacyCandidatePath, "utf8")).toContain("legacy-candidate-1");
+    expect(await readFile(legacyBundlePath, "utf8")).toContain("legacy-bundle-1");
+    expect(await readFile(legacyArchivePath, "utf8")).toContain("legacy-bundle-applied");
+
+    const queue = await new PendingQueue({ dataDir }).read(PROJECT_KEY);
+    expect(
+      queue.items
+        .filter((item) => item.status === "pending")
+        .map((item) => [item.id, item.origin])
+        .sort(),
+    ).toEqual([
+      ["legacy-bundle-1", "canonical"],
+      ["legacy-candidate-1", "canonical"],
+    ]);
+    expect(queue.summary.byOrigin).toEqual({
+      canonical: 2,
+      "legacy-bundle": 0,
+      "legacy-provisional": 0,
+    });
   });
 });

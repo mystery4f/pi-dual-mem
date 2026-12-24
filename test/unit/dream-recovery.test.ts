@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BundleStore } from "../../src/bundle-store.js";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
@@ -22,6 +21,7 @@ import {
 } from "../../src/dream-run.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { memoryDreamCheckpointStore, scriptedDreamExecutor } from "../support/dream-runtime.js";
 
 const roots: string[] = [];
@@ -305,8 +305,8 @@ describe("dream crash recovery", () => {
   it("passes withdrawn proposal bundles to the run so duplicate signatures stay refused", async () => {
     const env = await setup();
     await addActive(env.captureStore, "rec-1");
-    const bundleStore = new BundleStore(env.dataDir);
-    const saved = await bundleStore.save(PROJECT_KEY, {
+    const reviewStore = new ReviewStore(env.dataDir);
+    const saved = await reviewStore.saveProposalBundle(PROJECT_KEY, {
       version: 1,
       id: "withdrawn-bundle",
       projectKey: PROJECT_KEY,
@@ -327,8 +327,13 @@ describe("dream crash recovery", () => {
       updatedAt: "2026-12-18T00:00:00.000Z",
     });
     expect(saved.ok).toBe(true);
-    const withdrawn = await bundleStore.markWithdrawn(PROJECT_KEY, "withdrawn-bundle");
-    expect(withdrawn?.status).toBe("withdrawn");
+    const withdrawn = await reviewStore.recordDecision(PROJECT_KEY, "withdrawn-bundle", {
+      outcome: "withdrawn",
+      at: "2026-12-18T00:10:00.000Z",
+      by: "dream",
+    });
+    expect(withdrawn.ok).toBe(true);
+    if (withdrawn.ok) expect(withdrawn.value.status).toBe("withdrawn");
     let seen: DreamRunInput | undefined;
     const executor: DreamExecutor = {
       async run(dreamInput) {

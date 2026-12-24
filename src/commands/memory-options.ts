@@ -5,7 +5,6 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import type { BundleStore } from "../bundle-store.js";
 import type { CaptureStore } from "../capture-store.js";
 import type { ChangeLog } from "../changes.js";
 import type { DualMemConfig } from "../config.js";
@@ -17,7 +16,6 @@ import type { DreamManualRequestStore, DreamProjectStateStore } from "../dream-s
 import type { PendingWrites } from "../pending.js";
 import type { PendingReview } from "../pending-review.js";
 import type { ProvenanceStore } from "../provenance.js";
-import type { ProvisionalStore } from "../provisional-store.js";
 import type { QuarantineStore } from "../quarantine.js";
 import type { ReviewStore } from "../review-store.js";
 import type { SnapshotService } from "../snapshot.js";
@@ -32,9 +30,7 @@ export interface MemoryCommandOptions {
   readonly quarantine?: QuarantineStore;
   readonly changeLog?: ChangeLog;
   readonly pendingWrites?: PendingWrites;
-  readonly bundleStore?: BundleStore;
   readonly reviewStore?: ReviewStore;
-  readonly provisionalStore?: ProvisionalStore;
   /** The pending review module: items, summary, metadata and actions. */
   readonly pendingReview?: PendingReview;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;

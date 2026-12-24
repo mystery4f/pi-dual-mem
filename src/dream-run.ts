@@ -10,7 +10,7 @@
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
-import { BundleStore, type ProposalBundle } from "./bundle-store.js";
+import type { ProposalBundle } from "./bundle-store.js";
 import { CaptureStore } from "./capture-store.js";
 import type { ChangeLog } from "./changes.js";
 import {
@@ -60,9 +60,15 @@ import {
   type ProvenanceReadState,
   type ProvenanceStore,
 } from "./provenance.js";
-import { candidateSignature, ProvisionalStore } from "./provisional-store.js";
+import { candidateSignature, type ProvisionalCandidate } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
-import { type RejectionFeedback, ReviewMigrationError, ReviewStore } from "./review-store.js";
+import {
+  candidateFromReviewItem,
+  type RejectionFeedback,
+  type RejectionInput,
+  ReviewMigrationError,
+  ReviewStore,
+} from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import { type UsageEntry, type UsageStore, usageKey } from "./usage.js";
 import { WorkModeFeedbackStore } from "./work-mode-feedback.js";
@@ -138,7 +144,7 @@ export interface DreamRunOptions {
   readonly agentDir?: string;
   readonly domainStores: DomainStores;
   readonly captureStore?: CaptureStore;
-  readonly provisionalStore?: ProvisionalStore;
+  readonly reviewStore?: ReviewStore;
   readonly checkpointStore?: DreamCheckpointStore;
   readonly executor?: DreamExecutor;
   readonly contextWindow?: number;
@@ -391,88 +397,97 @@ export async function executeProvisionalCandidate(
   projectKey: string,
   candidateId: string,
   options: DreamCandidateOptions,
-  provisionalStore: ProvisionalStore,
+  reviewStore: ReviewStore,
 ): Promise<PendingToolResult> {
-  const outcome = await provisionalStore.withPendingCandidate<PendingToolResult>(
-    projectKey,
-    candidateId,
-    async (candidate) => {
-      const location: MemoryLocation =
-        candidate.scope === "global"
-          ? "global"
-          : candidate.scope === "profile"
-            ? "profile"
-            : (candidate.domain ?? "self");
-      const resolved = await options.domainStores.resolve(options.ctx, location);
-      if (!resolved.ok) {
-        const text = `Cannot resolve memory library ${describeLocation(location)}: ${resolved.message}`;
-        return {
-          value: {
-            content: [{ type: "text", text }],
-            details: { ok: false, id: candidateId, message: text },
-            isError: true,
-          },
-          archive: false,
-        } satisfies { value: PendingToolResult; archive: boolean };
-      }
-      let result: PendingToolResult;
-      if (candidate.action === "delete") {
-        result = await performDreamDelete(
-          resolved.value.store,
-          location,
-          {
-            action: "delete",
-            scope: candidate.scope,
-            ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
-            name: candidate.name,
-            ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
-          },
-          options,
-        );
-      } else {
-        if (
-          candidate.category === undefined ||
-          !isMemoryCategory(candidate.category) ||
-          candidate.content === undefined
-        ) {
-          const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
-          return {
-            value: {
-              content: [{ type: "text", text }],
-              details: { ok: false, id: candidateId, stale: true, message: text },
-              isError: true,
-            },
-            archive: false,
-          };
-        }
-        result = await performDreamUpsert(
-          resolved.value.store,
-          location,
-          {
-            action: "upsert",
-            scope: candidate.scope,
-            ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
-            category: candidate.category,
-            name: candidate.name,
-            description: candidate.description,
-            content: candidate.content,
-            ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
-          },
-          options,
-        );
-      }
-      return { value: result, archive: result.isError !== true };
-    },
-  );
-  if (!outcome.ok) {
+  const stale = (): PendingToolResult => {
     const text = `Pending dream candidate ${candidateId} is stale: it was already confirmed or rejected.`;
     return {
       content: [{ type: "text", text }],
       details: { ok: false, id: candidateId, stale: true, message: text },
       isError: true,
     };
-  }
-  return outcome.value;
+  };
+  return reviewStore.withProjectLock(projectKey, async () => {
+    const item = await reviewStore.lookup(projectKey, candidateId);
+    if (item === undefined || item.kind !== "single" || item.status !== "pending") {
+      return stale();
+    }
+    const candidate = candidateFromReviewItem(item);
+    if (candidate === undefined) return stale();
+    const location: MemoryLocation =
+      candidate.scope === "global"
+        ? "global"
+        : candidate.scope === "profile"
+          ? "profile"
+          : (candidate.domain ?? "self");
+    const resolved = await options.domainStores.resolve(options.ctx, location);
+    if (!resolved.ok) {
+      const text = `Cannot resolve memory library ${describeLocation(location)}: ${resolved.message}`;
+      return {
+        content: [{ type: "text", text }],
+        details: { ok: false, id: candidateId, message: text },
+        isError: true,
+      };
+    }
+    let result: PendingToolResult;
+    if (candidate.action === "delete") {
+      result = await performDreamDelete(
+        resolved.value.store,
+        location,
+        {
+          action: "delete",
+          scope: candidate.scope,
+          ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+          name: candidate.name,
+          ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
+        },
+        options,
+      );
+    } else {
+      if (
+        candidate.category === undefined ||
+        !isMemoryCategory(candidate.category) ||
+        candidate.content === undefined
+      ) {
+        const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
+        return {
+          content: [{ type: "text", text }],
+          details: { ok: false, id: candidateId, stale: true, message: text },
+          isError: true,
+        };
+      }
+      result = await performDreamUpsert(
+        resolved.value.store,
+        location,
+        {
+          action: "upsert",
+          scope: candidate.scope,
+          ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+          category: candidate.category,
+          name: candidate.name,
+          description: candidate.description,
+          content: candidate.content,
+          ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
+        },
+        options,
+      );
+    }
+    if (result.isError === true) return result;
+    const recorded = await reviewStore.recordDecision(projectKey, candidateId, {
+      outcome: "confirmed",
+      at: new Date().toISOString(),
+      by: "user",
+    });
+    if (!recorded.ok) {
+      const text = `Pending write ${candidateId} was applied, but recording its review decision failed: ${recorded.message}`;
+      return {
+        content: [{ type: "text", text }],
+        details: { ok: false, id: candidateId, message: text },
+        isError: true,
+      };
+    }
+    return result;
+  });
 }
 
 export async function runDream(options: DreamRunOptions): Promise<DreamRunReport> {
@@ -499,7 +514,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   const captureWindow = config.capture?.window ?? DEFAULT_CAPTURE_WINDOW;
   const candidateSummaryWindow =
     config.dream?.candidateSummaryWindow ?? DEFAULT_CANDIDATE_SUMMARY_WINDOW;
-  const provisionalStore = options.provisionalStore ?? new ProvisionalStore(config.dataDir);
+  const reviewStore = options.reviewStore ?? new ReviewStore(config.dataDir);
   let checkpointStore = options.checkpointStore;
   let journalStore = options.journalStore;
   let sessionId = "unknown-session";
@@ -523,7 +538,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
   }
   const heldLock = lock;
   const initialActiveSignatures = new Set(
-    (await provisionalStore.listActive(options.projectKey)).map(candidateSignature),
+    (await reviewStore.listCandidates(options.projectKey)).map(candidateSignature),
   );
   const assertLockHeld = async (): Promise<void> => {
     if (await heldLock.verify()) return;
@@ -656,17 +671,20 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     const activeDomains = resolveActiveDomains(config, options.sessionDomains);
     const definedDomains = Object.keys(config.domainDefinitions);
     const domainCatalog = await readDomainCatalog(config, activeDomains);
-    const candidateSummaries = await provisionalStore.summaries(
-      options.projectKey,
-      candidateSummaryWindow,
-    );
-    const candidates = await provisionalStore.listActive(options.projectKey);
-    const proposalBundles: readonly ProposalBundle[] = await new BundleStore(config.dataDir)
-      .listActive(options.projectKey)
+    const activeCandidates = await reviewStore.listCandidates(options.projectKey);
+    const candidateSummaries: readonly ProvisionalCandidate[] = [...activeCandidates]
+      .sort(
+        (left, right) =>
+          right.updatedAt.localeCompare(left.updatedAt) || right.id.localeCompare(left.id),
+      )
+      .slice(0, candidateSummaryWindow);
+    const candidates = activeCandidates;
+    const proposalBundles: readonly ProposalBundle[] = await reviewStore
+      .listProposalBundles(options.projectKey)
       .catch(() => []);
     let recentRejections: readonly RejectionFeedback[] = [];
     try {
-      recentRejections = await new ReviewStore(config.dataDir).recentRejections(options.projectKey);
+      recentRejections = await reviewStore.recentRejections(options.projectKey);
     } catch (error) {
       if (error instanceof ReviewMigrationError) throw error;
     }
@@ -799,15 +817,15 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       skipped: 0,
     });
     await assertWritable();
-    const activeCandidates = await provisionalStore.listActive(options.projectKey);
+    const admissionCandidates = await reviewStore.listCandidates(options.projectKey);
     const admission = await admitDreamProposals({
       projectKey: options.projectKey,
       proposals: result.proposals,
-      activeCandidates,
+      activeCandidates: admissionCandidates,
       recentRejections,
       initialActiveSignatures,
       resolveLocation: (location) => options.domainStores.resolve(ctx, location),
-      provisionalStore,
+      reviewStore,
       pendingWrites: options.pendingWrites,
       quarantine: options.quarantine ?? new QuarantineStore(config.dataDir),
       scan: {
@@ -816,10 +834,26 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
         outsideWindow: snapshot.outsideWindow,
       },
       executeCandidate: (candidateId) =>
-        executeProvisionalCandidate(options.projectKey, candidateId, options, provisionalStore),
-      rejectCandidate: async (candidateId) => {
-        const refused = await provisionalStore.markRefused(options.projectKey, candidateId);
-        if (refused === undefined) throw new PendingWriteStaleError(candidateId);
+        executeProvisionalCandidate(options.projectKey, candidateId, options, reviewStore),
+      rejectCandidate: async (candidateId: string, rejection?: RejectionInput) => {
+        const item = await reviewStore.lookup(options.projectKey, candidateId);
+        if (item === undefined || item.kind !== "single" || item.status !== "pending") {
+          throw new PendingWriteStaleError(candidateId);
+        }
+        const note = rejection?.note?.trim();
+        const recorded = await reviewStore.recordDecision(options.projectKey, candidateId, {
+          outcome: "rejected",
+          ...(rejection?.code === undefined ? {} : { code: rejection.code }),
+          ...(note === undefined || note === "" ? {} : { note }),
+          at: new Date().toISOString(),
+          by: "user",
+        });
+        if (!recorded.ok) {
+          if (recorded.code === "E_STALE" || recorded.code === "E_NO_BUNDLE") {
+            throw new PendingWriteStaleError(candidateId);
+          }
+          throw new Error(recorded.message);
+        }
         await options.onChanged?.(ctx).catch(() => undefined);
       },
       beforeWrite: assertWritable,

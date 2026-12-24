@@ -8,10 +8,10 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  type BundleJournal,
-  type BundleOperationInput,
-  BundleStore,
+import type {
+  BundleJournal,
+  BundleOperationInput,
+  ProposalBundle,
 } from "../../src/bundle-store.js";
 import {
   type BundleTransactionOptions,
@@ -29,7 +29,7 @@ import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import { EntryStore } from "../../src/entry-store.js";
 import { QuarantineStore } from "../../src/quarantine.js";
-import { ReviewStore } from "../../src/review-store.js";
+import { proposalBundleFromReviewItem, ReviewStore } from "../../src/review-store.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
@@ -78,14 +78,14 @@ async function setup(extra: SetupOptions = {}) {
     descriptionLimit: config.descriptionCharLimit,
     indexLimit: config.indexCharLimit,
   });
-  const bundleStore = new BundleStore(config.dataDir);
+  const reviewStore = new ReviewStore(config.dataDir);
   const changeLog = new ChangeLog(config.dataDir);
   const projectKey = "project-a";
   const options: BundleTransactionOptions = {
     ctx: createFakeContext({ cwd: projectDir }) as unknown as BundleTransactionOptions["ctx"],
     projectKey,
     dataDir: config.dataDir,
-    bundleStore,
+    reviewStore,
     userConfigPath,
     projectConfigPath,
     domainStores,
@@ -114,7 +114,7 @@ async function setup(extra: SetupOptions = {}) {
     config,
     layout,
     domainStores,
-    bundleStore,
+    reviewStore,
     changeLog,
     projectKey,
     options,
@@ -149,25 +149,42 @@ async function addProject(
     indexLimit: config.indexCharLimit,
   });
   const projectConfigPath = join(projectDir, ".pi", "pi-dual-mem.json");
-  const bundleStore = new BundleStore(config.dataDir);
+  const reviewStore = new ReviewStore(config.dataDir);
   const changeLog = new ChangeLog(config.dataDir);
   const options: BundleTransactionOptions = {
     ctx: createFakeContext({ cwd: projectDir }) as unknown as BundleTransactionOptions["ctx"],
     projectKey,
     dataDir: config.dataDir,
-    bundleStore,
+    reviewStore,
     userConfigPath: env.userConfigPath,
     projectConfigPath,
     domainStores,
     changeLog,
   };
-  return { projectDir, projectConfigPath, domainStores, bundleStore, options };
+  return { projectDir, projectConfigPath, domainStores, reviewStore, options };
 }
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
     () => true,
     () => false,
   );
+}
+
+async function activeBundle(
+  env: { readonly reviewStore: ReviewStore; readonly projectKey: string },
+  id: string,
+) {
+  const item = await env.reviewStore.lookup(env.projectKey, id);
+  if (item === undefined || item.kind !== "bundle" || item.status === "applied") return undefined;
+  return proposalBundleFromReviewItem(item);
+}
+
+async function pendingBundles(env: {
+  readonly reviewStore: ReviewStore;
+  readonly projectKey: string;
+}) {
+  const bundles = await env.reviewStore.listProposalBundles(env.projectKey);
+  return bundles.filter((bundle) => bundle.status === "pending");
 }
 
 describe("bundle transactions", () => {
@@ -193,7 +210,7 @@ describe("bundle transactions", () => {
       expect(created.code).toBe("E_INVALID");
       expect(created.message).toContain("reserved");
     }
-    const staged = await env.bundleStore.listActive(env.projectKey);
+    const staged = await env.reviewStore.listProposalBundles(env.projectKey);
     expect(staged).toHaveLength(0);
   });
 
@@ -262,10 +279,8 @@ describe("bundle transactions", () => {
     expect(deleteOperation?.baseline).toMatch(/^[0-9a-f]{64}$/);
     expect(upsertOperation?.baseline).toBe("absent");
     expect(created.value.id).toMatch(/^bundle-[0-9a-f]{8}$/);
-    expect(await env.bundleStore.get(env.projectKey, created.value.id)).toEqual(created.value);
-    expect((await env.bundleStore.listPending(env.projectKey)).map((bundle) => bundle.id)).toEqual([
-      created.value.id,
-    ]);
+    expect(await activeBundle(env, created.value.id)).toEqual(created.value);
+    expect((await pendingBundles(env)).map((bundle) => bundle.id)).toEqual([created.value.id]);
   });
 
   it("confirms every operation, records change history and archives the bundle", async () => {
@@ -338,9 +353,11 @@ describe("bundle transactions", () => {
       oldContent: null,
       newContent: "moved body",
     });
-    expect(await env.bundleStore.get(env.projectKey, created.value.id)).toBeUndefined();
-    expect(await exists(env.bundleStore.archivePath(env.projectKey, created.value.id))).toBe(true);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect(await activeBundle(env, created.value.id)).toBeUndefined();
+    expect((await env.reviewStore.lookup(env.projectKey, created.value.id))?.status).toBe(
+      "applied",
+    );
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
   });
 
   it("creates and activates a shared domain with its entries atomically", async () => {
@@ -498,8 +515,8 @@ describe("bundle transactions", () => {
     expect((await env.selfStore.read()).entries[0]?.body).toBe("external edit");
     expect((await env.globalStore.read()).entries).toEqual([]);
     expect(await env.changeLog.read()).toEqual([]);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect((await activeBundle(env, created.value.id))?.status).toBe("pending");
   });
 
   it("validates conflicts and invalid operations before saving", async () => {
@@ -562,8 +579,8 @@ describe("bundle transactions", () => {
     expect(rejected.ok).toBe(true);
     if (!rejected.ok) return;
     expect(rejected.value.status).toBe("refused");
-    expect((await env.bundleStore.listPending(env.projectKey)).length).toBe(0);
-    expect((await env.bundleStore.listActive(env.projectKey))[0]?.status).toBe("refused");
+    expect((await pendingBundles(env)).length).toBe(0);
+    expect((await env.reviewStore.listProposalBundles(env.projectKey))[0]?.status).toBe("refused");
 
     const rejectedAgain = await rejectBundle(env.options, created.value.id);
     expect(rejectedAgain.ok).toBe(false);
@@ -711,7 +728,7 @@ describe("bundle transactions", () => {
     if (created.ok) return;
     expect(created.code).toBe("E_CAPACITY");
     expect(created.message).toContain("budget");
-    expect(await env.bundleStore.listActive(env.projectKey)).toEqual([]);
+    expect(await env.reviewStore.listProposalBundles(env.projectKey)).toEqual([]);
     expect((await env.selfStore.read()).entries).toEqual([]);
   });
 
@@ -856,8 +873,8 @@ describe("bundle transactions", () => {
     expect(confirmed.message).toContain("rolled back");
     expect((await env.selfStore.read()).entries).toEqual([]);
     expect(await env.changeLog.read()).toEqual([]);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect((await activeBundle(env, created.value.id))?.status).toBe("pending");
   });
 
   it("rolls back configuration changes when entry application fails", async () => {
@@ -889,8 +906,8 @@ describe("bundle transactions", () => {
     expect(await readFile(env.userConfigPath, "utf8")).toBe(originalUserConfig);
     expect(await exists(`${env.userConfigPath}.bak`)).toBe(false);
     expect(await exists(env.projectConfigPath)).toBe(false);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect((await activeBundle(env, created.value.id))?.status).toBe("pending");
     expect((await env.layout.sharedStore("fresh").read()).entries).toEqual([]);
   });
 
@@ -907,12 +924,12 @@ describe("bundle transactions", () => {
       startedAt: new Date().toISOString(),
       snapshots: [{ kind: "file", path: statePath, existed: true, content: "original\n" }],
     };
-    await env.bundleStore.writeJournal(preparedJournal);
+    await env.reviewStore.writeJournal(preparedJournal);
     await writeFile(statePath, "changed\n", "utf8");
 
     const recovered = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(recovered.ok).toBe(true);
     if (!recovered.ok) return;
@@ -923,7 +940,7 @@ describe("bundle transactions", () => {
       resolution: "rolled-back",
     });
     expect(await readFile(statePath, "utf8")).toBe("original\n");
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
 
     const created = await createBundleProposal(env.options, {
       summary: "Committed bundle",
@@ -942,10 +959,10 @@ describe("bundle transactions", () => {
       startedAt: new Date().toISOString(),
       snapshots: [],
     };
-    await env.bundleStore.writeJournal(committedJournal);
+    await env.reviewStore.writeJournal(committedJournal);
     const finalized = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(finalized.ok).toBe(true);
     if (!finalized.ok) return;
@@ -954,9 +971,11 @@ describe("bundle transactions", () => {
       state: "committed",
       resolution: "finalized",
     });
-    expect(await env.bundleStore.get(env.projectKey, created.value.id)).toBeUndefined();
-    expect(await exists(env.bundleStore.archivePath(env.projectKey, created.value.id))).toBe(true);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect(await activeBundle(env, created.value.id)).toBeUndefined();
+    expect((await env.reviewStore.lookup(env.projectKey, created.value.id))?.status).toBe(
+      "applied",
+    );
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
   });
 
   it("fails closed on a corrupt journal until it is repaired", async () => {
@@ -969,13 +988,13 @@ describe("bundle transactions", () => {
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    await mkdir(env.bundleStore.journalDir(env.projectKey), { recursive: true });
-    const corruptPath = join(env.bundleStore.journalDir(env.projectKey), "broken.json");
+    await mkdir(env.reviewStore.journalDir(env.projectKey), { recursive: true });
+    const corruptPath = join(env.reviewStore.journalDir(env.projectKey), "broken.json");
     await writeFile(corruptPath, "{not json", "utf8");
 
     const recovered = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(recovered.ok).toBe(false);
     if (recovered.ok) return;
@@ -988,9 +1007,9 @@ describe("bundle transactions", () => {
     if (confirmed.ok) return;
     expect(confirmed.code).toBe("E_MEMORY_UNAVAILABLE");
     expect((await env.selfStore.read()).entries).toEqual([]);
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([corruptPath]);
-    expect((await readdir(env.bundleStore.journalDir(env.projectKey))).sort()).toEqual([
+    expect((await activeBundle(env, created.value.id))?.status).toBe("pending");
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([corruptPath]);
+    expect((await readdir(env.reviewStore.journalDir(env.projectKey))).sort()).toEqual([
       "broken.json",
     ]);
   });
@@ -1138,17 +1157,17 @@ describe("bundle transactions", () => {
       if (input.name === "changed") return Promise.reject(new Error("disk full"));
       return originalUpsert.call(this, input, upsertOptions);
     });
-    vi.spyOn(env.bundleStore, "removeJournal").mockRejectedValueOnce(
+    vi.spyOn(env.reviewStore, "removeJournal").mockRejectedValueOnce(
       new Error("simulated crash before journal removal"),
     );
 
     const confirmed = await confirmBundle(env.options, created.value.id);
     expect(confirmed.ok).toBe(false);
     if (!confirmed.ok) expect(confirmed.code).toBe("E_MEMORY_UNAVAILABLE");
-    const journalPaths = await env.bundleStore.listJournalPaths(env.projectKey);
+    const journalPaths = await env.reviewStore.listJournalPaths(env.projectKey);
     expect(journalPaths).toHaveLength(1);
     const journalPath = journalPaths[0] as string;
-    const journal = await env.bundleStore.readJournal(env.projectKey, journalPath);
+    const journal = await env.reviewStore.readJournal(env.projectKey, journalPath);
     expect(journal.state).toBe("rolled-back");
     expect((await env.selfStore.read()).entries).toEqual([]);
 
@@ -1160,7 +1179,7 @@ describe("bundle transactions", () => {
     expect(later.ok).toBe(true);
     const recovered = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(recovered.ok).toBe(true);
     if (recovered.ok) {
@@ -1173,7 +1192,7 @@ describe("bundle transactions", () => {
       ]);
     }
     expect((await env.selfStore.read()).entries.map((entry) => entry.name)).toEqual(["later"]);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
   });
 
   it("keeps a rolled-back journal idempotent when recovery crashes before removal", async () => {
@@ -1189,28 +1208,28 @@ describe("bundle transactions", () => {
       startedAt: new Date().toISOString(),
       snapshots: [{ kind: "file", path: statePath, existed: true, content: "original\n" }],
     };
-    await env.bundleStore.writeJournal(rolledBackJournal);
+    await env.reviewStore.writeJournal(rolledBackJournal);
     await writeFile(statePath, "changed\n", "utf8");
-    vi.spyOn(env.bundleStore, "removeJournal").mockRejectedValueOnce(
+    vi.spyOn(env.reviewStore, "removeJournal").mockRejectedValueOnce(
       new Error("simulated crash before journal removal"),
     );
 
     const first = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(first.ok).toBe(false);
     if (!first.ok) expect(first.code).toBe("E_MEMORY_UNAVAILABLE");
     expect(await readFile(statePath, "utf8")).toBe("original\n");
-    const journalPaths = await env.bundleStore.listJournalPaths(env.projectKey);
+    const journalPaths = await env.reviewStore.listJournalPaths(env.projectKey);
     expect(journalPaths).toHaveLength(1);
-    const stored = await env.bundleStore.readJournal(env.projectKey, journalPaths[0] as string);
+    const stored = await env.reviewStore.readJournal(env.projectKey, journalPaths[0] as string);
     expect(stored.state).toBe("rolled-back");
 
     await writeFile(statePath, "later\n", "utf8");
     const second = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(second.ok).toBe(true);
     if (second.ok) {
@@ -1220,7 +1239,7 @@ describe("bundle transactions", () => {
       });
     }
     expect(await readFile(statePath, "utf8")).toBe("later\n");
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toEqual([]);
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
   });
 
   it("rejects unsafe bundle ids and traversal snapshot paths", async () => {
@@ -1231,7 +1250,7 @@ describe("bundle transactions", () => {
     const badReject = await rejectBundle(env.options, "nested/id");
     expect(badReject.ok).toBe(false);
     if (!badReject.ok) expect(badReject.code).toBe("E_INVALID");
-    expect(() => env.bundleStore.activePath(env.projectKey, "../escape")).toThrow(
+    expect(() => env.reviewStore.journalPath(env.projectKey, "../escape", "tx")).toThrow(
       /Invalid bundle id/,
     );
 
@@ -1252,10 +1271,10 @@ describe("bundle transactions", () => {
         },
       ],
     };
-    await env.bundleStore.writeJournal(unsafeJournal);
+    await env.reviewStore.writeJournal(unsafeJournal);
     const recovered = await recoverBundleTransactions({
       projectKey: env.projectKey,
-      bundleStore: env.bundleStore,
+      reviewStore: env.reviewStore,
     });
     expect(recovered.ok).toBe(false);
     if (!recovered.ok) {
@@ -1263,7 +1282,7 @@ describe("bundle transactions", () => {
       expect(recovered.message).toContain("unreadable");
     }
     expect(await exists(join(env.root, "escape.txt"))).toBe(false);
-    expect(await env.bundleStore.listJournalPaths(env.projectKey)).toHaveLength(1);
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toHaveLength(1);
   });
   it("quarantines unsafe proposal text and rejects unsafe domain descriptions", async () => {
     const env = await setup();
@@ -1340,9 +1359,9 @@ describe("bundle transactions", () => {
       ]);
       expect(listed.records.every((record) => record.source === "model")).toBe(true);
     }
-    expect(await env.bundleStore.listActive(env.projectKey)).toEqual([]);
+    expect(await env.reviewStore.listProposalBundles(env.projectKey)).toEqual([]);
 
-    const raw: Parameters<BundleStore["save"]>[1] = {
+    const raw: ProposalBundle = {
       version: 1,
       id: "bundle-unsafe-confirm",
       projectKey: env.projectKey,
@@ -1361,7 +1380,7 @@ describe("bundle transactions", () => {
       createdAt: "2026-12-17T00:00:00.000Z",
       updatedAt: "2026-12-17T00:00:00.000Z",
     };
-    const stored = await env.bundleStore.save(env.projectKey, raw);
+    const stored = await env.reviewStore.saveProposalBundle(env.projectKey, raw);
     expect(stored.ok).toBe(true);
     const confirmed = await confirmBundle(env.options, raw.id);
     expect(confirmed.ok).toBe(false);
@@ -1372,7 +1391,7 @@ describe("bundle transactions", () => {
     const afterConfirm = await quarantine.list();
     expect(afterConfirm.ok).toBe(true);
     if (afterConfirm.ok) expect(afterConfirm.records).toHaveLength(4);
-    expect((await env.bundleStore.get(env.projectKey, raw.id))?.status).toBe("pending");
+    expect((await activeBundle(env, raw.id))?.status).toBe("pending");
   });
 
   it("quarantines unsafe bundle summary and top-level reason before staging", async () => {
@@ -1426,7 +1445,7 @@ describe("bundle transactions", () => {
         "secret-assignment",
       ]);
     }
-    expect(await env.bundleStore.listActive(env.projectKey)).toEqual([]);
+    expect(await env.reviewStore.listProposalBundles(env.projectKey)).toEqual([]);
   });
 
   it("refuses to re-create a previously refused bundle and returns pending duplicates", async () => {
@@ -1458,14 +1477,14 @@ describe("bundle transactions", () => {
       expect(again.code).toBe("E_STALE");
       expect(again.message).toContain("previously refused");
     }
-    const direct = await env.bundleStore.save(env.projectKey, {
+    const direct = await env.reviewStore.saveProposalBundle(env.projectKey, {
       ...created.value,
       status: "pending",
     });
     expect(direct.ok).toBe(false);
     if (!direct.ok) expect(direct.code).toBe("E_STALE");
-    expect(await env.bundleStore.listPending(env.projectKey)).toEqual([]);
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("refused");
+    expect(await pendingBundles(env)).toEqual([]);
+    expect((await activeBundle(env, created.value.id))?.status).toBe("refused");
   });
   it("treats changed content as a distinct bundle and rejects same-id content mismatches", async () => {
     const env = await setup();
@@ -1490,7 +1509,7 @@ describe("bundle transactions", () => {
     expect(modified.value.id).not.toBe(original.value.id);
     expect(modified.value.operations[0]).toMatchObject({ content: "modified body" });
 
-    const mismatched = await env.bundleStore.save(env.projectKey, {
+    const mismatched = await env.reviewStore.saveProposalBundle(env.projectKey, {
       ...original.value,
       operations: original.value.operations.map((operation) =>
         operation.action === "upsert" ? { ...operation, content: "tampered body" } : operation,
@@ -1501,7 +1520,7 @@ describe("bundle transactions", () => {
       expect(mismatched.code).toBe("E_STALE");
       expect(mismatched.message).toContain("different content");
     }
-    const storedOriginal = await env.bundleStore.get(env.projectKey, original.value.id);
+    const storedOriginal = await activeBundle(env, original.value.id);
     expect(storedOriginal?.operations[0]).toMatchObject({ content: "original body" });
 
     const duplicatePending = await createBundleProposal(env.options, {
@@ -1548,7 +1567,7 @@ describe("bundle transactions", () => {
       expect(refused.message).toContain("reason argument");
       expect(refused.message).toContain("llm-wiki");
     }
-    expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
+    expect(await pendingBundles(env)).toHaveLength(0);
   });
 
   it("allows existing proposals to rewrite a legacy name in place", async () => {
@@ -1678,7 +1697,7 @@ describe("bundle transactions", () => {
       expect(narrated.code).toBe("E_INVALID");
       expect(narrated.message).toContain("session-log phrasing");
     }
-    expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
+    expect(await pendingBundles(env)).toHaveLength(0);
     expect((await env.selfStore.read()).entries.map((entry) => entry.name)).toEqual([
       "move-source",
     ]);
@@ -1709,7 +1728,7 @@ describe("bundle transactions", () => {
       expect(moved.code).toBe("E_INVALID");
       expect(moved.message).toContain("calendar date");
     }
-    expect(await env.bundleStore.listPending(env.projectKey)).toHaveLength(0);
+    expect(await pendingBundles(env)).toHaveLength(0);
   });
 
   it("stages a move with clean target overrides", async () => {
@@ -1763,9 +1782,9 @@ describe("bundle transactions", () => {
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    const path = env.bundleStore.activePath(env.projectKey, created.value.id);
+    const path = join(env.reviewStore.pendingDir(env.projectKey), `${created.value.id}.json`);
     const raw = JSON.parse(await readFile(path, "utf8")) as {
-      operations: { content?: string }[];
+      operations: Array<{ content?: string }>;
     };
     raw.operations[0] = {
       ...raw.operations[0],
@@ -1813,8 +1832,8 @@ describe("bundle transactions", () => {
       by: "dream",
       note: "documented in docs/adr/0062",
     });
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("withdrawn");
-    expect(await env.bundleStore.listPending(env.projectKey)).toEqual([]);
+    expect((await activeBundle(env, created.value.id))?.status).toBe("withdrawn");
+    expect(await pendingBundles(env)).toEqual([]);
     expect((await env.selfStore.read()).entries).toEqual([]);
     expect((await env.globalStore.read()).entries).toEqual([]);
     const reviewStore = new ReviewStore(env.dataDir);
@@ -1925,11 +1944,11 @@ describe("bundle transactions", () => {
       expect(refused.code).toBe("E_INVALID");
       expect(refused.message).toContain("not a dream proposal");
     }
-    expect((await env.bundleStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
+    expect((await activeBundle(env, created.value.id))?.status).toBe("pending");
     expect((await reviewStore.get(env.projectKey, created.value.id))?.status).toBe("pending");
   });
 
-  it("refuses to withdraw a pending review item whose bundle was already archived", async () => {
+  it("refuses to withdraw a review item whose bundle was already confirmed", async () => {
     const env = await setup();
     const created = await createBundleProposal(env.options, {
       summary: "Archived bundle review",
@@ -1945,16 +1964,16 @@ describe("bundle transactions", () => {
     });
     expect(created.ok).toBe(true);
     if (!created.ok) return;
-    const reviewStore = new ReviewStore(env.dataDir);
-    await reviewStore.listDetailed(env.projectKey);
-    expect(await env.bundleStore.archive(env.projectKey, created.value.id)).toBe(true);
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(true);
     const refused = await withdrawBundle(env.options, created.value.id);
     expect(refused.ok).toBe(false);
     if (!refused.ok) {
       expect(refused.code).toBe("E_STALE");
       expect(refused.message).toContain("cannot be withdrawn");
     }
-    expect(await reviewStore.get(env.projectKey, created.value.id)).toMatchObject({
+    const reviewStore = new ReviewStore(env.dataDir);
+    expect(await reviewStore.lookup(env.projectKey, created.value.id)).toMatchObject({
       status: "applied",
       decision: { outcome: "confirmed", by: "user" },
     });
