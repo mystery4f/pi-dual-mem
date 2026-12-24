@@ -23,6 +23,7 @@ import {
   trimTrailingBreaks,
 } from "./entry-file.js";
 import { atomicWrite } from "./file-lock.js";
+import { isSyncConflictName } from "./host-file.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import { entryMatchesSubstring } from "./search.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
@@ -351,7 +352,10 @@ export class EntryStore {
     const entries: (EntryRecord & { file: string })[] = [];
     const invalid: InvalidEntryFile[] = [];
     for (const name of names.filter(
-      (candidate) => candidate.endsWith(".md") && !candidate.endsWith(".md.bak"),
+      (candidate) =>
+        candidate.endsWith(".md") &&
+        !candidate.endsWith(".md.bak") &&
+        !isSyncConflictName(candidate),
     )) {
       const file = join(this.dir, name);
       let raw: string;

@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { atomicWrite } from "./file-lock.js";
+import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
@@ -444,7 +445,7 @@ export class BundleStore {
     const bundles: ProposalBundle[] = [];
     const invalid: BundleInvalidFile[] = [];
     for (const name of names.sort()) {
-      if (!name.endsWith(".json")) continue;
+      if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
       const fileName = name;
       const id = name.slice(0, -".json".length);
       const parsed = await this.readActiveFile(join(dir, name));

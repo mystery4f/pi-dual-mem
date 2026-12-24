@@ -18,6 +18,7 @@ import {
   type ProposalBundle,
 } from "./bundle-store.js";
 import { atomicWrite } from "./file-lock.js";
+import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
@@ -515,7 +516,7 @@ async function readJsonFiles(dir: string): Promise<{
   const files: Array<{ path: string; value: unknown }> = [];
   const errors: LegacyFileError[] = [];
   for (const name of names.sort()) {
-    if (!name.endsWith(".json")) continue;
+    if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
     const path = join(dir, name);
     let text: string;
     try {

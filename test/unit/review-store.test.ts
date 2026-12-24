@@ -348,6 +348,37 @@ describe("ReviewStore", () => {
     await writeFile(join(base, "active", "broken.json"), "{bad json", "utf8");
     await expect(store.listDetailed(PROJECT_KEY)).rejects.toBeInstanceOf(ReviewMigrationError);
   });
+
+  it("ignores Syncthing conflict copies in canonical pending and history directories", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const saved = await store.savePending(PROJECT_KEY, makeItem());
+    expect(saved.ok).toBe(true);
+    const historyDir = store.historyDir(PROJECT_KEY);
+    await mkdir(historyDir, { recursive: true });
+    const rejected = await store.recordDecision(PROJECT_KEY, "rev-1", {
+      outcome: "rejected",
+      at: "2026-12-17T05:00:00.000Z",
+      by: "user",
+    });
+    expect(rejected.ok).toBe(true);
+    const original = await readFile(join(historyDir, "rev-1.json"), "utf8");
+    await writeFile(
+      join(historyDir, "rev-1.sync-conflict-20261224-004143-ABCD123.json"),
+      original,
+      "utf8",
+    );
+    await writeFile(
+      join(store.pendingDir(PROJECT_KEY), "rev-2.sync-conflict-20261224-004145-ABCD123.json"),
+      JSON.stringify(makeItem({ id: "rev-2" })),
+      "utf8",
+    );
+
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.invalid).toEqual([]);
+    expect(listing.pending.map((item) => item.id)).toEqual([]);
+    expect(listing.history.map((item) => item.id)).toEqual(["rev-1"]);
+  });
   it("times out waiting for a held review lock without removing the holder", async () => {
     const dataDir = await makeDataDir();
     const store = new ReviewStore(dataDir, { lockWaitMs: 50, lockStaleMs: 60_000 });
