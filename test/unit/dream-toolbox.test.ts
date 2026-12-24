@@ -355,6 +355,44 @@ describe("dream toolbox direct seam", () => {
     expect(run.finished?.bundles[0]?.id).toBe("bundle-1");
   });
 
+  it("short-circuits proposal requests through the shared parser", async () => {
+    const fake = fakeProposalService();
+    const current = input();
+    const run = createDreamToolRunState(current);
+    const toolbox = new DreamToolbox({ input: current, proposals: fake.service });
+
+    const badCategory = await toolbox.proposals.proposeUpsert(run, {
+      scope: "global",
+      category: "not-a-category",
+      name: "pnpm",
+      description: "use pnpm",
+      content: "Always use pnpm for installs.",
+    });
+    expect(badCategory.isError).toBe(true);
+    expect(textOf(badCategory)).toBe(
+      'Proposal refused [E_INVALID]: unknown entry category "not-a-category"; allowed: preference, architecture, decision, convention, gotcha, workflow.',
+    );
+
+    const badScope = await toolbox.proposals.proposeDelete(run, {
+      scope: "bogus",
+      name: "pnpm",
+    });
+    expect(badScope.isError).toBe(true);
+    expect(textOf(badScope)).toBe('scope must be "global", "domain", or "profile".');
+    expect(fake.validated).toHaveLength(0);
+
+    const finished = await toolbox.finishing.finishDream(run, { report: "Nothing left." });
+    expect(finished.isError).toBeUndefined();
+    const afterFinish = await toolbox.proposals.proposeCreateDomain(run, {
+      name: "runtime",
+      description: "Runtime domain",
+    });
+    expect(afterFinish.isError).toBe(true);
+    expect(textOf(afterFinish)).toBe(
+      "Dream already finished in this run; no more proposals can be staged.",
+    );
+  });
+
   it("applies a profile document bundle directly and records no pending bundle", async () => {
     const fake = fakeProposalService();
     const current = input();
