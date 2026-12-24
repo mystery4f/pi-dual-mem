@@ -55,6 +55,12 @@ export type DreamCoordinatorAcquireResult =
       readonly holder?: DreamCoordinatorLease;
     };
 
+export type DreamCoordinatorLeaseInspection =
+  | { readonly status: "missing"; readonly path: string }
+  | { readonly status: "unreadable"; readonly path: string; readonly error: string }
+  | { readonly status: "damaged"; readonly path: string }
+  | { readonly status: "ok"; readonly path: string; readonly lease: DreamCoordinatorLease };
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -139,6 +145,28 @@ export class DreamCoordinatorStore {
 
   async load(projectKey: string): Promise<DreamCoordinatorLease | undefined> {
     return readLeaseFile(this.pathFor(projectKey));
+  }
+
+  /**
+   * Read-only lease inspection that keeps missing, unreadable, damaged and
+   * valid files distinct for diagnostics without changing the lease.
+   */
+  async inspectLease(projectKey: string): Promise<DreamCoordinatorLeaseInspection> {
+    const path = this.pathFor(projectKey);
+    let raw: string;
+    try {
+      raw = await readFile(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing", path };
+      return {
+        status: "unreadable",
+        path,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    const lease = parseLease(raw);
+    if (lease === undefined) return { status: "damaged", path };
+    return { status: "ok", path, lease };
   }
 
   async acquire(options: DreamCoordinatorAcquireOptions): Promise<DreamCoordinatorAcquireResult> {

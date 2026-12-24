@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -778,6 +778,22 @@ describe("ReviewStore", () => {
     expect(wrongDream.ok).toBe(false);
     if (!wrongDream.ok) expect(wrongDream.code).toBe("E_INVALID");
     expect((await store.get(PROJECT_KEY, "dream-actor"))?.status).toBe("pending");
+  });
+
+  it("lists invalid canonical files read-only without creating migration or lock files", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const pendingDir = store.pendingDir(PROJECT_KEY);
+    await mkdir(pendingDir, { recursive: true });
+    const brokenPath = join(pendingDir, "broken.json");
+    await writeFile(brokenPath, "{not json", "utf8");
+    const listing = await store.listDetailed(PROJECT_KEY, { readOnly: true });
+    expect(listing.pending).toEqual([]);
+    expect(listing.history).toEqual([]);
+    expect(listing.invalid).toEqual([{ path: brokenPath, reason: "Invalid JSON" }]);
+    await expect(access(store.markerPath(PROJECT_KEY))).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(access(store.lockPath(PROJECT_KEY))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await readFile(brokenPath, "utf8")).toBe("{not json");
   });
 
   it("maps a legacy withdrawn proposal bundle into history on sync", async () => {

@@ -18,6 +18,16 @@ export type ActiveReadResult =
   | { readonly ok: false };
 export type ProvisionalAction = "upsert" | "delete";
 
+export interface ProvisionalInvalidFile {
+  readonly path: string;
+  readonly reason: string;
+}
+
+export interface ProvisionalDetailedListing {
+  readonly candidates: readonly ProvisionalCandidate[];
+  readonly invalid: readonly ProvisionalInvalidFile[];
+}
+
 export interface ProvisionalCandidate {
   readonly id: string;
   readonly projectKey: string;
@@ -207,6 +217,66 @@ export class ProvisionalStore {
   async listActive(projectKey: string): Promise<ProvisionalCandidate[]> {
     const result = await this.readActive(projectKey);
     return result.ok ? result.candidates : [];
+  }
+
+  /**
+   * Read-only listing of the active pool with every unreadable or malformed
+   * `.json` file reported alongside the readable candidates. A missing
+   * directory is an empty pool; directory read failures are reported as one
+   * invalid directory entry so callers can surface them without throwing.
+   */
+  async listDetailed(projectKey: string): Promise<ProvisionalDetailedListing> {
+    const dir = this.activeDir(projectKey);
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return { candidates: [], invalid: [] };
+      }
+      return {
+        candidates: [],
+        invalid: [{ path: dir, reason: error instanceof Error ? error.message : String(error) }],
+      };
+    }
+    const candidates: ProvisionalCandidate[] = [];
+    const invalid: ProvisionalInvalidFile[] = [];
+    for (const name of names.sort()) {
+      if (!name.endsWith(".json")) continue;
+      const path = join(dir, name);
+      let raw: string;
+      try {
+        raw = await readFile(path, "utf8");
+      } catch (error) {
+        invalid.push({
+          path,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+        continue;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        invalid.push({ path, reason: "Invalid JSON" });
+        continue;
+      }
+      if (
+        parsed === null ||
+        typeof parsed !== "object" ||
+        Array.isArray(parsed) ||
+        typeof (parsed as Record<string, unknown>).status !== "string"
+      ) {
+        invalid.push({ path, reason: "Invalid provisional candidate shape" });
+        continue;
+      }
+      if (isCandidate(parsed)) candidates.push(parsed);
+    }
+    candidates.sort(
+      (left, right) =>
+        left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+    );
+    return { candidates, invalid };
   }
 
   async get(projectKey: string, id: string): Promise<ProvisionalCandidate | undefined> {

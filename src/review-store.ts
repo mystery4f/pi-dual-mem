@@ -126,6 +126,14 @@ export interface ReviewMigrationResult {
   readonly history: number;
 }
 
+export interface ReviewListOptions {
+  /**
+   * Skip migration, legacy sync and locking so diagnostics can read canonical
+   * files without writing. Invalid files are still reported in full.
+   */
+  readonly readOnly?: boolean;
+}
+
 export interface RejectionOperationSummary {
   readonly action: string;
   readonly target: string;
@@ -844,25 +852,30 @@ export class ReviewStore {
     }
   }
 
-  async listDetailed(projectKey: string): Promise<ReviewListing> {
+  private async readListing(projectKey: string): Promise<ReviewListing> {
+    const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
+    const history = await this.readCanonicalDir(this.historyDir(projectKey));
+    return {
+      pending: pending.items.sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+      ),
+      history: history.items.sort(
+        (left, right) =>
+          (right.decision?.at ?? right.updatedAt).localeCompare(
+            left.decision?.at ?? left.updatedAt,
+          ) || left.id.localeCompare(right.id),
+      ),
+      invalid: [...pending.invalid, ...history.invalid],
+    };
+  }
+
+  async listDetailed(projectKey: string, options: ReviewListOptions = {}): Promise<ReviewListing> {
+    if (options.readOnly === true) return this.readListing(projectKey);
     await this.migrate(projectKey);
     return this.withProjectLock(projectKey, async () => {
       await this.syncLegacyLocked(projectKey);
-      const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
-      const history = await this.readCanonicalDir(this.historyDir(projectKey));
-      return {
-        pending: pending.items.sort(
-          (left, right) =>
-            left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
-        ),
-        history: history.items.sort(
-          (left, right) =>
-            (right.decision?.at ?? right.updatedAt).localeCompare(
-              left.decision?.at ?? left.updatedAt,
-            ) || left.id.localeCompare(right.id),
-        ),
-        invalid: [...pending.invalid, ...history.invalid],
-      };
+      return this.readListing(projectKey);
     });
   }
 

@@ -163,6 +163,130 @@ describe("runDoctor", () => {
     expect(text).toMatch(/FAIL\s+entries/);
   });
 
+  it("reports damaged and unreadable shapes from store inspection seams", async () => {
+    const { dataDir, options, projectKey } = await setup();
+    const usagePath = join(dataDir, "usage-host.json");
+    const quarantineDir = join(dataDir, "quarantine");
+    const damagedQuarantine = join(quarantineDir, "q-1.json");
+    const coordinatorPath = join(dataDir, "dreams", "coordinator", "project-a.json");
+    const pendingDir = join(dataDir, "reviews", encodeProjectKey(projectKey), "pending");
+    const brokenReview = join(pendingDir, "broken.json");
+    const activeDir = join(dataDir, "provisional", encodeProjectKey(projectKey), "active");
+    const brokenProvisional = join(activeDir, "broken.json");
+    const report = await runDoctor({
+      ...options,
+      usage: {
+        path: usagePath,
+        inspect: async () => ({
+          path: usagePath,
+          files: [
+            { path: `${usagePath}.damaged`, status: "damaged" as const },
+            { path: `${usagePath}.unreadable`, status: "unreadable" as const, error: "EACCES" },
+          ],
+        }),
+      } as unknown as UsageStore,
+      quarantine: {
+        dir: quarantineDir,
+        inspect: async () => ({
+          ok: true as const,
+          dir: quarantineDir,
+          damaged: [damagedQuarantine],
+        }),
+      } as unknown as QuarantineStore,
+      coordinatorStore: {
+        pathFor: () => coordinatorPath,
+        inspectLease: async () => ({ status: "damaged" as const, path: coordinatorPath }),
+      } as unknown as DreamCoordinatorStore,
+      reviewStore: {
+        pendingDir: () => pendingDir,
+        historyDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "history"),
+        listDetailed: async () => ({
+          pending: [],
+          history: [],
+          invalid: [{ path: brokenReview, reason: "Invalid JSON" }],
+        }),
+      } as unknown as ReviewStore,
+      provisionalStore: {
+        activeDir: () => activeDir,
+        listDetailed: async () => ({
+          candidates: [],
+          invalid: [{ path: brokenProvisional, reason: "Invalid JSON" }],
+        }),
+      } as unknown as ProvisionalStore,
+    });
+    const sidecars = report.findings.filter((finding) => finding.check === "sidecars");
+    expect(sidecars.map((finding) => [finding.status, finding.message])).toEqual([
+      ["WARN", "usage sidecar is damaged"],
+      ["WARN", "cannot read usage sidecar: EACCES"],
+      ["WARN", "1 damaged quarantine record(s)"],
+    ]);
+    expect(sidecars[1]?.path).toBe(`${usagePath}.unreadable`);
+    expect(sidecars[2]?.path).toBe(damagedQuarantine);
+    const coordinator = report.findings.find((finding) => finding.check === "coordinator");
+    expect(coordinator).toMatchObject({
+      status: "WARN",
+      message: "coordinator lease is damaged",
+      path: coordinatorPath,
+      next: "/dual-mem dream-run",
+    });
+    const reviews = report.findings.filter((finding) => finding.check === "reviews");
+    expect(reviews).toEqual([
+      {
+        check: "reviews",
+        status: "WARN",
+        message: "2 unreadable review or provisional file(s)",
+        path: brokenReview,
+        next: "/dual-mem pending",
+      },
+    ]);
+  });
+
+  it("reports unreadable coordinator and quarantine failures from fake stores", async () => {
+    const { dataDir, options, projectKey } = await setup();
+    const coordinatorPath = join(dataDir, "dreams", "coordinator", "project-a.json");
+    const quarantineDir = join(dataDir, "quarantine");
+    const report = await runDoctor({
+      ...options,
+      quarantine: {
+        dir: quarantineDir,
+        inspect: async () => ({
+          ok: false as const,
+          dir: quarantineDir,
+          message: "Cannot read quarantine directory at quarantine: EACCES",
+        }),
+      } as unknown as QuarantineStore,
+      coordinatorStore: {
+        pathFor: () => coordinatorPath,
+        inspectLease: async () => ({
+          status: "unreadable" as const,
+          path: coordinatorPath,
+          error: "EACCES",
+        }),
+      } as unknown as DreamCoordinatorStore,
+      reviewStore: {
+        pendingDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "pending"),
+        historyDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "history"),
+        listDetailed: async () => ({ pending: [], history: [], invalid: [] }),
+      } as unknown as ReviewStore,
+      provisionalStore: {
+        activeDir: () => join(dataDir, "provisional", encodeProjectKey(projectKey), "active"),
+        listDetailed: async () => ({ candidates: [], invalid: [] }),
+      } as unknown as ProvisionalStore,
+    });
+    const sidecars = report.findings.find((finding) => finding.check === "sidecars");
+    expect(sidecars).toMatchObject({
+      status: "WARN",
+      message: "Cannot read quarantine directory at quarantine: EACCES",
+      path: quarantineDir,
+    });
+    const coordinator = report.findings.find((finding) => finding.check === "coordinator");
+    expect(coordinator).toMatchObject({
+      status: "WARN",
+      message: "coordinator lease is unreadable: EACCES",
+      path: coordinatorPath,
+    });
+  });
+
   it("never writes to the data directory", async () => {
     const { dataDir, options, reviewStore, bundleStore, projectKey } = await setup();
     await write(join(dataDir, "usage.json"), "{not json");

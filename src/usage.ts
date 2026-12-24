@@ -24,6 +24,20 @@ export interface UsageSummary {
   readonly entries: Readonly<Record<string, UsageEntry>>;
 }
 
+export type UsageSidecarStatus = "ok" | "damaged" | "unreadable";
+
+export interface UsageSidecarInspection {
+  readonly path: string;
+  readonly status: UsageSidecarStatus;
+  readonly error?: string;
+}
+
+export interface UsageInspection {
+  readonly path: string;
+  /** Host-scoped and legacy usage files in sorted path order. */
+  readonly files: readonly UsageSidecarInspection[];
+}
+
 export interface UsageEntryTarget {
   readonly dir: string;
   readonly name: string;
@@ -47,6 +61,14 @@ function emptyUsage(): UsageEntry {
 export function usageKey(dataDir: string, entriesDir: string, name: string): string {
   const rel = relative(dataDir, entriesDir).split(sep).join("/").replaceAll("\\", "/");
   return rel === "" ? name : `${rel}/${name}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function normalizeEntry(value: unknown): UsageEntry | undefined {
@@ -274,6 +296,34 @@ export class UsageStore implements UsageTracker {
 
   async read(): Promise<UsageSummary> {
     return { path: this.path, entries: await this.readMergedCounts() };
+  }
+
+  /**
+   * Read-only inspection of every host-scoped usage file. Missing files are
+   * skipped; unreadable and malformed files are reported instead of ignored
+   * so diagnostics can surface them without writing.
+   */
+  async inspect(): Promise<UsageInspection> {
+    const files: UsageSidecarInspection[] = [];
+    for (const path of await listHostScopedFiles(this.dataDir, "usage", ".json")) {
+      let text: string;
+      try {
+        text = await readFile(path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        files.push({ path, status: "unreadable", error: readErrorMessage(error) });
+        continue;
+      }
+      let valid = false;
+      try {
+        const parsed: unknown = JSON.parse(text);
+        valid = isRecord(parsed) && parsed.version === 1 && isRecord(parsed.entries);
+      } catch {
+        valid = false;
+      }
+      files.push({ path, status: valid ? "ok" : "damaged" });
+    }
+    return { path: this.path, files };
   }
 
   async reset(): Promise<void> {

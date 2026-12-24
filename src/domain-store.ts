@@ -45,6 +45,22 @@ export interface ResolvedDomains {
   readonly warnings: readonly string[];
 }
 
+export interface DomainLegacyLayout {
+  /** Legacy project directory (`<dataDir>/projects/<encoded>`). */
+  readonly projectsDir: string;
+  /** Project self-domain directory (`<dataDir>/domains/self/<encoded>`). */
+  readonly selfDomainDir: string;
+  /** Legacy line-based MEMORY.md inside the self-domain directory. */
+  readonly memoPath: string;
+}
+
+export interface DomainLibraries {
+  readonly self: EntryStore;
+  /** Active shared stores; names without a definition are skipped. */
+  readonly shared: readonly { readonly name: string; readonly store: EntryStore }[];
+  readonly legacy: DomainLegacyLayout;
+}
+
 export class DomainLayout {
   private options: DomainLayoutOptions;
   private readonly cache = new Map<string, Promise<ResolvedDomains>>();
@@ -70,14 +86,18 @@ export class DomainLayout {
     return pending;
   }
 
-  /** Store for one shared domain by name, whether or not it is active here. */
-  sharedStore(name: string): EntryStore {
+  private entryStore(dir: string): EntryStore {
     return new EntryStore({
-      dir: join(this.options.dataDir, "domains", "shared", name, "entries"),
+      dir,
       bodyLimit: this.options.bodyLimit,
       descriptionLimit: this.options.descriptionLimit,
       indexLimit: this.options.indexLimit,
     });
+  }
+
+  /** Store for one shared domain by name, whether or not it is active here. */
+  sharedStore(name: string): EntryStore {
+    return this.entryStore(join(this.options.dataDir, "domains", "shared", name, "entries"));
   }
 
   /** One domain definition by name, for injection descriptions and tools. */
@@ -85,33 +105,53 @@ export class DomainLayout {
     return this.options.definedDomains[name];
   }
 
-  private async resolveUncached(cwd: string): Promise<ResolvedDomains> {
-    const warnings: string[] = [];
-    const identity = await resolveProjectIdentity(cwd);
-    const key = resolveProjectKey(identity.key, this.options.keyOptions);
-    const encoded = encodeProjectKey(key);
-    const selfDir = join(this.options.dataDir, "domains", "self", encoded, "entries");
-    await migrateLegacyProject(
-      join(this.options.dataDir, "projects", encoded),
-      join(this.options.dataDir, "domains", "self", encoded),
-      warnings,
-    );
-    const self = new EntryStore({
-      dir: selfDir,
-      bodyLimit: this.options.bodyLimit,
-      descriptionLimit: this.options.descriptionLimit,
-      indexLimit: this.options.indexLimit,
-    });
+  /** Paths of the legacy project layout and its converted self domain for one project key. */
+  legacyLayout(projectKey: string): DomainLegacyLayout {
+    const encoded = encodeProjectKey(projectKey);
+    const selfDomainDir = join(this.options.dataDir, "domains", "self", encoded);
+    return {
+      projectsDir: join(this.options.dataDir, "projects", encoded),
+      selfDomainDir,
+      memoPath: join(selfDomainDir, "MEMORY.md"),
+    };
+  }
+
+  /**
+   * Read-only library stores for one project key, in the same order and with
+   * the same limits resolve() uses. Never resolves a workspace and never runs
+   * legacy migration, so diagnostics can inspect a layout without writing.
+   */
+  librariesFor(projectKey: string): DomainLibraries {
+    const legacy = this.legacyLayout(projectKey);
+    return {
+      self: this.entryStore(join(legacy.selfDomainDir, "entries")),
+      shared: this.activeSharedLibraries(),
+      legacy,
+    };
+  }
+
+  private activeSharedLibraries(warnings?: string[]): { name: string; store: EntryStore }[] {
     const shared: { name: string; store: EntryStore }[] = [];
     for (const name of this.options.activeDomains) {
       if (!(name in this.options.definedDomains)) {
-        warnings.push(
+        warnings?.push(
           `Domain "${name}" is active but not defined in pi-dual-mem.domainDefinitions; it is skipped.`,
         );
         continue;
       }
       shared.push({ name, store: this.sharedStore(name) });
     }
+    return shared;
+  }
+
+  private async resolveUncached(cwd: string): Promise<ResolvedDomains> {
+    const warnings: string[] = [];
+    const identity = await resolveProjectIdentity(cwd);
+    const key = resolveProjectKey(identity.key, this.options.keyOptions);
+    const legacy = this.legacyLayout(key);
+    await migrateLegacyProject(legacy.projectsDir, legacy.selfDomainDir, warnings);
+    const self = this.entryStore(join(legacy.selfDomainDir, "entries"));
+    const shared = this.activeSharedLibraries(warnings);
     return { identity: { ...identity, key }, self, shared, warnings };
   }
 }

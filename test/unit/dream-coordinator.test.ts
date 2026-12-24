@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -204,6 +204,40 @@ describe("dream coordinator lease", () => {
     expect(events).toContain("crashed:lost");
     await crashed.stop();
     await takeover.stop();
+  });
+
+  it("inspects missing, damaged, unreadable and active lease files without rewriting them", async () => {
+    const { store, now } = await setup();
+    const missing = await store.inspectLease("project-a");
+    expect(missing).toEqual({ status: "missing", path: store.pathFor("project-a") });
+
+    const acquired = await store.acquire({
+      projectKey: "project-a",
+      sessionId: "a",
+      now,
+      ttlMs: 1000,
+    });
+    expect(acquired.ok).toBe(true);
+    const rawBefore = await readFile(store.pathFor("project-a"), "utf8");
+    const active = await store.inspectLease("project-a");
+    expect(active.status).toBe("ok");
+    if (active.status === "ok") expect(active.lease.sessionId).toBe("a");
+    expect(await readFile(store.pathFor("project-a"), "utf8")).toBe(rawBefore);
+
+    const damagedPath = store.pathFor("project-b");
+    await mkdir(join(damagedPath, ".."), { recursive: true });
+    await writeFile(damagedPath, JSON.stringify({ version: 1, projectKey: "project-b" }), "utf8");
+    expect(await store.inspectLease("project-b")).toEqual({ status: "damaged", path: damagedPath });
+
+    const unreadablePath = store.pathFor("project-c");
+    await mkdir(unreadablePath, { recursive: true });
+    const unreadable = await store.inspectLease("project-c");
+    expect(unreadable.status).toBe("unreadable");
+    if (unreadable.status === "unreadable") {
+      expect(unreadable.path).toBe(unreadablePath);
+      expect(unreadable.error.length).toBeGreaterThan(0);
+    }
+    if (acquired.ok) await acquired.handle.release();
   });
 
   it("retries transient lease-lock mkdir errors without losing the lease", async () => {

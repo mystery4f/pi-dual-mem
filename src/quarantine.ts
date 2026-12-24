@@ -42,6 +42,15 @@ export type QuarantineWriteResult =
   | { readonly ok: true; readonly value: QuarantineRecord }
   | { readonly ok: false; readonly message: string };
 
+export type QuarantineInspection =
+  | {
+      readonly ok: true;
+      readonly dir: string;
+      /** Sorted paths of JSON files that are unreadable or fail record inspection. */
+      readonly damaged: readonly string[];
+    }
+  | { readonly ok: false; readonly dir: string; readonly message: string };
+
 const PREVIEW_LIMIT = 240;
 
 const PRIVATE_KEY_PATTERN = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
@@ -196,6 +205,46 @@ export class QuarantineStore {
         message: `Cannot write quarantine record at ${path}: ${error instanceof Error ? error.message : String(error)}`,
       };
     }
+  }
+
+  /**
+   * Read-only inspection of the quarantine directory: reports directory read
+   * failures and every JSON file whose record is unreadable or misses the
+   * minimum id/rule/createdAt shape. Never deletes or rewrites anything.
+   */
+  async inspect(): Promise<QuarantineInspection> {
+    let names: string[];
+    try {
+      names = (await readdir(this.dir)).filter((name) => name.endsWith(".json")).sort();
+    } catch (error) {
+      if (isMissingPathError(error)) return { ok: true, dir: this.dir, damaged: [] };
+      return {
+        ok: false,
+        dir: this.dir,
+        message: `Cannot read quarantine directory at ${this.dir}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      };
+    }
+    const damaged: string[] = [];
+    for (const name of names) {
+      const path = join(this.dir, name);
+      let valid = false;
+      try {
+        const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+        valid =
+          typeof parsed === "object" &&
+          parsed !== null &&
+          !Array.isArray(parsed) &&
+          typeof (parsed as Record<string, unknown>).id === "string" &&
+          typeof (parsed as Record<string, unknown>).rule === "string" &&
+          typeof (parsed as Record<string, unknown>).createdAt === "string";
+      } catch {
+        valid = false;
+      }
+      if (!valid) damaged.push(path);
+    }
+    return { ok: true, dir: this.dir, damaged };
   }
 
   async list(): Promise<
