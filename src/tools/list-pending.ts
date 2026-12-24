@@ -8,7 +8,7 @@
  */
 import type { ExtensionContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { resolveCaptureProject } from "../capture-store.js";
+import { resolveCaptureProject } from "../capture-observation.js";
 import type { DualMemConfig } from "../config.js";
 import {
   type RecallPendingOperation,

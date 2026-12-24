@@ -16,7 +16,7 @@ import {
   confirmBundle,
   rejectBundle,
 } from "./bundle-transaction.js";
-import { resolveCaptureProject } from "./capture-store.js";
+import { resolveCaptureProject } from "./capture-observation.js";
 import type { ChangeLog } from "./changes.js";
 import type { DualMemConfig } from "./config.js";
 import type { DomainStores } from "./domain-stores.js";

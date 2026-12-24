@@ -26,22 +26,6 @@ import { acquireOwnerLock, atomicWrite } from "./file-lock.js";
 import { encodeProjectKey } from "./project-key.js";
 import { sanitizeCaptureText } from "./quarantine.js";
 
-export type {
-  CaptureAppendInput,
-  CaptureAppendResult,
-  CaptureProject,
-  CaptureTool,
-} from "./capture-observation.js";
-export {
-  CAPTURE_TOOL_ERROR_LIMIT,
-  CAPTURE_TOOL_TARGET_LIMIT,
-  captureToolError,
-  captureToolPath,
-  captureToolTarget,
-  clearCaptureProjectCache,
-  resolveCaptureProject,
-} from "./capture-observation.js";
-
 export const CAPTURE_WINDOW = DEFAULT_CAPTURE_WINDOW;
 export const CANDIDATE_SUMMARY_WINDOW = DEFAULT_CANDIDATE_SUMMARY_WINDOW;
 export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;

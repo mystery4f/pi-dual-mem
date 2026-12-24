@@ -5,9 +5,9 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
+import { resolveCaptureProject } from "../capture-observation.js";
 import { formatCaptureClearReport, formatCaptureInspectReport } from "../capture-report.js";
 import type { CaptureClearResult, CaptureInspectResult } from "../capture-store.js";
-import { resolveCaptureProject } from "../capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "../config.js";
 import { isValidCapturesArgs } from "./memory-grammar.js";
 import type { MemoryCommandOptions } from "./memory-options.js";

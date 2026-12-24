@@ -6,7 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { resolveCaptureProject } from "./capture-store.js";
+import { resolveCaptureProject } from "./capture-observation.js";
 import { type DualMemConfig, userConfigPath } from "./config.js";
 import type {
   DreamProjectActivityStore,
