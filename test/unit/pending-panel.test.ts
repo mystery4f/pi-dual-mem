@@ -229,7 +229,7 @@ describe("PendingPanel", () => {
     expect(text).toContain("[pending]");
     expect(text).toContain("[global] upsert pending-1");
     expect(text).toContain("Enter detail");
-    expect(text).toContain("Space mark · c/x batch");
+    expect(text).toContain("↑↓/jk move · Enter detail");
     for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
   });
 
@@ -548,8 +548,8 @@ describe("PendingPanel proposal bundles", () => {
       "Pending review · 1 pending · 1 quarantine · 1 invalid · 1 refused · 4 bundles",
     );
     expect(text).toContain("legacy refused 1");
-    expect(text).toContain("❯ [pending] Consolidate auth notes");
-    expect(text).toContain("[global] upsert rule-1 (+2) · gotcha");
+    expect(text).toMatch(/❯\s+\[pending\] Consolidate auth notes/);
+    expect(text).toMatch(/\[global\] upsert\s+rule-1 \(\+2\) · gotcha/);
     expect(text).not.toContain("3 ops:");
     expect(text).toContain("[quarantine] summary bundle-b");
     expect(text).toContain("Quarantine rule secret-assignment");
@@ -559,7 +559,7 @@ describe("PendingPanel proposal bundles", () => {
     expect(text).toContain("bundle-d.json: Invalid JSON");
     expect(text).not.toContain("1. [global] upsert rule-1");
     expect(text).not.toContain("reason: merge duplicates");
-    expect(text).toContain("↑↓/jk move · Enter detail · y confirm bundle · r reject · Esc close");
+    expect(text).toContain("↑↓/jk move · Enter detail");
     for (const width of [40, 80, 120]) {
       for (const line of panel.render(width)) {
         expect(visibleWidth(line)).toBeLessThanOrEqual(width);
@@ -573,7 +573,7 @@ describe("PendingPanel proposal bundles", () => {
     }
     expect(detail).toContain("── Reason");
     expect(detail).toContain("merge duplicates");
-    expect(detail).toContain("── Operations (3)");
+    expect(detail).toContain("── Operations (3 · atomic)");
     expect(detail).toContain("1. [global] upsert rule-1 · gotcha");
     expect(detail).toContain("2. [self] delete old");
     expect(detail).toContain("3. [shared] create_domain auth");
@@ -595,8 +595,8 @@ describe("PendingPanel proposal bundles", () => {
     const text = panel.render(120).join("\n");
     expect(text).toContain("── Summary");
     expect(text).toContain("summary bundle-a");
-    expect(text).toContain("created    created 2026-12-17 00:00 UTC");
-    expect(text).toContain("── Operations (1)");
+    expect(text).toContain("created    2026-12-17 00:00 UTC");
+    expect(text).toContain("── Operations (1 · atomic)");
     expect(text).toContain("1. [global] upsert rule-1");
     expect(text).toContain("description (4/200)");
     expect(text).toContain("content (4/4000)");
@@ -615,12 +615,19 @@ describe("PendingPanel proposal bundles", () => {
     expect(done).toHaveBeenCalledTimes(1);
   });
 
-  it("rejects a whole bundle with x and keeps blocking state labels visible", async () => {
+  it("rejects marked bundles in batch with x without reason prompt", async () => {
     const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
     const { panel, rejectBundle, done } = makeBundlePanel([entry]);
     panel.handleInput("x");
     await flush();
+    expect(rejectBundle).not.toHaveBeenCalled();
+    expect(panel.resultMessage).toContain("No items marked");
+
+    panel.handleInput(" ");
+    panel.handleInput("x");
+    await flush();
     expect(rejectBundle).toHaveBeenCalledTimes(1);
+    expect(rejectBundle).toHaveBeenCalledWith("bundle-a", undefined);
     expect(panel.resultMessage).toBe("Rejected bundle bundle-a");
     expect(panel.isFinished).toBe(true);
     expect(done).toHaveBeenCalledTimes(1);

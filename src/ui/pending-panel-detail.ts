@@ -7,6 +7,7 @@
 import { visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { formatDate } from "../format-date.js";
 import {
+  actionColor,
   type Bold,
   type Card,
   type CardDisplay,
@@ -14,6 +15,7 @@ import {
   isHistoryState,
   type Paint,
   sanitizeDisplayText,
+  stateBadgeColor,
 } from "./pending-panel-format.js";
 
 export interface DetailContext {
@@ -67,18 +69,6 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
       }
     }
   };
-  const pushAccentFull = (value: string, prefix: string): void => {
-    const available = Math.max(1, width - visibleWidth(prefix));
-    for (const line of normalizeLines(value)) {
-      if (line === "") {
-        push("");
-        continue;
-      }
-      for (const part of wrapTextWithAnsi(paint("accent", line), available)) {
-        push(`${prefix}${part}`);
-      }
-    }
-  };
   const fieldLabel = (label: string): string =>
     `${label}${" ".repeat(Math.max(1, LABEL_WIDTH - visibleWidth(label)))}`;
   const pushLabeled = (
@@ -86,7 +76,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     value: string,
     options: { readonly valueIndent?: string } = {},
   ): void => {
-    const labelText = fieldLabel(label);
+    const labelText = paint("muted", fieldLabel(label));
     const indent = options.valueIndent ?? "    ";
     const singleLine = !value.includes("\n") && !value.includes("\r");
     if (width >= 60 && singleLine && LABEL_WIDTH + visibleWidth(value) <= width) {
@@ -102,7 +92,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     plainWidth: number,
     indent: string,
   ): void => {
-    const labelText = fieldLabel(label);
+    const labelText = paint("muted", fieldLabel(label));
     if (width >= 60 && !styledValue.includes("\n") && LABEL_WIDTH + plainWidth <= width) {
       push(`${labelText}${styledValue}`);
       return;
@@ -113,25 +103,28 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const section = (name: string): void => {
     const lead = `── ${name} `;
     const filler = "─".repeat(Math.max(0, width - visibleWidth(lead)));
-    push(`${lead}${filler}`);
+    push(`${paint("muted", ctx.bold(lead))}${paint("borderMuted", filler)}`);
   };
 
+  const summary = sanitizeDisplayText(card.summary).trim();
   section("Summary");
-  pushStyled(ctx.bold(paint("accent", card.title)));
-  const summary = card.summary.trim();
+  pushStyled(ctx.bold(card.title));
   if (summary !== "" && summary !== card.title) pushFull(summary);
-
   pushLabeled("id", card.id);
   const sourceText = [card.sourceLabel, card.sourceMeta]
     .filter((part): part is string => part !== undefined && part.trim() !== "")
     .join(" ");
   const kindValue = sourceText === "" ? card.shape : `${card.shape} · source ${sourceText}`;
   pushLabeled("kind", kindValue);
+  if (card.shape === "bundle") {
+    const groupText = "atomic transaction · confirmed or rejected as one group";
+    pushLabeledStyled("group", paint("muted", groupText), visibleWidth(groupText), "    ");
+  }
   const created = utcDate(card.createdAt);
   const updated = utcDate(card.updatedAt);
   if (created !== undefined || updated !== undefined) {
     const valueParts: string[] = [];
-    if (created !== undefined) valueParts.push(`created ${created}`);
+    if (created !== undefined) valueParts.push(created);
     if (updated !== undefined) valueParts.push(`updated ${updated}`);
     pushLabeled("created", valueParts.join(" · "));
   }
@@ -139,18 +132,14 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const stateDetail =
     display.detail === undefined ? "" : sanitizeDisplayText(display.detail).trim();
   const stateLabel = `[${display.state}]`;
-  if (stateDetail === "") {
-    push(paint("accent", fieldLabel(stateLabel)).trimEnd());
-  } else if (!stateDetail.includes("\n") && LABEL_WIDTH + visibleWidth(stateDetail) <= width) {
-    push(`${paint("accent", fieldLabel(stateLabel))}${paint("accent", stateDetail)}`);
-  } else {
-    push(paint("accent", fieldLabel(stateLabel)).trimEnd());
-    pushAccentFull(stateDetail, "    ");
-  }
+  const stateColor = stateBadgeColor(display.state);
+  const detailPlain = stateDetail === "" ? "" : ` ${stateDetail}`;
+  const stateStyled = `${paint(stateColor, stateLabel)}${stateDetail === "" ? "" : paint("muted", detailPlain)}`;
+  pushLabeledStyled("state", stateStyled, visibleWidth(stateLabel + detailPlain), "    ");
 
   const blockedConfirm = ctx.blockedConfirm;
   const blockedReject = ctx.blockedReject;
-  const whole = card.shape === "bundle" ? "whole bundle" : "item";
+  const whole = card.shape === "bundle" ? "bundle" : "item";
   let actionStyled: string;
   let actionPlain: string;
   if (
@@ -158,7 +147,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     (blockedConfirm !== undefined && blockedReject !== undefined)
   ) {
     actionPlain = `read-only (${display.state})`;
-    actionStyled = actionPlain;
+    actionStyled = paint("muted", actionPlain);
   } else {
     const confirmText =
       blockedConfirm === undefined
@@ -168,8 +157,10 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
       blockedReject === undefined
         ? `r reject ${whole}`
         : `reject blocked: ${sanitizeDisplayText(blockedReject)}`;
-    const confirmPart = blockedConfirm === undefined ? paint("accent", confirmText) : confirmText;
-    const rejectPart = blockedReject === undefined ? paint("accent", rejectText) : rejectText;
+    const confirmPart =
+      blockedConfirm === undefined ? paint("success", confirmText) : paint("muted", confirmText);
+    const rejectPart =
+      blockedReject === undefined ? paint("warning", rejectText) : paint("muted", rejectText);
     actionStyled = `${confirmPart} · ${rejectPart}`;
     actionPlain = `${confirmText} · ${rejectText}`;
   }
@@ -204,9 +195,9 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     if (quarantine !== "") pushLabeled("quarantine", quarantine);
   }
 
-  section(`Operations (${card.operations.length})`);
+  section(`Operations (${card.operations.length}${card.shape === "bundle" ? " · atomic" : ""})`);
   if (card.operations.length === 0) {
-    push("No operations in this bundle.");
+    push(card.shape === "bundle" ? "No operations in this bundle." : "No operations recorded.");
   }
   for (let index = 0; index < card.operations.length; index += 1) {
     const operation = card.operations[index];
@@ -214,9 +205,9 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     const categorySuffix =
       operation.category === undefined || operation.category.trim() === ""
         ? ""
-        : ` · ${operation.category}`;
+        : ` · ${paint("muted", operation.category)}`;
     pushStyled(
-      `${paint("accent", `${index + 1}.`)} ${paint("accent", `[${operation.scope}]`)} ${ctx.bold(paint("accent", operation.action))} ${operation.name}${categorySuffix}`,
+      `${paint("dim", `${index + 1}.`)} ${paint("syntaxVariable", `[${operation.scope}]`)} ${paint(actionColor(operation.action), ctx.bold(operation.action))} ${operation.name}${categorySuffix}`,
     );
     const domain = operation.domain ?? "";
     const domainPrefix = domain === "" ? "" : `domain ${domain} · `;

@@ -123,6 +123,15 @@ async function openPending(env: Awaited<ReturnType<typeof setup>>) {
     timeout: 5_000,
   });
   const panel = env.ctx.testUi.customComponents[start] as PanelHandle;
+  expect(env.ctx.testUi.customOptions.at(-1)).toEqual({
+    overlay: true,
+    overlayOptions: {
+      width: "92%",
+      minWidth: 60,
+      maxHeight: "85%",
+      anchor: "center",
+    },
+  });
   return { panel, running };
 }
 

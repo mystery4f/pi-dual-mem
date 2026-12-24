@@ -1297,37 +1297,48 @@ async function showPendingPanel(
     content: currentConfig?.entryBodyCharLimit ?? DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   };
   await pendingReview.refresh(ctx);
-  await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
-    const render = (): void => {
-      (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
-    };
-    return new PendingPanel({
-      theme,
-      keybindings,
-      pendingReview,
-      getTerminalRows: () => {
-        const rows = (tui as unknown as { terminal?: { rows?: number } } | undefined)?.terminal
-          ?.rows;
-        return typeof rows === "number" ? rows : undefined;
+  await ctx.ui.custom<void>(
+    (tui, theme, keybindings, done) => {
+      const render = (): void => {
+        (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
+      };
+      return new PendingPanel({
+        theme,
+        keybindings,
+        pendingReview,
+        getTerminalRows: () => {
+          const rows = (tui as unknown as { terminal?: { rows?: number } } | undefined)?.terminal
+            ?.rows;
+          return typeof rows === "number" ? rows : undefined;
+        },
+        refresh: async () => {
+          await pendingReview.refresh(ctx);
+        },
+        refreshIntervalMs: Math.max(
+          0,
+          Math.floor(options.pendingRefreshMs ?? DEFAULT_PENDING_REFRESH_MS),
+        ),
+        onChanged: async () => {
+          await pendingReview.refresh(ctx).catch(() => undefined);
+          await options.onChanged?.(ctx).catch(() => {});
+          render();
+        },
+        requestRender: render,
+        done: () => done(undefined),
+        maxPending,
+        limits,
+      });
+    },
+    {
+      overlay: true,
+      overlayOptions: {
+        width: "92%",
+        minWidth: 60,
+        maxHeight: "85%",
+        anchor: "center",
       },
-      refresh: async () => {
-        await pendingReview.refresh(ctx);
-      },
-      refreshIntervalMs: Math.max(
-        0,
-        Math.floor(options.pendingRefreshMs ?? DEFAULT_PENDING_REFRESH_MS),
-      ),
-      onChanged: async () => {
-        await pendingReview.refresh(ctx).catch(() => undefined);
-        await options.onChanged?.(ctx).catch(() => {});
-        render();
-      },
-      requestRender: render,
-      done: () => done(undefined),
-      maxPending,
-      limits,
-    });
-  });
+    },
+  );
   const hasPending = pendingReview
     .listItems()
     .some((item) => item.state === "pending" || item.state === "quarantine");

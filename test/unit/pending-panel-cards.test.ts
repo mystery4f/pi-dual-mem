@@ -1,7 +1,7 @@
 /**
  * Unit tests for the vertical card workbench semantics in PendingPanel:
  * legacy single cards, multi-operation bundle cards, width degradation,
- * a single accent highlight with text dual encoding, detail sections and the
+ * semantic colors per field plus text dual encoding, detail sections and the
  * optional rejection reason flow.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -260,15 +260,15 @@ describe("PendingPanel card workbench", () => {
     expect(text).toContain("Pending writes");
     expect(text).toContain("1 pending");
     expect(text).toContain("1 single");
-    expect(text).toContain("❯ [pending] upsert global (preference): legacy-1");
+    expect(text).toMatch(/❯\s+\[pending\] upsert global \(preference\): legacy-1/);
     expect(text).toContain("[global] upsert legacy-1");
     expect(bolded).toContain("upsert");
-    expect(colors).toContainEqual({ color: "accent", text: "[global]" });
-    expect(colors).toContainEqual({ color: "accent", text: "upsert" });
+    expect(colors).toContainEqual({ color: "syntaxVariable", text: "[global]" });
+    expect(colors).toContainEqual({ color: "syntaxString", text: "upsert" });
     expect(text).not.toContain("Full description");
     expect(text).not.toContain("[Enter expand]");
     expect(lines).toHaveLength(6);
-    expect(colors).toContainEqual({ color: "accent", text: "[pending]" });
+    expect(colors).toContainEqual({ color: "muted", text: "[pending]" });
     expect(colors.some((entry) => entry.color === "accent" && entry.text === "❯")).toBe(true);
     expect(bolded).toContain("upsert global (preference): legacy-1");
 
@@ -300,7 +300,7 @@ describe("PendingPanel card workbench", () => {
     expect(collapsed).toContain("Pending review");
     expect(collapsed).toContain("1 pending");
     expect(collapsed).toContain("1 bundle");
-    expect(collapsed).toContain("❯ [pending] Two related changes");
+    expect(collapsed).toMatch(/❯\s+\[pending\] Two related changes/);
     expect(collapsed).toContain("[global] upsert rule-a (+1)");
     expect(collapsed).toContain("gotcha");
     expect(collapsed).not.toContain("first body");
@@ -313,23 +313,21 @@ describe("PendingPanel card workbench", () => {
     expect(panel.mode).toBe("detail");
     expect(firstPage).toContain("── Summary");
     expect(firstPage).toContain("Two related changes");
-    expect(firstPage).toContain(
-      "created    created 2026-12-17 00:00 UTC · updated 2026-12-17 00:00 UTC",
-    );
+    expect(firstPage).toContain("created    2026-12-17 00:00 UTC · updated 2026-12-17 00:00 UTC");
     expect(firstPage).toContain("── Reason");
     expect(firstPage).toContain("keep both in sync");
     expect(firstPage).toContain("── Evidence");
     expect(firstPage).toContain("capture-1, capture-2");
     expect(firstPage).toContain("observed in two sessions");
-    expect(firstPage).toContain("── Operations (2)");
+    expect(firstPage).toContain("── Operations (2 · atomic)");
     expect(firstPage).toContain("1. [global] upsert rule-a · gotcha");
     expect(firstPage).toContain("diff +2 / -0 (+2/-0 lines) · baseline absent");
     expect(firstPage).not.toContain("domain ?");
-    expect(firstPage).toContain("description (17/200)");
 
     panel.handleInput("pagedown");
     const nextPage = panel.render(120).join("\n");
     expect(nextPage).toContain("first description");
+    expect(nextPage).toContain("description (17/200)");
     expect(nextPage).toContain("first body");
     expect(nextPage).toContain("line two");
     expect(nextPage).toContain("content (19/4000)");
@@ -373,7 +371,7 @@ describe("PendingPanel card workbench", () => {
     const { panel, colors } = makePanel({ items: [makeEntry(bundle)] });
     const list = panel.render(120).join("\n");
     expect(list).toContain("[global] delete rule-a (+1)");
-    expect(colors).toContainEqual({ color: "accent", text: "delete" });
+    expect(colors).toContainEqual({ color: "error", text: "delete" });
     expect(list).toContain("pending");
     panel.handleInput("\r");
     const detail = panel.render(120).join("\n");
@@ -407,8 +405,8 @@ describe("PendingPanel card workbench", () => {
     const list = panel.render(120).join("\n");
     expect(list).toContain("[pi-plugin] upsert domain-rule · convention");
     expect(bolded).toContain("upsert");
-    expect(colors).toContainEqual({ color: "accent", text: "[pi-plugin]" });
-    expect(colors).toContainEqual({ color: "accent", text: "upsert" });
+    expect(colors).toContainEqual({ color: "syntaxVariable", text: "[pi-plugin]" });
+    expect(colors).toContainEqual({ color: "syntaxString", text: "upsert" });
     panel.handleInput("\r");
     const detail = panel.render(120).join("\n");
     expect(detail).toContain("1. [pi-plugin] upsert domain-rule · convention");
@@ -442,8 +440,11 @@ describe("PendingPanel card workbench", () => {
     panel.handleInput("pagedown");
     expect(panel.render(120).join("\n")).toContain("baseline absent");
 
-    expect(new Set(colors.map((entry) => entry.color))).toEqual(new Set(["accent"]));
-    expect(colors).toContainEqual({ color: "accent", text: "[quarantine]" });
+    const palette = new Set(colors.map((entry) => entry.color));
+    expect(palette.has("syntaxVariable")).toBe(true);
+    expect(palette.has("syntaxString")).toBe(true);
+    expect(palette.has("warning")).toBe(true);
+    expect(colors).toContainEqual({ color: "warning", text: "[quarantine]" });
   });
 
   it("sanitizes control sequences in card fields and keeps explicit newlines in detail", () => {
@@ -528,7 +529,7 @@ describe("PendingPanel card workbench", () => {
     panel.handleInput("\r");
     const detail = panel.render(120).join("\n");
     expect(detail).toContain("source dream model-x openai run-7");
-    expect(detail).toContain("── Operations (1)");
+    expect(detail).toContain("── Operations (1 · atomic)");
     expect(detail).toContain("1. [global] upsert rule-1");
     expect(detail).toContain("+1 / -0 (+1/-0 lines)");
     expect(detail).toContain("read-only (rejected)");

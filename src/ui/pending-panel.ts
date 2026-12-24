@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import type { Theme } from "@earendil-works/pi-coding-agent";
+import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import {
   type Component,
   type TuiMouseEvent,
@@ -35,8 +35,10 @@ import {
   isHistoryState,
   type Paint,
   type PaintColor,
+  rowColumnWidths,
   sanitizeCard,
   sanitizeDisplayText,
+  stateBadgeColor,
 } from "./pending-panel-format.js";
 
 export interface PendingPanelKeybindings {
@@ -81,6 +83,7 @@ interface RejectFlow {
   readonly cardKey: string;
   readonly step: "code" | "note";
   readonly code?: RejectionCode;
+  readonly fromDetail: boolean;
   note: string;
 }
 
@@ -100,6 +103,15 @@ const DEFAULT_VISIBLE_ROWS = 10;
 const DEFAULT_DETAIL_ROWS = 16;
 const _MIN_BODY_ROWS = 3;
 const MAX_DETAIL_SCROLL_STEP = 200;
+
+function cleanTypedInput(value: string): string {
+  return Array.from(sanitizeDisplayText(value))
+    .filter((char) => {
+      const code = char.codePointAt(0) ?? 0;
+      return code >= 32 && code !== 127;
+    })
+    .join("");
+}
 
 function clampInt(value: number, min: number, max: number): number {
   const floored = Math.floor(value);
@@ -140,6 +152,10 @@ export class PendingPanel implements Component {
   private resultOkState = false;
   private notice: string | undefined;
   private rejectFlow: RejectFlow | undefined;
+  private filterQuery = "";
+  private filterDraft = "";
+  private filterDraftBackup = "";
+  private filterInput = false;
 
   private readonly visibleRows: number;
   private readonly detailRows: number;
@@ -271,6 +287,10 @@ export class PendingPanel implements Component {
       return;
     }
     if (this.busy) return;
+    if (this.filterInput) {
+      this.handleFilterInput(data);
+      return;
+    }
     if (this.viewMode === "detail") {
       this.handleDetailInput(data);
       return;
@@ -366,24 +386,9 @@ export class PendingPanel implements Component {
     const lines: string[] = [];
     const targets: RenderTarget[] = [];
     const dateNow = this.options.now?.() ?? Date.now();
-
-    if (cards.length === 0) {
-      const segments = buildHeaderSegments({
-        cards,
-        displayState: (card) => this.displayCard(card).state,
-        checkedCount: this.checked.size,
-        meta: this.meta,
-      });
-      const maxTitle = Math.max(1, safeWidth - 6);
-      const titleStyled = fitHeaderSegments(segments, maxTitle, paint);
-      lines.push(this.topBorder(titleStyled, undefined, safeWidth));
-      lines.push(this.bodyRow("No pending writes.", safeWidth));
-      for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
-      for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
-      lines.push(this.bottomBorder(safeWidth));
-      this.lastRenderTargets = [];
-      return lines;
-    }
+    const filterLines = this.filterLines(contentWidth);
+    const allCards = this.allCards();
+    const columnWidths = rowColumnWidths(allCards);
 
     const allRows = cards.map((card) => {
       const display = this.displayCard(card);
@@ -396,69 +401,78 @@ export class PendingPanel implements Component {
           paint,
           bold,
           nowMs: dateNow,
+          columnWidths,
         }),
       };
     });
 
     let contentBudget = this.visibleRows;
     if (terminalRows !== undefined) {
-      const available = terminalRows - 2 - statusLines.length - hintLines.length - 2;
-      contentBudget = clampInt(Math.min(this.visibleRows, available), 3, this.visibleRows);
+      const available =
+        terminalRows - 2 - filterLines.length - statusLines.length - hintLines.length - 2;
+      contentBudget = clampInt(
+        Math.min(this.visibleRows, Math.max(2, available)),
+        2,
+        this.visibleRows,
+      );
     }
-    const totalLines = allRows.reduce((sum, row) => sum + row.lines.length, 0);
-    const windowedBySize = totalLines > contentBudget;
+
     let start = 0;
     let end = cards.length;
-    if (windowedBySize) {
-      const cursorIndex = Math.max(
-        0,
-        cards.findIndex((card) => card.key === this.cursorKey),
-      );
-      const buildEnd = (from: number): number => {
-        let used = 0;
-        let index = from;
-        while (index < allRows.length) {
-          const row = allRows[index];
-          if (row === undefined) break;
-          if (used + row.lines.length > contentBudget) break;
-          used += row.lines.length;
-          index += 1;
-        }
-        return index;
-      };
-      if (this.manualScroll) {
-        start = Math.max(0, Math.min(this.listScrollStart, cards.length - 1));
-        end = buildEnd(start);
-        if (end <= start) end = Math.min(cards.length, start + 1);
-      } else {
-        if (this.centerCursor) {
-          let candidate = cursorIndex;
-          let used = allRows[cursorIndex]?.lines.length ?? 0;
-          const half = Math.ceil(contentBudget / 2);
-          while (candidate > 0) {
-            const previous = allRows[candidate - 1];
-            if (previous === undefined) break;
-            if (used + previous.lines.length > contentBudget) break;
-            used += previous.lines.length;
-            candidate -= 1;
-            if (used >= half) break;
+    if (allRows.length > 0) {
+      const totalLines = allRows.reduce((sum, row) => sum + row.lines.length, 0);
+      const windowedBySize = totalLines > contentBudget;
+      if (windowedBySize) {
+        const cursorIndex = Math.max(
+          0,
+          cards.findIndex((card) => card.key === this.cursorKey),
+        );
+        const buildEnd = (from: number): number => {
+          let used = 0;
+          let index = from;
+          while (index < allRows.length) {
+            const row = allRows[index];
+            if (row === undefined) break;
+            if (used + row.lines.length > contentBudget) break;
+            used += row.lines.length;
+            index += 1;
           }
-          start = candidate;
-          end = buildEnd(start);
-          if (!(cursorIndex >= start && cursorIndex < end)) {
-            start = cursorIndex;
-            end = buildEnd(start);
-          }
-          this.centerCursor = false;
-        } else {
+          return index;
+        };
+        if (this.manualScroll) {
           start = Math.max(0, Math.min(this.listScrollStart, cards.length - 1));
           end = buildEnd(start);
-          if (!(cursorIndex >= start && cursorIndex < end)) {
-            start = cursorIndex;
+          if (end <= start) end = Math.min(cards.length, start + 1);
+        } else {
+          if (this.centerCursor) {
+            let candidate = cursorIndex;
+            let used = allRows[cursorIndex]?.lines.length ?? 0;
+            const half = Math.ceil(contentBudget / 2);
+            while (candidate > 0) {
+              const previous = allRows[candidate - 1];
+              if (previous === undefined) break;
+              if (used + previous.lines.length > contentBudget) break;
+              used += previous.lines.length;
+              candidate -= 1;
+              if (used >= half) break;
+            }
+            start = candidate;
             end = buildEnd(start);
+            if (!(cursorIndex >= start && cursorIndex < end)) {
+              start = cursorIndex;
+              end = buildEnd(start);
+            }
+            this.centerCursor = false;
+          } else {
+            start = Math.max(0, Math.min(this.listScrollStart, cards.length - 1));
+            end = buildEnd(start);
+            if (!(cursorIndex >= start && cursorIndex < end)) {
+              start = cursorIndex;
+              end = buildEnd(start);
+            }
           }
+          this.listScrollStart = start;
         }
-        this.listScrollStart = start;
       }
     }
 
@@ -466,43 +480,60 @@ export class PendingPanel implements Component {
       0,
       cards.findIndex((card) => card.key === this.cursorKey),
     );
-    const windowed = windowedBySize && (start > 0 || end < cards.length);
-    const position = windowed ? `${currentIndex + 1}/${cards.length}` : undefined;
+    const windowed =
+      cards.length > 0 &&
+      allRows.reduce((sum, row) => sum + row.lines.length, 0) > contentBudget &&
+      (start > 0 || end < cards.length);
+    const position =
+      windowed && cards.length > 0 ? `${currentIndex + 1}/${cards.length}` : undefined;
     const posWidth = position === undefined ? 0 : 1 + visibleWidth(position);
     const maxTitle = Math.max(1, safeWidth - 6 - posWidth);
     const segments = buildHeaderSegments({
-      cards,
+      cards: allCards,
       displayState: (card) => this.displayCard(card).state,
       checkedCount: this.checked.size,
       meta: this.meta,
     });
     const titleStyled = fitHeaderSegments(segments, maxTitle, paint);
     lines.push(this.topBorder(titleStyled, position, safeWidth));
+    for (const line of filterLines) lines.push(this.bodyRow(line, safeWidth));
 
-    let visibleCount = 0;
-    if (windowed && start > 0) {
-      lines.push(this.bodyRow(`↑ ${start} more`, safeWidth));
-    }
-    for (let index = start; index < end; index += 1) {
-      const row = allRows[index];
-      if (row === undefined) continue;
-      visibleCount += 1;
-      for (const content of row.lines) {
-        targets.push({ line: lines.length, cardKey: row.card.key });
-        lines.push(this.bodyRow(content, safeWidth));
+    if (cards.length === 0) {
+      this.lastListWindowCount = 0;
+      lines.push(
+        this.bodyRow(
+          allCards.length === 0
+            ? this.paint("muted", "No pending writes.")
+            : this.paint("muted", "No items match filter. Press / to edit or Esc to clear."),
+          safeWidth,
+        ),
+      );
+    } else {
+      let visibleCount = 0;
+      if (windowed && start > 0) {
+        lines.push(this.bodyRow(this.paint("dim", `↑ ${start} more`), safeWidth));
       }
+      for (let index = start; index < end; index += 1) {
+        const row = allRows[index];
+        if (row === undefined) continue;
+        visibleCount += 1;
+        for (const content of row.lines) {
+          targets.push({ line: lines.length, cardKey: row.card.key });
+          lines.push(this.bodyRow(content, safeWidth));
+        }
+      }
+      if (windowed && end < cards.length) {
+        lines.push(this.bodyRow(this.paint("dim", `↓ ${cards.length - end} more`), safeWidth));
+      }
+      this.lastListWindowCount = visibleCount;
     }
-    if (windowed && end < cards.length) {
-      lines.push(this.bodyRow(`↓ ${cards.length - end} more`, safeWidth));
-    }
-    this.lastListWindowCount = visibleCount;
+
     for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
     for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
     lines.push(this.bottomBorder(safeWidth));
     this.lastRenderTargets = targets;
     return this.clampToTerminal(lines, safeWidth, terminalRows, hintLines);
   }
-
   private renderDetailFrame(
     card: Card,
     safeWidth: number,
@@ -514,15 +545,19 @@ export class PendingPanel implements Component {
   ): string[] {
     const lines: string[] = [];
     const display = this.displayCard(card);
-    const _blockedConfirm = this.blockedAction(card, "confirm");
-    const _blockedReject = this.blockedAction(card, "reject");
     const detailLines = this.detailLinesFor(card, contentWidth);
     const total = detailLines.length;
+    const filterLines = this.filterLines(contentWidth).filter(() => !this.filterInput);
 
     let contentBudget = this.detailRows;
     if (terminalRows !== undefined) {
-      const available = terminalRows - 2 - statusLines.length - hintLines.length - 2;
-      contentBudget = clampInt(Math.min(this.detailRows, available), 3, this.detailRows);
+      const available =
+        terminalRows - 2 - filterLines.length - statusLines.length - hintLines.length - 2;
+      contentBudget = clampInt(
+        Math.min(this.detailRows, Math.max(2, available)),
+        2,
+        this.detailRows,
+      );
     }
     const windowed = total > contentBudget;
     const visible = Math.min(total, contentBudget);
@@ -534,18 +569,21 @@ export class PendingPanel implements Component {
     const position = windowed ? `${start + 1}–${end}/${total}` : undefined;
     const posWidth = position === undefined ? 0 : 1 + visibleWidth(position);
     const maxTitle = Math.max(1, safeWidth - 6 - posWidth);
-    const rawTitle = `Pending review · ${card.id} · [${display.state}]`;
-    const titleStyled = clipCell(paint("accent", rawTitle), maxTitle);
+    const titleStyled = clipCell(
+      `${paint("accent", "Pending review")}${paint("dim", " · ")}${card.id} ${paint(stateBadgeColor(display.state), `[${display.state}]`)}`,
+      maxTitle,
+    );
     lines.push(this.topBorder(titleStyled, position, safeWidth));
+    for (const line of filterLines) lines.push(this.bodyRow(line, safeWidth));
 
     if (windowed && start > 0) {
-      lines.push(this.bodyRow(`↑ ${start} lines above`, safeWidth));
+      lines.push(this.bodyRow(this.paint("dim", `↑ ${start} lines above`), safeWidth));
     }
     for (let index = start; index < end; index += 1) {
       lines.push(this.bodyRow(detailLines[index] ?? "", safeWidth));
     }
     if (windowed && end < total) {
-      lines.push(this.bodyRow(`↓ ${total - end} lines below`, safeWidth));
+      lines.push(this.bodyRow(this.paint("dim", `↓ ${total - end} lines below`), safeWidth));
     }
     for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
     for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
@@ -553,7 +591,6 @@ export class PendingPanel implements Component {
     this.lastRenderTargets = [];
     return this.clampToTerminal(lines, safeWidth, terminalRows, hintLines);
   }
-
   private renderRejectFlow(safeWidth: number, contentWidth: number, paint: Paint): string[] {
     const body = this.rejectFlowBodyLines(contentWidth, paint);
     const hintText = this.rejectFlowHintText();
@@ -590,7 +627,20 @@ export class PendingPanel implements Component {
   }
 
   private paint(color: PaintColor, text: string): string {
-    return this.options.theme.fg(color, text);
+    const candidates: readonly ThemeColor[] =
+      color === "syntaxVariable"
+        ? ["syntaxVariable", "mdLink"]
+        : color === "syntaxString"
+          ? ["syntaxString", "warning"]
+          : [color];
+    for (const candidate of candidates) {
+      try {
+        return this.options.theme.fg(candidate as ThemeColor, text);
+      } catch {
+        // Optional token omitted by a custom theme: try the fallback token.
+      }
+    }
+    return text;
   }
 
   private bold(text: string): string {
@@ -598,25 +648,25 @@ export class PendingPanel implements Component {
   }
 
   private topBorder(titleStyled: string, position: string | undefined, width: number): string {
-    const posPart = position === undefined ? "" : ` ${position}`;
-    const maxTitle = Math.max(1, width - 6 - (posPart === "" ? 0 : visibleWidth(posPart)));
+    const posPlain = position === undefined ? "" : ` ${position}`;
+    const posStyled = position === undefined ? "" : this.paint("dim", posPlain);
+    const maxTitle = Math.max(1, width - 6 - visibleWidth(posPlain));
     const fitted = truncateToWidth(titleStyled, maxTitle, "…", false);
-    const filler = Math.max(
-      1,
-      width - 5 - visibleWidth(fitted) - (posPart === "" ? 0 : visibleWidth(posPart)),
-    );
-    return `╭─ ${fitted}${posPart} ${"─".repeat(filler)}╮`;
+    const filler = Math.max(0, width - 5 - visibleWidth(fitted) - visibleWidth(posPlain));
+    const left = this.paint("borderMuted", "╭─ ");
+    const right = this.paint("borderMuted", ` ${"─".repeat(filler)}╮`);
+    return `${left}${fitted}${posStyled}${right}`;
   }
 
   private bottomBorder(width: number): string {
-    return `╰${"─".repeat(Math.max(2, width - 2))}╯`;
+    return this.paint("borderMuted", `╰${"─".repeat(Math.max(0, width - 2))}╯`);
   }
 
   private bodyRow(content: string, width: number): string {
     const cellWidth = Math.max(1, width - 4);
     const cell = clipCell(content, cellWidth);
     const padded = `${cell}${" ".repeat(Math.max(0, cellWidth - visibleWidth(cell)))}`;
-    return `│ ${padded} │`;
+    return `${this.paint("borderMuted", "│ ")}${padded}${this.paint("borderMuted", " │")}`;
   }
 
   private terminalRows(): number | undefined {
@@ -627,76 +677,105 @@ export class PendingPanel implements Component {
 
   private statusLines(contentWidth: number): string[] {
     const lines: string[] = [];
-    const pushWrapped = (text: string): void => {
+    const pushStyled = (text: string, color: PaintColor): void => {
       const safe = sanitizeDisplayText(text);
       for (const raw of safe.split("\n")) {
         if (raw === "") {
           lines.push("");
           continue;
         }
-        for (const part of wrapTextWithAnsi(raw, contentWidth)) lines.push(part);
+        for (const part of wrapTextWithAnsi(raw, contentWidth)) lines.push(this.paint(color, part));
       }
     };
     if (this.options.maxPending !== undefined) {
       const pendingCount =
         this.summary?.total ??
-        this.cards().filter((card) => this.displayCard(card).state === "pending").length;
+        this.allCards().filter((card) => this.displayCard(card).state === "pending").length;
       const warning = formatPendingBacklogWarningForCount(pendingCount, this.options.maxPending);
-      if (warning !== undefined) pushWrapped(warning);
+      if (warning !== undefined) pushStyled(warning, "warning");
     }
     if (this.meta?.loadError !== undefined && this.meta.loadError !== "") {
-      pushWrapped(this.meta.loadError);
+      pushStyled(this.meta.loadError, "error");
     }
     if (this.refreshError !== undefined && this.refreshError !== "") {
-      pushWrapped(this.refreshError);
+      pushStyled(this.refreshError, "warning");
     }
-    if (this.busy) pushWrapped("Working…");
+    if (this.busy) pushStyled("Working…", "muted");
     if (this.notice !== undefined && this.notice !== "") {
-      pushWrapped(this.notice);
+      pushStyled(this.notice, "muted");
     }
     if (this.result !== undefined) {
-      pushWrapped(`Result: ${this.result}`);
+      pushStyled(`Result: ${this.result}`, this.resultOkState ? "success" : "error");
     }
     return lines;
   }
 
   private hintLines(contentWidth: number, safeWidth: number, selected: Card | undefined): string[] {
     const text = this.hintText(safeWidth, selected);
+    if (visibleWidth(text) <= contentWidth) return [text];
+    if (
+      this.viewMode === "list" &&
+      this.rejectFlow === undefined &&
+      selected !== undefined &&
+      safeWidth >= 80
+    ) {
+      const sep = this.paint("borderMuted", " │ ");
+      const muted = (value: string): string => this.paint("muted", value);
+      const line1 = [
+        muted("↑↓/jk move · Enter detail"),
+        muted("current: y confirm · r reject"),
+      ].join(sep);
+      const line2 = [
+        muted("marked: Space mark · c/x batch"),
+        muted(this.filterQuery !== "" ? "/ filter · Esc clear filter" : "/ filter · Esc close"),
+      ].join(sep);
+      if (visibleWidth(line1) <= contentWidth && visibleWidth(line2) <= contentWidth) {
+        return [line1, line2];
+      }
+    }
     return wrapTextWithAnsi(text, contentWidth);
   }
-
   private hintText(safeWidth: number, selected: Card | undefined): string {
     const short = safeWidth < 60;
-    const wide = safeWidth >= 76;
+    const sep = this.paint("borderMuted", " │ ");
+    const muted = (text: string) => this.paint("muted", text);
     if (this.viewMode === "detail") {
-      if (selected === undefined) return "Esc back · q close";
+      if (selected === undefined) return muted("Esc back · q close");
       const readOnly =
         this.blockedAction(selected, "confirm") !== undefined &&
         this.blockedAction(selected, "reject") !== undefined;
       if (short) {
         return readOnly
-          ? "jk scroll · PgUp/PgDn · Esc back · q close (read-only)"
-          : "jk scroll · PgUp/PgDn · Esc back";
+          ? muted("jk scroll · PgUp/PgDn · Esc back (read-only)")
+          : muted("jk scroll · PgUp/PgDn · Esc back");
       }
-      if (readOnly) {
-        return "↑↓/jk scroll · PgUp/PgDn page · Esc back · q close (read-only)";
-      }
-      const bundleSuffix = selected.kind === "bundle" ? " bundle" : "";
-      return wide
-        ? `↑↓/jk scroll · PgUp/PgDn page · y confirm${bundleSuffix} · r reject · Esc back · q close`
-        : `↑↓ scroll · PgUp/PgDn page · y confirm${bundleSuffix} · r reject · Esc back · q close`;
+      const actions = muted("current: y confirm · r reject");
+      const nav = muted("↑↓/jk scroll · PgUp/PgDn page");
+      const close = muted("Esc back · q close");
+      if (readOnly) return `${nav}${sep}${muted("(read-only)")}${sep}${close}`;
+      return `${nav}${sep}${actions}${sep}${close}`;
     }
-    if (selected === undefined) return "Esc close";
-    if (selected.kind === "bundle") {
-      if (short) return "Enter detail · y confirm · r reject · Esc";
-      return wide
-        ? "↑↓/jk move · Enter detail · y confirm bundle · r reject · Esc close"
-        : "↑↓ move · Enter detail · y confirm bundle · r reject · Esc close";
+    if (selected === undefined) {
+      return this.filterQuery !== "" || this.filterInput
+        ? `${muted("/ edit filter")}${sep}${muted("Esc clear filter")}${sep}${muted("q close")}`
+        : `${muted("/ filter")}${sep}${muted("Enter detail")}${sep}${muted("Esc close · q close")}`;
     }
-    if (short) return "Enter detail · y/r · Space mark · Esc";
-    return wide
-      ? "↑↓/jk move · Enter detail · y confirm · r reject · Space mark · c/x batch · Esc close"
-      : "↑↓ move · Enter detail · y confirm · r reject · Space mark · c/x batch · Esc close";
+    if (short) {
+      return muted(
+        this.filterQuery !== ""
+          ? "Enter detail · y/r current · c/x marked · Esc clear filter"
+          : "Enter detail · y/r current · c/x marked · Esc close",
+      );
+    }
+    const groups = [
+      muted("↑↓/jk move · Enter detail"),
+      muted("current: y confirm · r reject"),
+      muted("marked: Space mark · c/x batch"),
+      this.filterQuery !== ""
+        ? muted("/ filter · Esc clear filter · q close")
+        : muted("/ filter · Esc close"),
+    ];
+    return groups.join(sep);
   }
 
   private rejectFlowHintText(): string {
@@ -734,21 +813,34 @@ export class PendingPanel implements Component {
   }
 
   private handleListInput(data: string): void {
-    const cards = this.cards();
-    if (cards.length === 0) {
-      if (
-        data === "q" ||
-        this.keyMatches(data, "tui.select.cancel") ||
-        this.keyMatches(data, "tui.select.confirm")
-      ) {
-        this.finish();
+    const isCancel = data === "\x1b" || this.keyMatches(data, "tui.select.cancel");
+    if (isCancel) {
+      if (this.filterQuery !== "") {
+        this.clearFilter();
+        return;
       }
-      return;
-    }
-    if (data === "q" || this.keyMatches(data, "tui.select.cancel")) {
       this.finish();
       return;
     }
+    if (data === "q") {
+      this.finish();
+      return;
+    }
+    if (data === "/") {
+      this.filterInput = true;
+      this.filterDraft = this.filterQuery;
+      this.filterDraftBackup = this.filterQuery;
+      this.notice = undefined;
+      this.requestRender();
+      return;
+    }
+
+    const cards = this.cards();
+    if (cards.length === 0) {
+      if (this.keyMatches(data, "tui.select.confirm") && this.filterQuery === "") this.finish();
+      return;
+    }
+
     const pageSize = Math.max(1, this.lastListWindowCount || this.visibleRows);
     if (
       this.keyMatches(data, "tui.select.pageUp") ||
@@ -763,11 +855,21 @@ export class PendingPanel implements Component {
       this.scrollListBy(pageSize);
       return;
     }
-    if (this.keyMatches(data, "tui.select.up") || data === "k" || data === "\x1b[A") {
+    if (
+      this.keyMatches(data, "tui.select.up") ||
+      data === "up" ||
+      data === "k" ||
+      data === "\x1b[A"
+    ) {
       this.moveCursor(-1);
       return;
     }
-    if (this.keyMatches(data, "tui.select.down") || data === "j" || data === "\x1b[B") {
+    if (
+      this.keyMatches(data, "tui.select.down") ||
+      data === "down" ||
+      data === "j" ||
+      data === "\x1b[B"
+    ) {
       this.moveCursor(1);
       return;
     }
@@ -783,24 +885,23 @@ export class PendingPanel implements Component {
       return;
     }
     if (data === " ") {
-      if (card.shape === "single") this.toggleMark(card);
+      this.toggleMark(card);
       return;
     }
     if (data === "a") {
-      if (card.shape === "single") this.toggleAll(cards);
+      this.toggleAll(cards);
       return;
     }
-    if (data === "y" || (data === "c" && card.shape === "bundle")) {
+    if (data === "y") {
       void this.runCard(card, "confirm");
       return;
     }
-    if (data === "c" && card.shape === "single") {
+    if (data === "c") {
       void this.runMarked("confirm");
       return;
     }
     if (data === "x") {
-      if (card.shape === "bundle") void this.runCard(card, "reject");
-      else void this.runMarked("reject");
+      void this.runMarked("reject");
       return;
     }
     if (data === "r") {
@@ -814,7 +915,6 @@ export class PendingPanel implements Component {
       this.startRejectFlow(card);
     }
   }
-
   private handleDetailInput(data: string): void {
     const card = this.detailCard();
     if (card === undefined) return;
@@ -858,7 +958,7 @@ export class PendingPanel implements Component {
       return;
     }
     if (data === "y") {
-      void this.runCard(card, "confirm");
+      void this.runCard(card, "confirm", undefined, true);
       return;
     }
     if (data === "r") {
@@ -891,8 +991,8 @@ export class PendingPanel implements Component {
         data === "enter"
       ) {
         this.rejectFlow = undefined;
-        const card = this.cards().find((candidate) => candidate.key === flow.cardKey);
-        if (card !== undefined) void this.runCard(card, "reject");
+        const card = this.allCards().find((candidate) => candidate.key === flow.cardKey);
+        if (card !== undefined) void this.runCard(card, "reject", undefined, flow.fromDetail);
         return;
       }
       if (/^[1-8]$/.test(data)) {
@@ -918,14 +1018,16 @@ export class PendingPanel implements Component {
       return;
     }
     if (data === "\x7f" || data === "\b") {
-      flow.note = flow.note.slice(0, -1);
+      flow.note = Array.from(flow.note).slice(0, -1).join("");
       this.requestRender();
       return;
     }
-    if (data.length === 1) {
-      const code = data.charCodeAt(0);
-      if (code >= 32 && code !== 127) {
-        flow.note = (flow.note + data).slice(0, 200);
+    if (!data.startsWith("\x1b")) {
+      const clean = cleanTypedInput(data);
+      if (clean !== "") {
+        flow.note = Array.from(flow.note + clean)
+          .slice(0, 200)
+          .join("");
         this.requestRender();
       }
     }
@@ -935,7 +1037,7 @@ export class PendingPanel implements Component {
     const flow = this.rejectFlow;
     if (flow === undefined) return;
     this.rejectFlow = undefined;
-    const card = this.cards().find((candidate) => candidate.key === flow.cardKey);
+    const card = this.allCards().find((candidate) => candidate.key === flow.cardKey);
     if (card === undefined) {
       this.requestRender();
       return;
@@ -948,15 +1050,16 @@ export class PendingPanel implements Component {
         ...(note === "" ? {} : { note }),
       };
     }
-    void this.runCard(card, "reject", rejection);
+    void this.runCard(card, "reject", rejection, flow.fromDetail);
   }
 
   private startRejectFlow(card: Card): void {
+    const fromDetail = this.viewMode === "detail";
     if (!this.rejectReasonFlow) {
-      void this.runCard(card, "reject");
+      void this.runCard(card, "reject", undefined, fromDetail);
       return;
     }
-    this.rejectFlow = { cardKey: card.key, step: "code", note: "" };
+    this.rejectFlow = { cardKey: card.key, step: "code", note: "", fromDetail };
     this.requestRender();
   }
 
@@ -978,7 +1081,7 @@ export class PendingPanel implements Component {
 
   private detailCard(): Card | undefined {
     if (this.detailCardKeyValue === undefined) return undefined;
-    return this.cards().find((card) => card.key === this.detailCardKeyValue);
+    return this.allCards().find((card) => card.key === this.detailCardKeyValue);
   }
 
   private detailLinesFor(card: Card, width: number): readonly string[] {
@@ -1065,7 +1168,7 @@ export class PendingPanel implements Component {
     return cards.find((card) => card.key === this.cursorKey) ?? cards[0];
   }
 
-  private cards(): Card[] {
+  private allCards(): Card[] {
     const cards: Card[] = [];
     for (const item of this.itemsState) {
       const sanitized = sanitizeCard(item);
@@ -1074,6 +1177,125 @@ export class PendingPanel implements Component {
       cards.push(card);
     }
     return cards;
+  }
+
+  private cards(): Card[] {
+    const all = this.allCards();
+    const query = this.filterQuery.trim();
+    if (query === "") return all;
+    return all.filter((card) => this.matchesFilter(card));
+  }
+
+  private matchesFilter(card: Card): boolean {
+    const terms = this.filterQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    if (terms.length === 0) return true;
+    const display = this.displayCard(card);
+    const haystack = [
+      card.id,
+      card.title,
+      card.summary,
+      display.state,
+      display.detail ?? "",
+      card.sourceLabel,
+      ...card.operations.flatMap((op) => [
+        op.scope,
+        op.domain ?? "",
+        op.action,
+        op.category ?? "",
+        op.name,
+      ]),
+    ]
+      .join("\n")
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  }
+
+  private filterLines(contentWidth: number): string[] {
+    if (this.filterInput) {
+      const counts = this.paint(
+        "dim",
+        ` (${this.cards().length}/${this.allCards().length}) · Enter apply · Esc cancel`,
+      );
+      return [
+        clipCell(
+          `${this.paint("accent", "Filter:")}${this.paint("text", ` ${this.filterDraft}`)}${counts}`,
+          contentWidth,
+        ),
+      ];
+    }
+    if (this.filterQuery !== "") {
+      return [
+        clipCell(
+          `${this.paint("accent", `Filter: ${this.filterQuery} (${this.cards().length}/${this.allCards().length})`)} ${this.paint("dim", "· Esc clear")}`,
+          contentWidth,
+        ),
+      ];
+    }
+    return [];
+  }
+
+  private handleFilterInput(data: string): void {
+    if (data === "\x1b" || this.keyMatches(data, "tui.select.cancel")) {
+      this.filterQuery = this.filterDraftBackup;
+      this.filterDraft = this.filterDraftBackup;
+      this.filterInput = false;
+      this.clampCursorToVisible();
+      this.requestRender();
+      return;
+    }
+    if (
+      this.keyMatches(data, "tui.select.confirm") ||
+      data === "\r" ||
+      data === "\n" ||
+      data === "enter"
+    ) {
+      this.filterQuery = this.filterDraft;
+      this.filterInput = false;
+      this.clampCursorToVisible();
+      this.requestRender();
+      return;
+    }
+    if (data === "\x15") {
+      this.filterDraft = "";
+      this.filterQuery = "";
+      this.clampCursorToVisible();
+      this.requestRender();
+      return;
+    }
+    if (data === "\x7f" || data === "\b") {
+      this.filterDraft = Array.from(this.filterDraft).slice(0, -1).join("");
+      this.filterQuery = this.filterDraft;
+      this.clampCursorToVisible();
+      this.requestRender();
+      return;
+    }
+    if (data.startsWith("\x1b")) return;
+    const clean = cleanTypedInput(data);
+    if (clean === "") return;
+    this.filterDraft = Array.from(this.filterDraft + clean)
+      .slice(0, 120)
+      .join("");
+    this.filterQuery = this.filterDraft;
+    this.clampCursorToVisible();
+    this.requestRender();
+  }
+
+  private clearFilter(): void {
+    this.filterQuery = "";
+    this.filterDraft = "";
+    this.filterDraftBackup = "";
+    this.filterInput = false;
+    this.clampCursorToVisible();
+    this.requestRender();
+  }
+
+  private clampCursorToVisible(): void {
+    const visible = this.cards();
+    if (visible.some((card) => card.key === this.cursorKey)) return;
+    this.cursorKey = visible[0]?.key;
+    this.listScrollStart = 0;
+    this.manualScroll = false;
+    this.centerCursor = true;
   }
 
   private cardKey(item: PendingReviewItem): string {
@@ -1098,19 +1320,17 @@ export class PendingPanel implements Component {
   }
 
   private toggleMark(card: Card): void {
-    if (card.shape !== "single") return;
     if (this.checked.has(card.id)) this.checked.delete(card.id);
     else this.checked.add(card.id);
     this.requestRender();
   }
 
   private toggleAll(cards: readonly Card[]): void {
-    const singles = cards.filter((card) => card.shape === "single");
-    if (singles.length === 0) return;
-    if (singles.every((card) => this.checked.has(card.id))) {
-      for (const card of singles) this.checked.delete(card.id);
+    if (cards.length === 0) return;
+    if (cards.every((card) => this.checked.has(card.id))) {
+      for (const card of cards) this.checked.delete(card.id);
     } else {
-      for (const card of singles) this.checked.add(card.id);
+      for (const card of cards) this.checked.add(card.id);
     }
     this.requestRender();
   }
@@ -1121,11 +1341,9 @@ export class PendingPanel implements Component {
   }
 
   private async runMarked(action: "confirm" | "reject"): Promise<void> {
-    const cards = this.cards().filter(
-      (card) => card.shape === "single" && this.checked.has(card.id),
-    );
+    const cards = this.cards().filter((card) => this.checked.has(card.id));
     if (cards.length === 0) {
-      this.result = "No items marked; press space to mark items first.";
+      this.result = "No items marked; press space to mark visible items first.";
       this.resultOkState = false;
       this.requestRender();
       return;
@@ -1137,14 +1355,16 @@ export class PendingPanel implements Component {
     card: Card,
     action: "confirm" | "reject",
     rejection?: RejectionInput,
+    returnToList = false,
   ): Promise<void> {
-    await this.runCards([card], action, rejection);
+    await this.runCards([card], action, rejection, returnToList);
   }
 
   private async runCards(
     cards: readonly Card[],
     action: "confirm" | "reject",
     rejection?: RejectionInput,
+    returnToList = false,
   ): Promise<void> {
     if (this.busy || cards.length === 0) return;
     const outcomes: Array<{ id: string; outcome: PendingActionResult }> = [];
@@ -1200,8 +1420,14 @@ export class PendingPanel implements Component {
     }
     this.requestRender();
     const allOk = outcomes.every((entry) => entry.outcome.ok);
-    const hasUnresolved = this.cards().some((card) => this.displayCard(card).state !== "applied");
-    if (!hasUnresolved && allOk) this.finish();
+    const hasUnresolved = this.allCards().some(
+      (card) => this.displayCard(card).state !== "applied",
+    );
+    if (!hasUnresolved && allOk) {
+      this.finish();
+      return;
+    }
+    if (returnToList && allOk && this.viewMode === "detail") this.backToList();
   }
 
   private async executeCard(
@@ -1214,7 +1440,7 @@ export class PendingPanel implements Component {
   }
 
   private syncSources(): void {
-    const oldCards = this.cards();
+    const oldCards = this.allCards();
     const oldIndex = Math.max(
       0,
       oldCards.findIndex((card) => card.key === this.cursorKey),
@@ -1227,22 +1453,21 @@ export class PendingPanel implements Component {
     this.meta = this.options.pendingReview.meta();
     this.summary = this.options.pendingReview.summary();
 
-    const liveCards = this.cards();
-    const liveKeys = new Set(liveCards.map((card) => card.key));
-    const liveIds = new Set(liveCards.map((card) => card.id));
+    const liveAll = this.allCards();
+    const liveIds = new Set(liveAll.map((card) => card.id));
 
     for (const id of [...this.checked]) {
       if (!liveIds.has(id)) this.checked.delete(id);
     }
     for (const [id, override] of this.overrides) {
-      const live = liveCards.find((card) => card.id === id);
+      const live = liveAll.find((card) => card.id === id);
       if (live === undefined || override.revision !== live.revision) {
         this.overrides.delete(id);
       }
     }
 
     if (oldDetailKey !== undefined) {
-      const liveDetail = liveCards.find((card) => card.key === oldDetailKey);
+      const liveDetail = liveAll.find((card) => card.key === oldDetailKey);
       if (liveDetail === undefined) {
         const missingId = oldDetailCard?.id ?? oldDetailKey;
         this.notice = `Review item ${missingId} is no longer available.`;
@@ -1264,7 +1489,9 @@ export class PendingPanel implements Component {
       }
     }
 
-    if (liveCards.length === 0) {
+    const liveVisible = this.cards();
+    const liveKeys = new Set(liveVisible.map((card) => card.key));
+    if (liveVisible.length === 0) {
       this.cursorKey = undefined;
       this.listScrollStart = 0;
       this.manualScroll = false;
@@ -1272,17 +1499,16 @@ export class PendingPanel implements Component {
       return;
     }
     if (this.cursorKey === undefined || !liveKeys.has(this.cursorKey)) {
-      const next = liveCards[Math.min(oldIndex, liveCards.length - 1)];
+      const next = liveVisible[Math.min(oldIndex, liveVisible.length - 1)] ?? liveVisible[0];
       this.cursorKey = next?.key;
       this.manualScroll = false;
       this.centerCursor = true;
     }
     this.listScrollStart = Math.max(
       0,
-      Math.min(this.listScrollStart, Math.max(0, liveCards.length - 1)),
+      Math.min(this.listScrollStart, Math.max(0, liveVisible.length - 1)),
     );
   }
-
   private moveCursor(delta: number): void {
     const cards = this.cards();
     if (cards.length === 0) return;

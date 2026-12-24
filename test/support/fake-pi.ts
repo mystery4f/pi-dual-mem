@@ -165,6 +165,7 @@ export interface FakeUi {
   readonly widgetComponents: Map<string, FakeWidgetComponent | undefined>;
   readonly widgetRenderRequests: number;
   readonly customComponents: unknown[];
+  readonly customOptions: unknown[];
   readonly confirmPrompts: Array<{ title: string; message: string }>;
   confirm(title: string, message: string): Promise<boolean>;
   notify(message: string, type?: "info" | "warning" | "error"): void;
@@ -201,6 +202,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
   const widgets = new Map<string, string[] | undefined>();
   const widgetComponents = new Map<string, FakeWidgetComponent | undefined>();
   const customComponents: unknown[] = [];
+  const customOptions: unknown[] = [];
   let widgetRenderRequests = 0;
   const fakeTui: FakeTui = {
     requestRender: () => {
@@ -254,6 +256,7 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
       widgets.set(key, content);
     },
     customComponents,
+    customOptions,
     custom<T>(
       factory: (
         tui: unknown,
@@ -261,8 +264,9 @@ export function createFakeContext(options: FakeContextOptions = {}): FakeContext
         keybindings: FakeKeybindings,
         done: (result: T) => void,
       ) => unknown,
-      _options?: unknown,
+      options?: unknown,
     ): Promise<T> {
+      customOptions.push(options);
       return new Promise<T>((resolve, reject) => {
         try {
           const component = factory(undefined, fakeTheme, fakeKeybindings, (result) =>

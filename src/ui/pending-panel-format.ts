@@ -13,9 +13,18 @@ import {
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
 import type { PendingReviewItem, PendingReviewOperation } from "../pending-review.js";
 
-export type PaintColor = "accent";
+export type PaintColor =
+  | "accent"
+  | "syntaxVariable"
+  | "syntaxString"
+  | "success"
+  | "warning"
+  | "error"
+  | "muted"
+  | "dim"
+  | "borderMuted"
+  | "text";
 export type Paint = (color: PaintColor, text: string) => string;
-export type Bold = (text: string) => string;
 
 export type CardOperation = PendingReviewOperation;
 
@@ -29,6 +38,8 @@ export interface CardDisplay {
   readonly detail: string | undefined;
 }
 
+export type Bold = (text: string) => string;
+
 export interface ListRowOptions {
   readonly width: number;
   readonly focused: boolean;
@@ -36,6 +47,7 @@ export interface ListRowOptions {
   readonly paint: Paint;
   readonly bold: Bold;
   readonly nowMs: number;
+  readonly columnWidths?: { readonly scope: number; readonly action: number };
 }
 
 export const SOURCE_ORDER = ["heuristic", "model", "dream", "unspecified"] as const;
@@ -250,22 +262,70 @@ export function buildMetaLine(meta: PendingMeta | undefined): string | undefined
   return parts.length === 0 ? undefined : parts.join(" · ");
 }
 
+/** Semantic colour for an operation verb: never the scope colour. */
+export function actionColor(action: string): PaintColor {
+  if (action === "delete") return "error";
+  if (action === "upsert") return "syntaxString";
+  if (action === "create_domain") return "success";
+  return "accent";
+}
+
+/** Semantic colour for a state badge; pending stays muted so scope stands out. */
+export function stateBadgeColor(state: PendingBundleState): PaintColor {
+  switch (state) {
+    case "quarantine":
+    case "stale":
+    case "conflict":
+    case "busy":
+    case "rolled-back":
+      return "warning";
+    case "invalid":
+    case "error":
+      return "error";
+    case "applied":
+      return "success";
+    case "pending":
+      return "muted";
+    default:
+      return "dim";
+  }
+}
+
+/** Stable per-view column widths for scope badge and action verb (bounded). */
+export function rowColumnWidths(cards: readonly Card[]): { scope: number; action: number } {
+  let scope = 8;
+  let action = 4;
+  for (const card of cards) {
+    const first = card.operations[0];
+    if (first === undefined) continue;
+    scope = Math.max(scope, visibleWidth(`[${first.scope}]`));
+    action = Math.max(action, visibleWidth(first.action));
+  }
+  return { scope: Math.min(28, scope), action: Math.min(16, action) };
+}
+
+function detailTone(state: PendingBundleState): PaintColor {
+  const badge = stateBadgeColor(state);
+  return badge === "muted" || badge === "success" ? "dim" : badge;
+}
+
 /**
- * Render one list card as at most two lines: cursor/mark/badge/title, then a
- * four-space-indented context line with state detail, risks, operation summary,
- * and right-aligned source/evidence/age metadata.
+ * Render one card as exactly two lines: line 1 holds state + title (plus cursor
+ * and whole-card mark); line 2 always starts at the fixed scope/action columns
+ * and appends name, category, then truncated state detail/risks, with right-aligned
+ * dim metadata when space allows. Scope and action never move with detail length.
  */
 export function buildListRow(card: Card, display: CardDisplay, options: ListRowOptions): string[] {
   const { width, focused, paint, bold } = options;
+  const columnWidths = options.columnWidths ?? rowColumnWidths([card]);
   const cursor = focused ? paint("accent", "❯") : " ";
-  const mark = card.shape === "single" && options.checked ? ` ${paint("accent", "✓")}` : "";
-  const badge = paint("accent", `[${display.state}]`);
-  const titleText = focused ? bold(paint("accent", card.title)) : card.title;
+  const mark = options.checked ? paint("success", "✓") : " ";
+  const badge = paint(stateBadgeColor(display.state), `[${display.state}]`);
+  const titleText = focused ? bold(card.title) : card.title;
   const line1 = clipCell(`${cursor}${mark} ${badge} ${titleText}`, width);
 
-  const cells: string[] = [];
-  const detail = display.detail === undefined ? "" : oneLine(display.detail);
-  if (detail !== "") cells.push(paint("accent", detail));
+  const rawDetail = display.detail === undefined ? "" : oneLine(display.detail);
+  const detail = rawDetail.toLowerCase() === display.state.toLowerCase() ? "" : rawDetail;
   const riskLabels = [...card.risks];
   if (
     card.quarantine !== undefined &&
@@ -276,26 +336,39 @@ export function buildListRow(card: Card, display: CardDisplay, options: ListRowO
   }
   const visibleRisks = riskLabels
     .map((risk) => oneLine(risk))
-    .filter((risk) => risk !== "" && risk !== display.state);
-  if (visibleRisks.length > 0) {
-    cells.push(`risk: ${visibleRisks.join(", ")}`);
-  }
-  const first = card.operations[0];
-  if (first === undefined) {
-    cells.push("No operations");
-  } else {
-    const category = first.category === undefined ? "" : oneLine(first.category);
-    const categoryPart = category === "" ? "" : ` · ${category}`;
-    const scopeBadge = paint("accent", `[${first.scope}]`);
-    const action = bold(paint("accent", first.action));
-    const extra = card.operations.length > 1 ? ` (+${card.operations.length - 1})` : "";
-    cells.push(`${scopeBadge} ${action} ${first.name}${extra}${categoryPart}`);
-  }
-  const left = cells.join(" · ");
-  const prefix = options.focused ? `${paint("accent", "│")}   ` : "    ";
-  const prefixWidth = 4;
-  const leftWidth = visibleWidth(left);
+    .filter(
+      (risk) =>
+        risk !== "" &&
+        risk !== display.state &&
+        (detail === "" || !detail.toLowerCase().includes(risk.toLowerCase())),
+    );
 
+  let line2Core: string;
+  if (card.operations.length === 0 || card.operations[0] === undefined) {
+    line2Core = detail === "" ? "" : paint(detailTone(display.state), detail);
+  } else {
+    const first = card.operations[0];
+    const scopeRaw = `[${first.scope}]`;
+    const scopePainted = paint("syntaxVariable", scopeRaw);
+    const scopePad = " ".repeat(Math.max(0, columnWidths.scope - visibleWidth(scopeRaw)));
+    const actionPainted = paint(actionColor(first.action), bold(first.action));
+    const actionPad = " ".repeat(Math.max(0, columnWidths.action - visibleWidth(first.action)));
+    const extra = card.operations.length > 1 ? ` (+${card.operations.length - 1})` : "";
+    const category = first.category === undefined ? "" : oneLine(first.category);
+    const categoryPart = category === "" ? "" : ` · ${paint("muted", category)}`;
+    line2Core =
+      `${scopePainted}${scopePad} ${actionPainted}${actionPad} ${first.name}${extra}${categoryPart}` +
+      (detail === ""
+        ? ""
+        : `${paint("borderMuted", " · ")}${paint(detailTone(display.state), detail)}`);
+  }
+
+  const riskPart =
+    visibleRisks.length > 0
+      ? `${line2Core === "" ? "" : paint("borderMuted", " · ")}${paint("warning", `risk: ${visibleRisks.join(", ")}`)}`
+      : "";
+  const left = `   ${line2Core}${riskPart}`;
+  const prefixWidth = 3;
   let right = "";
   if (width >= 80) {
     const rightParts = [card.sourceLabel];
@@ -303,20 +376,18 @@ export function buildListRow(card: Card, display: CardDisplay, options: ListRowO
     const age = formatAge(card.createdAt, options.nowMs);
     if (age !== undefined) rightParts.push(age);
     const rightText = rightParts.filter((part) => part.trim() !== "").join(" · ");
-    if (rightText !== "" && width - prefixWidth - leftWidth - visibleWidth(rightText) >= 8) {
-      right = rightText;
+    const plainLeftWidth = Math.min(width - prefixWidth, visibleWidth(left));
+    if (rightText !== "" && width - prefixWidth - plainLeftWidth - visibleWidth(rightText) >= 8) {
+      right = paint("dim", rightText);
     }
   }
 
-  if (left === "" && right === "") return [line1];
-  const availableLeft =
-    right === "" ? width - prefixWidth : width - prefixWidth - visibleWidth(right);
+  const availableLeft = right === "" ? width : width - visibleWidth(right);
   const clippedLeft = clipCell(left, Math.max(0, availableLeft));
-  let line2 = `${prefix}${clippedLeft}`;
+  let line2 = clippedLeft;
   if (right !== "") {
     const gap = Math.max(2, width - visibleWidth(line2) - visibleWidth(right));
     line2 = `${line2}${" ".repeat(gap)}${right}`;
   }
-  line2 = clipCell(line2, width);
-  return [line1, line2];
+  return [line1, clipCell(line2, width)];
 }
