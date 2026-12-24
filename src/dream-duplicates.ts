@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { normalizeEntryNameKey } from "./entry-name.js";
 import { searchTerms } from "./search.js";
 
 /** Default similarity needed to group two entries as possible duplicates. */
@@ -38,9 +39,8 @@ export interface DuplicateCluster {
   readonly maxSimilarity: number;
 }
 
-export function normalizeDuplicateName(name: string): string {
-  return name.normalize("NFKC").trim().toLowerCase().replace(/\s+/g, " ");
-}
+/** Compatibility alias for the canonical name key (ADR-0095). */
+export { normalizeEntryNameKey as normalizeDuplicateName } from "./entry-name.js";
 
 /** CJK-bigram and ASCII tokens of one entry, common function bigrams dropped. */
 export function duplicateTokens(entry: DuplicateComparable): Set<string> {
@@ -50,7 +50,7 @@ export function duplicateTokens(entry: DuplicateComparable): Set<string> {
 export function prepareDuplicateEntry(entry: DuplicateComparable): PreparedDuplicate {
   return {
     tokens: duplicateTokens(entry),
-    nameKey: normalizeDuplicateName(entry.name),
+    nameKey: normalizeEntryNameKey(entry.name),
   };
 }
 

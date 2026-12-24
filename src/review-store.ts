@@ -17,12 +17,13 @@ import {
   isProposalBundle,
   type ProposalBundle,
 } from "./bundle-store.js";
+import { normalizeEntryNameKey } from "./entry-name.js";
 import { atomicWrite } from "./file-lock.js";
 import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
-import { candidateSignature, normalizeCandidateName } from "./provisional-store.js";
+import { candidateSignature } from "./provisional-store.js";
 import { scanTextForQuarantine } from "./quarantine.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
@@ -1108,7 +1109,7 @@ export class ReviewStore {
       proposal.action,
       proposal.scope,
       proposal.domain ?? "",
-      normalizeCandidateName(proposal.name),
+      normalizeEntryNameKey(proposal.name),
     ].join("|");
   }
 }
