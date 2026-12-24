@@ -1,14 +1,15 @@
 /**
  * Pending review module: one plain item shape and one interface object for the
- * three sources of pending changes (session pending writes, proposal bundles and
- * canonical review items). It owns the full lifecycle: collection, summary,
- * metadata, reconciliation, confirmation and rejection, including the review
- * lock, reconcile-before-action and stale handling.
+ * pending review surface. The canonical read model (source conversion,
+ * deduplication, ordering, listing overlay and summary counts) lives in
+ * PendingQueue; this module owns the public output adapters and the full
+ * lifecycle: collection, metadata, reconciliation, confirmation and rejection,
+ * including the review lock, reconcile-before-action and stale handling.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { type BundleOperation, BundleStore, type ProposalBundle } from "./bundle-store.js";
+import { BundleStore, type ProposalBundle } from "./bundle-store.js";
 import {
   type BundleTransactionOptions,
   confirmBundle,
@@ -34,12 +35,18 @@ import {
   type PendingBundleEntry,
   type PendingBundleState,
   type PendingMeta,
-  pendingBundleEntriesFromQueue,
-  pendingBundleQueueItems,
-  pendingQueueMeta,
+  pendingBundleEntryFromQueue,
   quarantineFindingForBundle,
 } from "./pending-bundles.js";
-import { PendingQueue, type PendingQueueItem, type PendingQueueRead } from "./pending-queue.js";
+import {
+  PendingQueue,
+  type PendingQueueDiskOrigin,
+  type PendingQueueItem,
+  type PendingQueueOperation,
+  type PendingQueueRead,
+  pendingQueueItemFromReview,
+  pendingQueueMeta,
+} from "./pending-queue.js";
 import {
   createSharedPendingWrite,
   type ProvisionalCandidateExecutor,
@@ -47,17 +54,7 @@ import {
 import type { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import type { QuarantineStore } from "./quarantine.js";
-import {
-  type RejectionInput,
-  type ReviewEvidence,
-  type ReviewItem,
-  type ReviewOperation,
-  type ReviewStore,
-  reviewItemTitle,
-  reviewOperationDomain,
-  reviewOperationFromBundle,
-  reviewOperationTarget,
-} from "./review-store.js";
+import type { RejectionInput, ReviewEvidence, ReviewItem, ReviewStore } from "./review-store.js";
 import type { SnapshotService } from "./snapshot.js";
 import type { UsageStore } from "./usage.js";
 
@@ -203,7 +200,24 @@ export interface RecallPendingReadResult {
   readonly skippedFiles: number;
 }
 
-function proposalFromQueueItem(item: PendingQueueItem): RecallPendingProposal {
+function proposalOperationFromQueueOperation(
+  operation: PendingQueueOperation,
+): RecallPendingOperation {
+  return {
+    action: operation.action,
+    ...(operation.scope === undefined ? {} : { scope: operation.scope }),
+    ...(operation.domain === undefined ? {} : { domain: operation.domain }),
+    ...(operation.category === undefined ? {} : { category: operation.category }),
+    name: operation.name,
+    ...(operation.description === undefined ? {} : { description: operation.description }),
+    ...(operation.content === undefined ? {} : { content: operation.content }),
+    ...(operation.reason === undefined ? {} : { reason: operation.reason }),
+  };
+}
+
+function proposalFromQueueItem(
+  item: PendingQueueItem & { readonly origin: PendingQueueDiskOrigin },
+): RecallPendingProposal {
   return {
     id: item.id,
     signature: item.signature,
@@ -214,17 +228,14 @@ function proposalFromQueueItem(item: PendingQueueItem): RecallPendingProposal {
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
     ...(item.reason === undefined ? {} : { reason: item.reason }),
-    operations: item.operations.map((operation) => ({
-      action: operation.action,
-      ...(operation.scope === undefined ? {} : { scope: operation.scope }),
-      ...(operation.domain === undefined ? {} : { domain: operation.domain }),
-      ...(operation.category === undefined ? {} : { category: String(operation.category) }),
-      name: operation.name,
-      ...(operation.description === undefined ? {} : { description: operation.description }),
-      ...(operation.content === undefined ? {} : { content: operation.content }),
-      ...(operation.reason === undefined ? {} : { reason: operation.reason }),
-    })),
+    operations: item.operations.map(proposalOperationFromQueueOperation),
   };
+}
+
+function isRecallProposalItem(
+  item: PendingQueueItem,
+): item is PendingQueueItem & { readonly origin: PendingQueueDiskOrigin } {
+  return item.origin !== "pending-write" && item.status === "pending" && item.unreadable !== true;
 }
 
 interface PendingCollectionStores {
@@ -250,9 +261,7 @@ async function collectPendingRead(
 ): Promise<RecallPendingReadResult> {
   const read = await pendingQueueFor(config, stores).read(projectKey);
   return {
-    proposals: read.items
-      .filter((item) => item.status === "pending" && item.unreadable !== true)
-      .map(proposalFromQueueItem),
+    proposals: read.items.filter(isRecallProposalItem).map(proposalFromQueueItem),
     invalidFiles: read.summary.invalidFiles,
     skippedFiles: read.summary.skippedFiles,
   };
@@ -270,8 +279,8 @@ export async function readRecallPending(
   return collectPendingRead(config, projectKey);
 }
 
-function queuePendingSummary(pendingWrites: PendingWrites | undefined): PendingSummary {
-  return pendingCounts(pendingWrites?.list() ?? []);
+function pendingSummaryFromRead(read: PendingQueueRead): PendingSummary {
+  return { total: read.summary.total, shared: read.summary.shared, local: read.summary.local };
 }
 
 async function pendingSummaryFrom(
@@ -280,24 +289,15 @@ async function pendingSummaryFrom(
   pendingWrites: PendingWrites | undefined,
   stores: PendingCollectionStores = {},
 ): Promise<PendingSummary> {
-  if (config === undefined || projectKey === undefined) return queuePendingSummary(pendingWrites);
+  if (config === undefined || projectKey === undefined) {
+    return pendingSummaryFromRead(PendingQueue.localRead(pendingWrites));
+  }
   try {
-    const read = await pendingQueueFor(config, stores).read(projectKey);
-    const proposalIds = new Set(
-      read.items
-        .filter((item) => item.status === "pending" && item.unreadable !== true)
-        .map((item) => item.id),
+    return pendingSummaryFromRead(
+      await pendingQueueFor(config, stores).read(projectKey, { pendingWrites }),
     );
-    const localIds = new Set<string>();
-    for (const item of pendingWrites?.list() ?? []) {
-      if (item.origin !== "local" || proposalIds.has(item.id)) continue;
-      localIds.add(item.id);
-    }
-    const shared = read.summary.total;
-    const local = localIds.size;
-    return { total: shared + local, shared, local };
   } catch {
-    return queuePendingSummary(pendingWrites);
+    return pendingSummaryFromRead(PendingQueue.localRead(pendingWrites));
   }
 }
 
@@ -327,89 +327,72 @@ function isStalePendingResult(details: unknown): boolean {
   );
 }
 
-function reviewStatusState(item: ReviewItem): PendingBundleState {
-  if (item.status === "pending") {
-    if (item.quarantine !== undefined || item.risks?.includes("quarantine") === true) {
-      return "quarantine";
-    }
-    return "pending";
-  }
-  if (item.status === "rejected") return "rejected";
-  if (item.status === "refused") return "refused";
-  if (item.status === "withdrawn") return "withdrawn";
-  return "applied";
-}
-
-function reviewStatusStateFromQueue(item: PendingQueueItem): PendingBundleState {
-  if (item.status === "pending") {
-    if (item.quarantine !== undefined || item.risks?.includes("quarantine") === true) {
-      return "quarantine";
-    }
-    return "pending";
-  }
-  if (item.status === "rejected") return "rejected";
-  if (item.status === "refused") return "refused";
-  if (item.status === "withdrawn") return "withdrawn";
-  if (item.status === "invalid") return "invalid";
-  return "applied";
-}
-
-function reviewItemTitleFromQueue(item: PendingQueueItem): string {
-  const operation = item.kind === "single" ? item.operations[0] : undefined;
-  return operation === undefined
-    ? item.title
-    : `${operation.action} ${reviewOperationTarget(operation)}`;
-}
-
-function operationFromReview(operation: ReviewOperation): PendingReviewOperation {
-  const action = operation.action;
+function pendingReviewOperationFromQueueOperation(
+  operation: PendingQueueOperation,
+): PendingReviewOperation {
   return {
-    action,
-    target: reviewOperationTarget(operation),
-    scope: reviewOperationDomain(operation),
+    action: operation.action,
+    target: operation.target,
+    scope: operation.panelScope,
     name: operation.name,
     ...(operation.domain === undefined ? {} : { domain: operation.domain }),
     ...(operation.category === undefined ? {} : { category: operation.category }),
-    ...(action === "delete" ? {} : { description: operation.description ?? "" }),
-    ...(action === "upsert" ? { content: operation.content ?? "" } : {}),
+    ...(operation.panelDescription === undefined
+      ? {}
+      : { description: operation.panelDescription }),
+    ...(operation.panelContent === undefined ? {} : { content: operation.panelContent }),
     ...(operation.reason === undefined ? {} : { reason: operation.reason }),
     baseline: operation.baseline,
-    diffSummary: `+${operation.diff.added} / -${operation.diff.removed}`,
-    added: operation.diff.added,
-    removed: operation.diff.removed,
+    diffSummary: operation.diffSummary,
+    added: operation.added,
+    removed: operation.removed,
   };
 }
 
-function operationFromBundle(operation: BundleOperation): PendingReviewOperation {
-  return operationFromReview(reviewOperationFromBundle(operation));
-}
-
-function legacyOperation(item: PendingWrite): PendingReviewOperation {
-  const domain = item.scope === "global" ? "global" : item.scope === "profile" ? "profile" : "self";
+function pendingReviewItemFromQueueItem(item: PendingQueueItem): PendingReviewItem {
+  const kind: PendingReviewKind =
+    item.origin === "pending-write"
+      ? "pending-write"
+      : item.origin === "legacy-bundle"
+        ? "bundle"
+        : "review-item";
+  const includeTimestamps = !(item.origin === "legacy-bundle" && item.bundle === undefined);
   return {
-    action: item.operation,
-    target: `${domain}:${item.id}`,
-    scope: domain,
-    name: item.id,
-    domain,
-    ...(item.operation === "delete" ? {} : { description: item.description }),
-    baseline: "unknown",
-    diffSummary: item.operation === "delete" ? "delete full entry" : "pending write",
-    added: 0,
-    removed: 0,
+    id: item.id,
+    kind,
+    shape: item.kind === "bundle" ? "bundle" : "single",
+    title: item.displayTitle,
+    summary: item.displaySummary,
+    state: item.state,
+    ...(item.detail === undefined ? {} : { stateDetail: item.detail }),
+    ...(item.revision === undefined ? {} : { revision: item.revision }),
+    operations: item.operations.map(pendingReviewOperationFromQueueOperation),
+    domains: [...item.domains],
+    ...(item.reason === undefined ? {} : { reason: item.reason }),
+    ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
+    risks: [...(item.risks ?? [])],
+    ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
+    ...(item.origin === "legacy-bundle" || item.decision === undefined
+      ? {}
+      : { decision: item.decision }),
+    sourceLabel: item.sourceLabel,
+    ...(item.sourceMeta === undefined ? {} : { sourceMeta: item.sourceMeta }),
+    ...(item.panelSource === undefined ? {} : { source: item.panelSource }),
+    ...(item.pendingOrigin === undefined ? {} : { origin: item.pendingOrigin }),
+    ...(item.provenance === undefined ? {} : { provenance: item.provenance }),
+    ...(item.proposalOnly === true ? { proposalOnly: true } : {}),
+    ...(includeTimestamps
+      ? {
+          createdAt: item.createdAt,
+          ...(item.origin === "pending-write" ? {} : { updatedAt: item.updatedAt }),
+        }
+      : {}),
+    ...(item.unreadable === true
+      ? { unreadable: true }
+      : item.origin === "pending-write"
+        ? { unreadable: false }
+        : {}),
   };
-}
-
-function collectDomains(operations: readonly PendingReviewOperation[]): string[] {
-  const seen = new Set<string>();
-  const domains: string[] = [];
-  for (const operation of operations) {
-    const domain = operation.domain;
-    if (domain === undefined || domain === "" || seen.has(domain)) continue;
-    seen.add(domain);
-    domains.push(domain);
-  }
-  return domains;
 }
 
 /** The shared blocked-action message used by both the panel and module actions. */
@@ -461,10 +444,9 @@ export function formatPendingReviewDetails(items: readonly PendingReviewItem[]):
 export class PendingReviewService implements PendingReview {
   private ctx: ExtensionContext | undefined;
   private projectKey: string | undefined;
-  private queueItems: readonly PendingQueueItem[] = [];
-  private queueBundleItems: readonly PendingQueueItem[] = [];
-  private bundleEntries: PendingBundleEntry[] = [];
+  private listingItems: readonly PendingQueueItem[] = [];
   private reviewItems: ReviewItem[] = [];
+  private listingLoaded = false;
   private metaCache: PendingMeta | undefined;
   private summaryCache: PendingSummary = { total: 0, shared: 0, local: 0 };
 
@@ -498,11 +480,22 @@ export class PendingReviewService implements PendingReview {
     return projectKey;
   }
 
+  private queueFor(config: DualMemConfig): PendingQueue {
+    return new PendingQueue({
+      dataDir: config.dataDir,
+      bundleStore: this.deps.bundleStore,
+      provisionalStore: this.deps.provisionalStore,
+      ...(this.deps.quarantine === undefined ? {} : { quarantine: this.deps.quarantine }),
+    });
+  }
+
   private async reconcilePool(ctx: ExtensionContext): Promise<void> {
     const config = this.deps.getConfig();
     const projectKey = this.projectKey;
     if (projectKey === undefined) {
-      this.summaryCache = pendingCounts(this.deps.pendingWrites.list());
+      const local = PendingQueue.localRead(this.deps.pendingWrites);
+      this.summaryCache = pendingSummaryFromRead(local);
+      if (!this.listingLoaded) this.listingItems = local.items;
       return;
     }
     try {
@@ -539,44 +532,28 @@ export class PendingReviewService implements PendingReview {
       // Diagnostics never break reconciliation.
     }
     try {
-      this.summaryCache = await pendingSummaryFrom(config, projectKey, this.deps.pendingWrites, {
-        bundleStore: this.deps.bundleStore,
-        provisionalStore: this.deps.provisionalStore,
+      const read = await this.queueFor(config).read(projectKey, {
+        pendingWrites: this.deps.pendingWrites,
+        ...(this.listingLoaded ? { reviewItems: this.reviewItems } : {}),
       });
+      this.summaryCache = pendingSummaryFromRead(read);
+      this.listingItems = this.listingLoaded
+        ? read.items
+        : PendingQueue.localRead(this.deps.pendingWrites).items;
     } catch {
-      this.summaryCache = counts;
+      const local = PendingQueue.localRead(this.deps.pendingWrites);
+      this.summaryCache = pendingSummaryFromRead(local);
+      if (!this.listingLoaded || this.listingItems.length === 0) this.listingItems = local.items;
     }
   }
 
   listItems(kind?: PendingReviewKind): readonly PendingReviewItem[] {
     if (kind === "pending-write") {
-      return this.deps.pendingWrites.list().map((item) => this.itemFromPendingWrite(item));
-    }
-    const items: PendingReviewItem[] = [];
-    const seen = new Set<string>();
-    const bundleById = new Map(this.bundleEntries.map((entry) => [entry.id, entry]));
-    const queuedCanonical = new Map<string, PendingQueueItem>();
-    for (const item of this.queueItems) {
-      if (item.origin === "canonical") queuedCanonical.set(item.id, item);
-    }
-    for (const reviewItem of this.reviewItems) {
-      const queued =
-        reviewItem.status === "pending" ? queuedCanonical.get(reviewItem.id) : undefined;
-      items.push(
-        queued === undefined
-          ? this.itemFromReview(reviewItem, bundleById.get(reviewItem.id))
-          : this.itemFromQueue(queued),
+      return PendingQueue.localRead(this.deps.pendingWrites).items.map(
+        pendingReviewItemFromQueueItem,
       );
-      seen.add(reviewItem.id);
     }
-    for (const queueItem of this.queueBundleItems) {
-      if (seen.has(queueItem.id)) continue;
-      items.push(this.itemFromQueue(queueItem));
-    }
-    for (const pending of this.deps.pendingWrites.list()) {
-      if (seen.has(pending.id)) continue;
-      items.push(this.itemFromPendingWrite(pending));
-    }
+    const items = this.listingItems.map(pendingReviewItemFromQueueItem);
     return kind === undefined ? items : items.filter((item) => item.kind === kind);
   }
 
@@ -599,292 +576,48 @@ export class PendingReviewService implements PendingReview {
   private async loadListing(): Promise<void> {
     const projectKey = this.projectKey;
     if (projectKey === undefined) {
-      this.queueItems = [];
-      this.queueBundleItems = [];
-      this.bundleEntries = [];
+      this.listingItems = [];
       this.reviewItems = [];
+      this.listingLoaded = false;
       this.metaCache = undefined;
       return;
     }
     const config = this.deps.getConfig();
-    let read: PendingQueueRead;
-    try {
-      read = await new PendingQueue({
-        dataDir: config.dataDir,
-        bundleStore: this.deps.bundleStore,
-        provisionalStore: this.deps.provisionalStore,
-        ...(this.deps.quarantine === undefined ? {} : { quarantine: this.deps.quarantine }),
-      }).read(projectKey);
-    } catch (error) {
-      this.queueItems = [];
-      this.queueBundleItems = [];
-      this.bundleEntries = [];
-      this.reviewItems = [];
-      this.metaCache = { loadError: errorMessage(error) };
-      return;
-    }
-    const queueBundleItems = pendingBundleQueueItems(read.items);
-    let meta: PendingMeta | undefined = pendingQueueMeta(read.summary);
     let reviewItems: ReviewItem[] = [];
+    let reviewError: string | undefined;
     try {
       const listing = await this.deps.reviewStore.listDetailed(projectKey);
       reviewItems = [...listing.pending, ...listing.history];
       if (listing.invalid.length > 0) {
-        meta = {
-          ...(meta ?? {}),
-          loadError: `Unreadable review item file(s): ${listing.invalid
-            .map((entry) => entry.path)
-            .join(", ")}`,
-        };
+        reviewError = `Unreadable review item file(s): ${listing.invalid
+          .map((entry) => entry.path)
+          .join(", ")}`;
       }
     } catch (error) {
       reviewItems = [];
-      meta = { ...(meta ?? {}), loadError: errorMessage(error) };
+      reviewError = errorMessage(error);
     }
-    this.queueItems = read.items;
-    this.queueBundleItems = queueBundleItems;
-    this.bundleEntries = pendingBundleEntriesFromQueue(read.items);
+    let read: PendingQueueRead;
+    try {
+      read = await this.queueFor(config).read(projectKey, {
+        pendingWrites: this.deps.pendingWrites,
+        reviewItems,
+      });
+    } catch (error) {
+      this.listingItems = [];
+      this.reviewItems = [];
+      this.listingLoaded = true;
+      this.metaCache = { loadError: errorMessage(error) };
+      return;
+    }
+    let meta: PendingMeta | undefined = pendingQueueMeta(read.summary);
+    if (reviewError !== undefined) {
+      meta = { ...(meta ?? {}), loadError: reviewError };
+    }
+    this.listingItems = read.items;
     this.reviewItems = reviewItems;
+    this.listingLoaded = true;
     this.metaCache = meta;
-  }
-
-  private itemFromPendingWrite(item: PendingWrite): PendingReviewItem {
-    const operation = legacyOperation(item);
-    const tags = [
-      item.origin,
-      item.source,
-      item.provenance,
-      item.proposalOnly === true ? "proposal-only" : undefined,
-    ]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join(" ");
-    return {
-      id: item.id,
-      kind: "pending-write",
-      shape: "single",
-      title: item.description,
-      summary: item.description,
-      state: "pending",
-      revision: item.createdAt,
-      operations: [operation],
-      domains: collectDomains([operation]),
-      ...(item.evidence === undefined ? {} : { evidence: { recordIds: [], note: item.evidence } }),
-      risks: [],
-      sourceLabel: tags,
-      origin: item.origin,
-      ...(item.source === undefined ? {} : { source: item.source }),
-      ...(item.provenance === undefined ? {} : { provenance: item.provenance }),
-      ...(item.proposalOnly === true ? { proposalOnly: true } : {}),
-      createdAt: item.createdAt,
-      unreadable: false,
-    };
-  }
-
-  private itemFromQueue(item: PendingQueueItem): PendingReviewItem {
-    return item.origin === "legacy-bundle"
-      ? this.itemFromQueuedBundle(item)
-      : this.itemFromQueuedReview(item);
-  }
-
-  private itemFromQueuedBundle(item: PendingQueueItem): PendingReviewItem {
-    const bundle = item.bundle;
-    if (bundle === undefined) {
-      return {
-        id: item.id,
-        kind: "bundle",
-        shape: "bundle",
-        title: "(unreadable bundle)",
-        summary: "(unreadable bundle)",
-        state: item.unreadable === true ? "invalid" : (item.status as PendingBundleState),
-        ...(item.detail === undefined ? {} : { stateDetail: item.detail }),
-        ...(item.revision === undefined ? {} : { revision: item.revision }),
-        operations: [],
-        domains: [],
-        risks: item.quarantine === undefined ? [] : ["quarantine"],
-        ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
-        sourceLabel: "bundle",
-        ...(item.unreadable === true ? { unreadable: true } : {}),
-      };
-    }
-    const state: PendingBundleState =
-      item.quarantine !== undefined && item.status === "pending"
-        ? "quarantine"
-        : (item.status as PendingBundleState);
-    const operations = item.operations.map((operation) => operationFromReview(operation));
-    return {
-      id: item.id,
-      kind: "bundle",
-      shape: "bundle",
-      title: bundle.summary,
-      summary: bundle.summary,
-      state,
-      ...(item.detail === undefined ? {} : { stateDetail: item.detail }),
-      ...(item.revision === undefined ? {} : { revision: item.revision }),
-      operations,
-      domains: collectDomains(operations),
-      ...(item.reason === undefined ? {} : { reason: item.reason }),
-      ...(item.evidence === undefined
-        ? {}
-        : {
-            evidence: {
-              recordIds: [...(item.evidence.recordIds ?? [])],
-              ...(item.evidence.note === undefined ? {} : { note: item.evidence.note }),
-            },
-          }),
-      risks: state === "quarantine" ? ["quarantine"] : [],
-      ...(state === "quarantine" && item.detail !== undefined ? { quarantine: item.detail } : {}),
-      sourceLabel: bundle.source,
-      source: bundle.source,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      ...(item.unreadable === true ? { unreadable: true } : {}),
-    };
-  }
-
-  private itemFromQueuedReview(item: PendingQueueItem): PendingReviewItem {
-    const operations = item.operations.map((operation) => operationFromReview(operation));
-    const state = reviewStatusStateFromQueue(item);
-    const pending = state === "pending";
-    const sourceLabel = [
-      item.source.kind,
-      ...(item.kind === "single" && pending && item.source.kind === "legacy"
-        ? ["proposal-only"]
-        : []),
-    ]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join(" ");
-    const sourceMeta = [item.source.model, item.source.provider, item.source.runId]
-      .filter((part): part is string => part !== undefined && part !== "")
-      .join(" ");
-    return {
-      id: item.id,
-      kind: "review-item",
-      shape: item.kind,
-      title: item.kind === "single" ? reviewItemTitleFromQueue(item) : item.title,
-      summary: item.description,
-      state,
-      ...(item.detail === undefined ? {} : { stateDetail: item.detail }),
-      ...(item.revision === undefined ? {} : { revision: item.revision }),
-      operations,
-      domains: collectDomains(operations),
-      ...(item.reason === undefined ? {} : { reason: item.reason }),
-      ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
-      ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
-      risks:
-        item.risks !== undefined ? [...item.risks] : state === "quarantine" ? ["quarantine"] : [],
-      ...(item.decision === undefined ? {} : { decision: item.decision }),
-      sourceLabel,
-      ...(sourceMeta === "" ? {} : { sourceMeta }),
-      source: item.source.kind,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      ...(item.unreadable === true ? { unreadable: true } : {}),
-    };
-  }
-
-  private itemFromBundleEntry(entry: PendingBundleEntry): PendingReviewItem {
-    const bundle = entry.bundle;
-    if (bundle === undefined) {
-      return {
-        id: entry.id,
-        kind: "bundle",
-        shape: "bundle",
-        title: "(unreadable bundle)",
-        summary: "(unreadable bundle)",
-        state: entry.state,
-        ...(entry.detail === undefined ? {} : { stateDetail: entry.detail }),
-        ...(entry.revision === undefined ? {} : { revision: entry.revision }),
-        operations: [],
-        domains: [],
-        risks: entry.state === "quarantine" ? ["quarantine"] : [],
-        ...(entry.state === "quarantine" && entry.detail !== undefined
-          ? { quarantine: entry.detail }
-          : {}),
-        sourceLabel: "bundle",
-        ...(entry.unreadable === true ? { unreadable: true } : {}),
-      };
-    }
-    const operations = bundle.operations.map((operation) => operationFromBundle(operation));
-    return {
-      id: entry.id,
-      kind: "bundle",
-      shape: "bundle",
-      title: bundle.summary,
-      summary: bundle.summary,
-      state: entry.state,
-      ...(entry.detail === undefined ? {} : { stateDetail: entry.detail }),
-      ...(entry.revision === undefined ? {} : { revision: entry.revision }),
-      operations,
-      domains: collectDomains(operations),
-      ...(bundle.reason === undefined ? {} : { reason: bundle.reason }),
-      ...(bundle.evidence === undefined
-        ? {}
-        : {
-            evidence: {
-              recordIds: [...(bundle.evidence.recordIds ?? [])],
-              ...(bundle.evidence.note === undefined ? {} : { note: bundle.evidence.note }),
-            },
-          }),
-      risks:
-        entry.state === "quarantine" ? ["quarantine"] : entry.state === "stale" ? ["stale"] : [],
-      ...(entry.state === "quarantine" && entry.detail !== undefined
-        ? { quarantine: entry.detail }
-        : {}),
-      sourceLabel: bundle.source,
-      source: bundle.source,
-      createdAt: bundle.createdAt,
-      updatedAt: bundle.updatedAt,
-      ...(entry.unreadable === true ? { unreadable: true } : {}),
-    };
-  }
-
-  private itemFromReview(
-    item: ReviewItem,
-    entry: PendingBundleEntry | undefined,
-  ): PendingReviewItem {
-    const operations = item.operations.map((operation) => operationFromReview(operation));
-    const entryState = entry?.state;
-    const reviewState = reviewStatusState(item);
-    const state =
-      reviewState === "pending" && entryState !== undefined && entryState !== "pending"
-        ? entryState
-        : reviewState;
-    const pending = state === "pending";
-    const sourceLabel = [
-      item.source.kind,
-      ...(item.kind === "single" && pending && item.source.kind === "legacy"
-        ? ["proposal-only"]
-        : []),
-    ]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join(" ");
-    const sourceMeta = [item.source.model, item.source.provider, item.source.runId]
-      .filter((part): part is string => part !== undefined && part !== "")
-      .join(" ");
-    return {
-      id: item.id,
-      kind: "review-item",
-      shape: item.kind,
-      title: item.kind === "single" ? reviewItemTitle(item) : item.title,
-      summary: item.summary,
-      state,
-      ...(entry?.detail === undefined ? {} : { stateDetail: entry.detail }),
-      revision: entry?.revision ?? item.revision,
-      operations,
-      domains: collectDomains(operations),
-      ...(item.reason === undefined ? {} : { reason: item.reason }),
-      ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
-      ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
-      risks:
-        item.risks !== undefined ? [...item.risks] : state === "quarantine" ? ["quarantine"] : [],
-      ...(item.decision === undefined ? {} : { decision: item.decision }),
-      sourceLabel,
-      ...(sourceMeta === "" ? {} : { sourceMeta }),
-      source: item.source.kind,
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      ...(entry?.unreadable === true ? { unreadable: true } : {}),
-    };
   }
 
   private async loadActiveBundleEntry(id: string): Promise<PendingBundleEntry | undefined> {
@@ -939,7 +672,11 @@ export class PendingReviewService implements PendingReview {
     }
     const known = this.deps.pendingWrites.list().find((item) => item.id === id);
     const cachedReview = this.reviewItems.find((item) => item.id === id);
-    const cachedBundle = this.bundleEntries.find((entry) => entry.id === id);
+    const cachedBundleItem = this.listingItems.find(
+      (item) => item.origin === "legacy-bundle" && item.id === id,
+    );
+    const cachedBundle =
+      cachedBundleItem === undefined ? undefined : pendingBundleEntryFromQueue(cachedBundleItem);
     await this.reconcile(ctx);
     const active = this.deps.pendingWrites.list().find((item) => item.id === id);
     if (known !== undefined && active === undefined) {
@@ -958,7 +695,11 @@ export class PendingReviewService implements PendingReview {
       const reviewBundle =
         cachedBundle ??
         (cachedReview.kind === "bundle" ? await this.loadActiveBundleEntry(id) : undefined);
-      const item = this.itemFromReview(cachedReview, reviewBundle);
+      const item = pendingReviewItemFromQueueItem(
+        pendingQueueItemFromReview(cachedReview, {
+          ...(reviewBundle === undefined ? {} : { overlay: reviewBundle }),
+        }),
+      );
       const blocked = pendingReviewBlockedReason(item, item.state, action);
       if (blocked !== undefined) return { ok: false, message: blocked };
       if (cachedReview.kind === "bundle") {
@@ -984,8 +725,8 @@ export class PendingReviewService implements PendingReview {
       }
       return this.rejectReviewItem(cachedReview, rejection);
     }
-    if (cachedBundle !== undefined) {
-      const item = this.itemFromBundleEntry(cachedBundle);
+    if (cachedBundle !== undefined && cachedBundleItem !== undefined) {
+      const item = pendingReviewItemFromQueueItem(cachedBundleItem);
       const blocked = pendingReviewBlockedReason(item, item.state, action);
       if (blocked !== undefined) return { ok: false, message: blocked };
       return action === "confirm"
