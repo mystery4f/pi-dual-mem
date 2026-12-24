@@ -15,7 +15,8 @@ import { createDurableDreamModels, openDurableDreamRuntime } from "./dream-durab
 import { createBundleDreamProposalService } from "./dream-proposals.js";
 import { type DreamProgress, type DreamRunRuntime, runDream } from "./dream-run.js";
 import type { DreamProjectOutcome, DreamProjectStateStore } from "./dream-state.js";
-import { createDreamToolExtension, type DreamToolState } from "./dream-tools.js";
+import type { DreamToolState } from "./dream-toolbox.js";
+import { createDreamToolExtension } from "./dream-tools.js";
 import type { LeaderGate } from "./dream-triggers.js";
 import type { PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";

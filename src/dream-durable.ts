@@ -40,13 +40,14 @@ import {
   type DreamProgressRecord,
   throwIfDreamAborted,
 } from "./dream-run.js";
-import type { createDreamToolExtension, DreamToolState } from "./dream-tools.js";
 import {
   beginDreamToolRun,
   computeDreamToolResultBudget,
+  type DreamToolState,
   getFinishedDreamResult,
   getStagedDreamProposalKeys,
-} from "./dream-tools.js";
+} from "./dream-toolbox.js";
+import type { createDreamToolExtension } from "./dream-tools.js";
 import {
   assertDreamPromptFitsContext,
   DreamExecutorError,
