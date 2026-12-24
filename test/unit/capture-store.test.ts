@@ -9,14 +9,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  CAPTURE_LOCK_STALE_MS,
-  CAPTURE_WINDOW,
   type CaptureProject,
-  CaptureStore,
   captureToolError,
   captureToolPath,
   captureToolTarget,
-} from "../../src/capture-store.js";
+} from "../../src/capture-observation.js";
+import { CAPTURE_LOCK_STALE_MS, CAPTURE_WINDOW, CaptureStore } from "../../src/capture-store.js";
 
 const roots: string[] = [];
 const project: CaptureProject = {

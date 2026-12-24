@@ -5,7 +5,7 @@
  */
 
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { resolveCaptureProject } from "../capture-store.js";
+import { resolveCaptureProject } from "../capture-observation.js";
 import { activeDreamSession } from "../dream-state.js";
 import {
   type DreamViewProjectData,

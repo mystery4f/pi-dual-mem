@@ -6,7 +6,7 @@
 
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
-import { resolveCaptureProject } from "../capture-store.js";
+import { resolveCaptureProject } from "../capture-observation.js";
 import { formatDoctorReport, runDoctor } from "../doctor.js";
 import { formatMemorySearchReport, searchMemories } from "../memory-search.js";
 import { readSessionDomains, resolveActiveDomains } from "../session-domains.js";
