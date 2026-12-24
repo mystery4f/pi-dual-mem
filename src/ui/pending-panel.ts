@@ -14,35 +14,23 @@ import {
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-import type { BundleOperation } from "../bundle-store.js";
 import { DEFAULT_DESCRIPTION_CHAR_LIMIT, DEFAULT_ENTRY_BODY_CHAR_LIMIT } from "../config.js";
+import { formatPendingBacklogWarningForCount, type PendingSummary } from "../pending.js";
+import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
 import {
-  formatPendingBacklogWarningForCount,
-  type PendingSummary,
-  type PendingWrite,
-} from "../pending.js";
-import type { PendingBundleEntry, PendingBundleState, PendingMeta } from "../pending-bundles.js";
-import {
-  REJECTION_CODES,
-  type RejectionCode,
-  type RejectionInput,
-  type ReviewItem,
-  type ReviewOperation,
-  reviewItemTitle,
-  reviewOperationDomain,
-  reviewOperationFromBundle,
-  reviewOperationTarget,
-} from "../review-store.js";
+  type PendingActionResult,
+  type PendingReview,
+  type PendingReviewItem,
+  pendingReviewBlockedReason,
+} from "../pending-review.js";
+import { REJECTION_CODES, type RejectionCode, type RejectionInput } from "../review-store.js";
 import { buildDetailLines } from "./pending-panel-detail.js";
 import {
   buildHeaderSegments,
   buildListRow,
   type Card,
   type CardDisplay,
-  type CardOperation,
-  type CardSource,
   clipCell,
-  domainsOf,
   fitHeaderSegments,
   isHistoryState,
   type Paint,
@@ -55,12 +43,6 @@ export interface PendingPanelKeybindings {
   matches(data: string, binding: string): boolean;
 }
 
-export interface PendingActionResult {
-  readonly ok: boolean;
-  readonly message: string;
-  readonly state?: PendingBundleState;
-}
-
 export interface PendingPanelLimits {
   readonly description?: number;
   readonly content?: number;
@@ -69,27 +51,8 @@ export interface PendingPanelLimits {
 export interface PendingPanelOptions {
   readonly theme: Theme;
   readonly keybindings: PendingPanelKeybindings;
-  readonly getItems: () => readonly PendingWrite[];
-  readonly getBundles?: () => readonly PendingBundleEntry[];
-  readonly getReviewItems?: () => readonly ReviewItem[];
-  readonly getMeta?: () => PendingMeta | undefined;
-  /** Optional live pending summary; falls back to the panel's pending card count. */
-  readonly getPendingSummary?: () => PendingSummary | undefined;
-  readonly confirm: (item: PendingWrite) => Promise<PendingActionResult>;
-  readonly reject: (
-    item: PendingWrite,
-    rejection?: RejectionInput,
-  ) => Promise<PendingActionResult> | PendingActionResult;
-  readonly confirmBundle?: (entry: PendingBundleEntry) => Promise<PendingActionResult>;
-  readonly rejectBundle?: (
-    entry: PendingBundleEntry,
-    rejection?: RejectionInput,
-  ) => Promise<PendingActionResult> | PendingActionResult;
-  readonly confirmReviewItem?: (item: ReviewItem) => Promise<PendingActionResult>;
-  readonly rejectReviewItem?: (
-    item: ReviewItem,
-    rejection?: RejectionInput,
-  ) => Promise<PendingActionResult> | PendingActionResult;
+  /** The one pending review interface: items, metadata, summary and actions. */
+  readonly pendingReview: PendingReview;
   readonly refresh?: () => Promise<void> | void;
   readonly refreshIntervalMs?: number;
   readonly onChanged?: () => Promise<void> | void;
@@ -152,10 +115,9 @@ export class PendingPanel implements Component {
   readonly capturesViewportInput = true;
 
   private readonly options: PendingPanelOptions;
-  private itemsState: readonly PendingWrite[];
-  private bundlesState: readonly PendingBundleEntry[];
-  private reviewItemsState: readonly ReviewItem[];
+  private itemsState: readonly PendingReviewItem[];
   private meta: PendingMeta | undefined;
+  private summary: PendingSummary | undefined;
 
   private readonly checked = new Set<string>();
   private readonly overrides = new Map<string, CardOverride>();
@@ -193,10 +155,9 @@ export class PendingPanel implements Component {
 
   constructor(options: PendingPanelOptions) {
     this.options = options;
-    this.itemsState = options.getItems();
-    this.bundlesState = options.getBundles?.() ?? [];
-    this.reviewItemsState = options.getReviewItems?.() ?? [];
-    this.meta = options.getMeta?.();
+    this.itemsState = options.pendingReview.listItems();
+    this.meta = options.pendingReview.meta();
+    this.summary = options.pendingReview.summary();
     this.visibleRows = clampInt(options.visibleRows ?? DEFAULT_VISIBLE_ROWS, 3, 10);
     this.detailRows = clampInt(options.detailRows ?? DEFAULT_DETAIL_ROWS, 3, 16);
     this.descriptionLimit = Math.max(
@@ -220,16 +181,8 @@ export class PendingPanel implements Component {
     }
   }
 
-  get items(): readonly PendingWrite[] {
+  get items(): readonly PendingReviewItem[] {
     return this.itemsState;
-  }
-
-  get bundles(): readonly PendingBundleEntry[] {
-    return this.bundlesState;
-  }
-
-  get reviewItems(): readonly ReviewItem[] {
-    return this.reviewItemsState;
   }
 
   get pendingMeta(): PendingMeta | undefined {
@@ -686,7 +639,7 @@ export class PendingPanel implements Component {
     };
     if (this.options.maxPending !== undefined) {
       const pendingCount =
-        this.options.getPendingSummary?.()?.total ??
+        this.summary?.total ??
         this.cards().filter((card) => this.displayCard(card).state === "pending").length;
       const warning = formatPendingBacklogWarningForCount(pendingCount, this.options.maxPending);
       if (warning !== undefined) pushWrapped(warning);
@@ -830,23 +783,23 @@ export class PendingPanel implements Component {
       return;
     }
     if (data === " ") {
-      if (card.kind === "single") this.toggleMark(card);
+      if (card.shape === "single") this.toggleMark(card);
       return;
     }
     if (data === "a") {
-      if (card.kind === "single") this.toggleAll(cards);
+      if (card.shape === "single") this.toggleAll(cards);
       return;
     }
-    if (data === "y" || (data === "c" && card.kind === "bundle")) {
+    if (data === "y" || (data === "c" && card.shape === "bundle")) {
       void this.runCard(card, "confirm");
       return;
     }
-    if (data === "c" && card.kind === "single") {
+    if (data === "c" && card.shape === "single") {
       void this.runMarked("confirm");
       return;
     }
     if (data === "x") {
-      if (card.kind === "bundle") void this.runCard(card, "reject");
+      if (card.shape === "bundle") void this.runCard(card, "reject");
       else void this.runMarked("reject");
       return;
     }
@@ -1114,208 +1067,17 @@ export class PendingPanel implements Component {
 
   private cards(): Card[] {
     const cards: Card[] = [];
-    const seen = new Set<string>();
-    const bundleById = new Map(this.bundlesState.map((entry) => [entry.id, entry]));
-    const legacyById = new Map(this.itemsState.map((item) => [item.id, item]));
-    for (const item of this.reviewItemsState) {
-      const source: CardSource = {
-        type: "review",
-        item,
-        ...(bundleById.get(item.id) === undefined ? {} : { entry: bundleById.get(item.id) }),
-        ...(legacyById.get(item.id) === undefined ? {} : { legacy: legacyById.get(item.id) }),
-      };
-      const card = sanitizeCard(this.cardFromReview(source));
-      if (this.options.includeHistory !== true && isHistoryState(card.state)) continue;
-      cards.push(card);
-      seen.add(item.id);
-    }
-    for (const entry of this.bundlesState) {
-      if (seen.has(entry.id)) continue;
-      const card = sanitizeCard(this.cardFromBundleEntry(entry));
-      if (this.options.includeHistory !== true && isHistoryState(card.state)) continue;
-      cards.push(card);
-    }
     for (const item of this.itemsState) {
-      if (seen.has(item.id)) continue;
-      cards.push(sanitizeCard(this.cardFromLegacy(item)));
+      const sanitized = sanitizeCard(item);
+      const card: Card = { ...sanitized, key: this.cardKey(item) };
+      if (this.options.includeHistory !== true && isHistoryState(card.state)) continue;
+      cards.push(card);
     }
     return cards;
   }
 
-  private cardFromBundleEntry(entry: PendingBundleEntry): Card {
-    const bundle = entry.bundle;
-    if (bundle === undefined) {
-      return {
-        key: `bundle:${entry.id}`,
-        id: entry.id,
-        kind: "bundle",
-        source: { type: "bundle", entry },
-        title: "(unreadable bundle)",
-        summary: "(unreadable bundle)",
-        state: entry.state,
-        ...(entry.detail === undefined ? {} : { stateDetail: entry.detail }),
-        ...(entry.revision === undefined ? {} : { revision: entry.revision }),
-        operations: [],
-        domains: [],
-        risks: entry.state === "quarantine" ? ["quarantine"] : [],
-        ...(entry.state === "quarantine" && entry.detail !== undefined
-          ? { quarantine: entry.detail }
-          : {}),
-        sourceLabel: "bundle",
-        ...(entry.unreadable === true ? { unreadable: true } : {}),
-      };
-    }
-    const operations = bundle.operations.map((operation) => this.bundleOperationToCard(operation));
-    const sourceMeta = "";
-    return {
-      key: `bundle:${entry.id}`,
-      id: entry.id,
-      kind: "bundle",
-      source: { type: "bundle", entry },
-      title: bundle.summary,
-      summary: bundle.summary,
-      state: entry.state,
-      ...(entry.detail === undefined ? {} : { stateDetail: entry.detail }),
-      ...(entry.revision === undefined ? {} : { revision: entry.revision }),
-      operations,
-      domains: domainsOf(operations),
-      ...(bundle.reason === undefined ? {} : { reason: bundle.reason }),
-      ...(bundle.evidence === undefined
-        ? {}
-        : {
-            evidence: {
-              recordIds: [...(bundle.evidence.recordIds ?? [])],
-              ...(bundle.evidence.note === undefined ? {} : { note: bundle.evidence.note }),
-            },
-          }),
-      risks:
-        entry.state === "quarantine" ? ["quarantine"] : entry.state === "stale" ? ["stale"] : [],
-      ...(entry.state === "quarantine" && entry.detail !== undefined
-        ? { quarantine: entry.detail }
-        : {}),
-      sourceLabel: bundle.source,
-      ...(sourceMeta === "" ? {} : { sourceMeta }),
-      createdAt: bundle.createdAt,
-      updatedAt: bundle.updatedAt,
-      ...(entry.unreadable === true ? { unreadable: true } : {}),
-    };
-  }
-
-  private cardFromReview(source: Extract<CardSource, { type: "review" }>): Card {
-    const { item, entry } = source;
-    const operations = item.operations.map((operation) => this.reviewOperationToCard(operation));
-    const entryState = entry?.state;
-    const reviewState = this.reviewStatusState(item);
-    const state =
-      reviewState === "pending" && entryState !== undefined && entryState !== "pending"
-        ? entryState
-        : reviewState;
-    const pending = state === "pending";
-    const sourceLabel = [
-      item.source.kind,
-      ...(item.kind === "single" && pending && item.source.kind === "legacy"
-        ? ["proposal-only"]
-        : []),
-    ]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join(" ");
-    const sourceMeta = [item.source.model, item.source.provider, item.source.runId]
-      .filter((part): part is string => part !== undefined && part !== "")
-      .join(" ");
-    return {
-      key: `${item.kind === "bundle" ? "bundle" : "single"}:${item.id}`,
-      id: item.id,
-      kind: item.kind,
-      source,
-      title: item.kind === "single" ? reviewItemTitle(item) : item.title,
-      summary: item.summary,
-      state,
-      ...(entry?.detail === undefined ? {} : { stateDetail: entry.detail }),
-      revision: entry?.revision ?? item.revision,
-      operations,
-      domains: domainsOf(operations),
-      ...(item.reason === undefined ? {} : { reason: item.reason }),
-      ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
-      ...(item.quarantine === undefined ? {} : { quarantine: item.quarantine }),
-      risks:
-        item.risks !== undefined ? [...item.risks] : state === "quarantine" ? ["quarantine"] : [],
-      ...(item.decision === undefined ? {} : { decision: item.decision }),
-      sourceLabel,
-      ...(sourceMeta === "" ? {} : { sourceMeta }),
-      createdAt: item.createdAt,
-      updatedAt: item.updatedAt,
-      ...(entry?.unreadable === true ? { unreadable: true } : {}),
-    };
-  }
-
-  private cardFromLegacy(item: PendingWrite): Card {
-    const operation = this.legacyOperation(item);
-    const tags = [
-      item.origin,
-      item.source,
-      item.provenance,
-      item.proposalOnly === true ? "proposal-only" : undefined,
-    ]
-      .filter((part): part is string => part !== undefined && part.trim() !== "")
-      .join(" ");
-    return {
-      key: `single:${item.id}`,
-      id: item.id,
-      kind: "single",
-      source: { type: "legacy", item },
-      title: item.description,
-      summary: item.description,
-      state: "pending",
-      revision: item.createdAt,
-      operations: [operation],
-      domains: domainsOf([operation]),
-      ...(item.evidence === undefined ? {} : { evidence: { recordIds: [], note: item.evidence } }),
-      risks: [],
-      sourceLabel: tags,
-      createdAt: item.createdAt,
-      unreadable: false,
-    };
-  }
-
-  private bundleOperationToCard(operation: BundleOperation): CardOperation {
-    return this.reviewOperationToCard(reviewOperationFromBundle(operation));
-  }
-
-  private reviewOperationToCard(operation: ReviewOperation): CardOperation {
-    const action = operation.action;
-    const target = reviewOperationTarget(operation);
-    return {
-      action,
-      target,
-      scope: reviewOperationDomain(operation),
-      name: operation.name,
-      ...(operation.domain === undefined ? {} : { domain: operation.domain }),
-      ...(operation.category === undefined ? {} : { category: operation.category }),
-      ...(action === "delete" ? {} : { description: operation.description ?? "" }),
-      ...(action === "upsert" ? { content: operation.content ?? "" } : {}),
-      ...(operation.reason === undefined ? {} : { reason: operation.reason }),
-      baseline: operation.baseline,
-      diffSummary: `+${operation.diff.added} / -${operation.diff.removed}`,
-      added: operation.diff.added,
-      removed: operation.diff.removed,
-    };
-  }
-
-  private legacyOperation(item: PendingWrite): CardOperation {
-    const domain =
-      item.scope === "global" ? "global" : item.scope === "profile" ? "profile" : "self";
-    return {
-      action: item.operation,
-      target: `${domain}:${item.id}`,
-      scope: domain,
-      name: item.id,
-      domain,
-      ...(item.operation === "delete" ? {} : { description: item.description }),
-      baseline: "unknown",
-      diffSummary: item.operation === "delete" ? "delete full entry" : "pending write",
-      added: 0,
-      removed: 0,
-    };
+  private cardKey(item: PendingReviewItem): string {
+    return `${item.shape === "bundle" ? "bundle" : "single"}:${item.id}`;
   }
 
   private displayCard(card: Card): CardDisplay {
@@ -1335,28 +1097,15 @@ export class PendingPanel implements Component {
     };
   }
 
-  private reviewStatusState(item: ReviewItem): PendingBundleState {
-    if (item.status === "pending") {
-      if (item.quarantine !== undefined || item.risks?.includes("quarantine") === true) {
-        return "quarantine";
-      }
-      return "pending";
-    }
-    if (item.status === "rejected") return "rejected";
-    if (item.status === "refused") return "refused";
-    if (item.status === "withdrawn") return "withdrawn";
-    return "applied";
-  }
-
   private toggleMark(card: Card): void {
-    if (card.kind !== "single") return;
+    if (card.shape !== "single") return;
     if (this.checked.has(card.id)) this.checked.delete(card.id);
     else this.checked.add(card.id);
     this.requestRender();
   }
 
   private toggleAll(cards: readonly Card[]): void {
-    const singles = cards.filter((card) => card.kind === "single");
+    const singles = cards.filter((card) => card.shape === "single");
     if (singles.length === 0) return;
     if (singles.every((card) => this.checked.has(card.id))) {
       for (const card of singles) this.checked.delete(card.id);
@@ -1368,38 +1117,12 @@ export class PendingPanel implements Component {
 
   private blockedAction(card: Card, action: "confirm" | "reject"): string | undefined {
     const display = this.displayCard(card);
-    const verb = action === "confirm" ? "confirmed" : "rejected";
-    const label = card.kind === "bundle" ? "Bundle" : "Item";
-    if (card.unreadable) {
-      if (action === "confirm") {
-        return `Bundle ${card.id} is invalid and cannot be ${verb}; repair or remove the active bundle file.`;
-      }
-      return `Bundle ${card.id} is invalid and cannot be ${verb}.`;
-    }
-    if (display.state === "invalid" && (action === "confirm" || card.unreadable)) {
-      return `${label} ${card.id} is invalid and cannot be ${verb}.`;
-    }
-    if (display.state === "refused") {
-      return `${label} ${card.id} was already refused; there is nothing to ${action}.`;
-    }
-    if (display.state === "rejected") {
-      return `${label} ${card.id} was already rejected; there is nothing to ${action}.`;
-    }
-    if (display.state === "withdrawn") {
-      return `${label} ${card.id} was already withdrawn; there is nothing to ${action}.`;
-    }
-    if (display.state === "applied") {
-      return `${label} ${card.id} was already applied; there is nothing to ${action}.`;
-    }
-    if (display.state === "quarantine" && action === "confirm") {
-      return `${label} ${card.id} is quarantined by the memory safety scan; reject it or review the source before confirming.`;
-    }
-    return undefined;
+    return pendingReviewBlockedReason(card, display.state, action);
   }
 
   private async runMarked(action: "confirm" | "reject"): Promise<void> {
     const cards = this.cards().filter(
-      (card) => card.kind === "single" && this.checked.has(card.id),
+      (card) => card.shape === "single" && this.checked.has(card.id),
     );
     if (cards.length === 0) {
       this.result = "No items marked; press space to mark items first.";
@@ -1441,7 +1164,7 @@ export class PendingPanel implements Component {
           outcome = {
             ok: false,
             message:
-              card.kind === "bundle"
+              card.shape === "bundle"
                 ? `Proposal bundle ${card.id} failed: ${errorMessage(error)}`
                 : `Pending write ${card.id} failed: ${errorMessage(error)}`,
             state: "error",
@@ -1486,52 +1209,8 @@ export class PendingPanel implements Component {
     action: "confirm" | "reject",
     rejection?: RejectionInput,
   ): Promise<PendingActionResult> {
-    const source = card.source;
-    if (source.type === "legacy") {
-      return action === "confirm"
-        ? this.options.confirm(source.item)
-        : this.options.reject(source.item, rejection);
-    }
-    if (source.type === "bundle") {
-      if (action === "confirm") {
-        if (this.options.confirmBundle === undefined) {
-          return { ok: false, message: "Bundle actions are not configured." };
-        }
-        return this.options.confirmBundle(source.entry);
-      }
-      if (this.options.rejectBundle === undefined) {
-        return { ok: false, message: "Bundle actions are not configured." };
-      }
-      return this.options.rejectBundle(source.entry, rejection);
-    }
-    const { item, entry, legacy } = source;
-    if (legacy !== undefined) {
-      return action === "confirm"
-        ? this.options.confirm(legacy)
-        : this.options.reject(legacy, rejection);
-    }
-    if (item.kind === "bundle" && entry !== undefined) {
-      if (action === "confirm") {
-        if (this.options.confirmBundle === undefined) {
-          return { ok: false, message: "Bundle actions are not configured." };
-        }
-        return this.options.confirmBundle(entry);
-      }
-      if (this.options.rejectBundle === undefined) {
-        return { ok: false, message: "Bundle actions are not configured." };
-      }
-      return this.options.rejectBundle(entry, rejection);
-    }
-    if (action === "confirm") {
-      if (this.options.confirmReviewItem === undefined) {
-        return { ok: false, message: "Review item actions are not configured." };
-      }
-      return this.options.confirmReviewItem(item);
-    }
-    if (this.options.rejectReviewItem === undefined) {
-      return { ok: false, message: "Review item actions are not configured." };
-    }
-    return this.options.rejectReviewItem(item, rejection);
+    if (action === "confirm") return this.options.pendingReview.confirm(card.id);
+    return this.options.pendingReview.reject(card.id, rejection);
   }
 
   private syncSources(): void {
@@ -1544,10 +1223,9 @@ export class PendingPanel implements Component {
     const oldDetailCard =
       oldDetailKey === undefined ? undefined : oldCards.find((card) => card.key === oldDetailKey);
 
-    this.itemsState = this.options.getItems();
-    this.bundlesState = this.options.getBundles?.() ?? [];
-    this.reviewItemsState = this.options.getReviewItems?.() ?? [];
-    this.meta = this.options.getMeta?.();
+    this.itemsState = this.options.pendingReview.listItems();
+    this.meta = this.options.pendingReview.meta();
+    this.summary = this.options.pendingReview.summary();
 
     const liveCards = this.cards();
     const liveKeys = new Set(liveCards.map((card) => card.key));

@@ -11,11 +11,6 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { AutocompleteItem } from "@earendil-works/pi-tui";
 import type { BundleStore } from "../bundle-store.js";
-import {
-  type BundleTransactionOptions,
-  confirmBundle,
-  rejectBundle,
-} from "../bundle-transaction.js";
 import { indexCapacity } from "../capacity.js";
 import { formatCaptureClearReport, formatCaptureInspectReport } from "../capture-report.js";
 import type { CaptureClearResult, CaptureInspectResult, CaptureStore } from "../capture-store.js";
@@ -39,7 +34,6 @@ import { displayMemoryPath } from "../display-path.js";
 import { formatDoctorReport, runDoctor } from "../doctor.js";
 import { SELF_DOMAIN_HEADING } from "../domain-heading.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { memorySections, renderSectionsForPrompt } from "../injection.js";
 import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../dream.js";
 import type { DreamCoordinatorStore } from "../dream-coordinator.js";
 import type { NightlyScheduleStore } from "../dream-nightly.js";
@@ -59,20 +53,14 @@ import type { EntryRecord } from "../entry-file.js";
 import { type EntryStore, renderEntryIndexBlock } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
 import { hostScopedPath } from "../host-file.js";
+import { memorySections, renderSectionsForPrompt } from "../injection.js";
 import { formatMemorySearchReport, searchMemories } from "../memory-search.js";
 import {
   formatPendingBacklogWarningForCount,
-  formatPendingDetails,
   formatPendingSummary,
-  PendingWriteStaleError,
   type PendingWrites,
 } from "../pending.js";
-import {
-  bundleFailureState,
-  loadPendingBundleReview,
-  type PendingBundleEntry,
-  type PendingMeta,
-} from "../pending-bundles.js";
+import { formatPendingReviewDetails, type PendingReview } from "../pending-review.js";
 import {
   effectiveProvenance,
   type ProvenanceLevel,
@@ -82,8 +70,7 @@ import {
 } from "../provenance.js";
 import type { ProvisionalStore } from "../provisional-store.js";
 import type { QuarantineStore } from "../quarantine.js";
-import { readPendingSummary } from "../recall-pending.js";
-import type { RejectionInput, ReviewItem, ReviewStore } from "../review-store.js";
+import type { ReviewStore } from "../review-store.js";
 import {
   persistSessionDomains,
   readSessionDomains,
@@ -95,7 +82,7 @@ import { buildDomainSelectorItems, DomainSelector } from "../ui/domain-selector.
 import { DreamViewPanel } from "../ui/dream-view-panel.js";
 import { type DetailRefresher, startDetailRefresher } from "../ui/dream-view-refresh.js";
 import { MemoryPanel, type MemoryPanelLibrary } from "../ui/memory-panel.js";
-import { type PendingActionResult, PendingPanel } from "../ui/pending-panel.js";
+import { PendingPanel } from "../ui/pending-panel.js";
 import { undoLastChange } from "../undo.js";
 import { type UsageStore, usageKey } from "../usage.js";
 import { WorkModeFeedbackStore } from "../work-mode-feedback.js";
@@ -111,8 +98,8 @@ export interface MemoryCommandOptions {
   readonly bundleStore?: BundleStore;
   readonly reviewStore?: ReviewStore;
   readonly provisionalStore?: ProvisionalStore;
-  /** Pull the authoritative shared pending pool before showing or acting on pending views. */
-  readonly reconcilePending?: (ctx: ExtensionCommandContext) => Promise<void>;
+  /** The pending review module: items, summary, metadata and actions. */
+  readonly pendingReview?: PendingReview;
   readonly onChanged?: (ctx: ExtensionCommandContext) => Promise<void>;
   /** Resolve deferred settings before the first action. */
   readonly ensureConfig?: () => DualMemConfig;
@@ -819,7 +806,7 @@ async function showStatus(
   options: MemoryCommandOptions,
 ): Promise<void> {
   const config = options.ensureConfig?.();
-  await options.reconcilePending?.(ctx).catch(() => undefined);
+  await options.pendingReview?.reconcile(ctx).catch(() => undefined);
   const indexLimit = config?.indexCharLimit ?? DEFAULT_INDEX_CHAR_LIMIT;
   const descriptionLimit = config?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT;
   const detected = new Map(
@@ -888,9 +875,9 @@ async function showStatus(
       lines.push(`  invalid files: ${report.invalid}`);
     }
   }
-  const pendingList = options.pendingWrites?.list() ?? [];
-  const projectKey = await resolveProjectKeyForOptions(ctx, options);
-  const pendingSummary = await readPendingSummary(config, projectKey, options.pendingWrites);
+  const pendingReview = options.pendingReview;
+  const pendingSummary =
+    pendingReview === undefined ? { total: 0, shared: 0, local: 0 } : pendingReview.summary();
   if (options.captureStatus !== undefined) {
     const stats = await options.captureStatus(ctx).catch(() => undefined);
     if (stats !== undefined) {
@@ -899,7 +886,9 @@ async function showStatus(
     }
   }
   lines.push(formatPendingSummary(pendingSummary));
-  lines.push(...formatPendingDetails(pendingList));
+  if (pendingReview !== undefined) {
+    lines.push(...formatPendingReviewDetails(pendingReview.listItems("pending-write")));
+  }
   const pendingBacklogWarning = formatPendingBacklogWarningForCount(
     pendingSummary.total,
     config?.curate?.maxPending ?? DEFAULT_CURATE_MAX_PENDING,
@@ -1030,11 +1019,11 @@ async function showEntries(
     return;
   }
   const snapshot =
-    options.snapshots.getCurrent() ??
-    (await options.snapshots.ensure(ctx, { recordUsage: false }));
+    options.snapshots.getCurrent() ?? (await options.snapshots.ensure(ctx, { recordUsage: false }));
   const sections = memorySections(snapshot);
   const message = renderSectionsForPrompt({
-    "dual-mem-profile": target === "all" || target === "profile" ? sections["dual-mem-profile"] : "",
+    "dual-mem-profile":
+      target === "all" || target === "profile" ? sections["dual-mem-profile"] : "",
     "dual-mem-global": target === "all" || target === "global" ? sections["dual-mem-global"] : "",
     "dual-mem-domains": pickDomainsSection(sections["dual-mem-domains"], target),
     "dual-mem-guidance": "",
@@ -1140,115 +1129,6 @@ async function undo(ctx: ExtensionCommandContext, options: MemoryCommandOptions)
   ctx.ui.notify(outcome.message, outcome.ok ? "info" : "warning");
 }
 
-function isStalePendingResult(details: unknown): boolean {
-  return (
-    typeof details === "object" &&
-    details !== null &&
-    (details as { stale?: unknown }).stale === true
-  );
-}
-
-async function runPendingUnderReviewLock(
-  reviewStore: ReviewStore,
-  key: string,
-  id: string,
-  run: () => Promise<PendingActionResult>,
-): Promise<PendingActionResult> {
-  let runStarted = false;
-  try {
-    return await reviewStore.withProjectLock(key, async () => {
-      runStarted = true;
-      return run();
-    });
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      ok: false,
-      message: runStarted
-        ? `Pending write ${id} failed: ${detail}`
-        : `Pending write ${id} could not acquire the review lock; nothing was changed. ${detail}`,
-    };
-  }
-}
-
-async function confirmPendingWrite(
-  options: MemoryCommandOptions,
-  ctx: ExtensionCommandContext,
-  id: string,
-  projectKey?: string,
-): Promise<PendingActionResult> {
-  if (options.pendingWrites === undefined) {
-    return { ok: false, message: "No pending write queue is configured." };
-  }
-  const queue = options.pendingWrites;
-  const known = queue.list().find((item) => item.id === id);
-  await options.reconcilePending?.(ctx).catch(() => undefined);
-  const peeked = queue.list().find((item) => item.id === id);
-  if (peeked === undefined) {
-    if (known !== undefined && known.origin === "shared") {
-      await options.onChanged?.(ctx).catch(() => undefined);
-      return { ok: false, message: new PendingWriteStaleError(id).message };
-    }
-    return { ok: false, message: `Unknown pending write: ${id}.` };
-  }
-  const key =
-    options.reviewStore !== undefined && peeked.origin === "shared"
-      ? (projectKey ?? (await resolveProjectKeyForOptions(ctx, options)))
-      : undefined;
-  const run = async (): Promise<PendingActionResult> => {
-    const pending = queue.take(id);
-    if (pending === undefined) {
-      if (peeked.origin === "shared") {
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        await options.onChanged?.(ctx).catch(() => undefined);
-        return { ok: false, message: new PendingWriteStaleError(id).message };
-      }
-      return { ok: false, message: `Unknown pending write: ${id}.` };
-    }
-    try {
-      const result = await pending.execute();
-      const text = result.content.map((part) => part.text).join("\n");
-      const stale = result.isError === true && isStalePendingResult(result.details);
-      if (result.isError === true && !stale) {
-        queue.add(pending);
-      }
-      if (stale) {
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        await options.onChanged?.(ctx).catch(() => undefined);
-      }
-      if (
-        !stale &&
-        result.isError !== true &&
-        options.reviewStore !== undefined &&
-        key !== undefined
-      ) {
-        const recorded = await options.reviewStore.recordDecision(key, pending.id, {
-          outcome: "confirmed",
-          at: new Date().toISOString(),
-          by: "user",
-        });
-        if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
-          return {
-            ok: false,
-            message: `Pending write ${id} was applied, but recording its review decision failed: ${recorded.message}`,
-          };
-        }
-      }
-      return { ok: result.isError !== true, message: text };
-    } catch (error) {
-      queue.add(pending);
-      return {
-        ok: false,
-        message: `Pending write ${id} failed: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-  };
-  if (options.reviewStore !== undefined && key !== undefined) {
-    return runPendingUnderReviewLock(options.reviewStore, key, id, run);
-  }
-  return run();
-}
-
 async function resolveProjectKeyForOptions(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
@@ -1259,76 +1139,6 @@ async function resolveProjectKeyForOptions(
     aliases: currentConfig?.projectAliases,
   }).catch(() => undefined);
   return resolved?.projectKey;
-}
-
-async function rejectPendingWrite(
-  options: MemoryCommandOptions,
-  ctx: ExtensionCommandContext,
-  id: string,
-  rejection?: RejectionInput,
-  projectKey?: string,
-): Promise<PendingActionResult> {
-  if (options.pendingWrites === undefined) {
-    return { ok: false, message: "No pending write queue is configured." };
-  }
-  const queue = options.pendingWrites;
-  const known = queue.list().find((item) => item.id === id);
-  await options.reconcilePending?.(ctx).catch(() => undefined);
-  const peeked = queue.list().find((item) => item.id === id);
-  if (peeked === undefined) {
-    if (known !== undefined && known.origin === "shared") {
-      await options.onChanged?.(ctx).catch(() => undefined);
-      return { ok: false, message: new PendingWriteStaleError(id).message };
-    }
-    return { ok: false, message: `Unknown pending write: ${id}.` };
-  }
-  const key =
-    options.reviewStore !== undefined && peeked.origin === "shared"
-      ? (projectKey ?? (await resolveProjectKeyForOptions(ctx, options)))
-      : undefined;
-  const run = async (): Promise<PendingActionResult> => {
-    const pending = queue.reject(id);
-    if (pending === undefined) {
-      if (peeked.origin === "shared") {
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        await options.onChanged?.(ctx).catch(() => undefined);
-        return { ok: false, message: new PendingWriteStaleError(id).message };
-      }
-      return { ok: false, message: `Unknown pending write: ${id}.` };
-    }
-    try {
-      await pending.onReject?.();
-    } catch (error) {
-      if (error instanceof PendingWriteStaleError) {
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        await options.onChanged?.(ctx).catch(() => undefined);
-        return { ok: false, message: error.message };
-      }
-      queue.add(pending);
-      return {
-        ok: false,
-        message: `Pending write ${id} reject hook failed: ${error instanceof Error ? error.message : String(error)}`,
-      };
-    }
-    if (options.reviewStore !== undefined && key !== undefined) {
-      const note = rejection?.note?.trim();
-      const recorded = await options.reviewStore.recordDecision(key, pending.id, {
-        outcome: "rejected",
-        ...(rejection?.code === undefined ? {} : { code: rejection.code }),
-        ...(note === undefined || note === "" ? {} : { note }),
-        at: new Date().toISOString(),
-        by: "user",
-      });
-      if (!recorded.ok && recorded.code !== "E_NO_BUNDLE") {
-        return { ok: false, message: recorded.message };
-      }
-    }
-    return { ok: true, message: `Rejected pending write ${pending.id}; nothing was written.` };
-  };
-  if (options.reviewStore !== undefined && key !== undefined) {
-    return runPendingUnderReviewLock(options.reviewStore, key, id, run);
-  }
-  return run();
 }
 
 async function showDreamView(
@@ -1475,9 +1285,9 @@ async function showPendingPanel(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
 ): Promise<void> {
-  const pendingWrites = options.pendingWrites;
-  if (pendingWrites === undefined) {
-    ctx.ui.notify("No pending write queue is configured.", "warning");
+  const pendingReview = options.pendingReview;
+  if (pendingReview === undefined) {
+    ctx.ui.notify("Pending review is unavailable.", "warning");
     return;
   }
   const currentConfig = options.ensureConfig?.();
@@ -1486,245 +1296,29 @@ async function showPendingPanel(
     description: currentConfig?.descriptionCharLimit ?? DEFAULT_DESCRIPTION_CHAR_LIMIT,
     content: currentConfig?.entryBodyCharLimit ?? DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   };
-  const bundleStore = options.bundleStore;
-  let projectKey: string | undefined;
-  if (bundleStore !== undefined || options.reviewStore !== undefined) {
-    projectKey = await resolveProjectKeyForOptions(ctx, options);
-  }
-  let bundleEntries: PendingBundleEntry[] = [];
-  let reviewEntries: ReviewItem[] = [];
-  let meta: PendingMeta | undefined;
-  const loadBundles = async (): Promise<void> => {
-    let bundleLoadFailed = false;
-    if (projectKey === undefined) return;
-    if (bundleStore !== undefined) {
-      try {
-        const listing = await loadPendingBundleReview({
-          projectKey,
-          bundleStore,
-          ...(options.provisionalStore === undefined
-            ? {}
-            : { provisionalStore: options.provisionalStore }),
-          ...(options.quarantine === undefined ? {} : { quarantine: options.quarantine }),
-        });
-        bundleEntries = [...listing.entries];
-        meta = listing.meta;
-      } catch (error) {
-        bundleLoadFailed = true;
-        bundleEntries = [];
-        reviewEntries = [];
-        meta = {
-          ...(meta ?? {}),
-          loadError: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-    if (options.reviewStore !== undefined && !bundleLoadFailed) {
-      try {
-        const listing = await options.reviewStore.listDetailed(projectKey);
-        reviewEntries = [...listing.pending, ...listing.history];
-        if (listing.invalid.length > 0) {
-          meta = {
-            ...(meta ?? {}),
-            loadError: `Unreadable review item file(s): ${listing.invalid.map((entry) => entry.path).join(", ")}`,
-          };
-        }
-      } catch (error) {
-        reviewEntries = [];
-        meta = {
-          ...(meta ?? {}),
-          loadError: error instanceof Error ? error.message : String(error),
-        };
-      }
-    }
-  };
-  await options.reconcilePending?.(ctx).catch(() => undefined);
-  await loadBundles();
+  await pendingReview.refresh(ctx);
   await ctx.ui.custom<void>((tui, theme, keybindings, done) => {
     const render = (): void => {
       (tui as unknown as { requestRender?: () => void } | undefined)?.requestRender?.();
     };
-    const transactionOptions = (): BundleTransactionOptions | undefined => {
-      if (
-        bundleStore === undefined ||
-        projectKey === undefined ||
-        options.userConfigPath === undefined
-      ) {
-        return undefined;
-      }
-      return {
-        ctx,
-        projectKey,
-        bundleStore,
-        userConfigPath: options.userConfigPath,
-        domainStores: options.domainStores,
-        ...(options.changeLog === undefined ? {} : { changeLog: options.changeLog }),
-        onConfigChanged: () => {
-          options.ensureConfig?.();
-        },
-      };
-    };
     return new PendingPanel({
       theme,
       keybindings,
-      getItems: () => pendingWrites.list(),
-      getBundles: () => bundleEntries,
-      getReviewItems: () => reviewEntries,
-      getMeta: () => meta,
+      pendingReview,
       getTerminalRows: () => {
         const rows = (tui as unknown as { terminal?: { rows?: number } } | undefined)?.terminal
           ?.rows;
         return typeof rows === "number" ? rows : undefined;
       },
-      confirm: (item) => confirmPendingWrite(options, ctx, item.id, projectKey),
-      reject: (item, rejection) => rejectPendingWrite(options, ctx, item.id, rejection, projectKey),
-      confirmReviewItem: async (item) => {
-        if (options.reviewStore === undefined || projectKey === undefined) {
-          return { ok: false, message: "Review item actions are not configured." };
-        }
-        if (item.kind === "bundle") {
-          return {
-            ok: false,
-            message: `Bundle ${item.id} has no active proposal bundle to apply; use its bundle entry or reject it.`,
-          };
-        }
-        const activeBefore = options.pendingWrites
-          ?.list()
-          .find((pending) => pending.id === item.id);
-        if (activeBefore !== undefined) {
-          return confirmPendingWrite(options, ctx, item.id, projectKey);
-        }
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        const activeAfter = options.pendingWrites?.list().find((pending) => pending.id === item.id);
-        if (activeAfter !== undefined) {
-          return confirmPendingWrite(options, ctx, item.id, projectKey);
-        }
-        return {
-          ok: false,
-          message: `Review item ${item.id} has no active pending write to apply; nothing was changed.`,
-        };
-      },
-      rejectReviewItem: async (item, rejection) => {
-        if (options.reviewStore === undefined || projectKey === undefined) {
-          return { ok: false, message: "Review item actions are not configured." };
-        }
-        const reviewStore = options.reviewStore;
-        const reviewKey = projectKey;
-        let runStarted = false;
-        try {
-          return await reviewStore.withProjectLock(reviewKey, async () => {
-            runStarted = true;
-            let legacyRefused = false;
-            if (item.kind !== "bundle" && options.provisionalStore !== undefined) {
-              try {
-                const legacy = await options.provisionalStore.get(reviewKey, item.id);
-                if (legacy !== undefined && legacy.status === "pending") {
-                  legacyRefused =
-                    (await options.provisionalStore.markRefused(reviewKey, item.id)) !== undefined;
-                }
-              } catch {
-                // Keep the canonical decision path authoritative; legacy cleanup is best effort.
-              }
-            }
-            const note = rejection?.note?.trim();
-            const recorded = await reviewStore.recordDecision(reviewKey, item.id, {
-              outcome: "rejected",
-              ...(rejection?.code === undefined ? {} : { code: rejection.code }),
-              ...(note === undefined || note === "" ? {} : { note }),
-              at: new Date().toISOString(),
-              by: "user",
-            });
-            if (!recorded.ok) {
-              return {
-                ok: false,
-                message: legacyRefused
-                  ? `Legacy candidate ${item.id} was marked refused, but recording its review decision failed: ${recorded.message}`
-                  : recorded.message,
-              };
-            }
-            return { ok: true, message: `Rejected review item ${item.id}; nothing was written.` };
-          });
-        } catch (error) {
-          const detail = error instanceof Error ? error.message : String(error);
-          return {
-            ok: false,
-            message: runStarted
-              ? `Review item ${item.id} failed: ${detail}`
-              : `Review item ${item.id} could not acquire the review lock; nothing was changed. ${detail}`,
-          };
-        }
-      },
-      confirmBundle: async (entry) => {
-        const txOptions = transactionOptions();
-        if (txOptions === undefined) {
-          return {
-            ok: false,
-            message:
-              "Proposal bundle review is unavailable; no bundle store or config path is configured.",
-          };
-        }
-        if (entry.bundle === undefined) {
-          return {
-            ok: false,
-            message: `Bundle ${entry.id} is invalid and cannot be confirmed.`,
-            state: "invalid",
-          };
-        }
-        const result = await confirmBundle(txOptions, entry.id);
-        if (!result.ok) {
-          return { ok: false, message: result.message, state: bundleFailureState(result) };
-        }
-        const outcome = result.value;
-        let message = `Confirmed bundle ${outcome.bundle.id}: applied ${outcome.applied.length} operation(s), ${outcome.changeCount} change(s) recorded${outcome.configChanged ? ", config updated" : ""}.`;
-        if (outcome.warnings.length > 0) {
-          message += ` Warnings: ${outcome.warnings.join("; ")}`;
-        }
-        if (outcome.configChanged) {
-          try {
-            options.ensureConfig?.();
-            await options.snapshots.refresh(ctx);
-          } catch (error) {
-            message += ` Live refresh failed: ${error instanceof Error ? error.message : String(error)}`;
-          }
-        }
-        return { ok: true, message };
-      },
-      rejectBundle: async (entry, rejection) => {
-        const txOptions = transactionOptions();
-        if (txOptions === undefined) {
-          return {
-            ok: false,
-            message:
-              "Proposal bundle review is unavailable; no bundle store or config path is configured.",
-          };
-        }
-        if (entry.bundle === undefined) {
-          return {
-            ok: false,
-            message: `Bundle ${entry.id} is invalid and cannot be rejected.`,
-            state: "invalid",
-          };
-        }
-        const result = await rejectBundle(txOptions, entry.id, rejection);
-        if (!result.ok) {
-          return { ok: false, message: result.message, state: bundleFailureState(result) };
-        }
-        return {
-          ok: true,
-          message: `Rejected bundle ${result.value.id}; nothing was written.`,
-        };
-      },
       refresh: async () => {
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        await loadBundles();
+        await pendingReview.refresh(ctx);
       },
       refreshIntervalMs: Math.max(
         0,
         Math.floor(options.pendingRefreshMs ?? DEFAULT_PENDING_REFRESH_MS),
       ),
       onChanged: async () => {
-        await options.reconcilePending?.(ctx).catch(() => undefined);
-        await loadBundles();
+        await pendingReview.refresh(ctx).catch(() => undefined);
         await options.onChanged?.(ctx).catch(() => {});
         render();
       },
@@ -1734,10 +1328,10 @@ async function showPendingPanel(
       limits,
     });
   });
-  const hasPendingBundles =
-    bundleEntries.some((entry) => entry.bundle?.status === "pending") ||
-    reviewEntries.some((entry) => entry.status === "pending");
-  if (pendingWrites.list().length === 0 && !hasPendingBundles) {
+  const hasPending = pendingReview
+    .listItems()
+    .some((item) => item.state === "pending" || item.state === "quarantine");
+  if (!hasPending) {
     ctx.ui.notify("No pending writes.", "info");
   }
 }
@@ -1817,7 +1411,6 @@ function describeLibrary(location: MemoryLocation, description?: string): string
     ? `Domain ${location}`
     : `Domain ${location} — ${description}`;
 }
-
 
 const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
@@ -1928,7 +1521,6 @@ function showTargetItems(options: MemoryCommandOptions): AutocompleteItem[] {
     ...names.map((name) => ({ value: name, label: name, description: "Shared domain" })),
   ];
 }
-
 
 function formatChange(record: ChangeRecord): string {
   const from =

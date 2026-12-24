@@ -125,7 +125,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
   const sourceText = [card.sourceLabel, card.sourceMeta]
     .filter((part): part is string => part !== undefined && part.trim() !== "")
     .join(" ");
-  const kindValue = sourceText === "" ? card.kind : `${card.kind} · source ${sourceText}`;
+  const kindValue = sourceText === "" ? card.shape : `${card.shape} · source ${sourceText}`;
   pushLabeled("kind", kindValue);
   const created = utcDate(card.createdAt);
   const updated = utcDate(card.updatedAt);
@@ -150,7 +150,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
 
   const blockedConfirm = ctx.blockedConfirm;
   const blockedReject = ctx.blockedReject;
-  const whole = card.kind === "bundle" ? "whole bundle" : "item";
+  const whole = card.shape === "bundle" ? "whole bundle" : "item";
   let actionStyled: string;
   let actionPlain: string;
   if (

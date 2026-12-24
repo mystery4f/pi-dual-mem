@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
-import { runDream } from "../../src/dream.js";
+import { executeProvisionalCandidate, runDream } from "../../src/dream.js";
 import { EntryStore } from "../../src/entry-store.js";
 import {
   PendingWriteStaleError,
@@ -298,6 +298,7 @@ function makeSharedSession(args: {
           changed += 1;
         },
         provisionalStore: args.provisionalStore,
+        executeProvisionalCandidate,
       }),
     );
   return { reconcile, changed: () => changed };

@@ -9,10 +9,20 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
-import type { ProposalBundle } from "../../src/bundle-store.js";
-import type { PendingWrite } from "../../src/pending.js";
-import type { PendingBundleEntry } from "../../src/pending-bundles.js";
-import type { ReviewItem } from "../../src/review-store.js";
+import type { BundleOperation, ProposalBundle } from "../../src/bundle-store.js";
+import type { PendingSummary } from "../../src/pending.js";
+import type { PendingMeta } from "../../src/pending-bundles.js";
+import type {
+  PendingReview,
+  PendingReviewItem,
+  PendingReviewOperation,
+} from "../../src/pending-review.js";
+import type { RejectionInput } from "../../src/review-store.js";
+import {
+  reviewOperationDomain,
+  reviewOperationFromBundle,
+  reviewOperationTarget,
+} from "../../src/review-store.js";
 import {
   PendingPanel,
   type PendingPanelKeybindings,
@@ -32,27 +42,115 @@ const keybindings: PendingPanelKeybindings = {
       "tui.select.down": ["down", "\x1b[B"],
       "tui.select.confirm": ["enter", "\r", "\n"],
       "tui.select.cancel": ["escape", "\x1b", "\x03"],
+      "tui.select.pageUp": ["pageup"],
+      "tui.select.pageDown": ["pagedown"],
     };
     return (bindings[binding] ?? []).includes(data);
   },
 };
 
-function makeItem(id: string, overrides: Partial<PendingWrite> = {}): PendingWrite {
+function makeItem(id: string, overrides: Partial<PendingReviewItem> = {}): PendingReviewItem {
+  const description = `upsert global (preference): ${id}`;
+  const operation: PendingReviewOperation = {
+    action: "upsert",
+    target: `global:${id}`,
+    scope: "global",
+    name: id,
+    domain: "global",
+    description,
+    baseline: "unknown",
+    diffSummary: "pending write",
+    added: 0,
+    removed: 0,
+  };
   return {
     id,
+    kind: "pending-write",
+    shape: "single",
+    title: description,
+    summary: description,
+    state: "pending",
+    revision: "2026-12-17T00:00:00.000Z",
+    operations: [operation],
+    domains: ["global"],
+    evidence: { recordIds: [], note: `evidence for ${id}` },
+    risks: [],
+    sourceLabel: "local dream model proposal-only",
     origin: "local",
-    scope: "global",
-    operation: "upsert",
-    description: `upsert global (preference): ${id}`,
-    createdAt: "2026-12-17T00:00:00.000Z",
     source: "dream",
-    evidence: `evidence for ${id}`,
     provenance: "model",
     proposalOnly: true,
-    execute: async () => ({
-      content: [{ type: "text", text: `saved ${id}` }],
-      details: { ok: true },
-    }),
+    createdAt: "2026-12-17T00:00:00.000Z",
+    unreadable: false,
+    ...overrides,
+  };
+}
+
+function operationFromBundle(operation: BundleOperation): PendingReviewOperation {
+  const review = reviewOperationFromBundle(operation);
+  const action = review.action;
+  return {
+    action,
+    target: reviewOperationTarget(review),
+    scope: reviewOperationDomain(review),
+    name: review.name,
+    ...(review.domain === undefined ? {} : { domain: review.domain }),
+    ...(review.category === undefined ? {} : { category: review.category }),
+    ...(action === "delete" ? {} : { description: review.description ?? "" }),
+    ...(action === "upsert" ? { content: review.content ?? "" } : {}),
+    ...(review.reason === undefined ? {} : { reason: review.reason }),
+    baseline: review.baseline,
+    diffSummary: `+${review.diff.added} / -${review.diff.removed}`,
+    added: review.diff.added,
+    removed: review.diff.removed,
+  };
+}
+
+function domainsOf(operations: readonly PendingReviewOperation[]): string[] {
+  const seen = new Set<string>();
+  const domains: string[] = [];
+  for (const operation of operations) {
+    const domain = operation.domain;
+    if (domain === undefined || domain === "" || seen.has(domain)) continue;
+    seen.add(domain);
+    domains.push(domain);
+  }
+  return domains;
+}
+
+function bundleItem(
+  bundle: ProposalBundle,
+  state: PendingReviewItem["state"] = "pending",
+  overrides: Partial<PendingReviewItem> = {},
+): PendingReviewItem {
+  const operations = bundle.operations.map(operationFromBundle);
+  return {
+    id: bundle.id,
+    kind: "bundle",
+    shape: "bundle",
+    title: bundle.summary,
+    summary: bundle.summary,
+    state,
+    revision: `${bundle.updatedAt}:${bundle.status}`,
+    operations,
+    domains: domainsOf(operations),
+    ...(bundle.reason === undefined ? {} : { reason: bundle.reason }),
+    ...(bundle.evidence === undefined
+      ? {}
+      : {
+          evidence: {
+            recordIds: [...(bundle.evidence.recordIds ?? [])],
+            ...(bundle.evidence.note === undefined ? {} : { note: bundle.evidence.note }),
+          },
+        }),
+    risks: state === "quarantine" ? ["quarantine"] : state === "stale" ? ["stale"] : [],
+    ...(state === "quarantine" && overrides.stateDetail !== undefined
+      ? { quarantine: overrides.stateDetail }
+      : {}),
+    sourceLabel: bundle.source,
+    source: bundle.source,
+    createdAt: bundle.createdAt,
+    updatedAt: bundle.updatedAt,
     ...overrides,
   };
 }
@@ -61,28 +159,57 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-function makePanel(initial: PendingWrite[], overrides: Partial<PendingPanelOptions> = {}) {
+type MakePanelOptions = Partial<Omit<PendingPanelOptions, "pendingReview">> & {
+  confirm?: PendingReview["confirm"];
+  reject?: PendingReview["reject"];
+  meta?: PendingMeta | undefined;
+  summary?: PendingSummary | undefined;
+  includeHistory?: boolean;
+};
+
+function makePanel(initial: readonly PendingReviewItem[], overrides: MakePanelOptions = {}) {
   let items = [...initial];
+  const {
+    confirm: confirmOverride,
+    reject: rejectOverride,
+    meta: metaOverride,
+    summary: summaryOverride,
+    ...panelOverrides
+  } = overrides;
   const done = vi.fn();
   const onChanged = vi.fn(async () => {});
-  const confirm = vi.fn(async (item: PendingWrite) => {
-    items = items.filter((entry) => entry.id !== item.id);
-    return { ok: true, message: `Confirmed pending write ${item.id}` };
-  });
-  const reject = vi.fn((item: PendingWrite) => {
-    items = items.filter((entry) => entry.id !== item.id);
-    return { ok: true, message: `Rejected pending write ${item.id}; nothing was written.` };
-  });
+  const confirm = vi.fn(
+    confirmOverride ??
+      (async (id: string) => {
+        items = items.filter((entry) => entry.id !== id);
+        return { ok: true, message: `Confirmed pending write ${id}` };
+      }),
+  );
+  const reject = vi.fn(
+    rejectOverride ??
+      (async (id: string, _rejection?: RejectionInput) => {
+        items = items.filter((entry) => entry.id !== id);
+        return { ok: true, message: `Rejected pending write ${id}; nothing was written.` };
+      }),
+  );
+  const pendingReview: PendingReview = {
+    reconcile: async () => {},
+    refresh: async () => {},
+    listItems: (kind) =>
+      kind === "pending-write" ? items.filter((item) => item.kind === "pending-write") : items,
+    meta: () => metaOverride,
+    summary: () => summaryOverride ?? { total: items.length, shared: 0, local: items.length },
+    confirm,
+    reject,
+  };
   const panel = new PendingPanel({
     theme: fakeTheme,
     keybindings,
     includeHistory: true,
-    getItems: () => items,
-    confirm,
-    reject,
+    pendingReview,
     onChanged,
     done,
-    ...overrides,
+    ...panelOverrides,
   });
   return { panel, done, onChanged, confirm, reject };
 }
@@ -111,7 +238,7 @@ describe("PendingPanel", () => {
     panel.handleInput("y");
     await flush();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0]?.[0].id).toBe("pending-1");
+    expect(confirm.mock.calls[0]?.[0]).toBe("pending-1");
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(panel.items).toEqual([]);
     expect(panel.isFinished).toBe(true);
@@ -125,6 +252,7 @@ describe("PendingPanel", () => {
     panel.handleInput("0");
     await flush();
     expect(reject).toHaveBeenCalledTimes(1);
+    expect(reject.mock.calls[0]?.[0]).toBe("pending-1");
     expect(panel.items.map((item) => item.id)).toEqual(["pending-2"]);
     expect(panel.resultMessage).toContain("Rejected pending write pending-1");
     expect(panel.isFinished).toBe(false);
@@ -144,7 +272,7 @@ describe("PendingPanel", () => {
     expect(panel.selectedIds).toEqual(["pending-1", "pending-3"]);
     panel.handleInput("c");
     await flush();
-    expect(confirm.mock.calls.map((call) => call[0].id)).toEqual(["pending-1", "pending-3"]);
+    expect(confirm.mock.calls.map((call) => call[0])).toEqual(["pending-1", "pending-3"]);
     expect(panel.items.map((item) => item.id)).toEqual(["pending-2"]);
     expect(panel.selectedIds).toEqual([]);
     expect(panel.resultMessage).toContain("pending-1:");
@@ -166,7 +294,10 @@ describe("PendingPanel", () => {
   });
 
   it("keeps a failed item in the list and shows its error message", async () => {
-    const confirm = vi.fn(async () => ({ ok: false, message: "index limit exceeded" }));
+    const confirm = vi.fn(async (_id: string) => ({
+      ok: false,
+      message: "index limit exceeded",
+    }));
     const { panel } = makePanel([makeItem("pending-1")], { confirm });
     panel.handleInput("y");
     await flush();
@@ -178,11 +309,10 @@ describe("PendingPanel", () => {
   });
 
   it("turns a thrown action into a failed result without leaving the panel busy", async () => {
-    const { panel } = makePanel([makeItem("pending-1")], {
-      confirm: vi.fn(async () => {
-        throw new Error("disk full");
-      }),
+    const confirm = vi.fn(async (_id: string) => {
+      throw new Error("disk full");
     });
+    const { panel } = makePanel([makeItem("pending-1")], { confirm });
     panel.handleInput("y");
     await flush();
     expect(panel.resultMessage).toContain("disk full");
@@ -243,7 +373,7 @@ describe("PendingPanel", () => {
 
     const summary = makePanel([makeItem("pending-1")], {
       maxPending: 4,
-      getPendingSummary: () => ({ total: 4, shared: 2, local: 2 }),
+      summary: { total: 4, shared: 2, local: 2 },
     });
     expect(summary.panel.render(140).join("\n")).toContain(
       "pending dream backlog: 4 candidates at or above curate.maxPending (4); dream runs still queue new proposals",
@@ -276,46 +406,75 @@ function makeBundle(id: string, overrides: Partial<ProposalBundle> = {}): Propos
   };
 }
 
-function makeBundlePanel(
-  initial: readonly PendingBundleEntry[],
-  overrides: Partial<PendingPanelOptions> = {},
-) {
-  let entries = [...initial];
+function makeBundlePanel(initial: readonly PendingReviewItem[], overrides: MakePanelOptions = {}) {
+  let items = [...initial];
   const done = vi.fn();
   const onChanged = vi.fn(async () => {});
-  const confirmBundle = vi.fn(async (entry: PendingBundleEntry) => {
-    entries = entries.filter((candidate) => candidate.id !== entry.id);
-    return { ok: true, message: `Confirmed bundle ${entry.id}` };
-  });
-  const rejectBundle = vi.fn(async (entry: PendingBundleEntry) => {
-    entries = entries.filter((candidate) => candidate.id !== entry.id);
-    return { ok: true, message: `Rejected bundle ${entry.id}` };
-  });
   const refresh = vi.fn(async () => {});
+  const {
+    confirm: confirmOverride,
+    reject: rejectOverride,
+    meta: metaOverride,
+    summary: summaryOverride,
+    ...panelOverrides
+  } = overrides;
+  const confirm = vi.fn(
+    confirmOverride ??
+      (async (id: string) => {
+        const item = items.find((candidate) => candidate.id === id);
+        items = items.filter((candidate) => candidate.id !== id);
+        return {
+          ok: true,
+          message:
+            item?.shape === "bundle" ? `Confirmed bundle ${id}` : `Confirmed pending write ${id}`,
+        };
+      }),
+  );
+  const reject = vi.fn(
+    rejectOverride ??
+      (async (id: string, _rejection?: RejectionInput) => {
+        const item = items.find((candidate) => candidate.id === id);
+        items = items.filter((candidate) => candidate.id !== id);
+        return {
+          ok: true,
+          message:
+            item?.shape === "bundle"
+              ? `Rejected bundle ${id}`
+              : `Rejected pending write ${id}; nothing was written.`,
+        };
+      }),
+  );
+  const pendingReview: PendingReview = {
+    reconcile: async () => {},
+    refresh: async () => {},
+    listItems: (kind) =>
+      kind === "pending-write" ? items.filter((item) => item.kind === "pending-write") : items,
+    meta: () => metaOverride,
+    summary: () => summaryOverride ?? { total: items.length, shared: 0, local: items.length },
+    confirm,
+    reject,
+  };
   const panel = new PendingPanel({
     theme: fakeTheme,
     keybindings,
     includeHistory: true,
-    getItems: () => [],
-    getBundles: () => entries,
-    confirm: vi.fn(async () => ({ ok: true, message: "" })),
-    reject: vi.fn(() => ({ ok: true, message: "" })),
-    confirmBundle,
-    rejectBundle,
+    pendingReview,
     refresh,
     onChanged,
     done,
-    ...overrides,
+    ...panelOverrides,
   });
   return {
     panel,
     done,
     onChanged,
-    confirmBundle,
-    rejectBundle,
+    confirm,
+    reject,
+    confirmBundle: confirm,
+    rejectBundle: reject,
     refresh,
-    setEntries(next: readonly PendingBundleEntry[]) {
-      entries = [...next];
+    setEntries(next: readonly PendingReviewItem[]) {
+      items = [...next];
     },
   };
 }
@@ -352,37 +511,35 @@ describe("PendingPanel proposal bundles", () => {
     });
     const { panel } = makeBundlePanel(
       [
-        {
-          id: "bundle-a",
-          bundle: bundleA,
-          state: "pending",
-          revision: "r1",
-        },
-        {
-          id: "bundle-b",
-          bundle: makeBundle("bundle-b"),
-          state: "quarantine",
-          detail: "Quarantine rule secret-assignment: api_key = [REDACTED]",
+        bundleItem(bundleA, "pending", { revision: "r1" }),
+        bundleItem(makeBundle("bundle-b"), "quarantine", {
+          stateDetail: "Quarantine rule secret-assignment: api_key = [REDACTED]",
+          quarantine: "Quarantine rule secret-assignment: api_key = [REDACTED]",
           revision: "r2",
-        },
-        {
-          id: "bundle-c",
-          bundle: makeBundle("bundle-c", { status: "refused" }),
-          state: "refused",
-          detail: "Refused by dream.",
+        }),
+        bundleItem(makeBundle("bundle-c", { status: "refused" }), "refused", {
+          stateDetail: "Refused by dream.",
           revision: "r3",
-        },
+        }),
         {
           id: "bundle-d",
+          kind: "bundle",
+          shape: "bundle",
+          title: "(unreadable bundle)",
+          summary: "(unreadable bundle)",
           state: "invalid",
-          detail: "bundle-d.json: Invalid JSON",
+          stateDetail: "bundle-d.json: Invalid JSON",
           revision: "r4",
+          operations: [],
+          domains: [],
+          risks: [],
+          sourceLabel: "bundle",
           unreadable: true,
         },
       ],
       {
         visibleRows: 100,
-        getMeta: () => ({ provisionalRefused: 1, quarantine: 3 }),
+        meta: { provisionalRefused: 1, quarantine: 3 },
       },
     );
     const lines = panel.render(120);
@@ -429,13 +586,10 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("expands bundle and operation details and confirms the whole bundle", async () => {
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
-    const { panel, confirmBundle, onChanged, done } = makeBundlePanel([entry], { visibleRows: 40 });
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
+    const { panel, confirmBundle, onChanged, done } = makeBundlePanel([entry], {
+      visibleRows: 40,
+    });
     panel.handleInput("\r");
     expect(panel.mode).toBe("detail");
     const text = panel.render(120).join("\n");
@@ -453,21 +607,16 @@ describe("PendingPanel proposal bundles", () => {
     panel.handleInput("y");
     await flush();
     expect(confirmBundle).toHaveBeenCalledTimes(1);
-    expect(confirmBundle.mock.calls[0]?.[0].id).toBe("bundle-a");
+    expect(confirmBundle.mock.calls[0]?.[0]).toBe("bundle-a");
     expect(onChanged).toHaveBeenCalledTimes(1);
-    expect(panel.bundles).toEqual([]);
+    expect(panel.items).toEqual([]);
     expect(panel.isFinished).toBe(true);
     expect(panel.resultMessage).toBe("Confirmed bundle bundle-a");
     expect(done).toHaveBeenCalledTimes(1);
   });
 
   it("rejects a whole bundle with x and keeps blocking state labels visible", async () => {
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
     const { panel, rejectBundle, done } = makeBundlePanel([entry]);
     panel.handleInput("x");
     await flush();
@@ -478,36 +627,42 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("blocks invalid, refused and quarantined bundles while allowing quarantine rejection", async () => {
-    const confirmBundle = vi.fn(async () => ({ ok: true, message: "unexpected" }));
-    const rejectBundle = vi.fn(async (entry: PendingBundleEntry) => ({
+    const confirmBundle = vi.fn(async (id: string) => ({
       ok: true,
-      message: `Rejected bundle ${entry.id}`,
+      message: `unexpected ${id}`,
+    }));
+    const rejectBundle = vi.fn(async (id: string) => ({
+      ok: true,
+      message: `Rejected bundle ${id}`,
     }));
     const { panel } = makeBundlePanel(
       [
         {
           id: "bundle-bad",
+          kind: "bundle",
+          shape: "bundle",
+          title: "(unreadable bundle)",
+          summary: "(unreadable bundle)",
           state: "invalid",
-          detail: "bundle-bad.json: Invalid JSON",
+          stateDetail: "bundle-bad.json: Invalid JSON",
           revision: "i",
+          operations: [],
+          domains: [],
+          risks: [],
+          sourceLabel: "bundle",
           unreadable: true,
         },
-        {
-          id: "bundle-refused",
-          bundle: makeBundle("bundle-refused", { status: "refused", operations: [] }),
-          state: "refused",
-          detail: "Refused by dream.",
+        bundleItem(makeBundle("bundle-refused", { status: "refused", operations: [] }), "refused", {
+          stateDetail: "Refused by dream.",
           revision: "r",
-        },
-        {
-          id: "bundle-q",
-          bundle: makeBundle("bundle-q", { operations: [] }),
-          state: "quarantine",
-          detail: "Quarantine rule secret-assignment: preview",
+        }),
+        bundleItem(makeBundle("bundle-q", { operations: [] }), "quarantine", {
+          stateDetail: "Quarantine rule secret-assignment: preview",
+          quarantine: "Quarantine rule secret-assignment: preview",
           revision: "q",
-        },
+        }),
       ],
-      { confirmBundle, rejectBundle },
+      { confirm: confirmBundle, reject: rejectBundle },
     );
     panel.handleInput("y");
     await flush();
@@ -541,39 +696,41 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("labels quarantined single review items as Item in blocked messages", async () => {
-    const confirmReviewItem = vi.fn(async () => ({ ok: true, message: "unexpected" }));
-    const item: ReviewItem = {
-      schema: 2,
+    const confirmReviewItem = vi.fn(async (_id: string) => ({
+      ok: true,
+      message: "unexpected",
+    }));
+    const item: PendingReviewItem = {
       id: "single-q",
-      projectKey: "project-q",
-      kind: "single",
-      revision: "r1",
-      signature: "sig-single-q",
+      kind: "review-item",
+      shape: "single",
       title: "Quarantined single",
       summary: "Quarantined single",
-      source: { kind: "dream" },
-      createdAt: "2026-12-17T00:00:00.000Z",
-      updatedAt: "2026-12-17T00:00:00.000Z",
+      state: "quarantine",
+      revision: "r1",
       operations: [
         {
           action: "upsert",
+          target: "global:quarantined-rule",
           scope: "global",
-          category: "convention",
           name: "quarantined-rule",
           description: "desc",
           content: "body",
           baseline: "absent",
-          diff: { added: 1, removed: 0, summary: "new content" },
+          diffSummary: "+1 / -0",
+          added: 1,
+          removed: 0,
         },
       ],
-      status: "pending",
-      quarantine: "unsafe text",
+      domains: [],
       risks: ["quarantine"],
+      quarantine: "unsafe text",
+      sourceLabel: "dream",
+      source: "dream",
+      createdAt: "2026-12-17T00:00:00.000Z",
+      updatedAt: "2026-12-17T00:00:00.000Z",
     };
-    const { panel } = makePanel([], {
-      getReviewItems: () => [item],
-      confirmReviewItem,
-    });
+    const { panel } = makePanel([item], { confirm: confirmReviewItem });
     panel.handleInput("y");
     await flush();
     expect(panel.resultMessage).toContain("Item single-q is quarantined");
@@ -581,18 +738,13 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("surfaces stale/conflict failures and clears the local label after a revision refresh", async () => {
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
-    const confirmBundle = vi.fn(async () => ({
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
+    const confirmBundle = vi.fn(async (id: string) => ({
       ok: false,
       state: "conflict" as const,
-      message: "Operation 1 is stale: baseline changed. Nothing was applied.",
+      message: `Operation 1 is stale: baseline changed. Nothing was applied. (${id})`,
     }));
-    const { panel, setEntries } = makeBundlePanel([entry], { confirmBundle });
+    const { panel, setEntries } = makeBundlePanel([entry], { confirm: confirmBundle });
     panel.handleInput("y");
     await flush();
     let text = panel.render(120).join("\n");
@@ -601,11 +753,9 @@ describe("PendingPanel proposal bundles", () => {
     expect(text).toContain("Result: Operation 1 is stale: baseline changed. Nothing was applied.");
     expect(panel.isFinished).toBe(false);
     setEntries([
-      {
-        ...entry,
+      bundleItem(makeBundle("bundle-a", { updatedAt: "2026-12-17T00:01:00.000Z" }), "pending", {
         revision: "r2",
-        bundle: makeBundle("bundle-a", { updatedAt: "2026-12-17T00:01:00.000Z" }),
-      },
+      }),
     ]);
     await panel.refresh();
     text = panel.render(120).join("\n");
@@ -619,12 +769,7 @@ describe("PendingPanel proposal bundles", () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
     const { panel, confirmBundle, rejectBundle, refresh } = makeBundlePanel([entry], {
       onChanged: vi.fn(async () => {
         await gate;
@@ -643,22 +788,17 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("allows rejecting a parsed bundle after a local E_INVALID override", async () => {
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
-    const confirmBundle = vi.fn(async () => ({
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
+    const confirmBundle = vi.fn(async (_id: string) => ({
       ok: false,
       state: "invalid" as const,
       message: "Invalid proposal bundle.",
     }));
-    const rejectBundle = vi.fn(async (target: PendingBundleEntry) => ({
+    const rejectBundle = vi.fn(async (id: string) => ({
       ok: true,
-      message: `Rejected bundle ${target.id}`,
+      message: `Rejected bundle ${id}`,
     }));
-    const { panel } = makeBundlePanel([entry], { confirmBundle, rejectBundle });
+    const { panel } = makeBundlePanel([entry], { confirm: confirmBundle, reject: rejectBundle });
     panel.handleInput("y");
     await flush();
     expect(panel.render(120).join("\n")).toContain("bundle-a");
@@ -670,14 +810,9 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("turns thrown bundle actions into an error label and keeps the panel open", async () => {
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
     const { panel } = makeBundlePanel([entry], {
-      confirmBundle: vi.fn(async () => {
+      confirm: vi.fn(async () => {
         throw new Error("lock busy");
       }),
     });
@@ -690,17 +825,8 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("keeps legacy pending writes selectable alongside bundles", async () => {
-    const bundleEntry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
-    const { panel, confirm, reject } = makePanel([makeItem("legacy-1")], {
-      getBundles: () => [bundleEntry],
-      confirmBundle: vi.fn(async () => ({ ok: true, message: "confirmed bundle" })),
-      rejectBundle: vi.fn(async () => ({ ok: true, message: "rejected bundle" })),
-    });
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
+    const { panel, confirm, reject } = makeBundlePanel([entry, makeItem("legacy-1")]);
     const initial = panel.render(120).join("\n");
     expect(initial).toContain("1 bundle");
     expect(initial).toContain("2 pending");
@@ -710,10 +836,10 @@ describe("PendingPanel proposal bundles", () => {
     panel.handleInput("y");
     await flush();
     expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0]?.[0].id).toBe("legacy-1");
+    expect(confirm.mock.calls[0]?.[0]).toBe("legacy-1");
     expect(reject).not.toHaveBeenCalled();
     expect(panel.resultMessage).toBe("Confirmed pending write legacy-1");
-    expect(panel.bundles).toHaveLength(1);
+    expect(panel.items).toHaveLength(1);
     expect(panel.isFinished).toBe(false);
   });
 
@@ -731,12 +857,7 @@ describe("PendingPanel proposal bundles", () => {
       vi.useRealTimers();
     }
     let fail = true;
-    const entry: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
+    const entry = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
     const failing = makeBundlePanel([entry], {
       refresh: vi.fn(async () => {
         if (fail) throw new Error("disk offline");
@@ -746,15 +867,7 @@ describe("PendingPanel proposal bundles", () => {
     let text = failing.panel.render(120).join("\n");
     expect(text).toContain("Refresh failed: disk offline");
     fail = false;
-    failing.setEntries([
-      entry,
-      {
-        id: "bundle-b",
-        bundle: makeBundle("bundle-b"),
-        state: "pending",
-        revision: "r2",
-      },
-    ]);
+    failing.setEntries([entry, bundleItem(makeBundle("bundle-b"), "pending", { revision: "r2" })]);
     await failing.panel.refresh();
     text = failing.panel.render(120).join("\n");
     expect(text).not.toContain("Refresh failed");
@@ -762,18 +875,8 @@ describe("PendingPanel proposal bundles", () => {
   });
 
   it("handles mouse selection, double-click expansion and wheel scrolling", () => {
-    const first: PendingBundleEntry = {
-      id: "bundle-a",
-      bundle: makeBundle("bundle-a"),
-      state: "pending",
-      revision: "r1",
-    };
-    const second: PendingBundleEntry = {
-      id: "bundle-b",
-      bundle: makeBundle("bundle-b"),
-      state: "pending",
-      revision: "r2",
-    };
+    const first = bundleItem(makeBundle("bundle-a"), "pending", { revision: "r1" });
+    const second = bundleItem(makeBundle("bundle-b"), "pending", { revision: "r2" });
     const { panel } = makeBundlePanel([first, second], { visibleRows: 40 });
     let lines = panel.render(120);
     const secondLine = lines.findIndex((line) => line.includes("bundle-b"));

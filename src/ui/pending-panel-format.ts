@@ -10,67 +10,18 @@ import {
   truncateToWidth,
   visibleWidth,
 } from "@earendil-works/pi-tui";
-import type { PendingWrite } from "../pending.js";
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
+import type { PendingReviewItem, PendingReviewOperation } from "../pending-review.js";
 
 export type PaintColor = "accent";
 export type Paint = (color: PaintColor, text: string) => string;
 export type Bold = (text: string) => string;
 
-export interface CardOperation {
-  readonly action: string;
-  readonly target: string;
-  readonly scope: string;
-  readonly name: string;
-  readonly domain?: string;
-  readonly category?: string;
-  readonly description?: string;
-  readonly content?: string;
-  readonly reason?: string;
-  readonly baseline: string;
-  readonly diffSummary: string;
-  readonly added: number;
-  readonly removed: number;
-}
+export type CardOperation = PendingReviewOperation;
 
-export type CardSource =
-  | {
-      readonly type: "bundle";
-      readonly entry: import("../pending-bundles.js").PendingBundleEntry;
-    }
-  | {
-      readonly type: "review";
-      readonly item: import("../review-store.js").ReviewItem;
-      readonly entry?: import("../pending-bundles.js").PendingBundleEntry;
-      readonly legacy?: PendingWrite;
-    }
-  | { readonly type: "legacy"; readonly item: PendingWrite };
-
-export interface Card {
+export interface Card extends PendingReviewItem {
+  /** Panel-internal stable row key. */
   readonly key: string;
-  readonly id: string;
-  readonly kind: "bundle" | "single";
-  readonly source: CardSource;
-  readonly title: string;
-  readonly summary: string;
-  readonly state: PendingBundleState;
-  readonly stateDetail?: string;
-  readonly revision?: string;
-  readonly operations: readonly CardOperation[];
-  readonly domains: readonly string[];
-  readonly reason?: string;
-  readonly evidence?: {
-    readonly recordIds: readonly string[];
-    readonly note?: string;
-  };
-  readonly risks: readonly string[];
-  readonly quarantine?: string;
-  readonly decision?: import("../review-store.js").ReviewDecision;
-  readonly sourceLabel: string;
-  readonly sourceMeta?: string;
-  readonly createdAt?: string;
-  readonly updatedAt?: string;
-  readonly unreadable?: boolean;
 }
 
 export interface CardDisplay {
@@ -131,7 +82,7 @@ export function clipCell(text: string, width: number): string {
 }
 
 /** Sanitize every untrusted display field of a card before rendering. */
-export function sanitizeCard(card: Card): Card {
+export function sanitizeCard(card: PendingReviewItem): PendingReviewItem {
   const operations = card.operations.map((operation) => ({
     ...operation,
     action: oneLine(operation.action),
@@ -228,7 +179,6 @@ export function formatAge(createdAt: string | undefined, nowMs: number): string 
 export interface HeaderSummaryInput {
   readonly cards: readonly Card[];
   readonly displayState: (card: Card) => PendingBundleState;
-  readonly legacyItems?: readonly PendingWrite[];
   readonly checkedCount: number;
   readonly meta?: PendingMeta;
 }
@@ -240,12 +190,11 @@ export interface HeaderSummaryInput {
  */
 export function buildHeaderSegments(input: HeaderSummaryInput): string[] {
   const { cards } = input;
-  const onlyLegacy =
-    cards.length > 0 &&
-    cards.every((card) => card.kind === "single" && card.source.type === "legacy");
-  const hasBundle = cards.some((card) => card.kind === "bundle");
+  const onlyPendingWrites =
+    cards.length > 0 && cards.every((card) => card.kind === "pending-write");
+  const hasBundle = cards.some((card) => card.shape === "bundle");
   const segments: string[] = [];
-  segments.push(!hasBundle && onlyLegacy ? "Pending writes" : "Pending review");
+  segments.push(!hasBundle && onlyPendingWrites ? "Pending writes" : "Pending review");
 
   const stateCounts = new Map<PendingBundleState, number>();
   for (const card of cards) {
@@ -258,8 +207,8 @@ export function buildHeaderSegments(input: HeaderSummaryInput): string[] {
     const count = stateCounts.get(state);
     if (count !== undefined && count > 0) segments.push(`${count} ${state}`);
   }
-  const bundleCount = cards.filter((card) => card.kind === "bundle").length;
-  const singleCount = cards.filter((card) => card.kind === "single").length;
+  const bundleCount = cards.filter((card) => card.shape === "bundle").length;
+  const singleCount = cards.filter((card) => card.shape === "single").length;
   if (bundleCount > 0) {
     segments.push(`${bundleCount} ${bundleCount === 1 ? "bundle" : "bundles"}`);
   }
@@ -309,7 +258,7 @@ export function buildMetaLine(meta: PendingMeta | undefined): string | undefined
 export function buildListRow(card: Card, display: CardDisplay, options: ListRowOptions): string[] {
   const { width, focused, paint, bold } = options;
   const cursor = focused ? paint("accent", "❯") : " ";
-  const mark = card.kind === "single" && options.checked ? ` ${paint("accent", "✓")}` : "";
+  const mark = card.shape === "single" && options.checked ? ` ${paint("accent", "✓")}` : "";
   const badge = paint("accent", `[${display.state}]`);
   const titleText = focused ? bold(paint("accent", card.title)) : card.title;
   const line1 = clipCell(`${cursor}${mark} ${badge} ${titleText}`, width);

@@ -9,10 +9,18 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it, vi } from "vitest";
-import type { ProposalBundle } from "../../src/bundle-store.js";
-import type { PendingWrite } from "../../src/pending.js";
-import type { PendingBundleEntry } from "../../src/pending-bundles.js";
-import type { RejectionInput, ReviewItem } from "../../src/review-store.js";
+import type { BundleOperation, ProposalBundle } from "../../src/bundle-store.js";
+import type {
+  PendingReview,
+  PendingReviewItem,
+  PendingReviewOperation,
+} from "../../src/pending-review.js";
+import type { RejectionInput } from "../../src/review-store.js";
+import {
+  reviewOperationDomain,
+  reviewOperationFromBundle,
+  reviewOperationTarget,
+} from "../../src/review-store.js";
 import {
   PendingPanel,
   type PendingPanelKeybindings,
@@ -50,19 +58,40 @@ function makeTheme(colors: Array<{ color: string; text: string }>, bolded: strin
   } as unknown as Theme;
 }
 
-function makeLegacy(id: string): PendingWrite {
+function makeLegacy(id: string): PendingReviewItem {
+  const description = `upsert global (preference): ${id}`;
   return {
     id,
+    kind: "pending-write",
+    shape: "single",
+    title: description,
+    summary: description,
+    state: "pending",
+    revision: "2026-12-17T00:00:00.000Z",
+    operations: [
+      {
+        action: "upsert",
+        target: `global:${id}`,
+        scope: "global",
+        name: id,
+        domain: "global",
+        description,
+        baseline: "unknown",
+        diffSummary: "pending write",
+        added: 0,
+        removed: 0,
+      },
+    ],
+    domains: ["global"],
+    evidence: { recordIds: [], note: "dream brief" },
+    risks: [],
+    sourceLabel: "local dream model proposal-only",
     origin: "local",
-    scope: "global",
-    operation: "upsert",
-    description: `upsert global (preference): ${id}`,
-    createdAt: "2026-12-17T00:00:00.000Z",
     source: "dream",
-    evidence: "dream brief",
     provenance: "model",
     proposalOnly: true,
-    execute: async () => ({ content: [{ type: "text", text: "saved" }], details: { ok: true } }),
+    createdAt: "2026-12-17T00:00:00.000Z",
+    unreadable: false,
   };
 }
 
@@ -102,47 +131,115 @@ function makeBundle(overrides: Partial<ProposalBundle> = {}): ProposalBundle {
   };
 }
 
-function makeEntry(
-  bundle: ProposalBundle,
-  state: PendingBundleEntry["state"] = "pending",
-): PendingBundleEntry {
+function operationFromBundle(operation: BundleOperation): PendingReviewOperation {
+  const review = reviewOperationFromBundle(operation);
+  const action = review.action;
   return {
-    id: bundle.id,
-    bundle,
-    state,
-    revision: `${bundle.updatedAt}:${bundle.status}`,
+    action,
+    target: reviewOperationTarget(review),
+    scope: reviewOperationDomain(review),
+    name: review.name,
+    ...(review.domain === undefined ? {} : { domain: review.domain }),
+    ...(review.category === undefined ? {} : { category: review.category }),
+    ...(action === "delete" ? {} : { description: review.description ?? "" }),
+    ...(action === "upsert" ? { content: review.content ?? "" } : {}),
+    ...(review.reason === undefined ? {} : { reason: review.reason }),
+    baseline: review.baseline,
+    diffSummary: `+${review.diff.added} / -${review.diff.removed}`,
+    added: review.diff.added,
+    removed: review.diff.removed,
   };
 }
 
-function makePanel(options: Partial<PendingPanelOptions> = {}): {
+function domainsOf(operations: readonly PendingReviewOperation[]): string[] {
+  const seen = new Set<string>();
+  const domains: string[] = [];
+  for (const operation of operations) {
+    const domain = operation.domain;
+    if (domain === undefined || domain === "" || seen.has(domain)) continue;
+    seen.add(domain);
+    domains.push(domain);
+  }
+  return domains;
+}
+
+function makeEntry(
+  bundle: ProposalBundle,
+  state: PendingReviewItem["state"] = "pending",
+): PendingReviewItem {
+  const operations = bundle.operations.map(operationFromBundle);
+  return {
+    id: bundle.id,
+    kind: "bundle",
+    shape: "bundle",
+    title: bundle.summary,
+    summary: bundle.summary,
+    state,
+    revision: `${bundle.updatedAt}:${bundle.status}`,
+    operations,
+    domains: domainsOf(operations),
+    ...(bundle.reason === undefined ? {} : { reason: bundle.reason }),
+    ...(bundle.evidence === undefined
+      ? {}
+      : {
+          evidence: {
+            recordIds: [...(bundle.evidence.recordIds ?? [])],
+            ...(bundle.evidence.note === undefined ? {} : { note: bundle.evidence.note }),
+          },
+        }),
+    risks: state === "quarantine" ? ["quarantine"] : state === "stale" ? ["stale"] : [],
+    sourceLabel: bundle.source,
+    source: bundle.source,
+    createdAt: bundle.createdAt,
+    updatedAt: bundle.updatedAt,
+  };
+}
+
+type Controls = Partial<Omit<PendingPanelOptions, "pendingReview">> & {
+  items?: readonly PendingReviewItem[];
+  confirm?: PendingReview["confirm"];
+  reject?: PendingReview["reject"];
+};
+
+function makePanel(options: Controls = {}): {
   panel: PendingPanel;
   colors: Array<{ color: string; text: string }>;
   bolded: string[];
-  confirmBundle: ReturnType<typeof vi.fn>;
-  rejectBundle: ReturnType<typeof vi.fn>;
+  confirm: ReturnType<typeof vi.fn>;
   reject: ReturnType<typeof vi.fn>;
 } {
   const colors: Array<{ color: string; text: string }> = [];
   const bolded: string[] = [];
-  const confirmBundle = vi.fn(async () => ({ ok: true, message: "confirmed" }));
-  const rejectBundle = vi.fn(async (_entry: PendingBundleEntry, _rejection?: RejectionInput) => ({
-    ok: true,
-    message: "rejected",
-  }));
-  const reject = vi.fn((_item: PendingWrite, _rejection?: RejectionInput) => ({
-    ok: true,
-    message: "rejected",
-  }));
+  const items = options.items ?? [];
+  const confirm = vi.fn(
+    options.confirm ??
+      (async (_id: string) => ({
+        ok: true,
+        message: "confirmed",
+      })),
+  );
+  const reject = vi.fn(
+    options.reject ??
+      (async (_id: string, _rejection?: RejectionInput) => ({
+        ok: true,
+        message: "rejected",
+      })),
+  );
+  const pendingReview: PendingReview = {
+    reconcile: async () => {},
+    refresh: async () => {},
+    listItems: (kind) =>
+      kind === "pending-write" ? items.filter((item) => item.kind === "pending-write") : items,
+    meta: () => undefined,
+    summary: () => ({ total: items.length, shared: 0, local: items.length }),
+    confirm,
+    reject,
+  };
   const panel = new PendingPanel({
     theme: makeTheme(colors, bolded),
     keybindings,
     includeHistory: true,
-    getItems: () => [],
-    getBundles: () => [],
-    confirm: vi.fn(async () => ({ ok: true, message: "confirmed" })),
-    reject,
-    confirmBundle,
-    rejectBundle,
+    pendingReview,
     refresh: vi.fn(async () => {}),
     onChanged: vi.fn(async () => {}),
     done: vi.fn(),
@@ -150,13 +247,13 @@ function makePanel(options: Partial<PendingPanelOptions> = {}): {
     now: () => Date.parse("2026-12-17T00:05:00.000Z"),
     ...options,
   });
-  return { panel, colors, bolded, confirmBundle, rejectBundle, reject };
+  return { panel, colors, bolded, confirm, reject };
 }
 
 describe("PendingPanel card workbench", () => {
   it("renders legacy single items as compact cards and opens wrapped detail on confirm", () => {
     const { panel, colors, bolded } = makePanel({
-      getItems: () => [makeLegacy("legacy-1")],
+      items: [makeLegacy("legacy-1")],
     });
     const lines = panel.render(80);
     const text = lines.join("\n");
@@ -192,13 +289,12 @@ describe("PendingPanel card workbench", () => {
     expect(detail).toContain("baseline unknown");
     expect(detail).toContain("Esc back");
     expect(detail).not.toContain("Space mark");
-    expect(detail).not.toContain("Space mark");
     for (const line of panel.render(80)) expect(visibleWidth(line)).toBeLessThanOrEqual(80);
   });
 
   it("renders a two-operation bundle compactly, lists each operation in detail, and confirms only the whole bundle", async () => {
     const bundle = makeBundle();
-    const { panel, confirmBundle } = makePanel({ getBundles: () => [makeEntry(bundle)] });
+    const { panel, confirm } = makePanel({ items: [makeEntry(bundle)] });
     const collapsedLines = panel.render(120);
     const collapsed = collapsedLines.join("\n");
     expect(collapsed).toContain("Pending review");
@@ -246,8 +342,8 @@ describe("PendingPanel card workbench", () => {
     expect(panel.cursor).toBe(0);
     panel.handleInput("y");
     await flush();
-    expect(confirmBundle).toHaveBeenCalledTimes(1);
-    expect(confirmBundle.mock.calls[0]?.[0].id).toBe("bundle-two");
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]?.[0]).toBe("bundle-two");
   });
 
   it("keeps a move bundle's delete and upsert operations visible in list and detail", () => {
@@ -274,7 +370,7 @@ describe("PendingPanel card workbench", () => {
         },
       ],
     });
-    const { panel, colors } = makePanel({ getBundles: () => [makeEntry(bundle)] });
+    const { panel, colors } = makePanel({ items: [makeEntry(bundle)] });
     const list = panel.render(120).join("\n");
     expect(list).toContain("[global] delete rule-a (+1)");
     expect(colors).toContainEqual({ color: "accent", text: "delete" });
@@ -307,7 +403,7 @@ describe("PendingPanel card workbench", () => {
         },
       ],
     });
-    const { panel, colors, bolded } = makePanel({ getBundles: () => [makeEntry(bundle)] });
+    const { panel, colors, bolded } = makePanel({ items: [makeEntry(bundle)] });
     const list = panel.render(120).join("\n");
     expect(list).toContain("[pi-plugin] upsert domain-rule · convention");
     expect(bolded).toContain("upsert");
@@ -323,7 +419,7 @@ describe("PendingPanel card workbench", () => {
   it("degrades cleanly at 60, 80 and 120 columns and keeps dual text+color encoding", () => {
     const bundle = makeBundle();
     const { panel, colors } = makePanel({
-      getBundles: () => [makeEntry(bundle, "quarantine")],
+      items: [makeEntry(bundle, "quarantine")],
     });
     for (const width of [60, 80, 120]) {
       for (const line of panel.render(width)) {
@@ -367,7 +463,7 @@ describe("PendingPanel card workbench", () => {
         },
       ],
     });
-    const { panel } = makePanel({ getBundles: () => [makeEntry(bundle)] });
+    const { panel } = makePanel({ items: [makeEntry(bundle)] });
     const list = panel.render(100).join("\n");
     expect(list).not.toContain("\u001b");
     expect(list).not.toContain("\u0007");
@@ -387,19 +483,19 @@ describe("PendingPanel card workbench", () => {
   });
 
   it("renders review decision details and operation range counts", async () => {
-    const item: ReviewItem = {
-      schema: 2,
+    const item: PendingReviewItem = {
       id: "review-1",
-      projectKey: "project-a",
-      kind: "bundle",
-      revision: "r1",
-      signature: "sig-1",
+      kind: "review-item",
+      shape: "bundle",
       title: "Decided bundle",
       summary: "summary text",
-      source: { kind: "dream", model: "model-x", provider: "openai", runId: "run-7" },
+      state: "rejected",
+      revision: "r1",
+      sourceLabel: "dream",
+      sourceMeta: "model-x openai run-7",
+      source: "dream",
       createdAt: "2026-12-17T00:00:00.000Z",
       updatedAt: "2026-12-17T00:00:00.000Z",
-      status: "rejected",
       decision: {
         outcome: "rejected",
         code: "not-worth",
@@ -410,16 +506,21 @@ describe("PendingPanel card workbench", () => {
       operations: [
         {
           action: "upsert",
+          target: "global:rule-1",
           scope: "global",
           name: "rule-1",
           description: "desc",
           content: "body",
           baseline: "absent",
-          diff: { added: 1, removed: 0, summary: "new content" },
+          diffSummary: "+1 / -0",
+          added: 1,
+          removed: 0,
         },
       ],
+      domains: ["global"],
+      risks: [],
     };
-    const { panel } = makePanel({ getReviewItems: () => [item] });
+    const { panel } = makePanel({ items: [item] });
     const list = panel.render(120).join("\n");
     expect(list).toContain("[rejected] Decided bundle");
     expect(list).toContain("dream · 5m");
@@ -443,7 +544,7 @@ describe("PendingPanel card workbench", () => {
 
   it("persists an optional rejection code and note through the picker", async () => {
     const legacy = makeLegacy("legacy-1");
-    const { panel, reject } = makePanel({ getItems: () => [legacy] });
+    const { panel, reject } = makePanel({ items: [legacy] });
     panel.handleInput("r");
     const picker = panel.render(120).join("\n");
     expect(picker).toContain("Reject reason (optional)");
@@ -459,24 +560,24 @@ describe("PendingPanel card workbench", () => {
     panel.handleInput("\r");
     await flush();
     expect(reject).toHaveBeenCalledTimes(1);
-    expect(reject.mock.calls[0]?.[0].id).toBe("legacy-1");
+    expect(reject.mock.calls[0]?.[0]).toBe("legacy-1");
     expect(reject.mock.calls[0]?.[1]).toEqual({ code: "not-worth", note: "not useful" });
   });
 
   it("lets the user reject without a reason and cancels the picker with Esc", async () => {
     const bundle = makeBundle();
-    const { panel, rejectBundle } = makePanel({
-      getBundles: () => [makeEntry(bundle)],
+    const { panel, reject } = makePanel({
+      items: [makeEntry(bundle)],
     });
     panel.handleInput("r");
     panel.handleInput("\x1b");
     await flush();
-    expect(rejectBundle).not.toHaveBeenCalled();
+    expect(reject).not.toHaveBeenCalled();
     expect(panel.render(120).join("\n")).not.toContain("Reject reason (optional)");
     panel.handleInput("r");
     panel.handleInput("0");
     await flush();
-    expect(rejectBundle).toHaveBeenCalledTimes(1);
-    expect(rejectBundle.mock.calls[0]?.[1]).toBeUndefined();
+    expect(reject).toHaveBeenCalledTimes(1);
+    expect(reject.mock.calls[0]?.[1]).toBeUndefined();
   });
 });

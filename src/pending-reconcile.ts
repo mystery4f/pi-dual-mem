@@ -9,11 +9,27 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { ChangeLog } from "./changes.js";
 import type { DualMemConfig } from "./config.js";
 import type { DomainStores } from "./domain-stores.js";
-import { executeProvisionalCandidate } from "./dream.js";
-import { type PendingWrite, PendingWriteStaleError } from "./pending.js";
+import { type PendingToolResult, type PendingWrite, PendingWriteStaleError } from "./pending.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { ProvisionalCandidate, ProvisionalStore } from "./provisional-store.js";
 import type { UsageStore } from "./usage.js";
+
+export interface ProvisionalCandidateExecutionOptions {
+  readonly ctx: ExtensionContext;
+  readonly config: DualMemConfig;
+  readonly domainStores: DomainStores;
+  readonly changeLog?: ChangeLog;
+  readonly provenance?: ProvenanceStore;
+  readonly usage?: UsageStore;
+  readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
+}
+
+export type ProvisionalCandidateExecutor = (
+  projectKey: string,
+  candidateId: string,
+  options: ProvisionalCandidateExecutionOptions,
+  provisionalStore: ProvisionalStore,
+) => Promise<PendingToolResult>;
 
 export interface SharedPendingDeps {
   readonly ctx: ExtensionContext;
@@ -24,6 +40,7 @@ export interface SharedPendingDeps {
   readonly usage?: UsageStore;
   readonly onChanged?: (ctx: ExtensionContext) => Promise<void>;
   readonly provisionalStore: ProvisionalStore;
+  readonly executeProvisionalCandidate: ProvisionalCandidateExecutor;
 }
 
 function candidateLocationLabel(candidate: ProvisionalCandidate): string {
@@ -55,7 +72,7 @@ export function createSharedPendingWrite(
     provenance: "model",
     proposalOnly: true,
     execute: () =>
-      executeProvisionalCandidate(
+      deps.executeProvisionalCandidate(
         candidate.projectKey,
         candidate.id,
         {

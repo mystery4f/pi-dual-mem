@@ -24,6 +24,7 @@ import { type DebugModule, debugLogger } from "./debug.js";
 import { DomainLayout } from "./domain-store.js";
 import { DomainStores } from "./domain-stores.js";
 import type { DreamJournalEntry, DreamProgress, DreamRunRuntime } from "./dream.js";
+import { executeProvisionalCandidate } from "./dream.js";
 import { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
 import { DREAM_COORDINATOR_TTL_MS, DreamCoordinatorStore } from "./dream-coordinator.js";
 import type { openDurableDreamRuntime } from "./dream-durable.js";
@@ -42,8 +43,8 @@ import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./
 import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
-import { PendingWrites, pendingCounts, reconcileSharedPending } from "./pending.js";
-import { createSharedPendingWrite } from "./pending-reconcile.js";
+import { PendingWrites } from "./pending.js";
+import { PendingReviewService } from "./pending-review.js";
 import { ProvenanceStore } from "./provenance.js";
 import { ProvisionalStore } from "./provisional-store.js";
 import { QuarantineStore } from "./quarantine.js";
@@ -53,7 +54,6 @@ import {
   RECALL_QUERY_MAX_CHARS,
   type RecallBuildResult,
 } from "./recall.js";
-import { readPendingSummary } from "./recall-pending.js";
 import { ReviewStore } from "./review-store.js";
 import { readSessionDomains, resolveActiveDomains } from "./session-domains.js";
 import { createSharedDreamState } from "./shared-dream-state.js";
@@ -444,46 +444,36 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     progressExpanded = false;
     renderPanel(ctx);
   };
-  const reconcilePending = async (
-    ctx: ExtensionContext,
-  ): Promise<{ ok: boolean; projectKey?: string }> => {
-    const activeConfig = ensureConfig();
-    const captureProject = await resolveCaptureProject(ctx.cwd, {
-      projectKey: activeConfig.projectKey,
-      aliases: activeConfig.projectAliases,
-    }).catch(() => undefined);
-    if (captureProject === undefined) return { ok: false };
-    sharedState.selectProject(captureProject.projectKey);
-    const ok = await reconcileSharedPending(
-      provisionalStore,
-      captureProject.projectKey,
-      pendingWrites,
-      (candidate) =>
-        createSharedPendingWrite(candidate, {
-          ctx,
-          getConfig: ensureConfig,
-          domainStores,
-          changeLog,
-          provenance,
-          usage,
-          onChanged: refreshStatus,
-          provisionalStore,
-        }),
-    ).catch(() => false);
-    const counts = pendingCounts(pendingWrites.list());
-    await debugLog("session", "pending_reconcile", ctx, {
-      ok,
-      shared: counts.shared,
-      local: counts.local,
-    });
-    return { ok, projectKey: captureProject.projectKey };
-  };
+  const pendingReview = new PendingReviewService({
+    pendingWrites,
+    provisionalStore,
+    bundleStore,
+    reviewStore,
+    quarantine,
+    domainStores,
+    changeLog,
+    provenance,
+    usage,
+    snapshots,
+    getConfig: () => ensureConfig(),
+    userConfigPath: userConfigPath(agentDir),
+    executeProvisionalCandidate,
+    onChanged: (ctx) => refreshStatus(ctx),
+    onProjectSelected: (projectKey) => sharedState.selectProject(projectKey),
+    onReconciled: async (ctx, outcome) => {
+      await debugLog("session", "pending_reconcile", ctx, {
+        ok: outcome.ok,
+        shared: outcome.shared,
+        local: outcome.local,
+      });
+    },
+  });
   const refreshStatus = async (ctx: ExtensionContext): Promise<void> => {
     const activeConfig = ensureConfig();
-    const reconciled = await reconcilePending(ctx).catch(() => undefined);
+    await pendingReview.reconcile(ctx).catch(() => undefined);
     await sharedState.load();
     const capture = await readCaptureStatus(ctx).catch(() => undefined);
-    const summary = await readPendingSummary(activeConfig, reconciled?.projectKey, pendingWrites);
+    const summary = pendingReview.summary();
     const status = await buildStatus(
       domainStores,
       ctx,
@@ -1043,9 +1033,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       configureStores(next);
       return next;
     },
-    reconcilePending: async (ctx) => {
-      await reconcilePending(ctx);
-    },
+    pendingReview,
     onChanged: refreshStatus,
     ensureConfig,
     userConfigPath: userConfigPath(agentDir),
