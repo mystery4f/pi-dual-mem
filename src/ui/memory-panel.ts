@@ -11,7 +11,6 @@ import {
   type Component,
   type TuiMouseEvent,
   type TuiMouseEventResult,
-  truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
@@ -21,7 +20,15 @@ import { type EntryRecord, indexDetail } from "../entry-file.js";
 import { formatDate } from "../format-date.js";
 import type { ProvenanceLevel } from "../provenance.js";
 import { provenanceLabel } from "../provenance.js";
-import { clipCell, oneLine, sanitizeDisplayText } from "./pending-panel-format.js";
+import {
+  assembleSections,
+  clampToTerminal,
+  clipWidth,
+  contentBudget,
+  type LineBlock,
+  padToWidth,
+} from "./layout.js";
+import { oneLine, sanitizeDisplayText } from "./pending-panel-format.js";
 
 export interface MemoryPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -103,6 +110,356 @@ function utcDate(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   const formatted = formatDate(value);
   return formatted === undefined ? undefined : `${formatted} UTC`;
+}
+
+type MemoryPaint = (color: MemoryPaintColor, text: string) => string;
+type MemoryBold = (text: string) => string;
+
+function memoryTopBorder(titleStyled: string, position: string | undefined, width: number): string {
+  const posPart = position === undefined ? "" : ` ${position}`;
+  const maxTitle = Math.max(1, width - 6 - (posPart === "" ? 0 : visibleWidth(posPart)));
+  const fitted = clipWidth(titleStyled, maxTitle);
+  const filler = Math.max(
+    1,
+    width - 5 - visibleWidth(fitted) - (posPart === "" ? 0 : visibleWidth(posPart)),
+  );
+  return `╭─ ${fitted}${posPart} ${"─".repeat(filler)}╮`;
+}
+
+function memoryBottomBorder(width: number): string {
+  return `╰${"─".repeat(Math.max(2, width - 2))}╯`;
+}
+
+function memoryBodyRow(content: string, width: number): string {
+  const cellWidth = Math.max(1, width - 4);
+  const cell = clipWidth(content, cellWidth);
+  return `│ ${padToWidth(cell, cellWidth)} │`;
+}
+
+function buildMemoryListHeader(args: {
+  readonly rowCount: number;
+  readonly position: string | undefined;
+  readonly safeWidth: number;
+  readonly paint: MemoryPaint;
+}): LineBlock {
+  const titleText = `Memory · ${args.rowCount} ${args.rowCount === 1 ? "entry" : "entries"}`;
+  const titleStyled = clipWidth(args.paint("accent", titleText), Math.max(1, args.safeWidth - 6));
+  return [memoryTopBorder(titleStyled, args.position, args.safeWidth)];
+}
+
+function buildMemoryDetailHeader(args: {
+  readonly row: Row;
+  readonly position: string | undefined;
+  readonly safeWidth: number;
+  readonly paint: MemoryPaint;
+}): LineBlock {
+  const titleText = `Memory · ${oneLine(args.row.entry.name)}`;
+  const titleStyled = clipWidth(args.paint("accent", titleText), Math.max(1, args.safeWidth - 6));
+  return [memoryTopBorder(titleStyled, args.position, args.safeWidth)];
+}
+
+function buildMemoryListDisplayLines(args: {
+  readonly entryTotal: number;
+  readonly width: number;
+  readonly libraries: readonly MemoryPanelLibrary[];
+  readonly paint: MemoryPaint;
+  readonly bold: MemoryBold;
+}): DisplayLine[] {
+  const { entryTotal, width, libraries, paint, bold } = args;
+  const lines: DisplayLine[] = [];
+  if (entryTotal === 0) lines.push({ text: clipWidth("No memories.", width) });
+  let entryIndex = 0;
+  for (const library of libraries) {
+    const failed = library.error !== undefined;
+    const count = failed ? 0 : library.entries.length;
+    const parts = [`${count} ${count === 1 ? "entry" : "entries"}`];
+    const invalid = library.invalid ?? 0;
+    if (invalid > 0) parts.push(`${invalid} invalid`);
+    if (failed) parts.push("unavailable");
+    const header = `${oneLine(library.label)} (${parts.join(" · ")})`;
+    lines.push({ text: clipWidth(bold(paint("accent", header)), width) });
+    if (failed) continue;
+    for (const entry of library.entries) {
+      lines.push({
+        row: { key: rowKeyFor(library.location, entry.name), library, entry },
+        entryIndex,
+      });
+      entryIndex += 1;
+    }
+  }
+  return lines;
+}
+
+function buildMemoryRow(args: {
+  readonly row: Row;
+  readonly focused: boolean;
+  readonly width: number;
+  readonly paint: MemoryPaint;
+  readonly bold: MemoryBold;
+  readonly descriptionLimit: number;
+}): string {
+  const { row, focused, width, paint, bold, descriptionLimit } = args;
+  const cursor = focused ? paint("accent", "❯") : " ";
+  const badge = paint("accent", `[${oneLine(row.library.location)}]`);
+  const category = oneLine(row.entry.type);
+  const detail = oneLine(
+    indexDetail(
+      {
+        name: oneLine(row.entry.name),
+        ...(row.entry.description === undefined
+          ? {}
+          : { description: oneLine(row.entry.description) }),
+        body: oneLine(row.entry.body),
+      },
+      descriptionLimit,
+    ),
+  );
+  const detailStyled = focused ? bold(paint("accent", detail)) : detail;
+  return clipWidth(`${cursor} ${badge} ${category} · ${detailStyled}`, width);
+}
+
+interface MemoryListWindow {
+  readonly start: number;
+  readonly end: number;
+  readonly windowed: boolean;
+  readonly visibleCount: number;
+}
+
+function resolveMemoryListWindow(args: {
+  readonly displayLines: readonly DisplayLine[];
+  readonly selectedIndex: number;
+  readonly scrollStart: number;
+  readonly budget: number;
+}): MemoryListWindow {
+  const { displayLines, selectedIndex, scrollStart, budget } = args;
+  const total = displayLines.length;
+  const windowed = total > budget;
+  const windowSize = windowed ? Math.max(1, budget - 2) : total;
+  const selectedDisplayIndex =
+    selectedIndex >= 0 ? displayLines.findIndex((line) => line.entryIndex === selectedIndex) : -1;
+  let start = 0;
+  if (total > 0) {
+    const maxStart = Math.max(0, total - windowSize);
+    start = Math.max(0, Math.min(scrollStart, maxStart));
+    if (selectedDisplayIndex >= 0) {
+      if (selectedDisplayIndex < start) start = selectedDisplayIndex;
+      else if (selectedDisplayIndex >= start + windowSize) {
+        start = selectedDisplayIndex - windowSize + 1;
+      }
+    }
+    start = Math.max(0, Math.min(start, maxStart));
+  }
+  const end = Math.min(total, start + windowSize);
+  let visibleEntries = 0;
+  for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
+    if (displayLines[lineIndex]?.row !== undefined) visibleEntries += 1;
+  }
+  return { start, end, windowed, visibleCount: Math.max(1, visibleEntries) };
+}
+
+interface MemoryListBodyState {
+  readonly displayLines: readonly DisplayLine[];
+  readonly start: number;
+  readonly end: number;
+  readonly windowed: boolean;
+  readonly selectedIndex: number;
+  readonly safeWidth: number;
+  readonly contentWidth: number;
+  readonly paint: MemoryPaint;
+  readonly bold: MemoryBold;
+  readonly descriptionLimit: number;
+  readonly lineOffset: number;
+}
+
+function buildMemoryListBody(state: MemoryListBodyState): {
+  readonly lines: LineBlock;
+  readonly targets: readonly RenderTarget[];
+} {
+  const { displayLines, start, end, windowed, selectedIndex, safeWidth, lineOffset } = state;
+  const lines: string[] = [];
+  const targets: RenderTarget[] = [];
+  const hasAbove = windowed && start > 0;
+  const hasBelow = windowed && end < displayLines.length;
+  if (hasAbove) lines.push(memoryBodyRow(`↑ ${start} more above`, safeWidth));
+  for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
+    const displayLine = displayLines[lineIndex];
+    if (displayLine === undefined) continue;
+    if (displayLine.row !== undefined) {
+      targets.push({ line: lineOffset + lines.length, rowKey: displayLine.row.key });
+      const focused = displayLine.entryIndex === selectedIndex;
+      lines.push(
+        memoryBodyRow(
+          buildMemoryRow({
+            row: displayLine.row,
+            focused,
+            width: state.contentWidth,
+            paint: state.paint,
+            bold: state.bold,
+            descriptionLimit: state.descriptionLimit,
+          }),
+          safeWidth,
+        ),
+      );
+    } else {
+      lines.push(memoryBodyRow(displayLine.text ?? "", safeWidth));
+    }
+  }
+  if (hasBelow) lines.push(memoryBodyRow(`↓ ${displayLines.length - end} more below`, safeWidth));
+  return { lines, targets };
+}
+
+interface MemoryDetailBodyState {
+  readonly detailLines: readonly string[];
+  readonly start: number;
+  readonly end: number;
+  readonly windowed: boolean;
+  readonly total: number;
+  readonly safeWidth: number;
+}
+
+function buildMemoryDetailBody(state: MemoryDetailBodyState): LineBlock {
+  const { detailLines, start, end, windowed, total, safeWidth } = state;
+  const lines: string[] = [];
+  if (windowed && start > 0) lines.push(memoryBodyRow(`↑ ${start} lines above`, safeWidth));
+  for (let index = start; index < end; index += 1) {
+    lines.push(memoryBodyRow(detailLines[index] ?? "", safeWidth));
+  }
+  if (windowed && end < total) {
+    lines.push(memoryBodyRow(`↓ ${total - end} lines below`, safeWidth));
+  }
+  return lines;
+}
+
+interface MemoryStatusState {
+  readonly libraries: readonly MemoryPanelLibrary[];
+  readonly refreshError: string | undefined;
+  readonly busy: boolean;
+  readonly confirming: Row | undefined;
+  readonly result: string | undefined;
+  readonly contentWidth: number;
+  readonly paint: MemoryPaint;
+}
+
+function buildMemoryStatusLines(state: MemoryStatusState): string[] {
+  const { libraries, refreshError, busy, confirming, result, contentWidth, paint } = state;
+  const lines: string[] = [];
+  const pushWrapped = (text: string): void => {
+    const safe = sanitizeDisplayText(text);
+    for (const raw of safe.split("\n")) {
+      if (raw === "") {
+        lines.push("");
+        continue;
+      }
+      for (const part of wrapTextWithAnsi(raw, contentWidth)) lines.push(part);
+    }
+  };
+  for (const library of libraries) {
+    if (library.error !== undefined && library.error !== "") {
+      pushWrapped(`${oneLine(library.label)} unavailable: ${library.error}`);
+    }
+  }
+  if (refreshError !== undefined && refreshError !== "") {
+    pushWrapped(refreshError);
+  }
+  if (busy) pushWrapped("Working…");
+  if (confirming !== undefined) {
+    const text = `Delete "${oneLine(confirming.entry.name)}" from ${oneLine(confirming.library.label)}? Press y to confirm; any other key cancels.`;
+    for (const part of wrapTextWithAnsi(paint("warning", text), contentWidth)) {
+      lines.push(part);
+    }
+  }
+  if (result !== undefined) pushWrapped(`Result: ${result}`);
+  return lines;
+}
+
+function buildMemoryListHintLines(args: {
+  readonly contentWidth: number;
+  readonly safeWidth: number;
+  readonly hasRows: boolean;
+  readonly confirmDeleteKey: string | undefined;
+}): string[] {
+  const { contentWidth, safeWidth, hasRows, confirmDeleteKey } = args;
+  const short = safeWidth < 60;
+  const wide = safeWidth >= 76;
+  let text: string;
+  if (confirmDeleteKey !== undefined) {
+    text = "y confirm · any other key cancels";
+  } else if (!hasRows) {
+    text = "r reload · Esc close";
+  } else if (short) {
+    text = "Enter detail · d delete · r reload · q close";
+  } else if (wide) {
+    text = "↑↓/jk move · Enter detail · d delete · r reload · PgUp/PgDn page · Esc/q close";
+  } else {
+    text = "↑↓ move · Enter detail · d delete · r reload · q close";
+  }
+  return wrapTextWithAnsi(text, contentWidth);
+}
+
+function buildMemoryDetailHintLines(args: {
+  readonly contentWidth: number;
+  readonly safeWidth: number;
+  readonly confirmDeleteKey: string | undefined;
+}): string[] {
+  const { contentWidth, safeWidth, confirmDeleteKey } = args;
+  if (confirmDeleteKey !== undefined) {
+    return wrapTextWithAnsi("y confirm · any other key cancels", contentWidth);
+  }
+  const short = safeWidth < 60;
+  const wide = safeWidth >= 76;
+  const text = short
+    ? "jk scroll · d delete · r reload · Esc back · q close"
+    : wide
+      ? "↑↓/jk scroll · PgUp/PgDn page · d delete · r reload · Esc back · q close"
+      : "↑↓ scroll · PgUp/PgDn page · d delete · r reload · Esc back · q close";
+  return wrapTextWithAnsi(text, contentWidth);
+}
+
+function buildMemoryDetailLines(row: Row, width: number): string[] {
+  const lines: string[] = [];
+  const push = (text: string): void => {
+    lines.push(clipWidth(text, width));
+  };
+  const pushFull = (value: string, prefix = ""): void => {
+    const available = Math.max(1, width - visibleWidth(prefix));
+    for (const raw of sanitizeDisplayText(value).split("\n")) {
+      if (raw === "") {
+        push(prefix === "" ? "" : prefix.trimEnd());
+        continue;
+      }
+      for (const part of wrapTextWithAnsi(raw, available)) {
+        push(prefix === "" ? part : `${prefix}${part}`);
+      }
+    }
+  };
+  const label = (text: string): string =>
+    `${text}${" ".repeat(Math.max(1, LABEL_WIDTH - visibleWidth(text)))}`;
+  const pushLabeled = (name: string, value: string): void => {
+    const singleLine = !value.includes("\n") && !value.includes("\r");
+    const clean = singleLine ? oneLine(value) : sanitizeDisplayText(value);
+    if (width >= 60 && singleLine && LABEL_WIDTH + visibleWidth(clean) <= width) {
+      push(`${label(name)}${clean}`);
+      return;
+    }
+    push(label(name).trimEnd());
+    pushFull(clean, "    ");
+  };
+  pushLabeled("Library", row.library.label);
+  pushLabeled("Category", row.entry.type);
+  pushLabeled("Name", row.entry.name);
+  if (row.entry.description !== undefined && row.entry.description.trim() !== "") {
+    pushLabeled("Description", row.entry.description);
+  }
+  const created = utcDate(row.entry.createdAt);
+  if (created !== undefined) pushLabeled("Created", created);
+  const modified = utcDate(row.entry.modifiedAt);
+  if (modified !== undefined) pushLabeled("Modified", modified);
+  const level = row.library.provenance?.[row.entry.name];
+  if (level !== undefined) pushLabeled("Provenance", provenanceLabel(level));
+  const lead = "── Body ";
+  push(`${lead}${"─".repeat(Math.max(0, width - visibleWidth(lead)))}`);
+  pushFull(row.entry.body);
+  return lines;
 }
 
 export class MemoryPanel implements Component {
@@ -273,6 +630,35 @@ export class MemoryPanel implements Component {
     );
   }
 
+  private statusLines(contentWidth: number): string[] {
+    return buildMemoryStatusLines({
+      libraries: this.librariesState,
+      refreshError: this.refreshError,
+      busy: this.busy,
+      confirming: this.confirmRow(),
+      result: this.result,
+      contentWidth,
+      paint: this.paint.bind(this),
+    });
+  }
+
+  private listHintLines(contentWidth: number, safeWidth: number, hasRows: boolean): string[] {
+    return buildMemoryListHintLines({
+      contentWidth,
+      safeWidth,
+      hasRows,
+      confirmDeleteKey: this.confirmDeleteKey,
+    });
+  }
+
+  private detailHintLines(contentWidth: number, safeWidth: number): string[] {
+    return buildMemoryDetailHintLines({
+      contentWidth,
+      safeWidth,
+      confirmDeleteKey: this.confirmDeleteKey,
+    });
+  }
+
   private async refreshLibraries(): Promise<void> {
     if (this.options.refresh !== undefined) {
       try {
@@ -303,110 +689,65 @@ export class MemoryPanel implements Component {
     hintLines: readonly string[],
     terminalRows: number | undefined,
   ): string[] {
-    const lines: string[] = [];
-    this.lastRenderTargets = [];
-    const displayLines = this.listDisplayLines(rows.length, contentWidth);
-    const total = displayLines.length;
-    let budget = this.visibleRows;
-    if (terminalRows !== undefined) {
-      const available = terminalRows - 2 - statusLines.length - hintLines.length - 2;
-      budget = clampInt(Math.min(this.visibleRows, available), 3, this.visibleRows);
-    }
-    const windowed = total > budget;
-    const windowSize = windowed ? Math.max(1, budget - 2) : total;
+    const paint = this.paint.bind(this);
+    const bold = this.bold.bind(this);
+    const displayLines = buildMemoryListDisplayLines({
+      entryTotal: rows.length,
+      width: contentWidth,
+      libraries: this.librariesState,
+      paint,
+      bold,
+    });
+    const budget = contentBudget({
+      terminalRows,
+      requestedRows: this.visibleRows,
+      fixedRows: statusLines.length + hintLines.length + 4,
+      minRows: 3,
+    });
     const index = this.currentIndex();
-    const selectedDisplayIndex =
-      index >= 0 ? displayLines.findIndex((line) => line.entryIndex === index) : -1;
-    let start = 0;
-    if (total > 0) {
-      const maxStart = Math.max(0, total - windowSize);
-      start = Math.max(0, Math.min(this.listScrollStart, maxStart));
-      if (selectedDisplayIndex >= 0) {
-        if (selectedDisplayIndex < start) start = selectedDisplayIndex;
-        else if (selectedDisplayIndex >= start + windowSize) {
-          start = selectedDisplayIndex - windowSize + 1;
-        }
-      }
-      start = Math.max(0, Math.min(start, maxStart));
-    }
-    this.listScrollStart = start;
-    const end = Math.min(total, start + windowSize);
-    let visibleEntries = 0;
-    for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
-      if (displayLines[lineIndex]?.row !== undefined) visibleEntries += 1;
-    }
-    this.lastListWindowCount = Math.max(1, visibleEntries);
-    const hasAbove = windowed && start > 0;
-    const hasBelow = windowed && end < total;
-    const position = windowed && index >= 0 ? `${index + 1}/${rows.length}` : undefined;
-    const titleText = `Memory · ${rows.length} ${rows.length === 1 ? "entry" : "entries"}`;
-    const titleStyled = clipCell(this.paint("accent", titleText), Math.max(1, safeWidth - 6));
-    lines.push(this.topBorder(titleStyled, position, safeWidth));
-    if (hasAbove) lines.push(this.bodyRow(`↑ ${start} more above`, safeWidth));
-    for (let lineIndex = start; lineIndex < end; lineIndex += 1) {
-      const displayLine = displayLines[lineIndex];
-      if (displayLine === undefined) continue;
-      if (displayLine.row !== undefined) {
-        this.lastRenderTargets = [
-          ...this.lastRenderTargets,
-          { line: lines.length, rowKey: displayLine.row.key },
-        ];
-        const focused = displayLine.entryIndex === index;
-        lines.push(this.bodyRow(this.renderRow(displayLine.row, focused, contentWidth), safeWidth));
-      } else {
-        lines.push(this.bodyRow(displayLine.text ?? "", safeWidth));
-      }
-    }
-    if (hasBelow) lines.push(this.bodyRow(`↓ ${total - end} more below`, safeWidth));
-    for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
-    for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
-    lines.push(this.bottomBorder(safeWidth));
-    return this.clampToTerminal(lines, safeWidth, terminalRows, hintLines);
-  }
-
-  private listDisplayLines(entryTotal: number, width: number): DisplayLine[] {
-    const lines: DisplayLine[] = [];
-    if (entryTotal === 0) lines.push({ text: clipCell("No memories.", width) });
-    let entryIndex = 0;
-    for (const library of this.librariesState) {
-      const failed = library.error !== undefined;
-      const count = failed ? 0 : library.entries.length;
-      const parts = [`${count} ${count === 1 ? "entry" : "entries"}`];
-      const invalid = library.invalid ?? 0;
-      if (invalid > 0) parts.push(`${invalid} invalid`);
-      if (failed) parts.push("unavailable");
-      const header = `${oneLine(library.label)} (${parts.join(" · ")})`;
-      lines.push({ text: clipCell(this.bold(this.paint("accent", header)), width) });
-      if (failed) continue;
-      for (const entry of library.entries) {
-        lines.push({
-          row: { key: rowKeyFor(library.location, entry.name), library, entry },
-          entryIndex,
-        });
-        entryIndex += 1;
-      }
-    }
-    return lines;
-  }
-
-  private renderRow(row: Row, focused: boolean, width: number): string {
-    const cursor = focused ? this.paint("accent", "❯") : " ";
-    const badge = this.paint("accent", `[${oneLine(row.library.location)}]`);
-    const category = oneLine(row.entry.type);
-    const detail = oneLine(
-      indexDetail(
-        {
-          name: oneLine(row.entry.name),
-          ...(row.entry.description === undefined
-            ? {}
-            : { description: oneLine(row.entry.description) }),
-          body: oneLine(row.entry.body),
-        },
-        this.descriptionLimit,
-      ),
-    );
-    const detailStyled = focused ? this.bold(this.paint("accent", detail)) : detail;
-    return clipCell(`${cursor} ${badge} ${category} · ${detailStyled}`, width);
+    const window = resolveMemoryListWindow({
+      displayLines,
+      selectedIndex: index,
+      scrollStart: this.listScrollStart,
+      budget,
+    });
+    this.listScrollStart = window.start;
+    this.lastListWindowCount = window.visibleCount;
+    const position = window.windowed && index >= 0 ? `${index + 1}/${rows.length}` : undefined;
+    const header = buildMemoryListHeader({
+      rowCount: rows.length,
+      position,
+      safeWidth,
+      paint,
+    });
+    const body = buildMemoryListBody({
+      displayLines,
+      start: window.start,
+      end: window.end,
+      windowed: window.windowed,
+      selectedIndex: index,
+      safeWidth,
+      contentWidth,
+      paint,
+      bold,
+      descriptionLimit: this.descriptionLimit,
+      lineOffset: header.length,
+    });
+    this.lastRenderTargets = body.targets;
+    const lines = assembleSections({
+      header,
+      body: body.lines,
+      status: statusLines.map((line) => memoryBodyRow(line, safeWidth)),
+      hints: hintLines.map((line) => memoryBodyRow(line, safeWidth)),
+      footer: [memoryBottomBorder(safeWidth)],
+    });
+    return clampToTerminal({
+      lines,
+      terminalRows,
+      hintLines,
+      renderHint: (line) => memoryBodyRow(line, safeWidth),
+      renderBottom: () => memoryBottomBorder(safeWidth),
+    });
   }
 
   private renderDetailFrame(
@@ -417,15 +758,16 @@ export class MemoryPanel implements Component {
     hintLines: readonly string[],
     terminalRows: number | undefined,
   ): string[] {
-    const lines: string[] = [];
     this.lastRenderTargets = [];
-    const detailLines = this.detailLinesFor(row, contentWidth);
+    const paint = this.paint.bind(this);
+    const detailLines = buildMemoryDetailLines(row, contentWidth);
     const total = detailLines.length;
-    let budget = this.detailRows;
-    if (terminalRows !== undefined) {
-      const available = terminalRows - 2 - statusLines.length - hintLines.length - 2;
-      budget = clampInt(Math.min(this.detailRows, available), 3, this.detailRows);
-    }
+    const budget = contentBudget({
+      terminalRows,
+      requestedRows: this.detailRows,
+      fixedRows: statusLines.length + hintLines.length + 4,
+      minRows: 3,
+    });
     const windowed = total > budget;
     const visible = Math.min(total, budget);
     this.lastDetailVisible = visible;
@@ -434,147 +776,30 @@ export class MemoryPanel implements Component {
     const start = this.detailScrollValue;
     const end = Math.min(total, start + visible);
     const position = windowed ? `${start + 1}–${end}/${total}` : undefined;
-    const titleText = `Memory · ${oneLine(row.entry.name)}`;
-    const titleStyled = clipCell(this.paint("accent", titleText), Math.max(1, safeWidth - 6));
-    lines.push(this.topBorder(titleStyled, position, safeWidth));
-    if (windowed && start > 0) lines.push(this.bodyRow(`↑ ${start} lines above`, safeWidth));
-    for (let index = start; index < end; index += 1) {
-      lines.push(this.bodyRow(detailLines[index] ?? "", safeWidth));
-    }
-    if (windowed && end < total) {
-      lines.push(this.bodyRow(`↓ ${total - end} lines below`, safeWidth));
-    }
-    for (const line of statusLines) lines.push(this.bodyRow(line, safeWidth));
-    for (const line of hintLines) lines.push(this.bodyRow(line, safeWidth));
-    lines.push(this.bottomBorder(safeWidth));
-    return this.clampToTerminal(lines, safeWidth, terminalRows, hintLines);
+    const header = buildMemoryDetailHeader({ row, position, safeWidth, paint });
+    const body = buildMemoryDetailBody({
+      detailLines,
+      start,
+      end,
+      windowed,
+      total,
+      safeWidth,
+    });
+    const lines = assembleSections({
+      header,
+      body,
+      status: statusLines.map((line) => memoryBodyRow(line, safeWidth)),
+      hints: hintLines.map((line) => memoryBodyRow(line, safeWidth)),
+      footer: [memoryBottomBorder(safeWidth)],
+    });
+    return clampToTerminal({
+      lines,
+      terminalRows,
+      hintLines,
+      renderHint: (line) => memoryBodyRow(line, safeWidth),
+      renderBottom: () => memoryBottomBorder(safeWidth),
+    });
   }
-
-  private detailLinesFor(row: Row, width: number): string[] {
-    const lines: string[] = [];
-    const push = (text: string): void => {
-      lines.push(clipCell(text, width));
-    };
-    const pushFull = (value: string, prefix = ""): void => {
-      const available = Math.max(1, width - visibleWidth(prefix));
-      for (const raw of sanitizeDisplayText(value).split("\n")) {
-        if (raw === "") {
-          push(prefix === "" ? "" : prefix.trimEnd());
-          continue;
-        }
-        for (const part of wrapTextWithAnsi(raw, available)) {
-          push(prefix === "" ? part : `${prefix}${part}`);
-        }
-      }
-    };
-    const label = (text: string): string =>
-      `${text}${" ".repeat(Math.max(1, LABEL_WIDTH - visibleWidth(text)))}`;
-    const pushLabeled = (name: string, value: string): void => {
-      const singleLine = !value.includes("\n") && !value.includes("\r");
-      const clean = singleLine ? oneLine(value) : sanitizeDisplayText(value);
-      if (width >= 60 && singleLine && LABEL_WIDTH + visibleWidth(clean) <= width) {
-        push(`${label(name)}${clean}`);
-        return;
-      }
-      push(label(name).trimEnd());
-      pushFull(clean, "    ");
-    };
-    pushLabeled("Library", row.library.label);
-    pushLabeled("Category", row.entry.type);
-    pushLabeled("Name", row.entry.name);
-    if (row.entry.description !== undefined && row.entry.description.trim() !== "") {
-      pushLabeled("Description", row.entry.description);
-    }
-    const created = utcDate(row.entry.createdAt);
-    if (created !== undefined) pushLabeled("Created", created);
-    const modified = utcDate(row.entry.modifiedAt);
-    if (modified !== undefined) pushLabeled("Modified", modified);
-    const level = row.library.provenance?.[row.entry.name];
-    if (level !== undefined) pushLabeled("Provenance", provenanceLabel(level));
-    const lead = "── Body ";
-    push(`${lead}${"─".repeat(Math.max(0, width - visibleWidth(lead)))}`);
-    pushFull(row.entry.body);
-    return lines;
-  }
-
-  private statusLines(contentWidth: number): string[] {
-    const lines: string[] = [];
-    const pushWrapped = (text: string): void => {
-      const safe = sanitizeDisplayText(text);
-      for (const raw of safe.split("\n")) {
-        if (raw === "") {
-          lines.push("");
-          continue;
-        }
-        for (const part of wrapTextWithAnsi(raw, contentWidth)) lines.push(part);
-      }
-    };
-    for (const library of this.librariesState) {
-      if (library.error !== undefined && library.error !== "") {
-        pushWrapped(`${oneLine(library.label)} unavailable: ${library.error}`);
-      }
-    }
-    if (this.refreshError !== undefined && this.refreshError !== "") {
-      pushWrapped(this.refreshError);
-    }
-    if (this.busy) pushWrapped("Working…");
-    const confirming = this.confirmRow();
-    if (confirming !== undefined) {
-      const text = `Delete "${oneLine(confirming.entry.name)}" from ${oneLine(confirming.library.label)}? Press y to confirm; any other key cancels.`;
-      for (const part of wrapTextWithAnsi(this.paint("warning", text), contentWidth)) {
-        lines.push(part);
-      }
-    }
-    if (this.result !== undefined) pushWrapped(`Result: ${this.result}`);
-    return lines;
-  }
-
-  private listHintLines(contentWidth: number, safeWidth: number, hasRows: boolean): string[] {
-    const short = safeWidth < 60;
-    const wide = safeWidth >= 76;
-    let text: string;
-    if (this.confirmDeleteKey !== undefined) {
-      text = "y confirm · any other key cancels";
-    } else if (!hasRows) {
-      text = "r reload · Esc close";
-    } else if (short) {
-      text = "Enter detail · d delete · r reload · q close";
-    } else if (wide) {
-      text = "↑↓/jk move · Enter detail · d delete · r reload · PgUp/PgDn page · Esc/q close";
-    } else {
-      text = "↑↓ move · Enter detail · d delete · r reload · q close";
-    }
-    return wrapTextWithAnsi(text, contentWidth);
-  }
-
-  private detailHintLines(contentWidth: number, safeWidth: number): string[] {
-    if (this.confirmDeleteKey !== undefined) {
-      return wrapTextWithAnsi("y confirm · any other key cancels", contentWidth);
-    }
-    const short = safeWidth < 60;
-    const wide = safeWidth >= 76;
-    const text = short
-      ? "jk scroll · d delete · r reload · Esc back · q close"
-      : wide
-        ? "↑↓/jk scroll · PgUp/PgDn page · d delete · r reload · Esc back · q close"
-        : "↑↓ scroll · PgUp/PgDn page · d delete · r reload · Esc back · q close";
-    return wrapTextWithAnsi(text, contentWidth);
-  }
-
-  private clampToTerminal(
-    lines: string[],
-    safeWidth: number,
-    terminalRows: number | undefined,
-    hintLines: readonly string[],
-  ): string[] {
-    if (terminalRows === undefined || lines.length <= terminalRows) return lines;
-    const keep = Math.max(2, terminalRows - hintLines.length - 1);
-    const head = lines.slice(0, keep);
-    const hintRows = hintLines.map((line) => this.bodyRow(line, safeWidth));
-    const bottom = this.bottomBorder(safeWidth);
-    return [...head, ...hintRows, bottom].slice(0, terminalRows);
-  }
-
   private handleConfirmDeleteInput(data: string): void {
     const row = this.confirmRow();
     this.confirmDeleteKey = undefined;
@@ -780,7 +1005,7 @@ export class MemoryPanel implements Component {
     const row = this.detailRow();
     if (row === undefined || delta === 0) return;
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
-    const total = this.detailLinesFor(row, width).length;
+    const total = buildMemoryDetailLines(row, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
     const max = Math.max(0, total - visible);
     const bounded = Math.max(-MAX_DETAIL_SCROLL_STEP, Math.min(MAX_DETAIL_SCROLL_STEP, delta));
@@ -795,7 +1020,7 @@ export class MemoryPanel implements Component {
     const row = this.detailRow();
     if (row === undefined) return;
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
-    const total = this.detailLinesFor(row, width).length;
+    const total = buildMemoryDetailLines(row, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
     const max = Math.max(0, total - visible);
     const next = Math.max(0, Math.min(position, max));
@@ -870,28 +1095,6 @@ export class MemoryPanel implements Component {
 
   private bold(text: string): string {
     return this.options.theme.bold(text);
-  }
-
-  private topBorder(titleStyled: string, position: string | undefined, width: number): string {
-    const posPart = position === undefined ? "" : ` ${position}`;
-    const maxTitle = Math.max(1, width - 6 - (posPart === "" ? 0 : visibleWidth(posPart)));
-    const fitted = truncateToWidth(titleStyled, maxTitle, "…", false);
-    const filler = Math.max(
-      1,
-      width - 5 - visibleWidth(fitted) - (posPart === "" ? 0 : visibleWidth(posPart)),
-    );
-    return `╭─ ${fitted}${posPart} ${"─".repeat(filler)}╮`;
-  }
-
-  private bottomBorder(width: number): string {
-    return `╰${"─".repeat(Math.max(2, width - 2))}╯`;
-  }
-
-  private bodyRow(content: string, width: number): string {
-    const cellWidth = Math.max(1, width - 4);
-    const cell = clipCell(content, cellWidth);
-    const padded = `${cell}${" ".repeat(Math.max(0, cellWidth - visibleWidth(cell)))}`;
-    return `│ ${padded} │`;
   }
 
   private terminalRows(): number | undefined {

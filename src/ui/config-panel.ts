@@ -7,15 +7,18 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import {
-  type Component,
-  truncateToWidth,
-  visibleWidth,
-  wrapTextWithAnsi,
-} from "@earendil-works/pi-tui";
+import { type Component, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { DREAM_THINKING_LEVELS, isValidDomainName, WRITE_POLICIES } from "../config.js";
 import { DETECTOR_OS_VALUES, type DetectorOs } from "../domain-detector.js";
 import type { MemoryResult } from "../store.js";
+import {
+  assembleSections,
+  clipWidth,
+  fixedContentHeight,
+  type LineBlock,
+  padToHeight,
+  padToWidth,
+} from "./layout.js";
 
 export interface ConfigPanelKeybindings {
   matches(data: string, binding: string): boolean;
@@ -408,6 +411,90 @@ function tailToWidth(text: string, width: number): string {
   return `…${tail}`;
 }
 
+function configRowLines(theme: Theme, text: string, contentWidth: number): string[] {
+  return wrapTextWithAnsi(text, contentWidth).map(
+    (wrapped) =>
+      `${theme.fg("border", "│")} ${padToWidth(wrapped, contentWidth)} ${theme.fg("border", "│")}`,
+  );
+}
+
+function buildConfigHeader(theme: Theme, titleText: string, safeWidth: number): LineBlock {
+  const title = theme.fg("toolTitle", titleText);
+  const titleWidth = Math.max(1, safeWidth - 6);
+  const fittedTitle = clipWidth(title, titleWidth);
+  const filler = "─".repeat(Math.max(1, safeWidth - 5 - visibleWidth(fittedTitle)));
+  return [`${theme.fg("border", "╭─ ")}${fittedTitle}${theme.fg("border", ` ${filler}╮`)}`];
+}
+
+function buildConfigTabs(theme: Theme, activeTab: string, contentWidth: number): LineBlock {
+  const text = ROOT_GROUP_TABS.map((tab) =>
+    tab === activeTab ? theme.fg("accent", `[${tab}]`) : theme.fg("muted", tab),
+  ).join("  ");
+  return configRowLines(theme, text, contentWidth);
+}
+
+interface ConfigBodyState {
+  readonly theme: Theme;
+  readonly page: Page;
+  readonly layout: readonly LayoutLine[];
+  readonly scroll: number;
+  readonly contentHeight: number;
+  readonly contentWidth: number;
+}
+
+function buildConfigBody(state: ConfigBodyState): LineBlock {
+  const { theme, page, layout, scroll, contentHeight, contentWidth } = state;
+  const visible = layout
+    .slice(scroll, scroll + contentHeight)
+    .map((entry) => clipWidth(entry.text, contentWidth));
+  const body = page.kind === "root" ? padToHeight(visible, contentHeight) : padToHeight(visible, 1);
+  return body.flatMap((line) => configRowLines(theme, line, contentWidth));
+}
+
+function buildConfigStatus(
+  theme: Theme,
+  status: PanelStatus | undefined,
+  contentWidth: number,
+): LineBlock {
+  if (status === undefined) return [];
+  const color = status.tone === "error" ? "error" : status.tone === "success" ? "success" : "muted";
+  const statusLines = wrapTextWithAnsi(theme.fg(color, status.text), contentWidth).slice(0, 4);
+  return statusLines.flatMap((line) => configRowLines(theme, line, contentWidth));
+}
+
+interface ConfigFooterState {
+  readonly theme: Theme;
+  readonly edit: EditState | undefined;
+  readonly contentWidth: number;
+  readonly safeWidth: number;
+  readonly hintText: string;
+}
+
+function buildConfigFooter(state: ConfigFooterState): LineBlock {
+  const { theme, edit, contentWidth, safeWidth, hintText } = state;
+  const lines: string[] = [];
+  if (edit !== undefined) {
+    const prefix = `Edit ${edit.title}: `;
+    const available = Math.max(1, contentWidth - visibleWidth(prefix) - 1);
+    lines.push(
+      ...configRowLines(
+        theme,
+        `${theme.fg("accent", prefix)}${tailToWidth(edit.buffer, available)}▏`,
+        contentWidth,
+      ),
+      ...configRowLines(
+        theme,
+        theme.fg("muted", "Enter confirm · Esc cancel · Ctrl+U clear"),
+        contentWidth,
+      ),
+    );
+  } else {
+    lines.push(...configRowLines(theme, theme.fg("muted", hintText), contentWidth));
+  }
+  lines.push(theme.fg("border", `╰${"─".repeat(Math.max(1, safeWidth - 2))}╯`));
+  return lines;
+}
+
 export class ConfigPanel implements Component {
   readonly capturesViewportInput = true;
   private readonly options: ConfigPanelOptions;
@@ -480,53 +567,34 @@ export class ConfigPanel implements Component {
 
   render(width: number): readonly string[] {
     const safeWidth = Math.max(24, Math.floor(width));
-    const border = (text: string): string => this.theme.fg("border", text);
-    const title = this.theme.fg("toolTitle", this.titleText());
-    const titleWidth = Math.max(1, safeWidth - 6);
-    const fittedTitle = truncateToWidth(title, titleWidth, "…", false);
-    const filler = "─".repeat(Math.max(1, safeWidth - 5 - visibleWidth(fittedTitle)));
-    const lines: string[] = [`${border("╭─ ")}${fittedTitle}${border(` ${filler}╮`)}`];
     const contentWidth = Math.max(1, safeWidth - 4);
     const page = this.currentPage();
     const layout = this.buildLayout(page);
     const contentHeight = this.contentHeight(page);
     this.ensureVisible(page, layout, contentHeight);
-    const body = layout
-      .slice(page.scroll, page.scroll + contentHeight)
-      .map((entry) => truncateToWidth(entry.text, contentWidth, "…", false));
-    if (page.kind === "root") {
-      while (body.length < contentHeight) body.push("");
-    } else if (body.length === 0) body.push("");
-    const push = (text: string): void => {
-      for (const wrapped of wrapTextWithAnsi(text, contentWidth)) {
-        lines.push(`${border("│")} ${this.pad(wrapped, contentWidth)} ${border("│")}`);
-      }
-    };
-    if (page.kind === "root") push(this.rootTabText(page));
-    for (const line of body) push(line);
-    if (this.status !== undefined) {
-      const color =
-        this.status.tone === "error"
-          ? "error"
-          : this.status.tone === "success"
-            ? "success"
-            : "muted";
-      const statusLines = wrapTextWithAnsi(
-        this.theme.fg(color, this.status.text),
-        contentWidth,
-      ).slice(0, 4);
-      for (const statusLine of statusLines) push(statusLine);
-    }
-    if (this.edit !== undefined) {
-      const prefix = `Edit ${this.edit.title}: `;
-      const available = Math.max(1, contentWidth - visibleWidth(prefix) - 1);
-      push(`${this.theme.fg("accent", prefix)}${tailToWidth(this.edit.buffer, available)}▏`);
-      push(this.theme.fg("muted", "Enter confirm · Esc cancel · Ctrl+U clear"));
-    } else {
-      push(this.theme.fg("muted", this.footerHint(page)));
-    }
-    lines.push(border(`╰${"─".repeat(Math.max(1, safeWidth - 2))}╯`));
-    return lines;
+
+    const header = buildConfigHeader(this.theme, this.titleText(), safeWidth);
+    const tabs =
+      page.kind === "root"
+        ? buildConfigTabs(this.theme, this.activeRootTab(page), contentWidth)
+        : undefined;
+    const body = buildConfigBody({
+      theme: this.theme,
+      page,
+      layout,
+      scroll: page.scroll,
+      contentHeight,
+      contentWidth,
+    });
+    const status = buildConfigStatus(this.theme, this.status, contentWidth);
+    const footer = buildConfigFooter({
+      theme: this.theme,
+      edit: this.edit,
+      contentWidth,
+      safeWidth,
+      hintText: this.footerHint(page),
+    });
+    return assembleSections({ header, tabs, body, status, footer });
   }
 
   private isUp(data: string): boolean {
@@ -555,13 +623,6 @@ export class ConfigPanel implements Component {
     return active === ALL_GROUP
       ? ROOT_FIELDS
       : ROOT_FIELDS.filter((field) => field.group === active);
-  }
-
-  private rootTabText(page: Extract<Page, { kind: "root" }>): string {
-    const active = this.activeRootTab(page);
-    return ROOT_GROUP_TABS.map((tab) =>
-      tab === active ? this.theme.fg("accent", `[${tab}]`) : this.theme.fg("muted", tab),
-    ).join("  ");
   }
 
   private handleRootTabInput(data: string): boolean {
@@ -1594,12 +1655,10 @@ export class ConfigPanel implements Component {
 
   private contentHeight(page: Page): number {
     if (page.kind !== "root") return this.visibleRows;
-    let tallest = 1;
-    for (let tab = 1; tab < ROOT_GROUP_TABS.length; tab += 1) {
-      const layout = this.buildLayout({ kind: "root", tab, cursor: -1, scroll: 0 });
-      tallest = Math.max(tallest, layout.length);
-    }
-    return Math.max(1, Math.min(this.visibleRows, tallest));
+    const tabLayouts = ROOT_GROUP_TABS.slice(1).map((_, offset) =>
+      this.buildLayout({ kind: "root", tab: offset + 1, cursor: -1, scroll: 0 }),
+    );
+    return fixedContentHeight(tabLayouts, { maxRows: this.visibleRows });
   }
 
   private ensureVisible(page: Page, layout: readonly LayoutLine[], visibleRows: number): void {
@@ -1613,9 +1672,5 @@ export class ConfigPanel implements Component {
     const maxScroll = Math.max(0, layout.length - visibleRows);
     if (page.scroll > maxScroll) page.scroll = maxScroll;
     if (page.scroll < 0) page.scroll = 0;
-  }
-
-  private pad(text: string, width: number): string {
-    return text + " ".repeat(Math.max(0, width - visibleWidth(text)));
   }
 }
