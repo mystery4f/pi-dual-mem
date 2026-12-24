@@ -22,7 +22,7 @@ import {
   type PendingReviewItem,
   pendingReviewBlockedReason,
 } from "../pending-review.js";
-import { REJECTION_CODES, type RejectionCode, type RejectionInput } from "../review-store.js";
+import { REJECTION_CODES, type RejectionInput } from "../review-store.js";
 import {
   assembleSections,
   clampToTerminal,
@@ -31,13 +31,7 @@ import {
   type LineBlock,
   padToWidth,
 } from "./layout.js";
-import {
-  scrollDetailBy as applyDetailScroll,
-  scrollDetailTo as applyDetailScrollTo,
-  buildScrollBody,
-  resolveDetailWindow,
-  resolveListWindow,
-} from "./list-detail-scroll.js";
+import { buildScrollBody, resolveDetailWindow, resolveListWindow } from "./list-detail-scroll.js";
 import { buildDetailLines } from "./pending-panel-detail.js";
 import {
   buildHeaderSegments,
@@ -53,6 +47,7 @@ import {
   sanitizeDisplayText,
   stateBadgeColor,
 } from "./pending-panel-format.js";
+import { PendingPanelState, type PendingRejectFlow } from "./pending-panel-state.js";
 
 const ESC = "\u001b";
 
@@ -90,19 +85,7 @@ export interface PendingPanelOptions {
   readonly overlay?: boolean;
 }
 
-interface CardOverride {
-  readonly state: PendingBundleState;
-  readonly detail?: string;
-  readonly revision?: string;
-}
-
-interface RejectFlow {
-  readonly cardKey: string;
-  readonly step: "code" | "note";
-  readonly code?: RejectionCode;
-  readonly fromDetail: boolean;
-  note: string;
-}
+type RejectFlow = PendingRejectFlow;
 
 interface RenderTarget {
   readonly line: number;
@@ -710,35 +693,12 @@ export class PendingPanel implements Component {
   readonly capturesViewportInput = true;
 
   private readonly options: PendingPanelOptions;
+  private readonly state = new PendingPanelState();
   private itemsState: readonly PendingReviewItem[];
   private meta: PendingMeta | undefined;
   private summary: PendingSummary | undefined;
 
-  private readonly checked = new Set<string>();
-  private readonly overrides = new Map<string, CardOverride>();
-
-  private cursorKey: string | undefined;
-  private listScrollStart = 0;
-  private centerCursor = true;
-  private manualScroll = false;
-
-  private viewMode: "list" | "detail" = "list";
-  private detailCardKeyValue: string | undefined;
-  private detailScrollValue = 0;
   private detailCache: DetailCache | undefined;
-
-  private finished = false;
-  private busy = false;
-  private refreshInFlight = false;
-  private refreshError: string | undefined;
-  private result: string | undefined;
-  private resultOkState = false;
-  private notice: string | undefined;
-  private rejectFlow: RejectFlow | undefined;
-  private filterQuery = "";
-  private filterDraft = "";
-  private filterDraftBackup = "";
-  private filterInput = false;
 
   private readonly visibleRows: number;
   private readonly detailRows: number;
@@ -769,7 +729,7 @@ export class PendingPanel implements Component {
     );
     this.rejectReasonFlow = options.rejectReasonFlow !== false;
     const first = this.cards()[0];
-    this.cursorKey = first?.key;
+    this.state.setInitialCursor(first?.key);
     if (
       options.refresh !== undefined &&
       options.refreshIntervalMs !== undefined &&
@@ -790,44 +750,44 @@ export class PendingPanel implements Component {
 
   get cursor(): number {
     const cards = this.cards();
-    const index = cards.findIndex((card) => card.key === this.cursorKey);
+    const index = cards.findIndex((card) => card.key === this.state.cursorKey);
     return Math.max(index, 0);
   }
 
   get selectedIds(): string[] {
-    return [...this.checked];
+    return this.state.selectedIds;
   }
 
   get isFinished(): boolean {
-    return this.finished;
+    return this.state.finished;
   }
 
   get resultMessage(): string | undefined {
-    return this.result;
+    return this.state.result;
   }
 
   get resultOk(): boolean {
-    return this.resultOkState;
+    return this.state.resultOk;
   }
 
   get mode(): "list" | "detail" {
-    return this.viewMode;
+    return this.state.viewMode;
   }
 
   get detailKey(): string | undefined {
-    return this.detailCardKeyValue;
+    return this.state.detailCardKey;
   }
 
   get detailCardKey(): string | undefined {
-    return this.detailCardKeyValue;
+    return this.state.detailCardKey;
   }
 
   get detailScroll(): number {
-    return this.detailScrollValue;
+    return this.state.detailScroll;
   }
 
   get detailScrollOffset(): number {
-    return this.detailScrollValue;
+    return this.state.detailScroll;
   }
 
   get detailLineCount(): number {
@@ -843,38 +803,38 @@ export class PendingPanel implements Component {
   }
 
   async refresh(): Promise<void> {
-    if (this.finished || this.busy || this.refreshInFlight) return;
+    if (this.state.finished || this.state.busy || this.state.refreshInFlight) return;
     if (this.options.refresh === undefined) {
       this.syncSources();
       this.requestRender();
       return;
     }
-    this.refreshInFlight = true;
+    this.state.beginRefresh();
     try {
       await this.options.refresh();
-      this.refreshError = undefined;
+      this.state.refreshSucceeded();
     } catch (error) {
-      this.refreshError = `Refresh failed: ${errorMessage(error)}`;
+      this.state.refreshFailed(errorMessage(error));
     } finally {
-      this.refreshInFlight = false;
+      this.state.endRefresh();
     }
-    if (this.finished) return;
+    if (this.state.finished) return;
     this.syncSources();
     this.requestRender();
   }
 
   handleInput(data: string): void {
-    if (this.finished) return;
-    if (this.rejectFlow !== undefined) {
+    if (this.state.finished) return;
+    if (this.state.rejectFlow !== undefined) {
       this.handleRejectFlowInput(data);
       return;
     }
-    if (this.busy) return;
-    if (this.filterInput) {
+    if (this.state.busy) return;
+    if (this.state.filterInput) {
       this.handleFilterInput(data);
       return;
     }
-    if (this.viewMode === "detail") {
+    if (this.state.viewMode === "detail") {
       this.handleDetailInput(data);
       return;
     }
@@ -882,8 +842,9 @@ export class PendingPanel implements Component {
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
-    if (this.finished || this.busy || this.rejectFlow !== undefined) return undefined;
-    if (this.viewMode === "detail") {
+    if (this.state.finished || this.state.busy || this.state.rejectFlow !== undefined)
+      return undefined;
+    if (this.state.viewMode === "detail") {
       if (event.type !== "wheel") return undefined;
       const delta = event.wheelDelta ?? 0;
       if (delta === 0) return undefined;
@@ -902,9 +863,7 @@ export class PendingPanel implements Component {
     if (target === undefined) return undefined;
     const card = this.cards().find((candidate) => candidate.key === target.cardKey);
     if (card === undefined) return undefined;
-    this.cursorKey = card.key;
-    this.manualScroll = false;
-    this.centerCursor = false;
+    this.state.focusCard(card.key);
     if ((event.clickCount ?? 0) >= 2) {
       this.openDetail(card);
     } else {
@@ -920,20 +879,20 @@ export class PendingPanel implements Component {
     const style = this.frameStyle(safeWidth, contentWidth);
     const cards = this.cards();
 
-    if (this.rejectFlow !== undefined) {
-      return this.renderRejectFrame(this.rejectFlow, style);
+    if (this.state.rejectFlow !== undefined) {
+      return this.renderRejectFrame(this.state.rejectFlow, style);
     }
 
     const allCards = this.allCards();
     const statusLines = this.currentStatusLines(allCards, style);
     const selectedCard =
-      this.viewMode === "detail"
+      this.state.viewMode === "detail"
         ? this.detailCard()
-        : (cards.find((card) => card.key === this.cursorKey) ?? cards[0]);
+        : (cards.find((card) => card.key === this.state.cursorKey) ?? cards[0]);
     const hintLines = this.currentHintLines(selectedCard, style);
     const terminalRows = this.terminalRows();
 
-    if (this.viewMode === "detail" && selectedCard !== undefined) {
+    if (this.state.viewMode === "detail" && selectedCard !== undefined) {
       return this.renderDetailFrame(selectedCard, style, statusLines, hintLines, terminalRows);
     }
     return this.renderListFrame(cards, allCards, style, statusLines, hintLines, terminalRows);
@@ -957,11 +916,11 @@ export class PendingPanel implements Component {
       allCards,
       displayState: (card) => this.displayCard(card).state,
       meta: this.meta,
-      refreshError: this.refreshError,
-      busy: this.busy,
-      notice: this.notice,
-      result: this.result,
-      resultOk: this.resultOkState,
+      refreshError: this.state.refreshError,
+      busy: this.state.busy,
+      notice: this.state.notice,
+      result: this.state.result,
+      resultOk: this.state.resultOk,
       contentWidth: style.contentWidth,
       paint: style.paint,
     });
@@ -969,17 +928,17 @@ export class PendingPanel implements Component {
 
   private currentHintLines(selectedCard: Card | undefined, style: PendingFrameStyle): string[] {
     const selectedReadOnly =
-      this.viewMode === "detail" &&
+      this.state.viewMode === "detail" &&
       selectedCard !== undefined &&
       this.blockedAction(selectedCard, "confirm") !== undefined &&
       this.blockedAction(selectedCard, "reject") !== undefined;
     return buildPendingHintLines({
-      viewMode: this.viewMode,
-      rejectFlow: this.rejectFlow,
+      viewMode: this.state.viewMode,
+      rejectFlow: this.state.rejectFlow,
       selected: selectedCard,
       selectedReadOnly,
-      filterQuery: this.filterQuery,
-      filterInput: this.filterInput,
+      filterQuery: this.state.filterQuery,
+      filterInput: this.state.filterInput,
       contentWidth: style.contentWidth,
       safeWidth: style.safeWidth,
       paint: style.paint,
@@ -998,7 +957,7 @@ export class PendingPanel implements Component {
     hintLines: readonly string[],
     terminalRows: number | undefined,
   ): string[] {
-    const filterLines = this.filterLines(style.contentWidth).filter(() => !this.filterInput);
+    const filterLines = this.filterLines(style.contentWidth).filter(() => !this.state.filterInput);
     const detailLines = this.detailLinesFor(card, style.contentWidth);
     const result = buildPendingDetailFrame({
       card,
@@ -1008,12 +967,12 @@ export class PendingPanel implements Component {
       statusLines,
       hintLines,
       detailRows: this.detailRows,
-      detailScroll: this.detailScrollValue,
+      detailScroll: this.state.detailScroll,
       terminalRows,
       style,
     });
     this.lastDetailVisible = result.visible;
-    this.detailScrollValue = result.detailScroll;
+    this.state.applyDetailWindow(result.detailScroll);
     this.lastRenderTargets = [];
     return result.lines;
   }
@@ -1034,21 +993,20 @@ export class PendingPanel implements Component {
       filterLines,
       statusLines,
       hintLines,
-      cursorKey: this.cursorKey,
-      checked: this.checked,
+      cursorKey: this.state.cursorKey,
+      checked: this.state.checked,
       meta: this.meta,
       displayCard: (card) => this.displayCard(card),
       displayState: (card) => this.displayCard(card).state,
       visibleRows: this.visibleRows,
       terminalRows,
-      manualScroll: this.manualScroll,
-      centerCursor: this.centerCursor,
-      listScrollStart: this.listScrollStart,
+      manualScroll: this.state.manualScroll,
+      centerCursor: this.state.centerCursor,
+      listScrollStart: this.state.listScrollStart,
       nowMs: dateNow,
       style,
     });
-    this.listScrollStart = result.listScrollStart;
-    this.centerCursor = result.centerCursor;
+    this.state.applyListWindow(result.listScrollStart, result.centerCursor);
     this.lastListWindowCount = result.lastListWindowCount;
     this.lastRenderTargets = result.targets;
     return result.lines;
@@ -1084,7 +1042,7 @@ export class PendingPanel implements Component {
   private handleListInput(data: string): void {
     const isCancel = data === "\x1b" || this.keyMatches(data, "tui.select.cancel");
     if (isCancel) {
-      if (this.filterQuery !== "") {
+      if (this.state.filterQuery !== "") {
         this.clearFilter();
         return;
       }
@@ -1096,17 +1054,15 @@ export class PendingPanel implements Component {
       return;
     }
     if (data === "/") {
-      this.filterInput = true;
-      this.filterDraft = this.filterQuery;
-      this.filterDraftBackup = this.filterQuery;
-      this.notice = undefined;
+      this.state.openFilterEdit();
       this.requestRender();
       return;
     }
 
     const cards = this.cards();
     if (cards.length === 0) {
-      if (this.keyMatches(data, "tui.select.confirm") && this.filterQuery === "") this.finish();
+      if (this.keyMatches(data, "tui.select.confirm") && this.state.filterQuery === "")
+        this.finish();
       return;
     }
 
@@ -1176,8 +1132,7 @@ export class PendingPanel implements Component {
     if (data === "r") {
       const blocked = this.blockedAction(card, "reject");
       if (blocked !== undefined) {
-        this.result = blocked;
-        this.resultOkState = false;
+        this.state.setResult(blocked, false);
         this.requestRender();
         return;
       }
@@ -1233,8 +1188,7 @@ export class PendingPanel implements Component {
     if (data === "r") {
       const blocked = this.blockedAction(card, "reject");
       if (blocked !== undefined) {
-        this.result = blocked;
-        this.resultOkState = false;
+        this.state.setResult(blocked, false);
         this.requestRender();
         return;
       }
@@ -1243,11 +1197,11 @@ export class PendingPanel implements Component {
   }
 
   private handleRejectFlowInput(data: string): void {
-    const flow = this.rejectFlow;
+    const flow = this.state.rejectFlow;
     if (flow === undefined) return;
     if (flow.step === "code") {
       if (this.keyMatches(data, "tui.select.cancel")) {
-        this.rejectFlow = undefined;
+        this.state.cancelRejectFlow();
         this.requestRender();
         return;
       }
@@ -1259,17 +1213,15 @@ export class PendingPanel implements Component {
         data === "\n" ||
         data === "enter"
       ) {
-        this.rejectFlow = undefined;
-        const card = this.allCards().find((candidate) => candidate.key === flow.cardKey);
-        if (card !== undefined) void this.runCard(card, "reject", undefined, flow.fromDetail);
+        const skipped = this.state.skipRejectFlow();
+        if (skipped === undefined) return;
+        const card = this.allCards().find((candidate) => candidate.key === skipped.cardKey);
+        if (card !== undefined) void this.runCard(card, "reject", undefined, skipped.fromDetail);
         return;
       }
       if (/^[1-8]$/.test(data)) {
         const code = REJECTION_CODES[Number(data) - 1];
-        if (code !== undefined) {
-          this.rejectFlow = { ...flow, step: "note", code, note: "" };
-          this.requestRender();
-        }
+        if (code !== undefined && this.state.chooseRejectCode(code)) this.requestRender();
       }
       return;
     }
@@ -1287,70 +1239,55 @@ export class PendingPanel implements Component {
       return;
     }
     if (data === "\x7f" || data === "\b") {
-      flow.note = Array.from(flow.note).slice(0, -1).join("");
+      this.state.backspaceRejectNote();
       this.requestRender();
       return;
     }
     if (!data.startsWith("\x1b")) {
       const clean = cleanTypedInput(data);
-      if (clean !== "") {
-        flow.note = Array.from(flow.note + clean)
-          .slice(0, 200)
-          .join("");
+      if (clean !== "" && this.state.appendRejectNote(clean)) {
         this.requestRender();
       }
     }
   }
 
   private submitRejectFlow(): void {
-    const flow = this.rejectFlow;
-    if (flow === undefined) return;
-    this.rejectFlow = undefined;
+    const submission = this.state.submitRejectFlow();
+    if (submission === undefined) return;
+    const { flow, rejection } = submission;
     const card = this.allCards().find((candidate) => candidate.key === flow.cardKey);
     if (card === undefined) {
       this.requestRender();
       return;
     }
-    let rejection: RejectionInput = {};
-    if (flow.step === "note") {
-      const note = flow.note.trim();
-      rejection = {
-        ...(flow.code === undefined ? {} : { code: flow.code }),
-        ...(note === "" ? {} : { note }),
-      };
-    }
     void this.runCard(card, "reject", rejection, flow.fromDetail);
   }
 
   private startRejectFlow(card: Card): void {
-    const fromDetail = this.viewMode === "detail";
+    const fromDetail = this.state.viewMode === "detail";
     if (!this.rejectReasonFlow) {
       void this.runCard(card, "reject", undefined, fromDetail);
       return;
     }
-    this.rejectFlow = { cardKey: card.key, step: "code", note: "", fromDetail };
+    this.state.startRejectFlow(card.key, fromDetail);
     this.requestRender();
   }
 
   private openDetail(card: Card): void {
-    this.viewMode = "detail";
-    this.detailCardKeyValue = card.key;
-    this.detailScrollValue = 0;
-    this.notice = undefined;
+    this.state.openDetail(card.key);
     this.detailCache = undefined;
     this.requestRender();
   }
 
   private backToList(): void {
-    this.viewMode = "list";
-    this.detailCardKeyValue = undefined;
-    this.detailScrollValue = 0;
+    this.state.backToList();
     this.requestRender();
   }
 
   private detailCard(): Card | undefined {
-    if (this.detailCardKeyValue === undefined) return undefined;
-    return this.allCards().find((card) => card.key === this.detailCardKeyValue);
+    const key = this.state.detailCardKey;
+    if (key === undefined) return undefined;
+    return this.allCards().find((card) => card.key === key);
   }
 
   private detailLinesFor(card: Card, width: number): readonly string[] {
@@ -1393,13 +1330,7 @@ export class PendingPanel implements Component {
   }
 
   private scrollListBy(delta: number): void {
-    const cards = this.cards();
-    if (cards.length === 0 || delta === 0) return;
-    const maxStart = Math.max(0, cards.length - 1);
-    const next = Math.max(0, Math.min(this.listScrollStart + delta, maxStart));
-    this.manualScroll = true;
-    this.centerCursor = false;
-    if (next !== this.listScrollStart) this.listScrollStart = next;
+    if (!this.state.scrollListBy(delta, this.cards().length)) return;
     this.requestRender();
   }
 
@@ -1409,11 +1340,8 @@ export class PendingPanel implements Component {
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
     const total = this.detailLinesFor(card, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-    const next = applyDetailScroll(this.detailScrollValue, total, visible, delta);
-    if (next !== this.detailScrollValue) {
-      this.detailScrollValue = next;
-      this.requestRender();
-    }
+    if (!this.state.scrollDetailBy(delta, total, visible)) return;
+    this.requestRender();
   }
 
   private scrollDetailTo(position: number): void {
@@ -1422,16 +1350,13 @@ export class PendingPanel implements Component {
     const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
     const total = this.detailLinesFor(card, width).length;
     const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-    const next = applyDetailScrollTo(total, visible, position);
-    if (next !== this.detailScrollValue) {
-      this.detailScrollValue = next;
-      this.requestRender();
-    }
+    if (!this.state.scrollDetailTo(position, total, visible)) return;
+    this.requestRender();
   }
 
   private currentCard(): Card | undefined {
     const cards = this.cards();
-    return cards.find((card) => card.key === this.cursorKey) ?? cards[0];
+    return cards.find((card) => card.key === this.state.cursorKey) ?? cards[0];
   }
 
   private allCards(): Card[] {
@@ -1447,13 +1372,13 @@ export class PendingPanel implements Component {
 
   private cards(): Card[] {
     const all = this.allCards();
-    const query = this.filterQuery.trim();
+    const query = this.state.filterQuery.trim();
     if (query === "") return all;
     return all.filter((card) => this.matchesFilter(card));
   }
 
   private matchesFilter(card: Card): boolean {
-    const terms = this.filterQuery.toLowerCase().split(/\s+/).filter(Boolean);
+    const terms = this.state.filterQuery.toLowerCase().split(/\s+/).filter(Boolean);
     if (terms.length === 0) return true;
     const display = this.displayCard(card);
     const haystack = [
@@ -1477,22 +1402,22 @@ export class PendingPanel implements Component {
   }
 
   private filterLines(contentWidth: number): string[] {
-    if (this.filterInput) {
+    if (this.state.filterInput) {
       const counts = this.paint(
         "dim",
         ` (${this.cards().length}/${this.allCards().length}) · Enter apply · Esc cancel`,
       );
       return [
         clipWidth(
-          `${this.paint("accent", "Filter:")}${this.paint("text", ` ${this.filterDraft}`)}${counts}`,
+          `${this.paint("accent", "Filter:")}${this.paint("text", ` ${this.state.filterDraft}`)}${counts}`,
           contentWidth,
         ),
       ];
     }
-    if (this.filterQuery !== "") {
+    if (this.state.filterQuery !== "") {
       return [
         clipWidth(
-          `${this.paint("accent", `Filter: ${this.filterQuery} (${this.cards().length}/${this.allCards().length})`)} ${this.paint("dim", "· Esc clear")}`,
+          `${this.paint("accent", `Filter: ${this.state.filterQuery} (${this.cards().length}/${this.allCards().length})`)} ${this.paint("dim", "· Esc clear")}`,
           contentWidth,
         ),
       ];
@@ -1502,9 +1427,7 @@ export class PendingPanel implements Component {
 
   private handleFilterInput(data: string): void {
     if (data === "\x1b" || this.keyMatches(data, "tui.select.cancel")) {
-      this.filterQuery = this.filterDraftBackup;
-      this.filterDraft = this.filterDraftBackup;
-      this.filterInput = false;
+      this.state.cancelFilterEdit();
       this.clampCursorToVisible();
       this.requestRender();
       return;
@@ -1515,22 +1438,19 @@ export class PendingPanel implements Component {
       data === "\n" ||
       data === "enter"
     ) {
-      this.filterQuery = this.filterDraft;
-      this.filterInput = false;
+      this.state.confirmFilterEdit();
       this.clampCursorToVisible();
       this.requestRender();
       return;
     }
     if (data === "\x15") {
-      this.filterDraft = "";
-      this.filterQuery = "";
+      this.state.clearFilterDraft();
       this.clampCursorToVisible();
       this.requestRender();
       return;
     }
     if (data === "\x7f" || data === "\b") {
-      this.filterDraft = Array.from(this.filterDraft).slice(0, -1).join("");
-      this.filterQuery = this.filterDraft;
+      this.state.backspaceFilterDraft();
       this.clampCursorToVisible();
       this.requestRender();
       return;
@@ -1538,30 +1458,19 @@ export class PendingPanel implements Component {
     if (data.startsWith("\x1b")) return;
     const clean = cleanTypedInput(data);
     if (clean === "") return;
-    this.filterDraft = Array.from(this.filterDraft + clean)
-      .slice(0, 120)
-      .join("");
-    this.filterQuery = this.filterDraft;
+    this.state.appendFilterDraft(clean);
     this.clampCursorToVisible();
     this.requestRender();
   }
 
   private clearFilter(): void {
-    this.filterQuery = "";
-    this.filterDraft = "";
-    this.filterDraftBackup = "";
-    this.filterInput = false;
+    this.state.clearFilter();
     this.clampCursorToVisible();
     this.requestRender();
   }
 
   private clampCursorToVisible(): void {
-    const visible = this.cards();
-    if (visible.some((card) => card.key === this.cursorKey)) return;
-    this.cursorKey = visible[0]?.key;
-    this.listScrollStart = 0;
-    this.manualScroll = false;
-    this.centerCursor = true;
+    this.state.clampCursorToAvailable(this.cards().map((card) => card.key));
   }
 
   private cardKey(item: PendingReviewItem): string {
@@ -1569,7 +1478,7 @@ export class PendingPanel implements Component {
   }
 
   private displayCard(card: Card): CardDisplay {
-    const override = this.overrides.get(card.id);
+    const override = this.state.overrideFor(card.id);
     if (override !== undefined) {
       return {
         state: override.state,
@@ -1586,18 +1495,13 @@ export class PendingPanel implements Component {
   }
 
   private toggleMark(card: Card): void {
-    if (this.checked.has(card.id)) this.checked.delete(card.id);
-    else this.checked.add(card.id);
+    this.state.toggleMark(card.id);
     this.requestRender();
   }
 
   private toggleAll(cards: readonly Card[]): void {
     if (cards.length === 0) return;
-    if (cards.every((card) => this.checked.has(card.id))) {
-      for (const card of cards) this.checked.delete(card.id);
-    } else {
-      for (const card of cards) this.checked.add(card.id);
-    }
+    this.state.toggleAll(cards.map((card) => card.id));
     this.requestRender();
   }
 
@@ -1607,10 +1511,9 @@ export class PendingPanel implements Component {
   }
 
   private async runMarked(action: "confirm" | "reject"): Promise<void> {
-    const cards = this.cards().filter((card) => this.checked.has(card.id));
+    const cards = this.cards().filter((card) => this.state.isChecked(card.id));
     if (cards.length === 0) {
-      this.result = "No items marked; press space to mark visible items first.";
-      this.resultOkState = false;
+      this.state.setResult("No items marked; press space to mark visible items first.", false);
       this.requestRender();
       return;
     }
@@ -1632,9 +1535,9 @@ export class PendingPanel implements Component {
     rejection?: RejectionInput,
     returnToList = false,
   ): Promise<void> {
-    if (this.busy || cards.length === 0) return;
+    if (this.state.busy || cards.length === 0) return;
     const outcomes: Array<{ id: string; outcome: PendingActionResult }> = [];
-    this.busy = true;
+    this.state.beginBusy();
     this.requestRender();
     try {
       for (const card of cards) {
@@ -1657,10 +1560,9 @@ export class PendingPanel implements Component {
           };
         }
         if (outcome.ok) {
-          this.overrides.delete(card.id);
-          this.checked.delete(card.id);
+          this.state.recordSuccess(card.id);
         } else {
-          this.overrides.set(card.id, {
+          this.state.recordFailure(card.id, {
             state: outcome.state ?? "error",
             detail: outcome.message,
             ...(card.revision === undefined ? {} : { revision: card.revision }),
@@ -1674,16 +1576,10 @@ export class PendingPanel implements Component {
         }
       }
     } finally {
-      this.busy = false;
+      this.state.endBusy();
     }
     this.syncSources();
-    if (outcomes.length === 1 && outcomes[0] !== undefined) {
-      this.result = outcomes[0].outcome.message;
-      this.resultOkState = outcomes[0].outcome.ok;
-    } else {
-      this.resultOkState = outcomes.every((entry) => entry.outcome.ok);
-      this.result = outcomes.map((entry) => `${entry.id}: ${entry.outcome.message}`).join(" | ");
-    }
+    this.state.reportOutcomes(outcomes);
     this.requestRender();
     const allOk = outcomes.every((entry) => entry.outcome.ok);
     const hasUnresolved = this.allCards().some(
@@ -1693,7 +1589,7 @@ export class PendingPanel implements Component {
       this.finish();
       return;
     }
-    if (returnToList && allOk && this.viewMode === "detail") this.backToList();
+    if (returnToList && allOk && this.state.viewMode === "detail") this.backToList();
   }
 
   private async executeCard(
@@ -1709,9 +1605,9 @@ export class PendingPanel implements Component {
     const oldCards = this.allCards();
     const oldIndex = Math.max(
       0,
-      oldCards.findIndex((card) => card.key === this.cursorKey),
+      oldCards.findIndex((card) => card.key === this.state.cursorKey),
     );
-    const oldDetailKey = this.detailCardKeyValue;
+    const oldDetailKey = this.state.detailCardKey;
     const oldDetailCard =
       oldDetailKey === undefined ? undefined : oldCards.find((card) => card.key === oldDetailKey);
 
@@ -1720,72 +1616,38 @@ export class PendingPanel implements Component {
     this.summary = this.options.pendingReview.summary();
 
     const liveAll = this.allCards();
-    const liveIds = new Set(liveAll.map((card) => card.id));
-
-    for (const id of [...this.checked]) {
-      if (!liveIds.has(id)) this.checked.delete(id);
-    }
-    for (const [id, override] of this.overrides) {
-      const live = liveAll.find((card) => card.id === id);
-      if (live === undefined || override.revision !== live.revision) {
-        this.overrides.delete(id);
-      }
-    }
+    this.state.pruneSelections(liveAll);
 
     if (oldDetailKey !== undefined) {
       const liveDetail = liveAll.find((card) => card.key === oldDetailKey);
       if (liveDetail === undefined) {
         const missingId = oldDetailCard?.id ?? oldDetailKey;
-        this.notice = `Review item ${missingId} is no longer available.`;
-        this.viewMode = "list";
-        this.detailCardKeyValue = undefined;
-        this.detailScrollValue = 0;
+        this.state.markDetailUnavailable(missingId);
         this.detailCache = undefined;
-      } else {
-        if (oldDetailCard?.revision !== liveDetail.revision) {
-          this.detailCache = undefined;
-          const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
-          const total = this.detailLinesFor(liveDetail, width).length;
-          const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
-          this.detailScrollValue = Math.max(
-            0,
-            Math.min(this.detailScrollValue, Math.max(0, total - visible)),
-          );
-        }
+      } else if (oldDetailCard?.revision !== liveDetail.revision) {
+        this.detailCache = undefined;
+        const width = this.lastContentWidth > 0 ? this.lastContentWidth : 76;
+        const total = this.detailLinesFor(liveDetail, width).length;
+        const visible = this.lastDetailVisible > 0 ? this.lastDetailVisible : this.detailRows;
+        this.state.clampDetailScroll(total, visible);
       }
     }
 
-    const liveVisible = this.cards();
-    const liveKeys = new Set(liveVisible.map((card) => card.key));
-    if (liveVisible.length === 0) {
-      this.cursorKey = undefined;
-      this.listScrollStart = 0;
-      this.manualScroll = false;
-      this.centerCursor = true;
-      return;
-    }
-    if (this.cursorKey === undefined || !liveKeys.has(this.cursorKey)) {
-      const next = liveVisible[Math.min(oldIndex, liveVisible.length - 1)] ?? liveVisible[0];
-      this.cursorKey = next?.key;
-      this.manualScroll = false;
-      this.centerCursor = true;
-    }
-    this.listScrollStart = Math.max(
-      0,
-      Math.min(this.listScrollStart, Math.max(0, liveVisible.length - 1)),
+    this.state.syncCursor(
+      this.cards().map((card) => card.key),
+      oldIndex,
     );
   }
   private moveCursor(delta: number): void {
     const cards = this.cards();
     if (cards.length === 0) return;
-    const current = cards.findIndex((card) => card.key === this.cursorKey);
-    const start = Math.max(current, 0);
-    const next = (start + delta + cards.length) % cards.length;
-    const card = cards[next];
-    if (card === undefined) return;
-    this.cursorKey = card.key;
-    this.centerCursor = true;
-    this.manualScroll = false;
+    if (
+      !this.state.moveCursor(
+        delta,
+        cards.map((card) => card.key),
+      )
+    )
+      return;
     this.requestRender();
   }
 
@@ -1798,8 +1660,7 @@ export class PendingPanel implements Component {
   }
 
   private finish(): void {
-    if (this.finished) return;
-    this.finished = true;
+    if (!this.state.markFinished()) return;
     if (this.refreshTimer !== undefined) {
       clearInterval(this.refreshTimer);
       this.refreshTimer = undefined;
