@@ -266,7 +266,6 @@ describe("trigger lifecycle regressions", () => {
       request: "queued request",
     });
     await fixture.triggers.stopSchedulersAndDrain();
-    await fixture.triggers.processPending(triggerCtx(root));
     await fixture.triggers.startManualDream(triggerCtx(root));
     expect(fixture.starts).toHaveLength(0);
     expect((await fixture.manualRequestStore.load("project"))?.request).toBe("queued request");
@@ -287,7 +286,6 @@ describe("trigger lifecycle regressions", () => {
     });
     const ctx = triggerCtx(root);
     const coordinator = await fixture.triggers.ensureCoordinator(ctx, "project");
-    await coordinator.start();
     await fixture.manualRequestStore.merge({
       projectKey: "project",
       sessionId: "queued-session",
@@ -295,7 +293,7 @@ describe("trigger lifecycle regressions", () => {
       previousError: "old error",
       request: "queued request",
     });
-    await fixture.triggers.processPending(ctx);
+    await coordinator.start();
     await waitUntil(async () => (await fixture.manualRequestStore.load("project")) !== undefined);
     await new Promise((resolve) => setTimeout(resolve, 160));
     expect(fixture.starts).toHaveLength(1);
@@ -317,13 +315,12 @@ describe("trigger lifecycle regressions", () => {
     });
     const ctx = triggerCtx(root);
     const coordinator = await fixture.triggers.ensureCoordinator(ctx, "project");
-    await coordinator.start();
     await fixture.manualRequestStore.merge({
       projectKey: "project",
       sessionId: "queued-session",
       request: "queued request",
     });
-    await fixture.triggers.processPending(ctx);
+    await coordinator.start();
     await waitUntil(() => fixture.starts.length >= 2, 2_500);
     await new Promise((resolve) => setTimeout(resolve, 80));
     expect(fixture.starts).toHaveLength(2);
@@ -336,7 +333,7 @@ describe("trigger lifecycle regressions", () => {
     const ctx = triggerCtx(root);
     const coordinator = await fixture.triggers.ensureCoordinator(ctx, "project");
     expect(await coordinator.start()).toBe(true);
-    await fixture.triggers.processPending(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 30));
     await fixture.manualRequestStore.merge({
       projectKey: "project",
       sessionId: "queued-session",
@@ -432,7 +429,6 @@ describe("scheduler dispatch mode", () => {
     const rerunStore = new DreamRerunRequestStore(root);
     const store = new SessionEndDreamStateStore(root);
     const ctx = {} as ExtensionContext;
-    let runs = 0;
     const scheduler = new SessionEndDreamScheduler({
       store,
       getConfig: () =>
@@ -442,11 +438,6 @@ describe("scheduler dispatch mode", () => {
         }),
       getProject: async () => ({ projectKey: "project", root }),
       analyze: async () => ({ activityKey: "baseline" }),
-      isBusy: () => false,
-      run: async () => {
-        runs += 1;
-        return { ok: true };
-      },
       activityStore,
       rerunStore,
       debounceMs: 25,
@@ -464,7 +455,6 @@ describe("scheduler dispatch mode", () => {
     scheduler.noteSettled(ctx);
     await waitUntil(async () => (await rerunStore.load("project")) !== undefined);
     expect(await rerunStore.load("project")).toMatchObject({ reasons: ["session-end"] });
-    expect(runs).toBe(0);
     expect((await store.load("project"))?.lastSuccessAt).toBeUndefined();
     scheduler.stop();
   });
@@ -479,7 +469,6 @@ describe("scheduler dispatch mode", () => {
       nextRunAt: new Date(2026, 11, 17, 3, 0, 0, 0).toISOString(),
     };
     await store.save("project", dueState);
-    let runs = 0;
     const scheduler = new NightlyDreamScheduler({
       store,
       getConfig: () =>
@@ -493,16 +482,11 @@ describe("scheduler dispatch mode", () => {
       getContext: () => ({}) as ExtensionContext,
       getProject: async () => ({ projectKey: "project", root }),
       analyze: async () => ({ fingerprint: "fp", entryCount: 1, inputChars: 10 }),
-      isBusy: () => true,
-      run: async () => {
-        runs += 1;
-        return { ok: true };
-      },
       rerunStore,
       now: () => now,
     });
     await scheduler.tick();
-    expect(runs).toBe(0);
+    await scheduler.tick();
     const request = await rerunStore.load("project");
     expect(request).toMatchObject({
       reasons: ["nightly"],

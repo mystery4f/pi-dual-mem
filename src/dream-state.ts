@@ -560,6 +560,37 @@ export class DreamManualRequestStore {
     );
   }
 
+  /** Atomically merge a new request into an existing one, or create it. */
+  async mergeOrEnqueue(options: {
+    readonly projectKey: string;
+    readonly sessionId: string;
+    readonly domains?: readonly string[];
+    readonly previousError?: string;
+    readonly request?: string;
+    readonly now?: () => Date;
+  }): Promise<DreamManualRequest> {
+    const incoming: DreamManualRequest = {
+      version: DREAM_MANUAL_REQUEST_VERSION,
+      projectKey: options.projectKey,
+      requestId: randomUUID(),
+      requestedAt: (options.now ?? (() => new Date()))().toISOString(),
+      sessionId: options.sessionId,
+      ...(options.domains === undefined ? {} : { domains: options.domains }),
+      ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
+      ...(options.request === undefined ? {} : { request: options.request }),
+    };
+    const path = this.pathFor(options.projectKey);
+    return updateSidecar(
+      path,
+      (value) => parseManualRequestValue(value, options.projectKey),
+      (current) => (current === undefined ? incoming : mergeManualRequest(current, incoming)),
+    );
+  }
+
+  /** Atomically claim the outstanding manual request for dispatch. */
+  async claim(projectKey: string): Promise<DreamManualRequest | undefined> {
+    return this.take(projectKey);
+  }
   async take(projectKey: string): Promise<DreamManualRequest | undefined> {
     const path = this.pathFor(projectKey);
     const claimed = `${path}.claimed-${process.pid}-${randomUUID()}`;

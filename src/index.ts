@@ -598,7 +598,6 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     domainStores.clear();
     captureObserver.resetSession();
     sharedState.reset();
-    triggers.stopSchedulers();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: activeConfig.projectKey,
       aliases: activeConfig.projectAliases,
@@ -610,9 +609,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       projectKeyForCoordinator === undefined
         ? undefined
         : await triggers.ensureCoordinator(ctx, projectKeyForCoordinator);
-    const leader = activeCoordinator === undefined ? false : await activeCoordinator.start();
-    if (leader) await triggers.beginLeadership(ctx);
-    else triggers.stopSchedulers();
+    await activeCoordinator?.start();
     // Leadership is decided: one immediate poll, then the regular schedule.
     await sharedState.pollNow(ctx).catch(() => undefined);
     await debugLog("session", "session_start", ctx, {

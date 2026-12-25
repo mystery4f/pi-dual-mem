@@ -21,6 +21,7 @@ import {
   DreamCoordinator,
   type DreamCoordinatorStore,
 } from "./dream-coordinator.js";
+import { planPendingTrigger } from "./dream-dispatch.js";
 import {
   applyNightlyOutcome,
   type DreamInputStats,
@@ -30,10 +31,10 @@ import {
 } from "./dream-nightly.js";
 import type { DreamLockedResult, DreamRuntime } from "./dream-runtime.js";
 import {
+  applySessionEndOutcome,
   DREAM_SESSION_END_DEBOUNCE_MS,
   DREAM_SESSION_END_MIN_INTERVAL_MS,
   SessionEndDreamScheduler,
-  type SessionEndDreamState,
   type SessionEndDreamStateStore,
 } from "./dream-session-end.js";
 import type {
@@ -135,13 +136,9 @@ export interface DreamTriggers {
   endReset(projectKey: string): void;
   hasPendingTrigger(projectKey: string): Promise<boolean>;
   stopCoordinator(): Promise<void>;
-  startSchedulers(ctx: ExtensionContext): void;
-  stopSchedulers(): void;
-  beginLeadership(ctx: ExtensionContext): Promise<void>;
   beforeAgentStart(ctx: ExtensionContext): Promise<void>;
   cancelSessionEnd(): void;
   noteAgentSettled(ctx: ExtensionContext): void;
-  processPending(ctx: ExtensionContext): Promise<void>;
   startManualDream(ctx: ExtensionContext, runOptions?: ManualDreamRunOptions): Promise<void>;
   stopSchedulersAndDrain(): Promise<void>;
   onConfigChanged(): Promise<void>;
@@ -151,32 +148,22 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
   let nightlyContext: ExtensionContext | undefined;
   let coordinator: DreamCoordinator | undefined;
   let coordinatorProjectKey: string | undefined;
-  let shuttingDown = false;
-  let processTriggersInFlight: Promise<void> | undefined;
-  let processTriggersAgain = false;
+  type DispatchState = "idle" | "dispatching" | "shutting-down";
+  let dispatchState: DispatchState = "idle";
+  let dispatchPromise: Promise<void> | undefined;
+  let dispatchAgain = false;
+  let configCache: DualMemConfig | undefined;
+  const isShuttingDown = (): boolean => dispatchState === "shutting-down";
+  const getConfig = (): DualMemConfig => {
+    configCache ??= deps.ensureConfig();
+    return configCache;
+  };
   let overlapRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastContext: ExtensionContext | undefined;
   let coordinatorDataDir: string | undefined;
   const currentDate = (): Date => deps.now?.() ?? new Date();
   const gate = deps.gate;
   const resetProjects = new Set<string>();
-
-  const resolvePreviousError = (input: {
-    readonly manualRequest: DreamManualRequest | undefined;
-    readonly nightlyReason: boolean;
-    readonly nightlyState: { readonly lastError?: string } | undefined;
-    readonly sessionEndReason: boolean;
-    readonly sessionEndState: SessionEndDreamState | undefined;
-  }): string | undefined => {
-    if (input.manualRequest?.previousError !== undefined) return input.manualRequest.previousError;
-    if (input.nightlyReason && input.nightlyState?.lastError !== undefined) {
-      return input.nightlyState.lastError;
-    }
-    if (input.sessionEndReason && input.sessionEndState?.lastError !== undefined) {
-      return input.sessionEndState.lastError;
-    }
-    return undefined;
-  };
 
   const restoreTriggerClaims = async (
     manualRequest: DreamManualRequest | undefined,
@@ -198,39 +185,16 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
   ): Promise<void> => {
     if (result.cancelled === true) return;
     await deps.sessionEndStore
-      .update(projectKey, (current) => {
-        const base: SessionEndDreamState =
-          current !== undefined
-            ? current
-            : {
-                version: 2,
-                projectKey,
-                ...(preActivityKey === undefined ? {} : { lastActivityKey: preActivityKey }),
-              };
-        if (result.ok) {
-          const lastActivityKey = preActivityKey ?? base.lastActivityKey;
-          return {
-            version: 2,
-            projectKey,
-            lastAttemptAt: finishedAt.toISOString(),
-            lastSuccessAt: finishedAt.toISOString(),
-            ...(lastActivityKey === undefined ? {} : { lastActivityKey }),
-            ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
-          };
-        }
-        return {
-          ...base,
-          version: 2,
-          projectKey,
-          lastAttemptAt: finishedAt.toISOString(),
-          lastError: result.error ?? "session-end dream failed",
-        };
-      })
+      .update(
+        projectKey,
+        (current) =>
+          applySessionEndOutcome(current, projectKey, preActivityKey, result, finishedAt) ??
+          current,
+      )
       .catch(() => undefined);
   };
 
   const applyNightlyTriggerOutcome = async (
-    ctx: ExtensionContext,
     projectKey: string,
     at: string,
     result: DreamLockedResult,
@@ -240,13 +204,12 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     const existing = await deps.nightlyStore.load(projectKey).catch(() => undefined);
     if (existing === undefined) return;
     if (result.ok) {
-      const stats = await deps.readNightlyStats(ctx, projectKey).catch(() => undefined);
       await deps.nightlyStore
         .update(projectKey, (latest) => {
           const base: NightlyScheduleState = latest ?? existing;
           return applyNightlyOutcome(base, at, finishedAt, {
             kind: "success",
-            fingerprint: stats?.fingerprint ?? base.lastFingerprint ?? "",
+            fingerprint: result.fingerprint ?? base.lastFingerprint ?? "",
             ...(result.reportPath === undefined ? {} : { reportPath: result.reportPath }),
           });
         })
@@ -264,8 +227,6 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       .catch(() => undefined);
   };
 
-  let processPendingTriggers: (ctx: ExtensionContext) => Promise<void> = async () => undefined;
-
   const stopSchedulerLeadership = (interruptActive: boolean): void => {
     nightlyContext = undefined;
     sessionEndScheduler.stop();
@@ -276,11 +237,10 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
 
   const nightlyScheduler = new NightlyDreamScheduler({
     store: deps.nightlyStore,
-    getConfig: () => deps.ensureConfig(),
+    getConfig,
     getContext: () => nightlyContext,
     getProject: deps.resolveCurrentProject,
     analyze: deps.readNightlyStats,
-    isBusy: () => deps.runtime.isRunning(),
     canWriteState: () =>
       coordinatorProjectKey !== undefined && gate.holdsLease(coordinatorProjectKey),
     rerunStore: deps.rerunStore,
@@ -291,16 +251,14 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     onError: (error) => {
       deps.onSchedulerError?.(error);
     },
-    run: (ctx, input) => deps.runtime.runLocked(ctx, input),
     ...(deps.now === undefined ? {} : { now: deps.now }),
     ...(deps.nightlyPollMs === undefined ? {} : { pollMs: deps.nightlyPollMs }),
   });
   const sessionEndScheduler = new SessionEndDreamScheduler({
     store: deps.sessionEndStore,
-    getConfig: () => deps.ensureConfig(),
+    getConfig,
     getProject: deps.resolveCurrentProject,
     analyze: deps.readSessionEndActivity,
-    isBusy: () => deps.runtime.isRunning(),
     canWriteState: () =>
       coordinatorProjectKey !== undefined && gate.holdsLease(coordinatorProjectKey),
     activityStore: deps.activityStore,
@@ -309,7 +267,6 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       const ctx = nightlyContext;
       if (ctx !== undefined) void processPendingTriggers(ctx).catch(() => undefined);
     },
-    run: (ctx, input) => deps.runtime.runLocked(ctx, input),
     ...(deps.now === undefined ? {} : { now: deps.now }),
     ...(deps.sessionEndDebounceMs === undefined ? {} : { debounceMs: deps.sessionEndDebounceMs }),
     ...(deps.sessionEndMinIntervalMs === undefined
@@ -324,12 +281,19 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     overlapRetryTimer = undefined;
   };
 
-  const scheduleOverlapRetry = (ctx: ExtensionContext, projectKey: string): void => {
-    if (shuttingDown || overlapRetryTimer !== undefined) return;
-    const delay = Math.max(100, deps.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS);
+  const scheduleOverlapRetry = (
+    ctx: ExtensionContext,
+    projectKey: string,
+    delayOverrideMs?: number,
+  ): void => {
+    if (isShuttingDown() || overlapRetryTimer !== undefined) return;
+    const delay = Math.max(
+      100,
+      delayOverrideMs ?? deps.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS,
+    );
     overlapRetryTimer = setTimeout(() => {
       overlapRetryTimer = undefined;
-      if (shuttingDown) return;
+      if (isShuttingDown()) return;
       if (!gate.holdsLease(projectKey)) return;
       void processPendingTriggers(ctx).catch(() => undefined);
     }, delay);
@@ -340,9 +304,9 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     ctx: ExtensionContext,
     projectKey: string,
   ): Promise<DreamCoordinator> => {
-    shuttingDown = false;
+    if (dispatchState === "shutting-down") dispatchState = "idle";
     lastContext = ctx;
-    const dataDir = deps.ensureConfig().dataDir;
+    const dataDir = getConfig().dataDir;
     if (
       coordinator !== undefined &&
       coordinatorProjectKey === projectKey &&
@@ -366,16 +330,10 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       heartbeatMs: deps.coordinatorHeartbeatMs ?? DREAM_COORDINATOR_HEARTBEAT_MS,
       retryMs: deps.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS,
       onBecomeLeader: async () => {
-        if (shuttingDown) return;
-        if (resetProjects.has(projectKey)) return;
-        nightlyContext = ctx;
-        nightlyScheduler.start(ctx);
-        void deps.sharedState.load(projectKey).catch(() => undefined);
-        await sessionEndScheduler.prepare(ctx).catch(() => undefined);
-        void processPendingTriggers(ctx).catch(() => undefined);
+        await activateLeadership(ctx, projectKey);
       },
       onHeartbeat: () => {
-        if (shuttingDown) return;
+        if (isShuttingDown()) return;
         deps.runtime.enqueueHeartbeat();
         if (!resetProjects.has(projectKey)) void processPendingTriggers(ctx).catch(() => undefined);
       },
@@ -390,20 +348,22 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     return created;
   };
 
-  const beginLeadership = async (ctx: ExtensionContext): Promise<void> => {
-    shuttingDown = false;
+  const activateLeadership = async (ctx: ExtensionContext, projectKey: string): Promise<void> => {
+    if (isShuttingDown() || resetProjects.has(projectKey)) return;
     lastContext = ctx;
     nightlyContext = ctx;
     nightlyScheduler.start(ctx);
+    void deps.sharedState.load(projectKey).catch(() => undefined);
     await sessionEndScheduler.prepare(ctx).catch(() => undefined);
     void processPendingTriggers(ctx).catch(() => undefined);
   };
 
   const onConfigChanged = async (): Promise<void> => {
+    configCache = undefined;
     void sessionEndScheduler.refreshConfig().catch(() => undefined);
     const ctx = lastContext;
-    if (ctx === undefined || shuttingDown) return;
-    const active = deps.ensureConfig();
+    if (ctx === undefined || isShuttingDown()) return;
+    const active = getConfig();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: active.projectKey,
       aliases: active.projectAliases,
@@ -428,13 +388,11 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     }
     const next = await ensureCoordinator(ctx, captureProject.projectKey);
     await next.start();
-    if (next.isLeader()) await beginLeadership(ctx);
   };
 
   const runPendingTriggers = async (ctx: ExtensionContext): Promise<boolean> => {
-    if (shuttingDown) return false;
-    if (deps.runtime.isRunning()) return false;
-    const active = deps.ensureConfig();
+    if (isShuttingDown() || deps.runtime.isRunning()) return false;
+    const active = getConfig();
     const model = active.dream?.model ?? null;
     if (model === null) return false;
     const captureProject = await resolveCaptureProject(ctx.cwd, {
@@ -442,81 +400,66 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       aliases: active.projectAliases,
     }).catch(() => undefined);
     if (captureProject === undefined) return false;
-    if (resetProjects.has(captureProject.projectKey)) return false;
     const projectKey = captureProject.projectKey;
-    if (!gate.holdsLease(projectKey)) return false;
+    if (resetProjects.has(projectKey) || !gate.holdsLease(projectKey)) return false;
     const now = currentDate();
-    const manualPeek = await deps.manualRequestStore.load(projectKey).catch(() => undefined);
-    const rerunPeek = await deps.rerunStore.load(projectKey).catch(() => undefined);
+    const [manualPeek, rerunPeek] = await Promise.all([
+      deps.manualRequestStore.load(projectKey).catch(() => undefined),
+      deps.rerunStore.load(projectKey).catch(() => undefined),
+    ]);
     if (manualPeek === undefined && rerunPeek === undefined) return false;
-    const reasons = new Set(rerunPeek?.reasons ?? []);
-    const marker = await deps.activityStore.load(projectKey).catch(() => undefined);
-    const sessionEndState = await deps.sessionEndStore.load(projectKey).catch(() => undefined);
-    const debounceMs = deps.sessionEndDebounceMs ?? DREAM_SESSION_END_DEBOUNCE_MS;
-    const minIntervalMs = deps.sessionEndMinIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS;
-    const quietElapsed = marker === undefined || Date.now() >= marker.observedAtMs + debounceMs;
-    const lastAttempt = sessionEndState?.lastAttemptAt;
-    const cooled =
-      lastAttempt === undefined ||
-      !Number.isFinite(Date.parse(lastAttempt)) ||
-      now.getTime() - Date.parse(lastAttempt) >= minIntervalMs;
-    const sessionEndChanged =
-      marker !== undefined &&
-      active.dream?.sessionEnd?.enabled === true &&
-      (sessionEndState === undefined || sessionEndState.lastActivityKey !== marker.activityKey);
-    const manualRequested = manualPeek !== undefined;
 
-    let sessionEndReason = false;
-    if (sessionEndChanged) {
-      if (reasons.has("session-end")) {
-        if (manualRequested) sessionEndReason = true;
-        else if (quietElapsed && cooled) sessionEndReason = true;
-        else return false;
-      } else if (manualRequested) {
-        sessionEndReason = true;
+    const [marker, sessionEndState, nightlyState] = await Promise.all([
+      deps.activityStore.load(projectKey).catch(() => undefined),
+      deps.sessionEndStore.load(projectKey).catch(() => undefined),
+      active.dream?.nightly?.enabled === true
+        ? deps.nightlyStore.load(projectKey).catch(() => undefined)
+        : Promise.resolve(undefined),
+    ]);
+    const plan = planPendingTrigger({
+      manual: manualPeek,
+      rerun: rerunPeek,
+      marker,
+      sessionEndState,
+      nightlyState,
+      config: active,
+      now,
+      runtimeBusy: false,
+      debounceMs: deps.sessionEndDebounceMs ?? DREAM_SESSION_END_DEBOUNCE_MS,
+      minIntervalMs: deps.sessionEndMinIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS,
+      wallNowMs: Date.now(),
+    });
+    if (plan.discardRerun) await deps.rerunStore.take(projectKey).catch(() => undefined);
+    if (plan.action !== "run") {
+      if (plan.retryAfter !== undefined && plan.retryAfter > 0) {
+        scheduleOverlapRetry(ctx, projectKey, plan.retryAfter);
       }
-    }
-
-    const nightlyEnabled = active.dream?.nightly?.enabled === true;
-    const nightlyState = nightlyEnabled
-      ? await deps.nightlyStore.load(projectKey).catch(() => undefined)
-      : undefined;
-    const nightlyDue =
-      nightlyState !== undefined && Date.parse(nightlyState.nextRunAt) <= now.getTime();
-    const nightlyReason =
-      nightlyEnabled &&
-      nightlyDue &&
-      (reasons.has("nightly") || manualRequested) &&
-      nightlyState !== undefined;
-
-    if (!manualRequested && !sessionEndReason && !nightlyReason) {
-      if (rerunPeek !== undefined) await deps.rerunStore.take(projectKey).catch(() => undefined);
       return false;
     }
 
-    const manualRequest =
-      manualPeek === undefined
-        ? undefined
-        : await deps.manualRequestStore.take(projectKey).catch(() => undefined);
-    const rerunRequest =
-      rerunPeek === undefined
-        ? undefined
-        : await deps.rerunStore.take(projectKey).catch(() => undefined);
-    if (manualRequest === undefined && rerunRequest === undefined) return false;
-    if (shuttingDown || !gate.holdsLease(projectKey) || deps.runtime.isRunning()) {
+    const manualRequest = plan.claims.manual
+      ? await deps.manualRequestStore.claim(projectKey).catch(() => undefined)
+      : undefined;
+    const rerunRequest = plan.claims.rerun
+      ? await deps.rerunStore.take(projectKey).catch(() => undefined)
+      : undefined;
+    if (
+      (plan.claims.manual && manualRequest === undefined) ||
+      (plan.claims.rerun && rerunRequest === undefined)
+    ) {
+      await restoreTriggerClaims(manualRequest, rerunRequest);
+      return false;
+    }
+    if (isShuttingDown() || !gate.holdsLease(projectKey) || deps.runtime.isRunning()) {
       await restoreTriggerClaims(manualRequest, rerunRequest);
       return false;
     }
 
+    const sessionEndReason = plan.reasons.includes("session-end");
+    const nightlyReason = plan.reasons.includes("nightly");
     const preActivityKey = sessionEndReason ? marker?.activityKey : undefined;
     const nightlyAt = nightlyReason ? active.dream?.nightly?.at : undefined;
-    const previousError = resolvePreviousError({
-      manualRequest,
-      nightlyReason,
-      nightlyState,
-      sessionEndReason,
-      sessionEndState,
-    });
+    const previousError = plan.previousError ?? manualRequest?.previousError;
     const started = deps.runtime.startLocked(ctx, {
       projectKey,
       projectRoot: captureProject.root,
@@ -551,7 +494,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
             await applySessionEndTriggerOutcome(projectKey, preActivityKey, result, finishedAt);
           }
           if (nightlyReason && nightlyAt !== undefined) {
-            await applyNightlyTriggerOutcome(ctx, projectKey, nightlyAt, result, finishedAt);
+            await applyNightlyTriggerOutcome(projectKey, nightlyAt, result, finishedAt);
           }
           if (manualRequest !== undefined && !result.ok && result.cancelled !== true) {
             ctx.ui.notify(
@@ -562,7 +505,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
         })
         .catch(() => undefined)
         .finally(() => {
-          if (!overlapped && !shuttingDown && gate.holdsLease(projectKey)) {
+          if (!overlapped && !isShuttingDown() && gate.holdsLease(projectKey)) {
             void processPendingTriggers(ctx);
           }
         }),
@@ -570,24 +513,26 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     return true;
   };
 
-  processPendingTriggers = (ctx: ExtensionContext): Promise<void> => {
-    if (shuttingDown) return Promise.resolve();
-    if (processTriggersInFlight !== undefined) {
-      processTriggersAgain = true;
-      return processTriggersInFlight;
+  const processPendingTriggers = (ctx: ExtensionContext): Promise<void> => {
+    if (isShuttingDown()) return Promise.resolve();
+    if (dispatchState === "dispatching") {
+      dispatchAgain = true;
+      return dispatchPromise ?? Promise.resolve();
     }
+    dispatchState = "dispatching";
     const run = (async () => {
       try {
         do {
-          processTriggersAgain = false;
+          dispatchAgain = false;
           const started = await runPendingTriggers(ctx);
           if (started) break;
-        } while (processTriggersAgain);
+        } while (dispatchAgain);
       } finally {
-        processTriggersInFlight = undefined;
+        dispatchState = isShuttingDown() ? "shutting-down" : "idle";
+        dispatchPromise = undefined;
       }
     })().catch(() => undefined);
-    processTriggersInFlight = run;
+    dispatchPromise = run;
     deps.trackBackground(run);
     return run;
   };
@@ -596,8 +541,8 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     ctx: ExtensionContext,
     runOptions: ManualDreamRunOptions = {},
   ): Promise<void> => {
-    if (shuttingDown) return;
-    const active = deps.ensureConfig();
+    if (isShuttingDown()) return;
+    const active = getConfig();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: active.projectKey,
       aliases: active.projectAliases,
@@ -735,7 +680,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
           }
         })
         .finally(() => {
-          if (!overlapped && !shuttingDown && gate.holdsLease(captureProject.projectKey)) {
+          if (!overlapped && !isShuttingDown() && gate.holdsLease(captureProject.projectKey)) {
             void processPendingTriggers(ctx);
           }
         }),
@@ -768,19 +713,8 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       coordinatorDataDir = undefined;
       if (current !== undefined) await current.stop();
     },
-    startSchedulers: (ctx) => {
-      shuttingDown = false;
-      nightlyContext = ctx;
-      nightlyScheduler.start(ctx);
-    },
-    stopSchedulers: () => {
-      nightlyContext = undefined;
-      sessionEndScheduler.stop();
-      nightlyScheduler.stop();
-    },
-    beginLeadership,
     beforeAgentStart: async (ctx) => {
-      if (shuttingDown) return;
+      if (isShuttingDown()) return;
       const key = coordinatorProjectKey;
       if (key === undefined || !gate.holdsLease(key)) return;
       sessionEndScheduler.cancel();
@@ -794,10 +728,9 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       const key = coordinatorProjectKey;
       if (key !== undefined && gate.holdsLease(key)) sessionEndScheduler.noteSettled(ctx);
     },
-    processPending: (ctx) => processPendingTriggers(ctx),
     startManualDream,
     stopSchedulersAndDrain: async () => {
-      shuttingDown = true;
+      dispatchState = "shutting-down";
       clearOverlapRetry();
       sessionEndScheduler.stop();
       nightlyScheduler.stop();

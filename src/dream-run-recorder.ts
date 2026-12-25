@@ -46,6 +46,7 @@ export interface DreamRunReport {
   readonly unreadable?: number;
   readonly warnings: readonly string[];
   readonly error?: string;
+  readonly fingerprint?: string;
   readonly workModeComplaints?: readonly string[];
 }
 

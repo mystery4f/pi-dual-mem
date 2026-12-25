@@ -382,22 +382,6 @@ export class NightlyScheduleStore {
   }
 }
 
-export interface NightlySchedulerRunInput {
-  readonly projectKey: string;
-  readonly projectRoot: string;
-  readonly config: DualMemConfig;
-  readonly previousError?: string;
-  readonly notes: readonly string[];
-}
-
-export interface NightlySchedulerRunResult {
-  readonly ok: boolean;
-  readonly cancelled?: boolean;
-  readonly reportPath?: string;
-  readonly error?: string;
-  readonly overlap?: boolean;
-}
-
 export interface NightlyDreamSchedulerOptions {
   readonly store: NightlyScheduleStore;
   readonly getConfig: () => DualMemConfig;
@@ -406,13 +390,8 @@ export interface NightlyDreamSchedulerOptions {
     ctx: ExtensionContext,
   ) => Promise<{ projectKey: string; root: string } | undefined>;
   readonly analyze: (ctx: ExtensionContext, projectKey: string) => Promise<DreamInputStats>;
-  readonly isBusy: () => boolean;
   readonly canWriteState?: () => boolean;
-  readonly run: (
-    ctx: ExtensionContext,
-    input: NightlySchedulerRunInput,
-  ) => Promise<NightlySchedulerRunResult>;
-  readonly rerunStore?: DreamRerunRequestStore;
+  readonly rerunStore: DreamRerunRequestStore;
   readonly onTrigger?: () => void;
   readonly now?: () => Date;
   readonly pollMs?: number;
@@ -500,7 +479,7 @@ export class NightlyDreamScheduler {
         state,
         at: nightly.at,
         now,
-        busy: this.options.rerunStore === undefined && this.options.isBusy(),
+        busy: false,
         unchanged,
         entryCount: stats.entryCount,
         inputChars: stats.inputChars,
@@ -516,60 +495,18 @@ export class NightlyDreamScheduler {
         await this.options.store.save(project.projectKey, plan.state);
         return;
       }
-      if (this.options.rerunStore !== undefined) {
-        // The coordinator dispatcher owns the run and both schedule files.
-        if (this.lastEnqueuedScheduledFor !== plan.scheduledFor) {
-          await this.options.rerunStore.enqueue({
-            projectKey: project.projectKey,
-            sessionId: sessionIdOf(ctx),
-            reason: "nightly",
-            scheduledFor: plan.scheduledFor,
-            ...(this.options.now === undefined ? {} : { now: this.options.now }),
-          });
-          this.lastEnqueuedScheduledFor = plan.scheduledFor;
-        }
-        return;
+      // The coordinator dispatcher owns the run and both schedule files.
+      if (this.lastEnqueuedScheduledFor !== plan.scheduledFor) {
+        await this.options.rerunStore.enqueue({
+          projectKey: project.projectKey,
+          sessionId: sessionIdOf(ctx),
+          reason: "nightly",
+          scheduledFor: plan.scheduledFor,
+          ...(this.options.now === undefined ? {} : { now: this.options.now }),
+        });
+        this.lastEnqueuedScheduledFor = plan.scheduledFor;
       }
-      const result = await this.options.run(ctx, {
-        projectKey: project.projectKey,
-        projectRoot: project.root,
-        config,
-        ...(plan.previousError === undefined ? {} : { previousError: plan.previousError }),
-        notes: plan.notes,
-      });
-      if (result.cancelled === true) return;
-      if (result.overlap === true) {
-        if (this.options.canWriteState?.() === false) return;
-        await this.options.store.save(
-          project.projectKey,
-          applyNightlyOutcome(plan.state, nightly.at, now, {
-            kind: "overlap",
-            ...(result.error === undefined ? {} : { detail: result.error }),
-          }),
-        );
-        return;
-      }
-      if (result.ok) {
-        const after = await this.options.analyze(ctx, project.projectKey);
-        if (this.options.canWriteState?.() === false) return;
-        await this.options.store.save(
-          project.projectKey,
-          applyNightlyOutcome(plan.state, nightly.at, now, {
-            kind: "success",
-            fingerprint: after.fingerprint,
-            ...(result.reportPath === undefined ? {} : { reportPath: result.reportPath }),
-          }),
-        );
-        return;
-      }
-      if (this.options.canWriteState?.() === false) return;
-      await this.options.store.save(
-        project.projectKey,
-        applyNightlyOutcome(plan.state, nightly.at, now, {
-          kind: "failure",
-          error: result.error ?? "nightly dream failed",
-        }),
-      );
+      return;
     } catch (error) {
       this.options.onError?.(error);
     } finally {
