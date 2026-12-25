@@ -12,6 +12,7 @@ import { createLeaderGate } from "../../src/dream-triggers.js";
 
 function coordinatorWithLease(isLeader: boolean): DreamCoordinator {
   return {
+    projectKey: "project",
     isLeader: () => isLeader,
     assertLeadership: async () => undefined,
   } as unknown as DreamCoordinator;
@@ -26,9 +27,15 @@ function runtimeWithGate(isLeader: boolean) {
 describe("leader gate", () => {
   it("reports lease loss through one message", () => {
     const gate = createLeaderGate(() => coordinatorWithLease(false));
-    expect(gate.holdsLease()).toBe(false);
-    expect(() => gate.requireLeader()).toThrow(DREAM_LEASE_LOST_MESSAGE);
+    expect(gate.holdsLease("project")).toBe(false);
+    expect(() => gate.requireLeader("project")).toThrow(DREAM_LEASE_LOST_MESSAGE);
     expect(gate.requireLeader).toThrow(DREAM_LEASE_LOST_MESSAGE);
+  });
+
+  it("refuses a different project key even while the lease is held", () => {
+    const gate = createLeaderGate(() => coordinatorWithLease(true));
+    expect(gate.holdsLease("other")).toBe(false);
+    expect(() => gate.requireLeader("other")).toThrow(DREAM_LEASE_LOST_MESSAGE);
   });
 
   it("refuses runtime open with the lease-lost message", async () => {
@@ -57,10 +64,25 @@ describe("leader gate", () => {
       );
     }
   });
+  it("refuses startLocked from another project while the lease is held", () => {
+    const { runtime } = runtimeWithGate(true);
+    const started = runtime.startLocked({} as ExtensionContext, {
+      projectKey: "other",
+      projectRoot: "/tmp/other",
+      config: {} as never,
+    });
+    expect(started.started).toBe(false);
+    if (!started.started) {
+      expect(started.result.overlap).toBe(true);
+      expect(started.result.error).toBe(
+        "Dream is coordinated by another session for this project.",
+      );
+    }
+  });
 
   it("passes leadership checks while the lease is held", () => {
     const gate = createLeaderGate(() => coordinatorWithLease(true));
-    expect(gate.holdsLease()).toBe(true);
-    expect(gate.requireLeader()).toBeDefined();
+    expect(gate.holdsLease("project")).toBe(true);
+    expect(gate.requireLeader("project")).toBeDefined();
   });
 });

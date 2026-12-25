@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DualMemConfig, resolveConfig } from "../../src/config.js";
+import { DreamProjectActivityStore, DreamRerunRequestStore } from "../../src/dream-activity.js";
 import {
   computeSessionEndActivityKey,
   DREAM_SESSION_END_DEBOUNCE_MS,
@@ -43,6 +44,19 @@ function enabledConfig(dataDir: string): DualMemConfig {
       sessionEnd: { enabled: true },
     },
   });
+}
+
+async function waitUntil(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs = 2_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  if (await predicate()) return;
+  throw new Error("timed out waiting for condition");
 }
 
 describe("session-end activity key", () => {
@@ -81,6 +95,10 @@ describe("session-end scheduler", () => {
     dataDir: string;
     now?: () => Date;
     analyze?: () => Promise<{ activityKey: string }>;
+    activityStore?: DreamProjectActivityStore;
+    rerunStore?: DreamRerunRequestStore;
+    onTrigger?: () => void;
+    pollMs?: number;
     run?: (
       ctx: ExtensionContext,
       input: SessionEndDreamRunInput,
@@ -103,6 +121,10 @@ describe("session-end scheduler", () => {
           activityKey: activity,
         })),
       isBusy: options.isBusy ?? (() => false),
+      ...(options.activityStore === undefined ? {} : { activityStore: options.activityStore }),
+      ...(options.rerunStore === undefined ? {} : { rerunStore: options.rerunStore }),
+      ...(options.onTrigger === undefined ? {} : { onTrigger: options.onTrigger }),
+      ...(options.pollMs === undefined ? {} : { pollMs: options.pollMs }),
       run:
         options.run ??
         (async (_ctx, input) => {
@@ -420,5 +442,176 @@ describe("session-end scheduler", () => {
     expect(runs).toHaveLength(2);
     expect(await store.load("project")).toMatchObject({ lastActivityKey: "second" });
     scheduler.stop();
+  });
+
+  it("backs off idle polling, caches config per scheduler, and triggers only on changes", async () => {
+    const root = await makeRoot();
+    const activityStore = new DreamProjectActivityStore(root);
+    const rerunStore = new DreamRerunRequestStore(root);
+    let loads = 0;
+    const originalLoad = activityStore.load.bind(activityStore);
+    vi.spyOn(activityStore, "load").mockImplementation(async (projectKey) => {
+      loads += 1;
+      return originalLoad(projectKey);
+    });
+    let configReads = 0;
+    let triggers = 0;
+    const { scheduler } = makeScheduler({
+      dataDir: root,
+      activityStore,
+      rerunStore,
+      pollMs: 1,
+      debounceMs: 5,
+      onTrigger: () => {
+        triggers += 1;
+      },
+      config: () => {
+        configReads += 1;
+        return enabledConfig(root);
+      },
+    });
+    await scheduler.prepare(ctx);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    triggers = 0;
+    const beforeIdle = loads;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(triggers).toBe(0);
+    expect(loads - beforeIdle).toBeGreaterThanOrEqual(1);
+    expect(loads - beforeIdle).toBeLessThan(20);
+    expect(configReads).toBe(1);
+
+    await activityStore.recordSettled({
+      projectKey: "project",
+      sessionId: "session-a",
+      activityKey: "changed",
+      captureCount: 1,
+    });
+    await waitUntil(async () => (await rerunStore.load("project")) !== undefined);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(triggers).toBe(1);
+    expect(configReads).toBe(1);
+    scheduler.stop();
+    await scheduler.drain();
+  });
+
+  it("reschedules polling after a thrown tick and overlapping ticks", async () => {
+    const root = await makeRoot();
+    const activityStore = new DreamProjectActivityStore(root);
+    let loads = 0;
+    let failNext = false;
+    let holdNext = false;
+    let release: (() => void) | undefined;
+    const originalLoad = activityStore.load.bind(activityStore);
+    vi.spyOn(activityStore, "load").mockImplementation(async (projectKey) => {
+      loads += 1;
+      if (failNext) {
+        failNext = false;
+        throw new Error("disk unavailable");
+      }
+      if (holdNext) {
+        holdNext = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      }
+      return originalLoad(projectKey);
+    });
+    const store = new SessionEndDreamStateStore(root);
+    const scheduler = new SessionEndDreamScheduler({
+      store,
+      getConfig: () => enabledConfig(root),
+      getProject: async () => ({ projectKey: "project", root }),
+      analyze: async () => ({ activityKey: "baseline" }),
+      isBusy: () => false,
+      run: async () => ({ ok: true }),
+      activityStore,
+      rerunStore: new DreamRerunRequestStore(root),
+      pollMs: 5,
+      debounceMs: 5,
+    });
+    await scheduler.prepare(ctx);
+    const beforeFail = loads;
+    failNext = true;
+    await waitUntil(() => loads >= beforeFail + 2, 1_000);
+
+    holdNext = true;
+    const first = scheduler.tick();
+    const second = scheduler.tick();
+    await waitUntil(() => release !== undefined, 500);
+    release?.();
+    await Promise.all([first, second]);
+    const afterOverlap = loads;
+    await waitUntil(() => loads > afterOverlap, 500);
+    scheduler.stop();
+    await scheduler.drain();
+  });
+
+  it("re-arms the poll on repeated prepare and after cancel", async () => {
+    const root = await makeRoot();
+    const activityStore = new DreamProjectActivityStore(root);
+    let loads = 0;
+    vi.spyOn(activityStore, "load").mockImplementation(async () => {
+      loads += 1;
+      return undefined;
+    });
+    const { scheduler } = makeScheduler({
+      dataDir: root,
+      activityStore,
+      rerunStore: new DreamRerunRequestStore(root),
+      pollMs: 5,
+      debounceMs: 5,
+    });
+    await scheduler.prepare(ctx);
+    const beforeCancel = loads;
+    scheduler.cancel();
+    await waitUntil(() => loads >= beforeCancel + 2, 500);
+    const beforePrepare = loads;
+    await scheduler.prepare(ctx);
+    await waitUntil(() => loads >= beforePrepare + 2, 500);
+    scheduler.stop();
+    await scheduler.drain();
+  });
+
+  it("re-arms when session-end is enabled or the model appears at runtime", async () => {
+    const root = await makeRoot();
+    let config = resolveConfig({ dataDir: root });
+    let activity = "initial";
+    const first = makeScheduler({
+      dataDir: root,
+      debounceMs: 5,
+      minIntervalMs: 0,
+      config: () => config,
+      analyze: async () => ({ activityKey: activity }),
+    });
+    await first.scheduler.prepare(ctx);
+    config = enabledConfig(root);
+    await first.scheduler.refreshConfig();
+    activity = "changed";
+    first.scheduler.noteSettled(ctx);
+    first.scheduler.cancel();
+    await first.scheduler.tick();
+    expect(first.runs).toHaveLength(1);
+    first.scheduler.stop();
+
+    const root2 = await makeRoot();
+    let config2 = enabledConfig(root2);
+    let activity2 = "initial";
+    const second = makeScheduler({
+      dataDir: root2,
+      debounceMs: 5,
+      minIntervalMs: 0,
+      config: () => config2,
+      analyze: async () => ({ activityKey: activity2 }),
+    });
+    await second.scheduler.prepare(ctx);
+    config2 = resolveConfig({ dataDir: root2 });
+    await second.scheduler.refreshConfig();
+    activity2 = "changed";
+    config2 = enabledConfig(root2);
+    second.scheduler.noteSettled(ctx);
+    second.scheduler.cancel();
+    await second.scheduler.tick();
+    expect(second.runs).toHaveLength(1);
+    second.scheduler.stop();
   });
 });

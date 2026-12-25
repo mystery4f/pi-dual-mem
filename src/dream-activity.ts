@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { renameWithRetry, withFileLock } from "./file-lock.js";
-import { hostScopedName, isSyncConflictName } from "./host-file.js";
+import { hostScopedName, isHostScopedFileName } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
 import { readSidecar, readSidecarFamily, updateSidecar } from "./project-sidecar.js";
 
@@ -120,7 +120,7 @@ export class DreamProjectActivityStore {
       return undefined;
     }
     const paths = names
-      .filter((name) => name.endsWith(".json") && !isSyncConflictName(name))
+      .filter((name) => isHostScopedFileName(name, encodeProjectKey(projectKey), ".json"))
       .map((name) => join(dir, name));
     return readSidecarFamily(paths, (value) => parseActivity(value, projectKey), isNewerActivity);
   }

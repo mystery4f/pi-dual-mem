@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -94,6 +94,14 @@ async function waitUntil(
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   throw new Error(`timed out waiting for ${label}`);
+}
+async function readReports(dataDir: string): Promise<string[]> {
+  const dreamDir = join(dataDir, "dreams");
+  const entries = await readdir(dreamDir, { withFileTypes: true }).catch(() => []);
+  const paths = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".md"))
+    .map((entry) => join(dreamDir, entry.name));
+  return Promise.all(paths.map((path) => readFile(path, "utf8").catch(() => "")));
 }
 
 const coordinatorOptions = {
@@ -486,5 +494,176 @@ describe("project trigger coalescing", () => {
       nextRunKind: "nightly",
       skipped: [],
     });
+  });
+
+  it("passes session-end previous errors through the coordinator trigger path", async () => {
+    const now = new Date(2026, 11, 17, 12, 0, 0, 0);
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({ sessionEnd: { enabled: true } }),
+    });
+    await new SessionEndDreamStateStore(dataDir).save(PROJECT_KEY, {
+      version: 2,
+      projectKey: PROJECT_KEY,
+      lastActivityKey: "stale-baseline",
+      lastError: "session-end provider failed",
+    });
+    const prompts: string[] = [];
+    const session = createSession(
+      root,
+      agentDir,
+      {
+        ...coordinatorOptions,
+        sessionEndDebounceMs: 5,
+        sessionEndMinIntervalMs: 0,
+        sessionEndPollMs: 10,
+        now: () => now,
+        openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+          prompts.push(prompt);
+          return JSON.stringify({ report: "session-end previous error report", candidates: [] });
+        }),
+      },
+      "previous-error-session-end",
+    );
+    await session.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      session.ctx,
+    );
+    await session.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "activity prompt" },
+      session.ctx,
+    );
+    await session.fake.emit(
+      "agent_settled",
+      { type: "agent_settled", aborted: false },
+      session.ctx,
+    );
+    await waitUntil(() => prompts.length === 1, "session-end previous error run");
+    const sessionEndStore = new SessionEndDreamStateStore(dataDir);
+    await waitUntil(async () => {
+      const current = await sessionEndStore.load(PROJECT_KEY);
+      return current?.lastSuccessAt === now.toISOString();
+    }, "session-end previous error run");
+    const reports = await readReports(dataDir);
+    expect(
+      reports.some((report) =>
+        report.includes("Previous scheduled dream failed: session-end provider failed"),
+      ),
+    ).toBe(true);
+    const state = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+    expect(state?.lastSuccessAt).toBe(now.toISOString());
+    expect(state?.lastError).toBeUndefined();
+  });
+
+  it("prefers nightly previous errors over session-end errors when both triggers coalesce", async () => {
+    const now = new Date(2026, 11, 17, 3, 1, 0, 0);
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({
+        sessionEnd: { enabled: true },
+        nightly: { enabled: true, at: "03:00" },
+      }),
+    });
+    await new NightlyScheduleStore(dataDir).save(PROJECT_KEY, {
+      ...initialNightlyState(PROJECT_KEY, "03:00", new Date(2026, 11, 16, 3, 0, 0, 0)),
+      nextRunAt: new Date(2026, 11, 17, 3, 0, 0, 0).toISOString(),
+      lastError: "nightly provider failed",
+    });
+    await new SessionEndDreamStateStore(dataDir).save(PROJECT_KEY, {
+      version: 2,
+      projectKey: PROJECT_KEY,
+      lastActivityKey: "stale-baseline",
+      lastError: "session-end provider failed",
+    });
+    await new DreamProjectActivityStore(dataDir).recordSettled({
+      projectKey: PROJECT_KEY,
+      sessionId: "seed-session",
+      activityKey: "changed-activity",
+      captureCount: 1,
+      observedAtMs: now.getTime() - 10_000,
+    });
+    const prompts: string[] = [];
+    const session = createSession(
+      root,
+      agentDir,
+      {
+        ...coordinatorOptions,
+        sessionEndDebounceMs: 0,
+        sessionEndMinIntervalMs: 0,
+        sessionEndPollMs: 10,
+        nightlyPollMs: 10,
+        now: () => now,
+        openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+          prompts.push(prompt);
+          return JSON.stringify({ report: "nightly priority report", candidates: [] });
+        }),
+      },
+      "previous-error-nightly-priority",
+    );
+    await session.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      session.ctx,
+    );
+    await waitUntil(() => prompts.length === 1, "coalesced nightly previous error run");
+    await waitUntil(async () => {
+      const reports = await readReports(dataDir);
+      return reports.some((report) =>
+        report.includes("Previous scheduled dream failed: nightly provider failed"),
+      );
+    }, "nightly previous error report");
+    const nightlyReports = await readReports(dataDir);
+    expect(nightlyReports.every((report) => !report.includes("session-end provider failed"))).toBe(
+      true,
+    );
+  });
+
+  it("prefers manual previous errors over nightly errors through the coordinator path", async () => {
+    const now = new Date(2026, 11, 17, 3, 1, 0, 0);
+    const { root, agentDir, dataDir } = await setup({
+      project: { key: PROJECT_KEY },
+      dream: dreamConfig({ nightly: { enabled: true, at: "03:00" } }),
+    });
+    await new NightlyScheduleStore(dataDir).save(PROJECT_KEY, {
+      ...initialNightlyState(PROJECT_KEY, "03:00", new Date(2026, 11, 16, 3, 0, 0, 0)),
+      nextRunAt: new Date(2026, 11, 17, 3, 0, 0, 0).toISOString(),
+      lastError: "nightly provider failed",
+    });
+    await new DreamManualRequestStore(dataDir).enqueue({
+      projectKey: PROJECT_KEY,
+      sessionId: "manual-seed",
+      previousError: "manual provider failed",
+    });
+    const prompts: string[] = [];
+    const session = createSession(
+      root,
+      agentDir,
+      {
+        ...coordinatorOptions,
+        nightlyPollMs: 10,
+        now: () => now,
+        openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
+          prompts.push(prompt);
+          return JSON.stringify({ report: "manual priority report", candidates: [] });
+        }),
+      },
+      "previous-error-manual-priority",
+    );
+    await session.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      session.ctx,
+    );
+    await waitUntil(() => prompts.length === 1, "coalesced manual previous error run");
+    await waitUntil(async () => {
+      const reports = await readReports(dataDir);
+      return reports.some((report) =>
+        report.includes("Previous scheduled dream failed: manual provider failed"),
+      );
+    }, "manual previous error report");
+    const manualReports = await readReports(dataDir);
+    expect(manualReports.every((report) => !report.includes("nightly provider failed"))).toBe(true);
   });
 });

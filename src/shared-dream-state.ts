@@ -42,7 +42,7 @@ export interface ActiveDreamRun {
 export interface SharedDreamStateDeps {
   readonly projectStateStore: DreamProjectStateStore;
   readonly getCoordinator: () => DreamCoordinator | undefined;
-  readonly isLeader: () => boolean;
+  readonly isLeader: (projectKey: string) => boolean;
   readonly getCoordinatorProjectKey: () => string | undefined;
   readonly now: () => Date;
   readonly ttlMs?: number;
@@ -113,12 +113,12 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     loaded: DreamProjectState | undefined,
   ): Promise<DreamProjectState | undefined> => {
     if (loaded?.active === undefined) return loaded;
-    if (!deps.isLeader()) return loaded;
+    if (!deps.isLeader(targetKey)) return loaded;
     const now = deps.now();
     if (projectStateProgress(loaded, { now, ttlMs })?.outcome !== "interrupted") return loaded;
     let settled: DreamProjectState | undefined;
     await enqueueWrite(async () => {
-      if (!deps.isLeader()) return;
+      if (!deps.isLeader(targetKey)) return;
       settled = await deps.projectStateStore.settleStale(targetKey, { now, ttlMs });
     });
     return settled ?? loaded;
@@ -155,7 +155,8 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
 
   const leadershipChanged = (): boolean => {
     const coordinator = deps.getCoordinator();
-    const leader = deps.isLeader();
+    const targetKey = deps.getCoordinatorProjectKey() ?? projectKey;
+    const leader = targetKey === undefined ? false : deps.isLeader(targetKey);
     if (coordinator === lastCoordinator && leader === lastLeader) return false;
     lastCoordinator = coordinator;
     lastLeader = leader;
@@ -184,7 +185,8 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     pollStarted = true;
     pollDelay = deps.pollMs;
     lastCoordinator = deps.getCoordinator();
-    lastLeader = deps.isLeader();
+    const startKey = deps.getCoordinatorProjectKey() ?? projectKey;
+    lastLeader = startKey === undefined ? false : deps.isLeader(startKey);
     armPoll(ctx, pollDelay);
   };
 
@@ -209,7 +211,8 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     const generation = pollGeneration;
     pollDelay = deps.pollMs;
     lastCoordinator = deps.getCoordinator();
-    lastLeader = deps.isLeader();
+    const leaderKey = deps.getCoordinatorProjectKey() ?? projectKey;
+    lastLeader = leaderKey === undefined ? false : deps.isLeader(leaderKey);
     await poll(ctx).catch(() => undefined);
     if (generation !== pollGeneration || !pollStarted) return;
     pollDelay = deps.pollMs;
@@ -238,7 +241,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       progress.outcome !== "running" ||
       run.interrupted ||
       run.finished ||
-      !deps.isLeader()
+      !deps.isLeader(run.projectKey)
     ) {
       return;
     }
@@ -267,7 +270,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       ...(previousLast === undefined ? {} : { last: previousLast }),
     };
     void enqueueWrite(async () => {
-      if (!deps.isLeader()) return;
+      if (!deps.isLeader(run.projectKey)) return;
       await deps.projectStateStore.updateActive(run.projectKey, active);
     });
   };
@@ -293,7 +296,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       ...((error ?? progress?.error) === undefined ? {} : { error: error ?? progress?.error }),
     };
     const owningCoordinator = deps.getCoordinator();
-    if (owningCoordinator === undefined || !deps.isLeader()) return;
+    if (owningCoordinator === undefined || !deps.isLeader(run.projectKey)) return;
     projectKey = run.projectKey;
     cacheKey = run.projectKey;
     cache = {
@@ -302,7 +305,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       last,
     };
     await enqueueWrite(async () => {
-      if (deps.getCoordinator() !== owningCoordinator || !deps.isLeader()) return;
+      if (deps.getCoordinator() !== owningCoordinator || !deps.isLeader(run.projectKey)) return;
       await deps.projectStateStore.finish(run.projectKey, last);
     });
   };

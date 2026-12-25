@@ -377,12 +377,15 @@ describe("NightlyDreamScheduler", () => {
     canWriteState?: boolean;
     analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
     now: Date;
+    pollMs?: number;
+    getContext?: () => ExtensionContext | undefined;
+    onError?: (error: unknown) => void;
   }) {
     const ctx = {} as ExtensionContext;
     return {
       store: input.store,
       getConfig: () => input.config,
-      getContext: () => ctx,
+      getContext: input.getContext ?? (() => ctx),
       getProject: async () => ({ projectKey: "key", root: "/tmp/project" }),
       analyze: async () =>
         input.analyze?.() ?? { fingerprint: "same", entryCount: 2, inputChars: 10 },
@@ -390,6 +393,8 @@ describe("NightlyDreamScheduler", () => {
       run: input.run,
       now: () => input.now,
       canWriteState: () => input.canWriteState !== false,
+      ...(input.pollMs === undefined ? {} : { pollMs: input.pollMs }),
+      ...(input.onError === undefined ? {} : { onError: input.onError }),
     };
   }
 
@@ -500,6 +505,79 @@ describe("NightlyDreamScheduler", () => {
       nextRunKind: "nightly",
     });
     expect(state?.lastSuccessAt).toBeUndefined();
+  });
+
+  it("records expected store errors and keeps polling", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-nightly-error-"));
+    roots.push(root);
+    class FlakyStore extends NightlyScheduleStore {
+      calls = 0;
+      failNext = true;
+      override async load(projectKey: string) {
+        this.calls += 1;
+        if (this.failNext) {
+          this.failNext = false;
+          throw new Error("disk unavailable");
+        }
+        return super.load(projectKey);
+      }
+    }
+    const store = new FlakyStore(root);
+    let errors = 0;
+    const scheduler = new NightlyDreamScheduler(
+      makeOptions({
+        store,
+        config: enabledConfig(),
+        run: async () => ({ ok: true }),
+        now: localDate(3, 1),
+        pollMs: 5,
+        onError: () => {
+          errors += 1;
+        },
+      }),
+    );
+    scheduler.start({} as ExtensionContext);
+    const deadline = Date.now() + 1_000;
+    while ((errors < 1 || store.calls < 2) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    scheduler.stop();
+    await scheduler.drain();
+    expect(errors).toBeGreaterThanOrEqual(1);
+    expect(store.calls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps the initial tick rejection contained when context lookup throws", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-nightly-error-"));
+    roots.push(root);
+    let calls = 0;
+    let errors = 0;
+    const scheduler = new NightlyDreamScheduler(
+      makeOptions({
+        store: new NightlyScheduleStore(root),
+        config: enabledConfig(),
+        run: async () => ({ ok: true }),
+        now: localDate(3, 1),
+        pollMs: 10_000,
+        getContext: () => {
+          calls += 1;
+          if (calls === 1) throw new Error("context unavailable");
+          return undefined;
+        },
+        onError: () => {
+          errors += 1;
+        },
+      }),
+    );
+    scheduler.start({} as ExtensionContext);
+    const deadline = Date.now() + 1_000;
+    while (errors < 1 && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    scheduler.stop();
+    await scheduler.drain();
+    expect(errors).toBe(1);
+    expect(calls).toBe(1);
   });
 });
 

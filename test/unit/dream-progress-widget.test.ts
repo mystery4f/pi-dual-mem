@@ -330,4 +330,36 @@ describe("DreamProgressWidget", () => {
     expect(running).toContain("dream running");
     expect(running).not.toContain("ago");
   });
+
+  it("splits multi-line errors into single-line rows in collapsed and expanded views", () => {
+    const progress: DreamProgress = {
+      outcome: "failed",
+      error: "first line\nsecond line\r\nthird line",
+    };
+    const collapsed = formatDreamProgress(progress, 120, false);
+    expect(collapsed).toHaveLength(1);
+    const collapsedText = collapsed[0] ?? "";
+    expect(collapsedText).not.toContain("\n");
+    expect(stripAnsi(collapsedText)).toContain("first line");
+    expect(stripAnsi(collapsedText)).toContain("…");
+    expect(stripAnsi(collapsedText)).not.toContain("second line");
+    const expanded = formatDreamProgress(progress, 120, true);
+    expect(expanded.length).toBeGreaterThan(1);
+    for (const line of expanded) expect(line).not.toContain("\n");
+    const expandedText = stripAnsi(expanded.join("\n"));
+    expect(expandedText).toContain("first line");
+    expect(expandedText).toContain("second line");
+    expect(expandedText).toContain("third line");
+
+    const many = {
+      outcome: "failed" as const,
+      error: Array.from({ length: 10 }, (_, index) => `error row ${index + 1}`).join("\n"),
+    };
+    const limited = formatDreamProgress(many, 20, true);
+    expect(limited.length).toBeLessThanOrEqual(9);
+    for (const line of limited) {
+      expect(line).not.toContain("\n");
+      expect(visibleWidth(line)).toBeLessThanOrEqual(20);
+    }
+  });
 });
