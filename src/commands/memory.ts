@@ -15,6 +15,7 @@ import {
   fillConfigDefaultsCommand,
   openConfigPanel,
   selectSessionDomains,
+  updateDomain,
 } from "./memory-config.js";
 import { showEntries, showLog, showMemoryPanel, undo } from "./memory-crud.js";
 import { runDoctorCommand, runSearchCommand } from "./memory-diagnostics.js";
@@ -26,7 +27,12 @@ import {
   showDreamView,
 } from "./memory-dream.js";
 import { showFeedback } from "./memory-feedback.js";
-import { COMMAND_USAGE, parseCommandArgs, parseDomainNewArgs } from "./memory-grammar.js";
+import {
+  COMMAND_USAGE,
+  parseCommandArgs,
+  parseDomainNewArgs,
+  parseDomainUpdateArgs,
+} from "./memory-grammar.js";
 import type { MemoryCommandOptions } from "./memory-options.js";
 import { showPendingPanel } from "./memory-pending.js";
 import { handleQuarantine } from "./memory-quarantine.js";
@@ -98,6 +104,11 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         const domainNew = parseDomainNewArgs(parts);
         if (domainNew !== undefined) {
           await createDomain(ctx, options, domainNew.name, domainNew.description);
+          return;
+        }
+        const domainUpdate = parseDomainUpdateArgs(parts);
+        if (domainUpdate !== undefined) {
+          await updateDomain(ctx, options, domainUpdate.name, domainUpdate.description);
           return;
         }
       }

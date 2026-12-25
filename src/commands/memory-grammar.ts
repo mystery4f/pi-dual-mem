@@ -68,6 +68,12 @@ export function parseDomainNewArgs(parts: readonly string[]): DomainNewArgs | un
   return { name: parts[2] ?? "", description: parts.slice(3).join(" ") };
 }
 
+/** Parse `domain update <name> <description...>` tokens; undefined for other shapes. */
+export function parseDomainUpdateArgs(parts: readonly string[]): DomainNewArgs | undefined {
+  if (parts[1] !== "update" || parts.length < 4) return undefined;
+  return { name: parts[2] ?? "", description: parts.slice(3).join(" ") };
+}
+
 /** Join remaining tokens into one trimmed request string. */
 export function joinRequestText(parts: readonly string[]): string {
   return parts.join(" ").trim();
@@ -85,4 +91,4 @@ export function isKnownShowTarget(target: string, domainNames: readonly string[]
 }
 
 export const COMMAND_USAGE =
-  "Usage: /dual-mem status [reset] | /dual-mem show [all|profile|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view | /dual-mem feedback [n]";
+  "Usage: /dual-mem status [reset] | /dual-mem show [all|profile|global|self|<domain>] | /dual-mem search <query...> | /dual-mem captures [clear [archive]] | /dual-mem audit | /dual-mem doctor | /dual-mem domains | /dual-mem domain new|update <name> <description> | /dual-mem config | /dual-mem config-fill | /dual-mem refresh | /dual-mem log [n] | /dual-mem undo | /dual-mem memory | /dual-mem pending | /dual-mem quarantine [list|show|delete] [id] | /dual-mem dream-run [request...] | /dual-mem dream-say <text...> | /dual-mem dream-retry | /dual-mem dream-reset | /dual-mem dream-view | /dual-mem feedback [n]";

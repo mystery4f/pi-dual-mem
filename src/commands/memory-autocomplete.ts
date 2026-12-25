@@ -117,7 +117,7 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
     value: "domain",
     label: "domain",
-    description: "Manage domains: domain new <name> <description>",
+    description: "Manage domains: domain new|update <name> <description>",
   },
   {
     value: "config",

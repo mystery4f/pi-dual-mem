@@ -38,7 +38,7 @@ export interface MemoryCommandOptions {
   readonly ensureConfig?: () => DualMemConfig;
   /** Read-only config load for `/dual-mem doctor` (no apply/debug side effects). */
   readonly loadDoctorConfig?: (cwd: string) => DualMemConfig;
-  /** The user config file `/dual-mem domain new` and `/dual-mem config-fill` write to. */
+  /** The user config file `/dual-mem domain new|update` and `/dual-mem config-fill` write to. */
   readonly userConfigPath?: string;
   /** Apply a session-level domain selection and refresh the live layout. */
   readonly onSessionDomainsChanged?: (

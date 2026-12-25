@@ -68,6 +68,7 @@ import { createListMemoriesTool } from "./tools/list-memories.js";
 import { createListPendingTool } from "./tools/list-pending.js";
 import { createMoveTool } from "./tools/move.js";
 import { createReadTool } from "./tools/read.js";
+import { createUpdateDomainTool } from "./tools/update-domain.js";
 import { createUpsertTool } from "./tools/upsert.js";
 import { PanelWidget } from "./ui/panel-widget.js";
 import {
@@ -905,6 +906,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(createReadTool({ domainStores, ensureConfig, usage, provenance }));
   pi.registerTool(
     createCreateDomainTool({
+      ensureConfig,
+      onChanged: refreshStatus,
+      userConfigPath: userConfigPath(agentDir),
+    }),
+  );
+  pi.registerTool(
+    createUpdateDomainTool({
       ensureConfig,
       onChanged: refreshStatus,
       userConfigPath: userConfigPath(agentDir),

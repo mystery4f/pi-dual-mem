@@ -11,6 +11,7 @@ import {
   fillConfigDefaults,
   loadConfigDraft,
   saveConfigDraft,
+  updateDomainDefinition,
 } from "../config-writer.js";
 import {
   persistSessionDomains,
@@ -85,6 +86,40 @@ export async function createDomain(
     result.value.backupPath === undefined ? "" : `Backup: ${result.value.backupPath}`,
     "Settings are read at session start: the definition applies after a restart.",
     'Activate it in a project with a "domains" array in that project\'s .pi/pi-dual-mem.json.',
+  ].filter((line) => line !== "");
+  ctx.ui.notify(lines.join("\n"), "info");
+}
+
+export async function updateDomain(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  name: string,
+  description: string,
+): Promise<void> {
+  if (options.userConfigPath === undefined) {
+    ctx.ui.notify("No user config file is configured; the domain was not updated.", "error");
+    return;
+  }
+  const result = await updateDomainDefinition({
+    name,
+    description,
+    configPath: options.userConfigPath,
+  });
+  if (!result.ok) {
+    ctx.ui.notify(result.message, "error");
+    return;
+  }
+  const config = options.ensureConfig?.();
+  await options.onChanged?.(ctx);
+  const lines = [
+    `Updated domain "${result.value.name}".`,
+    `Description: ${result.value.description}`,
+    `Config: ${result.value.configPath}`,
+    config === undefined
+      ? ""
+      : `Library: ${join(config.dataDir, "domains", "shared", result.value.name, "entries")}`,
+    result.value.backupPath === undefined ? "" : `Backup: ${result.value.backupPath}`,
+    "Settings are read at session start: the new description applies after a restart.",
   ].filter((line) => line !== "");
   ctx.ui.notify(lines.join("\n"), "info");
 }

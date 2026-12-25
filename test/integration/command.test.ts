@@ -554,6 +554,32 @@ describe("/dual-mem domain new", () => {
   });
 });
 
+describe("/dual-mem domain update", () => {
+  it("updates a defined domain description and refuses an unknown one", async () => {
+    const { root, fake, ctx } = await setup();
+    const configPath = join(root, "agent", "pi-dual-mem.json");
+    const original = `${JSON.stringify(
+      {
+        $schema: SCHEMA_URL,
+        dataDir: join(root, "data"),
+        domains: { definitions: { rust: "Rust services" } },
+      },
+      null,
+      2,
+    )}\n`;
+    await writeFile(configPath, original, "utf8");
+    const message = await runCommand(fake, ctx, "domain update rust Rust services and tooling");
+    expect(message).toContain('Updated domain "rust".');
+    const config = JSON.parse(await readFile(configPath, "utf8")) as {
+      domains: { definitions: Record<string, string> };
+    };
+    expect(config.domains.definitions.rust).toBe("Rust services and tooling");
+    expect(await readFile(`${configPath}.bak`, "utf8")).toBe(original);
+    const unknown = await runCommand(fake, ctx, "domain update ghost Nothing here");
+    expect(unknown).toContain("not defined");
+  });
+});
+
 describe("/dual-mem config-fill", () => {
   it("fills missing defaults into the user config and preserves existing values", async () => {
     const { root, fake, ctx } = await setup({ limits: { index: 500 }, customKey: "keep" });

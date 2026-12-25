@@ -13,6 +13,7 @@
 
 import { copyFile, mkdir, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
 import { defaultUserConfig, resolveConfig, SCHEMA_URL } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import { domainNameIssue } from "./domain-name.js";
@@ -180,7 +181,7 @@ export async function addDomainDefinitionUnlocked(
   if (Object.hasOwn(definitions, name)) {
     return failure(
       "E_INVALID",
-      `Domain "${name}" is already defined in ${configPath}. Edit the file by hand to change its description.`,
+      `Domain "${name}" is already defined in ${configPath}. Use dual_mem_update_domain to change its description.`,
     );
   }
   definitions[name] = description;
@@ -259,6 +260,15 @@ export async function updateDomainDefinitionUnlocked(
     return failure(
       "E_MEMORY_UNAVAILABLE",
       `"domains.definitions" in ${configPath} is not an object. Fix it by hand; nothing was written.`,
+    );
+  }
+  if (
+    !Object.hasOwn(definitions, name) &&
+    !BUILT_IN_DOMAINS.some((domain) => domain.name === name)
+  ) {
+    return failure(
+      "E_INVALID",
+      `Domain "${name}" is not defined in ${configPath}; use dual_mem_create_domain to define it first.`,
     );
   }
   definitions[name] = description;

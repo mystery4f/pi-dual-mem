@@ -188,6 +188,60 @@ describe("dual_mem_create_domain", () => {
     expect(JSON.stringify(result?.content)).toContain("already defined");
   });
 });
+describe("dual_mem_update_domain", () => {
+  it("updates a user-defined description and keeps a backup", async () => {
+    const { fake, configPath: seededPath } = await setup({
+      domains: { definitions: { rust: "Rust services" } },
+    });
+    const original = await readFile(seededPath, "utf8");
+    const tool = fake.tools.get("dual_mem_update_domain");
+    const result = await tool?.execute(
+      "update-1",
+      { name: "rust", description: "Rust services and tooling" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBeUndefined();
+    const config = JSON.parse(await readFile(seededPath, "utf8")) as {
+      domains: { definitions: Record<string, string> };
+    };
+    expect(config.domains.definitions.rust).toBe("Rust services and tooling");
+    expect(await readFile(`${seededPath}.bak`, "utf8")).toBe(original);
+    expect(textOf(result)).toContain('Updated domain "rust"');
+  });
+
+  it("overrides a built-in description with a user definition", async () => {
+    const { fake, configPath: seededPath } = await setup();
+    const tool = fake.tools.get("dual_mem_update_domain");
+    const result = await tool?.execute(
+      "update-2",
+      { name: "pi-plugin", description: "Pi extension work" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBeUndefined();
+    const config = JSON.parse(await readFile(seededPath, "utf8")) as {
+      domains: { definitions: Record<string, string> };
+    };
+    expect(config.domains.definitions["pi-plugin"]).toBe("Pi extension work");
+  });
+
+  it("refuses an unknown domain", async () => {
+    const { fake } = await setup();
+    const tool = fake.tools.get("dual_mem_update_domain");
+    const result = await tool?.execute(
+      "update-3",
+      { name: "ghost", description: "Nothing here" },
+      undefined,
+      undefined,
+      createFakeContext({ cwd: root }),
+    );
+    expect(result?.isError).toBe(true);
+    expect(JSON.stringify(result?.content)).toContain("not defined");
+  });
+});
 
 describe("dual_mem_list_domains", () => {
   it("lists defined domains, activation and entry counts", async () => {
