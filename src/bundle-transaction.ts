@@ -1194,6 +1194,7 @@ async function recordBundleDecision(
   at: string,
   failureLabel: string,
   ignoreJournalError: boolean,
+  decisionFailureIsFatal: boolean,
 ): Promise<MemoryResult<BundleConfirmOutcome>> {
   const recorded = await store.recordDecision(projectKey, bundleIdValue, {
     outcome: "confirmed",
@@ -1210,6 +1211,7 @@ async function recordBundleDecision(
     }
     if (finalized) {
       await store.removeJournal(projectKey, transactionId, bundleIdValue).catch(() => undefined);
+      if (!decisionFailureIsFatal) return { ok: true, value: applied };
     }
     return failure(
       "E_MEMORY_UNAVAILABLE",
@@ -1284,6 +1286,7 @@ export async function confirmBundle(
               at,
               `The bundle "${id}" was applied, but`,
               false,
+              true,
             );
           },
         );
@@ -1375,6 +1378,7 @@ export async function applyBundleImmediately(
               now,
               `The profile bundle "${bundle.id}" was applied, but`,
               true,
+              false,
             );
             if (!recorded.ok) return recorded;
             return { ok: true as const, value: bundle };

@@ -22,9 +22,14 @@ export interface EntryLimitSources {
 /** Resolve description/body character limits from config or explicit overrides. */
 export function resolveEntryLimits(sources: EntryLimitSources = {}): EntryLimits {
   return {
-    descriptionLimit:
+    descriptionLimit: Math.min(
       sources.descriptionLimit ?? sources.descriptionCharLimit ?? DEFAULT_DESCRIPTION_LIMIT,
-    bodyLimit: sources.bodyLimit ?? sources.entryBodyCharLimit ?? DEFAULT_ENTRY_BODY_LIMIT,
+      DEFAULT_DESCRIPTION_LIMIT,
+    ),
+    bodyLimit: Math.min(
+      sources.bodyLimit ?? sources.entryBodyCharLimit ?? DEFAULT_ENTRY_BODY_LIMIT,
+      DEFAULT_ENTRY_BODY_LIMIT,
+    ),
   };
 }
 

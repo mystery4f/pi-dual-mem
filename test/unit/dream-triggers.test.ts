@@ -386,6 +386,64 @@ describe("trigger lifecycle regressions", () => {
     expect(merged?.domains).toEqual(expect.arrayContaining(["old", "new"]));
   });
 
+  it("keeps a newer queued request when an older one is restored", async () => {
+    const root = await makeRoot();
+    const store = new DreamManualRequestStore(root);
+    await store.merge({
+      projectKey: "project",
+      sessionId: "newer-session",
+      previousError: "newer error",
+      request: "newer request",
+      now: () => new Date("2026-12-17T00:00:05.000Z"),
+    });
+    await store.restore({
+      version: 1,
+      projectKey: "project",
+      requestId: "older-id",
+      requestedAt: "2026-12-17T00:00:01.000Z",
+      sessionId: "older-session",
+      domains: ["older"],
+      previousError: "older error",
+      request: "older request",
+    });
+    const merged = await store.load("project");
+    expect(merged).toMatchObject({
+      sessionId: "newer-session",
+      previousError: "newer error",
+      request: "newer request",
+    });
+    expect(merged?.domains).toEqual(expect.arrayContaining(["older"]));
+  });
+
+  it("restores a claimed manual request when the started dream overlaps", async () => {
+    const root = await makeRoot();
+    const fixture = triggerFixture(root, {
+      startLocked: () =>
+        ({
+          started: true,
+          promise: Promise.resolve({
+            ok: false,
+            overlap: true,
+            overlapReason: "running",
+            error: "running",
+          }),
+        }) as unknown as ReturnType<DreamRuntime["startLocked"]>,
+    });
+    const ctx = triggerCtx(root);
+    const coordinator = await fixture.triggers.ensureCoordinator(ctx, "project");
+    expect(await coordinator.start()).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    await fixture.manualRequestStore.merge({
+      projectKey: "project",
+      sessionId: "queued-session",
+      request: "queued request",
+    });
+    await fixture.triggers.startManualDream(ctx);
+    await waitUntil(async () => (await fixture.manualRequestStore.load("project")) !== undefined);
+    expect((await fixture.manualRequestStore.load("project"))?.request).toBe("queued request");
+    await fixture.triggers.stopSchedulersAndDrain();
+    await fixture.triggers.stopCoordinator();
+  });
   it("replaces the coordinator and reacquires the lease when dataDir or project key changes", async () => {
     const rootA = await makeRoot();
     const rootB = await makeRoot();
