@@ -23,7 +23,11 @@ import {
   getFinishedDreamResult,
   getStagedDreamProposalKeys,
 } from "./dream/tool-state.js";
-import { type DreamConversationPort, runDreamTurn } from "./dream-durable-execution.js";
+import {
+  DREAM_RUN_TIMEOUT_MS,
+  type DreamConversationPort,
+  runDreamTurn,
+} from "./dream-durable-execution.js";
 import {
   type DreamCheckpoint,
   type DreamCheckpointStore,
@@ -101,6 +105,8 @@ export interface DurableDreamRuntimeOptions {
   readonly onProgress?: (progress: DreamProgress) => void;
   /** Internal retry delays for tests; production uses 1s then 3s. */
   readonly retryDelaysMs?: readonly number[];
+  /** Internal overall run timeout for tests; production uses DREAM_RUN_TIMEOUT_MS. */
+  readonly runTimeoutMs?: number;
 }
 
 export interface DurableDreamRuntime {
@@ -393,6 +399,10 @@ export async function openDurableDreamRuntime(
     };
     const port: DreamConversationPort<Conversation, Submission> = {
       conversation: (handoff) => prepareConversation(handoff),
+      reset: async (conversation, handoff) => {
+        await conversation.reset(handoff, context);
+        await conversation.waitForIdle(context);
+      },
       submit: (conversation, draft) => conversation.submit(draft, context),
       wait: async (_conversation, submission) => {
         const settled = await submission.wait(context);
@@ -449,6 +459,7 @@ export async function openDurableDreamRuntime(
             ...(options.retryDelaysMs === undefined
               ? {}
               : { retryDelaysMs: options.retryDelaysMs }),
+            timeoutMs: options.runTimeoutMs ?? DREAM_RUN_TIMEOUT_MS,
             ...(signal === undefined ? {} : { signal }),
           }),
       },

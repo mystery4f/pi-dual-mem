@@ -206,6 +206,33 @@ describe("dream coordinator lease", () => {
     await takeover.stop();
   });
 
+  it("keeps leadership when the onHeartbeat callback throws", async () => {
+    const { store, now } = await setup();
+    const events: string[] = [];
+    let beats = 0;
+    const coordinator = new DreamCoordinator({
+      store,
+      projectKey: "project-a",
+      sessionId: "session-a",
+      now,
+      ttlMs: 500,
+      heartbeatMs: 10,
+      retryMs: 10,
+      onHeartbeat: () => {
+        beats += 1;
+        throw new Error("heartbeat callback failed");
+      },
+      onLeadershipEnded: (reason) => events.push(reason),
+    });
+    expect(await coordinator.start()).toBe(true);
+    await waitFor(() => beats >= 2);
+    expect(coordinator.isLeader()).toBe(true);
+    expect(events).toEqual([]);
+    expect(await coordinator.verify()).toBe(true);
+    await coordinator.stop();
+    expect(events).toEqual(["stopped"]);
+  });
+
   it("inspects missing, damaged, unreadable and active lease files without rewriting them", async () => {
     const { store, now } = await setup();
     const missing = await store.inspectLease("project-a");

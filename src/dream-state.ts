@@ -290,14 +290,30 @@ export class DreamProjectStateStore {
     );
   }
 
-  async finish(projectKey: string, last: DreamProjectLastState): Promise<DreamProjectState> {
+  async finish(
+    projectKey: string,
+    last: DreamProjectLastState,
+    runId?: string,
+  ): Promise<DreamProjectState> {
     const state: DreamProjectState = {
       version: DREAM_PROJECT_STATE_VERSION,
       projectKey,
       last,
     };
-    await writeSidecar(this.pathFor(projectKey), state);
-    return state;
+    return updateSidecar(
+      this.pathFor(projectKey),
+      (value) => parseState(value, projectKey),
+      (current) => {
+        if (
+          runId !== undefined &&
+          current?.active !== undefined &&
+          current.active.runId !== runId
+        ) {
+          return current;
+        }
+        return state;
+      },
+    );
   }
   /**
    * Persist a stale active run as an interrupted last record. Fresh or absent

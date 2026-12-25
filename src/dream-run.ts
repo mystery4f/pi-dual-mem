@@ -936,7 +936,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       });
     } catch (error) {
       if (isAbortError(error)) throw error;
-      const warning = `Dream report could not be written: ${errorMessage(error)}`;
+      const warning = `Dream report could not be written; ${queued} proposal candidate(s) were already queued: ${errorMessage(error)}`;
       reportProgress({
         outcome: "failed",
         total: snapshot.total,
