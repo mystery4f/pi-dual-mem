@@ -9,7 +9,7 @@ import {
   type BundleOperationInput,
   bundleSignature,
 } from "../bundle-store.js";
-import { findDocumentedDuplicate } from "../documentation-duplicates.js";
+import { type DocumentationCache, findDocumentedDuplicate } from "../documentation-duplicates.js";
 import { DREAM_PROPOSAL_TOOL_NAMES, DREAM_TOOL_NAMES } from "../dream-prompt.js";
 import type { DreamProposalService } from "../dream-proposals.js";
 import type { DreamRunInput } from "../dream-validation.js";
@@ -75,6 +75,7 @@ async function findDocumentedProposalDuplicate(
   projectRoot: string,
   operations: readonly BundleOperation[],
   agentDir?: string,
+  cache?: DocumentationCache,
 ): Promise<string | undefined> {
   for (const [index, operation] of operations.entries()) {
     if (operation.action !== "upsert") continue;
@@ -86,6 +87,7 @@ async function findDocumentedProposalDuplicate(
       ...(operation.description === undefined ? {} : { description: operation.description }),
       content: operation.content,
       ...(agentDir === undefined ? {} : { agentDir }),
+      ...(cache === undefined ? {} : { cache }),
     });
     if (duplicate === undefined) continue;
     return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs, user instruction files or the LLM wiki already state this fact; memory must not repeat documented content. Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
@@ -97,11 +99,13 @@ export async function documentedProposalFailure(
   input: DreamRunInput,
   operations: readonly BundleOperation[],
   context: { readonly mode: "stage" | "report"; readonly key: string },
+  cache?: DocumentationCache,
 ): Promise<string | undefined> {
   const documented = await findDocumentedProposalDuplicate(
     input.projectRoot,
     operations,
     input.agentDir,
+    cache,
   );
   if (documented === undefined) return undefined;
   return context.mode === "stage"
@@ -129,6 +133,7 @@ export async function checkProposalGroup(
   service: DreamProposalService,
   group: ProposalGroupCheckRequest,
   mode: "stage" | "report",
+  cache?: DocumentationCache,
 ): Promise<ProposalGroupCheckResult> {
   const validation = await service.validate({
     summary: group.summary,
@@ -150,10 +155,15 @@ export async function checkProposalGroup(
       failure: `[${validation.code}] bundle "${group.key}": ${validation.message}`,
     };
   }
-  const documented = await documentedProposalFailure(input, validation.value.operations, {
-    mode,
-    key: group.key,
-  });
+  const documented = await documentedProposalFailure(
+    input,
+    validation.value.operations,
+    {
+      mode,
+      key: group.key,
+    },
+    cache,
+  );
   if (documented !== undefined) return { ok: false, code: "E_INVALID", failure: documented };
   const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
   if (conflict !== undefined) {

@@ -8,6 +8,12 @@
 import type { CaptureRecord } from "./capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import type { MemoryLocation } from "./domain-stores.js";
+import {
+  DREAM_PROPOSAL_TOOL_NAMES,
+  DREAM_PROPOSAL_TOOL_NAMES_LIST,
+  DREAM_TOOL_NAMES,
+  DREAM_TOOL_NAMES_LIST,
+} from "./dream/tool-catalog.js";
 import { clusterDuplicates, DREAM_DUPLICATE_THRESHOLD } from "./dream-duplicates.js";
 import { truncateJournalText } from "./dream-journal.js";
 import { ENTRY_NAME_LIMIT, PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
@@ -25,7 +31,6 @@ import { MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvenanceLevel } from "./provenance.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 import { REJECTION_CODE_DESCRIPTIONS, type RejectionFeedback } from "./review-store.js";
-
 export const DREAM_MAX_REPORT_CHARS = 8_000;
 
 export const DREAM_MAX_REASON_CHARS = 200;
@@ -36,6 +41,15 @@ export const DREAM_CAPTURE_PREVIEW_CHARS = 200;
 export const DREAM_REJECTION_FEEDBACK_MAX_CHARS = 1_200;
 
 const instructionsCache = new Map<string, string>();
+const PROMPT_DATA_TAGS = /<(\/?)(run-header|round-request|rejection-feedback)>/gi;
+
+function escapePromptData(text: string): string {
+  return text.replace(PROMPT_DATA_TAGS, "‹$1$2›");
+}
+
+function promptDataLine(text: string): string {
+  return escapePromptData(text.replace(/\r\n?|\n/g, " "));
+}
 /** Resolved description/body character limits used by prompt text and validators. */
 export interface DreamContentLimits {
   readonly descriptionLimit: number;
@@ -49,39 +63,13 @@ export function resolveDreamContentLimits(limits?: {
   return resolveEntryLimits(limits);
 }
 
-/** Read-only investigation tools offered to the durable dream agent (Phase 1). */
-export const DREAM_TOOL_NAMES = {
-  listDomains: "dream_list_domains",
-  projectContext: "dream_project_context",
-  searchMemories: "dream_search_memories",
-  readMemory: "dream_read_memory",
-  searchCaptures: "dream_search_captures",
-  readCapture: "dream_read_capture",
-  listCandidates: "dream_list_candidates",
-  findDuplicates: "dream_find_duplicates",
-  memoryStats: "dream_memory_stats",
-  searchDocs: "dream_search_docs",
-  readDoc: "dream_read_doc",
-} as const;
+export {
+  DREAM_PROPOSAL_TOOL_NAMES,
+  DREAM_PROPOSAL_TOOL_NAMES_LIST,
+  DREAM_TOOL_NAMES,
+  DREAM_TOOL_NAMES_LIST,
+};
 
-export const DREAM_TOOL_NAMES_LIST: readonly string[] = Object.values(DREAM_TOOL_NAMES);
-
-/** Phase 2 pending-only proposal tools and the explicit finish tool. */
-export const DREAM_PROPOSAL_TOOL_NAMES = {
-  proposeUpsert: "dream_propose_upsert",
-  proposeDelete: "dream_propose_delete",
-  proposeMerge: "dream_propose_merge",
-  proposeMove: "dream_propose_move",
-  proposeCreateDomain: "dream_propose_create_domain",
-  proposeUpdateDomain: "dream_propose_update_domain",
-  withdrawProposal: "dream_withdraw_proposal",
-  dropOperation: "dream_drop_proposal_operation",
-  validateProposal: "dream_validate_proposal",
-  finishDream: "dream_finish_dream",
-} as const;
-
-export const DREAM_PROPOSAL_TOOL_NAMES_LIST: readonly string[] =
-  Object.values(DREAM_PROPOSAL_TOOL_NAMES);
 const DREAM_STALE_MS = DREAM_STALE_DAYS * 24 * 60 * 60 * 1_000;
 
 export interface DreamEntrySnapshot {
@@ -301,7 +289,7 @@ export function renderRejectionFeedbackBlock(
       `operations=${operations}`,
       ...(note === undefined || note === "" ? [] : [`note=${JSON.stringify(note)}`]),
     ];
-    const line = parts.join(" ");
+    const line = promptDataLine(parts.join(" "));
     const cost = line.length + 1;
     if (used + cost > DREAM_REJECTION_FEEDBACK_MAX_CHARS) continue;
     accepted.push(line);
@@ -414,18 +402,19 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
           .map((name) => {
             const snapshot = input.domainCatalog?.find((domain) => domain.name === name);
             const description = snapshot?.description?.trim();
+            const safeName = promptDataLine(name);
             return description === undefined || description === ""
-              ? name
-              : `${name} — ${description}`;
+              ? safeName
+              : `${safeName} — ${promptDataLine(description)}`;
           })
           .join("; ")
       : "(none)";
-  const findingLines = renderDreamFindings(input.findings);
+  const findingLines = renderDreamFindings(input.findings).map(promptDataLine);
   const runHeader = [
     "<run-header>",
-    `Project: ${input.projectKey} (root: ${input.projectRoot})`,
+    `Project: ${promptDataLine(input.projectKey)} (root: ${promptDataLine(input.projectRoot)})`,
     `Active shared domains: ${activeDomains}`,
-    `Scan window boundary: ${describeScanWindow(windowRecords, captureWindow, input.outsideWindow)}`,
+    `Scan window boundary: ${promptDataLine(describeScanWindow(windowRecords, captureWindow, input.outsideWindow))}`,
     ...(findingLines.length > 0 ? ["Deterministic findings:", ...findingLines] : []),
     "</run-header>",
   ].join("\n");
@@ -439,7 +428,7 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
 export function buildDreamRoundRequestBlock(request: string): string {
   return `<round-request>
 The operator's focus for this round only (quoted verbatim; it is direction, not evidence):
-${request}
+${escapePromptData(request)}
 </round-request>`;
 }
 

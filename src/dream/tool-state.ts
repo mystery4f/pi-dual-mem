@@ -6,6 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { BundleOperationInput, ProposalBundle } from "../bundle-store.js";
+import { createDocumentationCache, type DocumentationCache } from "../documentation-duplicates.js";
 import { DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS } from "../dream-journal.js";
 import type { DreamProposalService } from "../dream-proposals.js";
 import type { DreamRunInput } from "../dream-validation.js";
@@ -51,6 +52,7 @@ export interface DreamToolRunState {
   readonly input: DreamRunInput;
   readonly groups: Map<string, StagedProposalGroup>;
   readonly groupOrder: string[];
+  readonly documentationCache: DocumentationCache;
   nextGroupNumber: number;
   remainingChars: number;
   finished?: FinishedDreamRun;
@@ -128,6 +130,7 @@ export function createDreamToolRunState(
     input,
     groups: new Map(),
     groupOrder: [],
+    documentationCache: createDocumentationCache(),
     nextGroupNumber: 1,
     remainingChars: toolResultBudgetChars,
   };

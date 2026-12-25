@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   collectDocumentationSources,
+  createDocumentationCache,
   findDocumentedDuplicate,
+  loadDocumentationFile,
 } from "../../src/documentation-duplicates.js";
 
 const roots: string[] = [];
@@ -68,5 +70,26 @@ describe("documentation duplicates with user instruction files", () => {
     await mkdir(projectRoot, { recursive: true });
     const sources = await collectDocumentationSources(projectRoot, join(root, "missing"));
     expect(sources).toEqual([]);
+  });
+
+  it("reuses cached doc snapshots within one run", async () => {
+    const root = await tempRoot();
+    const projectRoot = join(root, "project");
+    await mkdir(join(projectRoot, "docs"), { recursive: true });
+    const docPath = join(projectRoot, "docs", "notes.md");
+    await writeFile(docPath, "# Notes\n\nCached fact is documented here for duplicate checks\n");
+    const cache = createDocumentationCache();
+    const sources = await collectDocumentationSources(projectRoot);
+    const source = sources.find((item) => item.path === "docs/notes.md");
+    expect(source).toBeDefined();
+    if (source === undefined) return;
+    const [first, second] = await Promise.all([
+      loadDocumentationFile(cache, source),
+      loadDocumentationFile(cache, source),
+    ]);
+    expect(first).toBe(second);
+    await writeFile(docPath, "# Notes\n\nChanged after cache load\n");
+    const again = await loadDocumentationFile(cache, source);
+    expect(again?.content).toContain("Cached fact is documented here");
   });
 });
