@@ -80,7 +80,7 @@ export class DreamProposalTools extends DreamToolboxGroup {
     };
     let check: Awaited<ReturnType<typeof checkProposalGroup>>;
     try {
-      check = await checkProposalGroup(input, service, group, "stage");
+      check = await checkProposalGroup(input, service, group, "stage", run.documentationCache);
     } catch (error) {
       revert();
       return textResult(

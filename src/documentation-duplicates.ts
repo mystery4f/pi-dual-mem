@@ -34,6 +34,29 @@ export interface DocumentationEntryInput {
 export interface DocumentedDuplicateOptions {
   /** Pi agent directory whose instruction files are part of the docs scope. */
   readonly agentDir?: string;
+  /** Run-level cache for doc sources, file snapshots and parsed chunks. */
+  readonly cache?: DocumentationCache;
+}
+
+/** Snapshot of one documentation file, shared by search, read and duplicate checks. */
+export interface DocumentationFileSnapshot {
+  readonly content: string;
+  readonly lines: readonly string[];
+}
+
+/**
+ * Per-run documentation cache: sources, file snapshots and parsed chunks are
+ * loaded once and reused across searchDocs, readDoc and documented-duplicate
+ * checks in one dream run.
+ */
+export interface DocumentationCache {
+  sources?: Promise<DocumentationSource[]>;
+  readonly files: Map<string, Promise<DocumentationFileSnapshot | undefined>>;
+  readonly chunks: Map<string, Promise<readonly DocumentationChunk[]>>;
+}
+
+export function createDocumentationCache(): DocumentationCache {
+  return { files: new Map(), chunks: new Map() };
 }
 
 export interface DocumentationSource {
@@ -330,16 +353,19 @@ export async function findDocumentedDuplicate(
   if (entryTokens.size < DOCUMENTED_DUPLICATE_MIN_SHARED_TOKENS) return undefined;
   const normalizedContent = normalizeEntryNameKey(entry.content);
   let best: DocumentedDuplicateMatch | undefined;
-  for (const source of await collectDocumentationSources(projectRoot, options.agentDir)) {
-    const info = await stat(source.file).catch(() => undefined);
-    if (info === undefined || info.size > DOC_MAX_FILE_BYTES) continue;
-    const content = await readFile(source.file, "utf8").catch(() => undefined);
-    if (content === undefined) continue;
+  const cache = options.cache;
+  for (const source of await collectCachedDocumentationSources(
+    cache,
+    projectRoot,
+    options.agentDir,
+  )) {
+    const snapshot = await loadDocumentationFile(cache, source);
+    if (snapshot === undefined) continue;
     if (normalizedContent.length >= MIN_EXACT_PHRASE_CHARS) {
-      const exactLine = locateNormalizedPhrase(content, normalizedContent);
+      const exactLine = locateNormalizedPhrase(snapshot.content, normalizedContent);
       if (exactLine !== undefined) return { path: source.path, line: exactLine, similarity: 1 };
     }
-    for (const chunk of documentationChunks(source.path, content)) {
+    for (const chunk of await loadDocumentationChunks(cache, source, snapshot)) {
       const similarity = similarityFor(entryTokens, chunk.tokens);
       if (similarity < DOCUMENTED_DUPLICATE_THRESHOLD) continue;
       if (
@@ -353,4 +379,73 @@ export async function findDocumentedDuplicate(
     }
   }
   return best;
+}
+
+/** Collect documentation sources once per run when a cache is provided. */
+export function collectCachedDocumentationSources(
+  cache: DocumentationCache | undefined,
+  projectRoot: string,
+  agentDir?: string,
+): Promise<DocumentationSource[]> {
+  if (cache === undefined) return collectDocumentationSources(projectRoot, agentDir);
+  if (cache.sources === undefined) {
+    const pending = collectDocumentationSources(projectRoot, agentDir);
+    cache.sources = pending;
+    pending.catch(() => {
+      if (cache.sources === pending) cache.sources = undefined;
+    });
+  }
+  return cache.sources;
+}
+
+/** Read one documentation source once per run, returning undefined when unreadable. */
+export function loadDocumentationFile(
+  cache: DocumentationCache | undefined,
+  source: DocumentationSource,
+): Promise<DocumentationFileSnapshot | undefined> {
+  if (cache === undefined) return readDocumentationFile(source);
+  const cached = cache.files.get(source.file);
+  if (cached !== undefined) return cached;
+  const pending = readDocumentationFile(source);
+  cache.files.set(source.file, pending);
+  void pending.then((snapshot) => {
+    if (snapshot === undefined && cache.files.get(source.file) === pending) {
+      cache.files.delete(source.file);
+    }
+  });
+  return pending;
+}
+
+async function readDocumentationFile(
+  source: DocumentationSource,
+): Promise<DocumentationFileSnapshot | undefined> {
+  const info = await stat(source.file).catch(() => undefined);
+  if (info === undefined || info.size > DOC_MAX_FILE_BYTES) return undefined;
+  const content = await readFile(source.file, "utf8").catch(() => undefined);
+  if (content === undefined) return undefined;
+  return { content, lines: content.split(/\r?\n/) };
+}
+
+/** Parse one documentation source's chunks once per run. */
+export function loadDocumentationChunks(
+  cache: DocumentationCache | undefined,
+  source: DocumentationSource,
+  snapshot?: DocumentationFileSnapshot,
+): Promise<readonly DocumentationChunk[]> {
+  if (cache === undefined) {
+    if (snapshot === undefined) {
+      return readDocumentationFile(source).then((loaded) =>
+        loaded === undefined ? [] : documentationChunks(source.path, loaded.content),
+      );
+    }
+    return Promise.resolve(documentationChunks(source.path, snapshot.content));
+  }
+  const cached = cache.chunks.get(source.file);
+  if (cached !== undefined) return cached;
+  const pending = (async () => {
+    const loaded = snapshot ?? (await loadDocumentationFile(cache, source));
+    return loaded === undefined ? [] : documentationChunks(source.path, loaded.content);
+  })();
+  cache.chunks.set(source.file, pending);
+  return pending;
 }

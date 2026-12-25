@@ -63,7 +63,13 @@ export class DreamFinishingTools extends DreamToolboxGroup {
             failures.push(`[E_INVALID] bundle "${key}": ${profileError}.`);
           }
         }
-        const check = await checkProposalGroup(input, service, group, "report");
+        const check = await checkProposalGroup(
+          input,
+          service,
+          group,
+          "report",
+          run.documentationCache,
+        );
         if (!check.ok) {
           failures.push(check.failure);
           continue;

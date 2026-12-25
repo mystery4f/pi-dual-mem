@@ -56,7 +56,13 @@ export class DreamValidationTools extends DreamToolboxGroup {
       for (const key of keys) {
         const group = run.groups.get(key);
         if (group === undefined) continue;
-        const check = await checkProposalGroup(input, service, group, "report");
+        const check = await checkProposalGroup(
+          input,
+          service,
+          group,
+          "report",
+          run.documentationCache,
+        );
         if (!check.ok) {
           failures.push(check.failure);
           continue;

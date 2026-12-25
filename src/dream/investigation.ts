@@ -4,17 +4,18 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { lstat, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, realpath, stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import { type BundleOperation, bundleSignature } from "../bundle-store.js";
 import type { CaptureRecord } from "../capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW } from "../config.js";
 import {
-  collectDocumentationSources,
+  collectCachedDocumentationSources,
   DOC_MAX_FILE_BYTES,
   type DocumentationSource,
   insideRoot,
+  loadDocumentationFile,
 } from "../documentation-duplicates.js";
 import {
   clusterDuplicates,
@@ -700,16 +701,17 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
       if (query === "") return textResult("dream_search_docs requires a non-empty query.", true);
       const limit = clampLimit(args.limit, DOC_DEFAULT_LIMIT, DOC_MAX_LIMIT);
       const offset = clampOffset(args.offset);
-      const sources = await collectDocumentationSources(input.projectRoot, input.agentDir);
+      const sources = await collectCachedDocumentationSources(
+        state.documentationCache,
+        input.projectRoot,
+        input.agentDir,
+      );
       const terms = query.split(/\s+/).filter((term) => term.length > 0);
       const matches: { path: string; line: number; text: string }[] = [];
       for (const source of sources) {
-        const info = await stat(source.file).catch(() => undefined);
-        if (info === undefined || info.size > DOC_MAX_FILE_BYTES) continue;
-        const content = await readFile(source.file, "utf8").catch(() => undefined);
-        if (content === undefined) continue;
-        const lines = content.split(/\r?\n/);
-        for (const [index, line] of lines.entries()) {
+        const snapshot = await loadDocumentationFile(state.documentationCache, source);
+        if (snapshot === undefined) continue;
+        for (const [index, line] of snapshot.lines.entries()) {
           const lowered = line.toLowerCase();
           if (!terms.every((term) => lowered.includes(term))) continue;
           matches.push({ path: source.path, line: index + 1, text: line.trim().slice(0, 300) });
@@ -734,7 +736,11 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
           "dream_read_doc requires a project-relative or instruction-file absolute path.",
           true,
         );
-      const sources = await collectDocumentationSources(input.projectRoot, input.agentDir);
+      const sources = await collectCachedDocumentationSources(
+        state.documentationCache,
+        input.projectRoot,
+        input.agentDir,
+      );
       let source: DocumentationSource | undefined;
       if (isAbsolute(requested)) {
         const candidate = resolve(requested);
@@ -771,19 +777,21 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
         if (source === undefined) return textResult(refusedDocRead(requested, input), true);
       }
       const actualPath = source.path;
-      const info = await stat(source.file).catch(() => undefined);
-      if (info === undefined || !info.isFile()) {
-        return textResult(`Document "${actualPath}" is not a readable file.`, true);
+      const snapshot = await loadDocumentationFile(state.documentationCache, source);
+      if (snapshot === undefined) {
+        const info = await stat(source.file).catch(() => undefined);
+        if (info === undefined || !info.isFile()) {
+          return textResult(`Document "${actualPath}" is not a readable file.`, true);
+        }
+        if (info.size > DOC_MAX_FILE_BYTES) {
+          return textResult(
+            `Document "${actualPath}" is too large to read here (${info.size} bytes, limit ${DOC_MAX_FILE_BYTES}).`,
+            true,
+          );
+        }
+        return textResult(`Cannot read document "${actualPath}".`, true);
       }
-      if (info.size > DOC_MAX_FILE_BYTES) {
-        return textResult(
-          `Document "${actualPath}" is too large to read here (${info.size} bytes, limit ${DOC_MAX_FILE_BYTES}).`,
-          true,
-        );
-      }
-      const content = await readFile(source.file, "utf8").catch(() => undefined);
-      if (content === undefined) return textResult(`Cannot read document "${actualPath}".`, true);
-      const allLines = content.split(/\r?\n/);
+      const allLines = snapshot.lines;
       const offset =
         typeof args.offset === "number" && Number.isFinite(args.offset)
           ? Math.max(1, Math.floor(args.offset))
