@@ -40,7 +40,6 @@ export interface DuplicateCluster {
 }
 
 /** Compatibility alias for the canonical name key (ADR-0095). */
-export { normalizeEntryNameKey as normalizeDuplicateName } from "./entry-name.js";
 
 /** CJK-bigram and ASCII tokens of one entry, common function bigrams dropped. */
 export function duplicateTokens(entry: DuplicateComparable): Set<string> {

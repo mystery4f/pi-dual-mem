@@ -11,6 +11,7 @@ import {
 } from "../bundle-store.js";
 import { findDocumentedDuplicate } from "../documentation-duplicates.js";
 import { DREAM_PROPOSAL_TOOL_NAMES, DREAM_TOOL_NAMES } from "../dream-prompt.js";
+import type { DreamProposalService } from "../dream-proposals.js";
 import type { DreamRunInput } from "../dream-validation.js";
 import type { RejectionFeedback } from "../review-store.js";
 import { type TextToolResult, textResult } from "./tool-support.js";
@@ -106,4 +107,65 @@ export async function documentedProposalFailure(
   return context.mode === "stage"
     ? `Proposal refused [E_INVALID] in bundle "${context.key}": ${documented} Nothing was staged.`
     : `[E_INVALID] bundle "${context.key}": ${documented}`;
+}
+
+export interface ProposalGroupCheckRequest {
+  readonly key: string;
+  readonly summary: string;
+  readonly reason?: string;
+  readonly operations: readonly BundleOperationInput[];
+}
+
+export type ProposalGroupCheckResult =
+  | { readonly ok: true; readonly operations: readonly BundleOperation[] }
+  | { readonly ok: false; readonly code: string; readonly failure: string };
+
+/**
+ * The one proposal-check pipeline shared by staging, validation and finishing:
+ * backend validation, documented-content duplicate scan and bundle conflicts.
+ */
+export async function checkProposalGroup(
+  input: DreamRunInput,
+  service: DreamProposalService,
+  group: ProposalGroupCheckRequest,
+  mode: "stage" | "report",
+): Promise<ProposalGroupCheckResult> {
+  const validation = await service.validate({
+    summary: group.summary,
+    ...(group.reason === undefined ? {} : { reason: group.reason }),
+    operations: group.operations,
+  });
+  if (!validation.ok) {
+    if (mode === "stage") {
+      const suffix = validation.message.includes("Nothing was") ? "" : " Nothing was staged.";
+      return {
+        ok: false,
+        code: validation.code,
+        failure: `Proposal refused [${validation.code}] in bundle "${group.key}": ${validation.message}${suffix}`,
+      };
+    }
+    return {
+      ok: false,
+      code: validation.code,
+      failure: `[${validation.code}] bundle "${group.key}": ${validation.message}`,
+    };
+  }
+  const documented = await documentedProposalFailure(input, validation.value.operations, {
+    mode,
+    key: group.key,
+  });
+  if (documented !== undefined) return { ok: false, code: "E_INVALID", failure: documented };
+  const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
+  if (conflict !== undefined) {
+    const reason = proposalBundleConflictReason(conflict);
+    return {
+      ok: false,
+      code: "E_STALE",
+      failure:
+        mode === "stage"
+          ? `Proposal refused [E_STALE] in bundle "${group.key}": ${reason}. Nothing was staged.`
+          : `[E_STALE] bundle "${group.key}": ${reason}.`,
+    };
+  }
+  return { ok: true, operations: validation.value.operations };
 }

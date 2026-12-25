@@ -42,15 +42,15 @@ function withInput(
 function tool(
   name: string,
   description: string,
-  parameters: unknown,
+  parameters: ToolRegistration["parameters"],
   execute: (args: Record<string, unknown>) => Promise<ToolExecutionResult>,
 ): ToolRegistration {
   return {
     name,
     description,
     parameters,
-    execute: execute as unknown as ToolRegistration["execute"],
-  } as unknown as ToolRegistration;
+    execute: execute as ToolRegistration["execute"],
+  };
 }
 
 /** Build the dream tool extension (read-only investigation and pending-only proposal tools). */

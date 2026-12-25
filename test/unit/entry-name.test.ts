@@ -6,9 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { normalizeForMatch } from "../../src/curate.js";
-import { normalizeDuplicateName } from "../../src/dream-duplicates.js";
 import { normalizeEntryNameKey, normalizeEntryNameText } from "../../src/entry-name.js";
-import { normalizeCandidateName } from "../../src/provisional-store.js";
 
 describe("entry name normalization", () => {
   it("folds NFKC forms, case and whitespace into one canonical key", () => {
@@ -34,11 +32,8 @@ describe("entry name normalization", () => {
   it("makes dedupe, candidate signatures and curation agree on equality", () => {
     const left = "  Use   PNPM ";
     const right = "\uff35\uff53\uff45\u3000\uff30\uff2e\uff30\uff2d";
-    expect(normalizeDuplicateName(left)).toBe(normalizeDuplicateName(right));
-    expect(normalizeCandidateName(left)).toBe(normalizeCandidateName(right));
+    expect(normalizeEntryNameKey(left)).toBe(normalizeEntryNameKey(right));
     expect(normalizeForMatch(left)).toBe(normalizeForMatch(right));
-    expect(normalizeDuplicateName(left)).toBe(normalizeEntryNameKey(left));
-    expect(normalizeCandidateName(left)).toBe(normalizeEntryNameKey(left));
     expect(normalizeForMatch(left)).toBe(normalizeEntryNameKey(left));
   });
 });

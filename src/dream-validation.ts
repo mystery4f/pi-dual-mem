@@ -18,11 +18,10 @@ import {
   type DreamDomainSnapshot,
   type DreamLibrarySnapshot,
   type DreamSteerOutcome,
-  resolveDreamContentLimits,
 } from "./dream-prompt.js";
 import { ENTRY_NAME_LIMIT, PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
+import { profileTargetIssue, resolveEntryLimits } from "./entry-rules.js";
 import { errorMessage } from "./errors.js";
-import { profileDocumentUpsertError } from "./library-descriptions.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 import type { QuarantineRecord } from "./quarantine.js";
@@ -215,7 +214,7 @@ export function validateDreamOutput(
       error: `candidates must contain at most ${DREAM_MAX_CANDIDATES} items`,
     };
   }
-  const { descriptionLimit, bodyLimit } = resolveDreamContentLimits(options);
+  const { descriptionLimit, bodyLimit } = resolveEntryLimits(options);
   const proposals: DreamProposal[] = [];
   for (const [index, candidate] of candidates.entries()) {
     const label = `candidate ${index + 1}`;
@@ -284,7 +283,7 @@ export function validateDreamOutput(
     }
     if (scope === "profile") {
       const profile = options.libraries.find((library) => library.location === "profile");
-      const profileError = profileDocumentUpsertError(
+      const profileError = profileTargetIssue(
         name,
         profile?.entries.map((entry) => entry.name) ?? [],
       );

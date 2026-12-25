@@ -42,6 +42,7 @@ import {
 } from "./config-writer.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
+import { profileTargetIssue } from "./entry-rules.js";
 import {
   type EntryStore,
   type EntryStoreDryRun,
@@ -50,7 +51,6 @@ import {
 } from "./entry-store.js";
 import { errorCode, errorText } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
-import { profileDocumentUpsertError } from "./library-descriptions.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   describeMemoryAdmissionViolation,
@@ -93,12 +93,16 @@ export interface BundleTransactionOptions {
   readonly now?: () => Date;
   /** Called after a bundle changed configuration and the transaction committed. */
   readonly onConfigChanged?: () => void | Promise<void>;
+  /** Extra roots journal snapshots may be restored from; transaction roots are derived when omitted. */
+  readonly allowedSnapshotRoots?: readonly string[];
 }
 
 export interface BundleRecoveryOptions {
   readonly projectKey: string;
   readonly dataDir?: string;
   readonly reviewStore?: ReviewStore;
+  /** Roots journal snapshots may be restored from; validation is skipped when omitted. */
+  readonly allowedSnapshotRoots?: readonly string[];
 }
 
 export interface BundleAppliedOperation {
@@ -503,7 +507,7 @@ async function simulateBundle(
       }
       const plan = planned.value;
       if (location === "profile") {
-        const profileError = profileDocumentUpsertError(
+        const profileError = profileTargetIssue(
           operation.name,
           initialStoreEntries.get(store.dir) ?? [],
         );
@@ -637,6 +641,7 @@ export async function validateBundleProposal(
 export async function createBundleProposal(
   options: BundleTransactionOptions,
   input: BundleProposalInput,
+  preparedOperations?: readonly BundleOperation[],
 ): Promise<MemoryResult<ProposalBundle>> {
   const summary = input.summary.trim();
   if (summary === "") {
@@ -648,10 +653,15 @@ export async function createBundleProposal(
   const unsafeFields = await scanProposalBundleFields(options, summary, input.reason);
   if (unsafeFields !== undefined) return unsafeFields;
   const ordered = orderBundleOperations(input.operations);
-  const simulated = await simulateBundle(options, "propose", ordered);
-  if (!simulated.ok) return simulated;
+  let operations: readonly BundleOperation[];
+  if (preparedOperations !== undefined) {
+    operations = preparedOperations;
+  } else {
+    const simulated = await simulateBundle(options, "propose", ordered);
+    if (!simulated.ok) return simulated;
+    operations = simulated.value.operations;
+  }
   const now = (options.now ?? (() => new Date()))().toISOString();
-  const operations = simulated.value.operations;
   const proposal: ProposalBundle = {
     version: 1,
     id: bundleId(options.projectKey, summary, operations),
@@ -712,9 +722,26 @@ async function snapshotDirectory(path: string): Promise<BundleDirectorySnapshot>
   }
 }
 
-function assertSafeSnapshot(snapshot: BundleSnapshot): void {
+function isWithinAllowedRoot(target: string, roots: readonly string[]): boolean {
+  const absolute = resolve(target);
+  return roots.some((root) => {
+    const rel = relative(resolve(root), absolute);
+    return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+  });
+}
+
+function assertSafeSnapshot(snapshot: BundleSnapshot, allowedRoots?: readonly string[]): void {
   if (!isNormalizedAbsolutePath(snapshot.path)) {
     throw new Error(`Refusing to restore snapshot with unsafe path "${snapshot.path}".`);
+  }
+  if (
+    allowedRoots !== undefined &&
+    allowedRoots.length > 0 &&
+    !isWithinAllowedRoot(snapshot.path, allowedRoots)
+  ) {
+    throw new Error(
+      `Refusing to restore snapshot with path "${snapshot.path}" outside the allowed roots.`,
+    );
   }
   if (snapshot.kind !== "dir") return;
   const base = resolve(snapshot.path);
@@ -734,8 +761,40 @@ function assertSafeSnapshot(snapshot: BundleSnapshot): void {
   }
 }
 
-async function restoreSnapshot(snapshot: BundleSnapshot): Promise<void> {
-  assertSafeSnapshot(snapshot);
+function validateJournalSnapshots(journal: BundleJournal, allowedRoots?: readonly string[]): void {
+  for (const snapshot of journal.snapshots) assertSafeSnapshot(snapshot, allowedRoots);
+}
+
+function transactionSnapshotRoots(options: BundleTransactionOptions): string[] {
+  const projectConfigPath = resolve(
+    options.projectConfigPath ?? projectConfigFile(options.ctx.cwd),
+  );
+  const roots = new Set<string>([
+    resolve(options.userConfigPath),
+    projectConfigPath,
+    resolve(dirname(resolve(options.userConfigPath))),
+    resolve(dirname(projectConfigPath)),
+  ]);
+  if (options.dataDir !== undefined) roots.add(resolve(options.dataDir));
+  if (options.changeLog !== undefined) roots.add(resolve(options.changeLog.filePath));
+  for (const extra of options.allowedSnapshotRoots ?? []) roots.add(resolve(extra));
+  return [...roots];
+}
+
+function recoveryOptionsFor(options: BundleTransactionOptions): BundleRecoveryOptions {
+  return {
+    projectKey: options.projectKey,
+    ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
+    ...(options.reviewStore === undefined ? {} : { reviewStore: options.reviewStore }),
+    allowedSnapshotRoots: options.allowedSnapshotRoots ?? transactionSnapshotRoots(options),
+  };
+}
+
+async function restoreSnapshot(
+  snapshot: BundleSnapshot,
+  allowedRoots?: readonly string[],
+): Promise<void> {
+  assertSafeSnapshot(snapshot, allowedRoots);
   if (snapshot.kind === "file") {
     if (snapshot.existed) {
       await mkdir(dirname(snapshot.path), { recursive: true });
@@ -755,7 +814,11 @@ async function restoreSnapshot(snapshot: BundleSnapshot): Promise<void> {
   }
 }
 
-async function rollbackJournal(store: ReviewStore, journal: BundleJournal): Promise<void> {
+async function rollbackJournal(
+  store: ReviewStore,
+  journal: BundleJournal,
+  allowedRoots?: readonly string[],
+): Promise<void> {
   let progress: BundleJournal =
     journal.state === "rolling-back"
       ? { ...journal, restoredSnapshots: journal.restoredSnapshots ?? 0 }
@@ -764,7 +827,7 @@ async function rollbackJournal(store: ReviewStore, journal: BundleJournal): Prom
   for (let index = progress.restoredSnapshots ?? 0; index < progress.snapshots.length; index += 1) {
     const snapshot = progress.snapshots[index];
     if (snapshot === undefined) continue;
-    await restoreSnapshot(snapshot);
+    await restoreSnapshot(snapshot, allowedRoots);
     progress = { ...progress, restoredSnapshots: index + 1 };
     await store.writeJournal(progress);
   }
@@ -820,6 +883,7 @@ async function recoverUnlocked(
   store: ReviewStore,
 ): Promise<MemoryResult<BundleRecoveryReport>> {
   const actions: BundleRecoveryAction[] = [];
+  const allowedRoots = options.allowedSnapshotRoots;
   const journalPaths = await store.listJournalPaths(options.projectKey);
   for (const journalPath of journalPaths) {
     let journal: BundleJournal;
@@ -832,9 +896,17 @@ async function recoverUnlocked(
       );
     }
     try {
+      validateJournalSnapshots(journal, allowedRoots);
+    } catch (error) {
+      return failure(
+        "E_MEMORY_UNAVAILABLE",
+        `Transaction journal ${journalPath} is invalid (${errorText(error)}). The journal was kept; inspect the file before retrying.`,
+      );
+    }
+    try {
       if (journal.state === "prepared" || journal.state === "rolling-back") {
         await withResourceLocks(recoveryLockPaths(journal.snapshots), async () => {
-          await rollbackJournal(store, journal);
+          await rollbackJournal(store, journal, allowedRoots);
           await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
         });
         actions.push({
@@ -1096,7 +1168,7 @@ async function applyBundle(
     const mapped = failWithOperation(currentIndex, currentOperation, error);
     if (journalPath === undefined) return mapped;
     try {
-      await rollbackJournal(store, preparedJournal);
+      await rollbackJournal(store, preparedJournal, transactionSnapshotRoots(options));
       await store.removeJournal(options.projectKey, transactionId, bundle.id);
       journalPath = undefined;
       return failure(
@@ -1113,6 +1185,50 @@ async function applyBundle(
 }
 
 /** Confirm and atomically apply every operation in a pending proposal bundle. */
+async function recordBundleDecision(
+  store: ReviewStore,
+  projectKey: string,
+  bundleIdValue: string,
+  transactionId: string,
+  applied: BundleConfirmOutcome,
+  at: string,
+  failureLabel: string,
+  ignoreJournalError: boolean,
+): Promise<MemoryResult<BundleConfirmOutcome>> {
+  const recorded = await store.recordDecision(projectKey, bundleIdValue, {
+    outcome: "confirmed",
+    at,
+    by: "user",
+  });
+  if (!recorded.ok) {
+    let finalized = false;
+    try {
+      await store.finalizeApplied(projectKey, bundleIdValue, at);
+      finalized = true;
+    } catch {
+      finalized = false;
+    }
+    if (finalized) {
+      await store.removeJournal(projectKey, transactionId, bundleIdValue).catch(() => undefined);
+    }
+    return failure(
+      "E_MEMORY_UNAVAILABLE",
+      `${failureLabel} recording its review decision failed: ${recorded.message}`,
+    );
+  }
+  try {
+    await store.removeJournal(projectKey, transactionId, bundleIdValue);
+  } catch (error) {
+    if (!ignoreJournalError) {
+      return failure(
+        "E_MEMORY_UNAVAILABLE",
+        `${failureLabel} removing its transaction journal failed: ${errorText(error)}`,
+      );
+    }
+  }
+  return { ok: true, value: applied };
+}
+
 export async function confirmBundle(
   options: BundleTransactionOptions,
   id: string,
@@ -1124,7 +1240,7 @@ export async function confirmBundle(
     const store = reviewStoreFor(options);
     await store.migrate(options.projectKey);
     const outcome = await store.withTransactionLock(options.projectKey, async () => {
-      const recovery = await recoverUnlocked(options, store);
+      const recovery = await recoverUnlocked(recoveryOptionsFor(options), store);
       if (!recovery.ok) return recovery;
       return store.withProjectLock(options.projectKey, async () => {
         const item = await store.lookup(options.projectKey, id);
@@ -1159,38 +1275,16 @@ export async function confirmBundle(
             const applied = await applyBundle(options, store, bundle, simulated.value);
             if (!applied.ok) return applied;
             const at = (options.now ?? (() => new Date()))().toISOString();
-            const recorded = await store.recordDecision(options.projectKey, id, {
-              outcome: "confirmed",
+            return await recordBundleDecision(
+              store,
+              options.projectKey,
+              id,
+              applied.value.transactionId,
+              applied.value,
               at,
-              by: "user",
-            });
-            if (!recorded.ok) {
-              let finalized = false;
-              try {
-                await store.finalizeApplied(options.projectKey, id, at);
-                finalized = true;
-              } catch {
-                finalized = false;
-              }
-              if (finalized) {
-                await store
-                  .removeJournal(options.projectKey, applied.value.transactionId, id)
-                  .catch(() => undefined);
-              }
-              return failure(
-                "E_MEMORY_UNAVAILABLE",
-                `The bundle "${id}" was applied, but recording its review decision failed: ${recorded.message}`,
-              );
-            }
-            try {
-              await store.removeJournal(options.projectKey, applied.value.transactionId, id);
-            } catch (error) {
-              return failure(
-                "E_MEMORY_UNAVAILABLE",
-                `The bundle "${id}" was applied, but removing its transaction journal failed: ${errorText(error)}`,
-              );
-            }
-            return applied;
+              `The bundle "${id}" was applied, but`,
+              false,
+            );
           },
         );
       });
@@ -1209,6 +1303,7 @@ export async function confirmBundle(
 export async function applyBundleImmediately(
   options: BundleTransactionOptions,
   input: BundleProposalInput,
+  preparedOperations?: readonly BundleOperation[],
 ): Promise<MemoryResult<ProposalBundle>> {
   try {
     const summary = input.summary.trim();
@@ -1224,13 +1319,18 @@ export async function applyBundleImmediately(
     const store = reviewStoreFor(options);
     await store.migrate(options.projectKey);
     return await store.withTransactionLock(options.projectKey, async () => {
-      const recovery = await recoverUnlocked(options, store);
+      const recovery = await recoverUnlocked(recoveryOptionsFor(options), store);
       if (!recovery.ok) return recovery;
       return store.withProjectLock(options.projectKey, async () => {
-        const simulated = await simulateBundle(options, "propose", ordered);
-        if (!simulated.ok) return simulated;
+        let operations: readonly BundleOperation[];
+        if (preparedOperations !== undefined) {
+          operations = preparedOperations;
+        } else {
+          const simulated = await simulateBundle(options, "propose", ordered);
+          if (!simulated.ok) return simulated;
+          operations = simulated.value.operations;
+        }
         const now = (options.now ?? (() => new Date()))().toISOString();
-        const operations = simulated.value.operations;
         const bundle: ProposalBundle = {
           version: 1,
           id: bundleId(options.projectKey, summary, operations),
@@ -1266,24 +1366,17 @@ export async function applyBundleImmediately(
               await store.removePendingItem(options.projectKey, bundle.id).catch(() => undefined);
               return applied;
             }
-            const recorded = await store.recordDecision(options.projectKey, bundle.id, {
-              outcome: "confirmed",
-              at: now,
-              by: "user",
-            });
-            if (!recorded.ok) {
-              try {
-                await store.finalizeApplied(options.projectKey, bundle.id, now);
-              } catch (error) {
-                return failure(
-                  "E_MEMORY_UNAVAILABLE",
-                  `The profile bundle "${bundle.id}" was applied, but recording its review decision failed: ${recorded.message} (${errorText(error)})`,
-                );
-              }
-            }
-            await store
-              .removeJournal(options.projectKey, applied.value.transactionId, bundle.id)
-              .catch(() => undefined);
+            const recorded = await recordBundleDecision(
+              store,
+              options.projectKey,
+              bundle.id,
+              applied.value.transactionId,
+              applied.value,
+              now,
+              `The profile bundle "${bundle.id}" was applied, but`,
+              true,
+            );
+            if (!recorded.ok) return recorded;
             return { ok: true as const, value: bundle };
           },
         );
@@ -1311,7 +1404,7 @@ export async function rejectBundle(
     const outcome: MemoryResult<ProposalBundle> = await store.withTransactionLock(
       options.projectKey,
       async () => {
-        const recovery = await recoverUnlocked(options, store);
+        const recovery = await recoverUnlocked(recoveryOptionsFor(options), store);
         if (!recovery.ok) return recovery;
         return store.withProjectLock(options.projectKey, async () => {
           const item = await store.lookup(options.projectKey, id);
@@ -1373,7 +1466,7 @@ export async function withdrawBundle(
     const outcome: MemoryResult<ReviewItem> = await store.withTransactionLock(
       options.projectKey,
       async () => {
-        const recovery = await recoverUnlocked(options, store);
+        const recovery = await recoverUnlocked(recoveryOptionsFor(options), store);
         if (!recovery.ok) return recovery;
         return store.withProjectLock(options.projectKey, async () => {
           const item = await store.lookup(options.projectKey, id);

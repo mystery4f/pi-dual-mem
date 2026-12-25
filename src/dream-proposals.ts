@@ -25,10 +25,16 @@ export interface DreamProposalValidation {
  */
 export interface DreamProposalService {
   validate(input: BundleProposalInput): Promise<MemoryResult<DreamProposalValidation>>;
-  create(input: BundleProposalInput): Promise<MemoryResult<ProposalBundle>>;
+  create(
+    input: BundleProposalInput,
+    preparedOperations?: readonly BundleOperation[],
+  ): Promise<MemoryResult<ProposalBundle>>;
   withdraw(id: string, options?: { readonly reason?: string }): Promise<MemoryResult<ReviewItem>>;
   /** Apply immediately without staging for review; reserved for the profile document (ADR-0070). */
-  apply?(input: BundleProposalInput): Promise<MemoryResult<ProposalBundle>>;
+  apply?(
+    input: BundleProposalInput,
+    preparedOperations?: readonly BundleOperation[],
+  ): Promise<MemoryResult<ProposalBundle>>;
 }
 
 export function createBundleDreamProposalService(
@@ -36,8 +42,8 @@ export function createBundleDreamProposalService(
 ): DreamProposalService {
   return {
     validate: (input) => validateBundleProposal(options, input),
-    create: (input) => createBundleProposal(options, input),
+    create: (input, prepared) => createBundleProposal(options, input, prepared),
     withdraw: (id, withdrawOptions) => withdrawBundle(options, id, withdrawOptions),
-    apply: (input) => applyBundleImmediately(options, input),
+    apply: (input, prepared) => applyBundleImmediately(options, input, prepared),
   };
 }

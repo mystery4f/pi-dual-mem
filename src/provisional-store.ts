@@ -58,7 +58,6 @@ export type ProvisionalCandidateProposal = Omit<
 >;
 
 /** Compatibility alias for the canonical name key (ADR-0095). */
-export { normalizeEntryNameKey as normalizeCandidateName } from "./entry-name.js";
 
 /** Signature: action + scope + domain + normalized name. */
 export function candidateSignature(proposal: {

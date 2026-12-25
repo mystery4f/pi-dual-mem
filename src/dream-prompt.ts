@@ -10,13 +10,9 @@ import { DEFAULT_CAPTURE_WINDOW } from "./config.js";
 import type { MemoryLocation } from "./domain-stores.js";
 import { clusterDuplicates, DREAM_DUPLICATE_THRESHOLD } from "./dream-duplicates.js";
 import { truncateJournalText } from "./dream-journal.js";
-import {
-  DEFAULT_DESCRIPTION_LIMIT,
-  DEFAULT_ENTRY_BODY_LIMIT,
-  ENTRY_NAME_LIMIT,
-  PROFILE_DOCUMENT_CHAR_LIMIT,
-} from "./entry-file.js";
+import { ENTRY_NAME_LIMIT, PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
 import { normalizeEntryNameKey } from "./entry-name.js";
+import { resolveEntryLimits } from "./entry-rules.js";
 import {
   PROFILE_ADMISSION_RULE,
   PROFILE_DOCUMENT_NAME,
@@ -39,6 +35,7 @@ export const DREAM_STALE_DAYS = 30;
 export const DREAM_CAPTURE_PREVIEW_CHARS = 200;
 export const DREAM_REJECTION_FEEDBACK_MAX_CHARS = 1_200;
 
+const instructionsCache = new Map<string, string>();
 /** Resolved description/body character limits used by prompt text and validators. */
 export interface DreamContentLimits {
   readonly descriptionLimit: number;
@@ -49,10 +46,7 @@ export function resolveDreamContentLimits(limits?: {
   readonly descriptionLimit?: number;
   readonly bodyLimit?: number;
 }): DreamContentLimits {
-  return {
-    descriptionLimit: limits?.descriptionLimit ?? DEFAULT_DESCRIPTION_LIMIT,
-    bodyLimit: limits?.bodyLimit ?? DEFAULT_ENTRY_BODY_LIMIT,
-  };
+  return resolveEntryLimits(limits);
 }
 
 /** Read-only investigation tools offered to the durable dream agent (Phase 1). */
@@ -143,6 +137,7 @@ export interface DreamPromptInput {
   readonly projectRoot: string;
   readonly request?: string;
   readonly history: readonly CaptureRecord[];
+  readonly window?: readonly CaptureRecord[];
   readonly windowIds: ReadonlySet<string>;
   readonly total: number;
   readonly outsideWindow: number;
@@ -322,7 +317,10 @@ export function buildDreamInstructions(limits?: {
 }): string {
   const resolved = resolveDreamContentLimits(limits);
   const profileBodyLimit = Math.min(resolved.bodyLimit, PROFILE_DOCUMENT_CHAR_LIMIT);
-  return [
+  const cacheKey = `${resolved.descriptionLimit}:${resolved.bodyLimit}`;
+  const cached = instructionsCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+  const text = [
     "# Memory dream agent instructions",
     "",
     "## Role and mission",
@@ -340,7 +338,7 @@ export function buildDreamInstructions(limits?: {
     "",
     "## Tool contract",
     `Read-only investigation tools (${DREAM_TOOL_NAMES_LIST.join(", ")}) never modify memory, config, or files. Use them to check memory entries, captures, candidate history, rejections, domain catalog, window boundary, deterministic findings, repository docs and user instruction files before proposing.`,
-    `Pending-only proposal tools (${DREAM_PROPOSAL_TOOL_NAMES_LIST.join(", ")}) stage or withdraw pending transactional bundles; they never apply memory or config changes directly, and user confirmation remains the only apply path.`,
+    `Proposal tools (${DREAM_PROPOSAL_TOOL_NAMES_LIST.join(", ")}) stage, validate or withdraw transactional bundles. Memory and config changes are never applied while staging: a non-profile bundle stays pending until the user confirms it, while a profile document bundle is applied directly when dream_finish_dream finishes the run.`,
     "Group related operations by passing the same bundle name and summary; keep unrelated proposals in separate bundles.",
     "",
     "## Workflow",
@@ -402,11 +400,14 @@ export function buildDreamInstructions(limits?: {
     "- In the report, account for every destination separately (profile, global, each active shared domain, self): say what you proposed there or why nothing qualified. Never invent a proposal to fill a scope.",
     "- Your final answer must be the dream_finish_dream call itself: never replace it with a prose summary or a plain-text reply, and never write prose before calling it.",
   ].join("\n");
+  instructionsCache.set(cacheKey, text);
+  return text;
 }
 
 export function buildDreamPrompt(input: DreamPromptInput): string {
   const captureWindow = input.captureWindow ?? DEFAULT_CAPTURE_WINDOW;
-  const windowRecords = input.history.filter((record) => input.windowIds.has(record.id));
+  const windowRecords =
+    input.window ?? input.history.filter((record) => input.windowIds.has(record.id));
   const activeDomains =
     input.activeDomains !== undefined && input.activeDomains.length > 0
       ? input.activeDomains

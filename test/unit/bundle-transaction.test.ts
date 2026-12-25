@@ -1022,6 +1022,40 @@ describe("bundle transactions", () => {
     expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
   });
 
+  it("refuses to restore snapshots outside the allowed roots", async () => {
+    const env = await setup();
+    const outside = join(tmpdir(), `pi-dual-mem-outside-${Date.now()}.txt`);
+    await writeFile(outside, "keep\n", "utf8");
+    roots.push(outside);
+    const journal: BundleJournal = {
+      version: 1,
+      transactionId: "tx-malicious",
+      bundleId: "bundle-malicious",
+      projectKey: env.projectKey,
+      state: "prepared",
+      startedAt: new Date().toISOString(),
+      snapshots: [
+        {
+          kind: "file",
+          path: outside,
+          existed: true,
+          content: "overwritten\n",
+        },
+      ],
+    };
+    await env.reviewStore.writeJournal(journal);
+    const recovered = await recoverBundleTransactions({
+      projectKey: env.projectKey,
+      reviewStore: env.reviewStore,
+      allowedSnapshotRoots: [env.options.dataDir ?? ""],
+    });
+    expect(recovered.ok).toBe(false);
+    if (recovered.ok) return;
+    expect(recovered.message).toContain("outside the allowed roots");
+    expect(await readFile(outside, "utf8")).toBe("keep\n");
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toHaveLength(1);
+  });
+
   it("fails closed on a corrupt journal until it is repaired", async () => {
     const env = await setup();
     const created = await createBundleProposal(env.options, {
