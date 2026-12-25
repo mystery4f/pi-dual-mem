@@ -86,6 +86,9 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
   const ensureCoordinator = vi.fn(async (_ctx: DreamControlContext, _projectKey: string) => ({
     start: coordinatorStart,
   }));
+  const beginReset = vi.fn();
+  const endReset = vi.fn();
+  const hasPendingTrigger = vi.fn(async () => false);
   const holdsLease = vi.fn(() => true);
   const ensureConfig = vi.fn(() => DREAM_CONFIG);
   const deps: DreamControlDeps<DreamControlContext> = {
@@ -95,7 +98,7 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
     loadJournal,
     projectStateStore: { load: loadState },
     runtime: { isRunning, steer, open },
-    triggers: { startManualDream, ensureCoordinator },
+    triggers: { startManualDream, ensureCoordinator, beginReset, endReset, hasPendingTrigger },
     gate: { holdsLease },
     notify,
     now: () => new Date("2026-12-24T12:00:00.000Z"),
@@ -121,6 +124,9 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
       ensureCoordinator,
       coordinatorStart,
       holdsLease,
+      beginReset,
+      endReset,
+      hasPendingTrigger,
       notify,
     },
   };
@@ -333,6 +339,19 @@ describe("dream control actions", () => {
           type: "info",
         },
       ]);
+    });
+
+    it("refuses reset after acquiring the lease when a trigger request is queued", async () => {
+      const { actions, ctx, notifications, mocks } = createHarness();
+      mocks.holdsLease.mockReturnValueOnce(false).mockReturnValueOnce(true);
+      mocks.hasPendingTrigger.mockResolvedValueOnce(true);
+      await actions.dreamReset(ctx);
+      expect(mocks.beginReset).toHaveBeenCalledWith("project-key");
+      expect(mocks.coordinatorStart).toHaveBeenCalledTimes(1);
+      expect(mocks.hasPendingTrigger).toHaveBeenCalledWith("project-key");
+      expect(mocks.open).not.toHaveBeenCalled();
+      expect(mocks.endReset).toHaveBeenCalledWith("project-key");
+      expect(notifications.at(-1)?.message).toContain("A dream trigger is queued");
     });
 
     it("refuses when the coordinator is still held by another session", async () => {

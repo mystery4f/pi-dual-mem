@@ -115,6 +115,9 @@ export function proposalDescription(proposal: DreamProposal, location: MemoryLoc
  * Apply the dream admission policy to one model response in proposal order.
  * Every refusal rule and counter lives here so a run and a direct test see the
  * same decisions; the caller supplies the stores and the write guard.
+ *
+ * @test-only Legacy JSON proposal admission; production runs stage proposal
+ * bundles through the dream tools.
  */
 export async function admitDreamProposals(
   input: DreamAdmissionInput,

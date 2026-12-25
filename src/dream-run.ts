@@ -1011,6 +1011,8 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       remaining,
       unreadable: snapshot.unreadable,
       queued,
+      pendingBundles: (result.proposalBundles ?? []).filter((bundle) => bundle.status === "pending")
+        .length,
       duplicates,
       refusedCollision,
       quarantined,

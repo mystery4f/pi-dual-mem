@@ -384,4 +384,44 @@ describe("dream crash recovery", () => {
       ["withdrawn-bundle", "withdrawn"],
     ]);
   });
+
+  it("reports pending proposal bundles from a finished dream instead of no new candidates", async () => {
+    const env = await setup();
+    const notices: Array<{ message: string; type: string }> = [];
+    const pendingBundle = {
+      version: 1 as const,
+      id: "pending-bundle-1",
+      projectKey: PROJECT_KEY,
+      summary: "Documented rule",
+      operations: [
+        {
+          action: "upsert" as const,
+          scope: "global" as const,
+          category: "convention" as const,
+          name: "finite-bundle",
+          content: "Keep bundled proposals visible.",
+          baseline: "test-baseline",
+        },
+      ],
+      status: "pending" as const,
+      source: "dream" as const,
+      createdAt: "2026-12-18T00:00:00.000Z",
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    };
+    const executor: DreamExecutor = {
+      async run() {
+        return { report: "summary", proposals: [], proposalBundles: [pendingBundle] };
+      },
+    };
+    const result = await env.run({
+      executor,
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(result.ok).toBe(true);
+    const reportNotice = notices.find((notice) => notice.message.includes("Dream report:"));
+    expect(reportNotice?.message).toContain(
+      "1 proposal bundle staged, review in /dual-mem pending",
+    );
+    expect(reportNotice?.message).not.toContain("no new candidates");
+  });
 });

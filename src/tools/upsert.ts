@@ -16,7 +16,7 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
 import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
 import { describeLocation, upsertEntry } from "../entry-write.js";
-import { PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
+import { isProfileDocumentName, PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
 import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import {
@@ -244,12 +244,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         );
       }
       if (location === "profile") {
-        const profileName = normalizeEntryFields({
-          name: params.name,
-          description: params.description,
-          body: params.content,
-        }).name;
-        if (profileName !== PROFILE_DOCUMENT_NAME) {
+        if (!isProfileDocumentName(params.name)) {
           return failureResult(
             location,
             params.category,

@@ -201,6 +201,18 @@ describe("dream instructions and run prompt", () => {
     expect(prompt).not.toContain(instructions);
   });
 
+  it("states configured character limits in the instructions", () => {
+    const instructions = buildDreamInstructions({ descriptionLimit: 321, bodyLimit: 5432 });
+    expect(instructions).toContain("description non-empty and <=321 characters");
+    expect(instructions).toContain("content non-empty and <=5432 characters");
+    expect(instructions).toContain("profile document body is <=2000 characters");
+
+    const lowered = buildDreamInstructions({ descriptionLimit: 120, bodyLimit: 1500 });
+    expect(lowered).toContain("description non-empty and <=120 characters");
+    expect(lowered).toContain("content non-empty and <=1500 characters");
+    expect(lowered).toContain("profile document body is <=1500 characters");
+  });
+
   it("states the round-request rule for mid-run steers", () => {
     const instructions = buildDreamInstructions();
     expect(instructions).toContain(
@@ -484,6 +496,89 @@ describe("dream output validation", () => {
     expect(global.ok).toBe(true);
   });
 
+  it("honors configured limits and enforces the single profile document name", () => {
+    const high = validateDreamOutput(
+      JSON.stringify({
+        report: "r",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "preference",
+            name: "long-entry",
+            description: "d".repeat(250),
+            content: "x".repeat(4500),
+          },
+        ],
+      }),
+      { ...validationOptions, descriptionLimit: 300, bodyLimit: 5000 },
+    );
+    expect(high.ok).toBe(true);
+
+    const low = validateDreamOutput(
+      JSON.stringify({
+        report: "r",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "global",
+            category: "preference",
+            name: "long-entry",
+            description: "d",
+            content: "x".repeat(150),
+          },
+        ],
+      }),
+      { ...validationOptions, descriptionLimit: 50, bodyLimit: 100 },
+    );
+    expect(low.ok).toBe(false);
+    if (!low.ok) expect(low.error).toContain("<=100 characters");
+
+    const profileLibrary = library({
+      location: "profile",
+      label: "profile",
+      entries: [entry({ location: "profile", label: "profile", name: "legacy" })],
+    });
+    const profileOptions = { ...validationOptions, libraries: [library(), profileLibrary] };
+    const refused = validateDreamOutput(
+      JSON.stringify({
+        report: "r",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "profile",
+            category: "preference",
+            name: "second",
+            description: "d",
+            content: "c",
+          },
+        ],
+      }),
+      profileOptions,
+    );
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error).toContain("ONE persona document entry");
+
+    const rewriteLegacy = validateDreamOutput(
+      JSON.stringify({
+        report: "r",
+        candidates: [
+          {
+            action: "upsert",
+            scope: "profile",
+            category: "preference",
+            name: "legacy",
+            description: "d",
+            content: "rewritten",
+          },
+          { action: "delete", scope: "profile", name: "legacy" },
+        ],
+      }),
+      profileOptions,
+    );
+    expect(rewriteLegacy.ok).toBe(true);
+  });
+
   it("rejects more than ten candidates", () => {
     const candidates = Array.from({ length: 11 }, (_, index) => ({
       action: "upsert",
@@ -754,5 +849,11 @@ describe("dream report notice", () => {
     expect(notice).not.toContain("0 ");
     expect(notice).toContain("Steers: 1 placed, 1 carried to the next round.");
     expect(notice).toContain("Work mode complaints (2): first complaint ...");
+  });
+
+  it("reports staged proposal bundles instead of saying no new candidates", () => {
+    const notice = formatDreamNotice({ ...base, pendingBundles: 2 });
+    expect(notice).toContain("2 proposal bundles staged, review in /dual-mem pending.");
+    expect(notice).not.toContain("no new candidates");
   });
 });

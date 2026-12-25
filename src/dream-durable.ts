@@ -236,7 +236,12 @@ export async function openDurableDreamRuntime(
   const context = chord.BACKGROUND_CONTEXT;
   const dreamRegistry = durable.createRegistry();
   const dreamTools = options.dreamTools.createExtension(options.dreamTools.state);
-  const instructions = buildDreamInstructions();
+  const instructions = buildDreamInstructions({
+    ...(options.descriptionLimit === undefined
+      ? {}
+      : { descriptionLimit: options.descriptionLimit }),
+    ...(options.bodyLimit === undefined ? {} : { bodyLimit: options.bodyLimit }),
+  });
   dreamRegistry.install(dreamTools.extension);
   let storage: Awaited<ReturnType<JsonlModule["openNodeJsonlStorage"]>> | undefined;
   try {

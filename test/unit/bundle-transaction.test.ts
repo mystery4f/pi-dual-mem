@@ -214,7 +214,7 @@ describe("bundle transactions", () => {
     expect(staged).toHaveLength(0);
   });
 
-  it("stages and confirms a profile proposal", async () => {
+  it("stages and confirms a profile document proposal", async () => {
     const env = await setup();
     const created = await createBundleProposal(env.options, {
       summary: "Profile preference",
@@ -224,7 +224,7 @@ describe("bundle transactions", () => {
           action: "upsert",
           scope: "profile",
           category: "preference",
-          name: "concise replies",
+          name: "user-persona",
           description: "prefer short answers",
           content: "Prefers concise replies.",
         },
@@ -238,7 +238,51 @@ describe("bundle transactions", () => {
     expect(profile.ok).toBe(true);
     if (!profile.ok) return;
     const state = await profile.value.store.read();
-    expect(state.entries.map((entry) => entry.name)).toEqual(["concise replies"]);
+    expect(state.entries.map((entry) => entry.name)).toEqual(["user-persona"]);
+  });
+
+  it("refuses a second profile entry but allows rewriting an existing legacy entry", async () => {
+    const env = await setup();
+    const refused = await createBundleProposal(env.options, {
+      summary: "Second profile entry",
+      operations: [
+        {
+          action: "upsert",
+          scope: "profile",
+          category: "preference",
+          name: "second",
+          description: "d",
+          content: "c",
+        },
+      ],
+    });
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.message).toContain("ONE persona document entry");
+
+    const profile = await env.domainStores.resolve(env.options.ctx, "profile");
+    expect(profile.ok).toBe(true);
+    if (!profile.ok) return;
+    await profile.value.store.upsert({
+      name: "legacy",
+      type: "preference",
+      description: "old",
+      body: "old body",
+    });
+    const rewrite = await createBundleProposal(env.options, {
+      summary: "Rewrite legacy profile entry",
+      operations: [
+        {
+          action: "upsert",
+          scope: "profile",
+          category: "preference",
+          name: "legacy",
+          description: "updated",
+          content: "updated body",
+        },
+        { action: "delete", scope: "profile", name: "legacy" },
+      ],
+    });
+    expect(rewrite.ok).toBe(true);
   });
   it("creates a pending bundle with execution order and baseline fingerprints", async () => {
     const env = await setup();
@@ -1187,6 +1231,79 @@ describe("bundle transactions", () => {
         expect.objectContaining({
           transactionId: journal.transactionId,
           state: "rolled-back",
+          resolution: "rolled-back",
+        }),
+      ]);
+    }
+    expect((await env.selfStore.read()).entries.map((entry) => entry.name)).toEqual(["later"]);
+    expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
+  });
+
+  it("recovers a rolling-back journal without restoring snapshots twice after later writes", async () => {
+    const env = await setup();
+    const created = await createBundleProposal(env.options, {
+      summary: "Fails before writing rolled-back state",
+      operations: [
+        {
+          action: "upsert",
+          scope: "domain",
+          category: "convention",
+          name: "changed",
+          content: "new body",
+        },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const originalUpsert = EntryStore.prototype.upsertUnlocked;
+    vi.spyOn(EntryStore.prototype, "upsertUnlocked").mockImplementation(function (
+      this: EntryStore,
+      input,
+      upsertOptions,
+    ) {
+      if (input.name === "changed") return Promise.reject(new Error("disk full"));
+      return originalUpsert.call(this, input, upsertOptions);
+    });
+    const originalWriteJournal = env.reviewStore.writeJournal.bind(env.reviewStore);
+    const writeJournal = vi
+      .spyOn(env.reviewStore, "writeJournal")
+      .mockImplementation(async (journal) => {
+        if (journal.state === "rolled-back") {
+          throw new Error("simulated crash before writing rolled-back state");
+        }
+        return originalWriteJournal(journal);
+      });
+
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(false);
+    if (!confirmed.ok) {
+      expect(confirmed.code).toBe("E_MEMORY_UNAVAILABLE");
+      expect(confirmed.message).toContain("was kept; run recovery before retrying");
+      expect(confirmed.message).not.toContain("records the rollback state");
+    }
+    const journalPaths = await env.reviewStore.listJournalPaths(env.projectKey);
+    expect(journalPaths).toHaveLength(1);
+    const stored = await env.reviewStore.readJournal(env.projectKey, journalPaths[0] as string);
+    expect(stored.state).toBe("rolling-back");
+    expect(stored.restoredSnapshots).toBe(stored.snapshots.length);
+
+    const later = await env.selfStore.upsert({
+      name: "later",
+      type: "convention",
+      body: "later body",
+    });
+    expect(later.ok).toBe(true);
+    writeJournal.mockRestore();
+    const recovered = await recoverBundleTransactions({
+      projectKey: env.projectKey,
+      reviewStore: env.reviewStore,
+    });
+    expect(recovered.ok).toBe(true);
+    if (recovered.ok) {
+      expect(recovered.value.actions).toEqual([
+        expect.objectContaining({
+          transactionId: stored.transactionId,
+          state: "rolling-back",
           resolution: "rolled-back",
         }),
       ]);

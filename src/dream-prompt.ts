@@ -39,6 +39,22 @@ export const DREAM_STALE_DAYS = 30;
 export const DREAM_CAPTURE_PREVIEW_CHARS = 200;
 export const DREAM_REJECTION_FEEDBACK_MAX_CHARS = 1_200;
 
+/** Resolved description/body character limits used by prompt text and validators. */
+export interface DreamContentLimits {
+  readonly descriptionLimit: number;
+  readonly bodyLimit: number;
+}
+
+export function resolveDreamContentLimits(limits?: {
+  readonly descriptionLimit?: number;
+  readonly bodyLimit?: number;
+}): DreamContentLimits {
+  return {
+    descriptionLimit: limits?.descriptionLimit ?? DEFAULT_DESCRIPTION_LIMIT,
+    bodyLimit: limits?.bodyLimit ?? DEFAULT_ENTRY_BODY_LIMIT,
+  };
+}
+
 /** Read-only investigation tools offered to the durable dream agent (Phase 1). */
 export const DREAM_TOOL_NAMES = {
   listDomains: "dream_list_domains",
@@ -152,6 +168,8 @@ export interface DreamNoticeInput {
   readonly remaining: number;
   readonly unreadable: number;
   readonly queued: number;
+  /** Pending proposal bundles staged by the dream proposal tools. */
+  readonly pendingBundles?: number;
   readonly duplicates: number;
   readonly refusedCollision: number;
   readonly quarantined: number;
@@ -298,7 +316,12 @@ export function renderRejectionFeedbackBlock(
   return [open, ...accepted, close].join("\n");
 }
 
-export function buildDreamInstructions(): string {
+export function buildDreamInstructions(limits?: {
+  readonly descriptionLimit?: number;
+  readonly bodyLimit?: number;
+}): string {
+  const resolved = resolveDreamContentLimits(limits);
+  const profileBodyLimit = Math.min(resolved.bodyLimit, PROFILE_DOCUMENT_CHAR_LIMIT);
   return [
     "# Memory dream agent instructions",
     "",
@@ -333,7 +356,7 @@ export function buildDreamInstructions(): string {
     "",
     "## Admission and curation rules",
     `- category must be one of: ${MEMORY_CATEGORIES.join(", ")}.`,
-    `- name must be non-empty and <=${ENTRY_NAME_LIMIT} characters; description non-empty and <=${DEFAULT_DESCRIPTION_LIMIT} characters; content non-empty and <=${DEFAULT_ENTRY_BODY_LIMIT} characters (the profile document body is <=${PROFILE_DOCUMENT_CHAR_LIMIT} characters).`,
+    `- name must be non-empty and <=${ENTRY_NAME_LIMIT} characters; description non-empty and <=${resolved.descriptionLimit} characters; content non-empty and <=${resolved.bodyLimit} characters (the profile document body is <=${profileBodyLimit} characters).`,
     '- scope "profile" targets the profile library and must not set domain; scope "global" targets the global library and must not set domain; scope "domain" without domain targets this project\'s self library; scope "domain" with domain targets an active shared domain named exactly from the active list.',
     "- delete name must exactly match an existing entry in the target library.",
     `- reason is optional, <=${DREAM_MAX_REASON_CHARS} characters, and is never stored in an entry.`,
@@ -357,7 +380,7 @@ export function buildDreamInstructions(): string {
     "- Recent user rejections and policy refusals are visible through dream_list_candidates as negative examples: user-rejected means the user declined the proposal; policy-refused means validation or safety blocked it. Do not repeat their signatures or near-identical proposals; only adjust when the rejection note names a specific fix.",
     "",
     "## Profile document",
-    `- The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}", category preference, description a one-line summary, body <= ${PROFILE_DOCUMENT_CHAR_LIMIT} characters; it is not a list of atomic facts.`,
+    `- The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}", category preference, description a one-line summary, body <= ${profileBodyLimit} characters; it is not a list of atomic facts.`,
     `- The document is one Markdown document with five sections in this order, each under a short heading of a few words in the language the user reads, covering: ${PROFILE_DOCUMENT_SECTIONS.join("; ")}.`,
     `- Under each heading start with a \`summary: <short line>\` line of a sentence or less (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters) that opens the section, then the section body as short bullets. The whole document is injected into the system prompt every turn, so every line spends tokens.`,
     `- ${PROFILE_DOCUMENT_STYLE_RULE}`,
@@ -429,10 +452,14 @@ export function formatDreamNotice(input: DreamNoticeInput): string {
   ];
   if (input.remaining > 0) summary.push(`${input.remaining} remaining`);
   if (input.unreadable > 0) summary.push(count(input.unreadable, "unreadable capture"));
+  const pendingBundles = input.pendingBundles ?? 0;
   if (input.queued > 0) {
     summary.push(`${count(input.queued, "new candidate")} queued, review in /dual-mem pending`);
-  } else {
+  } else if (pendingBundles === 0) {
     summary.push("no new candidates");
+  }
+  if (pendingBundles > 0) {
+    summary.push(`${count(pendingBundles, "proposal bundle")} staged, review in /dual-mem pending`);
   }
   if (input.duplicates > 0) summary.push(`${count(input.duplicates, "duplicate")} already pending`);
   if (input.refusedCollision > 0) {

@@ -115,7 +115,7 @@ export interface BundleDirectorySnapshot {
 
 export type BundleSnapshot = BundleFileSnapshot | BundleDirectorySnapshot;
 
-export type BundleJournalState = "prepared" | "committed" | "rolled-back";
+export type BundleJournalState = "prepared" | "rolling-back" | "committed" | "rolled-back";
 export interface BundleJournal {
   readonly version: 1;
   readonly transactionId: string;
@@ -124,6 +124,7 @@ export interface BundleJournal {
   readonly state: BundleJournalState;
   readonly startedAt: string;
   readonly snapshots: readonly BundleSnapshot[];
+  readonly restoredSnapshots?: number;
 }
 
 export interface BundleInvalidFile {
@@ -324,11 +325,17 @@ export function parseBundleJournal(text: string, path: string): BundleJournal {
     typeof parsed.projectKey !== "string" ||
     parsed.projectKey === "" ||
     (parsed.state !== "prepared" &&
+      parsed.state !== "rolling-back" &&
       parsed.state !== "committed" &&
       parsed.state !== "rolled-back") ||
     typeof parsed.startedAt !== "string" ||
     !Array.isArray(parsed.snapshots) ||
-    !parsed.snapshots.every(isJournalSnapshot)
+    !parsed.snapshots.every(isJournalSnapshot) ||
+    (parsed.restoredSnapshots !== undefined &&
+      (typeof parsed.restoredSnapshots !== "number" ||
+        !Number.isInteger(parsed.restoredSnapshots) ||
+        parsed.restoredSnapshots < 0 ||
+        parsed.restoredSnapshots > parsed.snapshots.length))
   ) {
     throw new Error(
       `Transaction journal ${path} is unreadable. Nothing was applied from it; inspect the file before retrying.`,

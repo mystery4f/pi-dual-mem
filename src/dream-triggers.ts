@@ -121,6 +121,9 @@ export interface DreamTriggers {
   coordinator(): DreamCoordinator | undefined;
   coordinatorProjectKey(): string | undefined;
   ensureCoordinator(ctx: ExtensionContext, projectKey: string): Promise<DreamCoordinator>;
+  beginReset(projectKey: string): void;
+  endReset(projectKey: string): void;
+  hasPendingTrigger(projectKey: string): Promise<boolean>;
   stopCoordinator(): Promise<void>;
   startSchedulers(ctx: ExtensionContext): void;
   stopSchedulers(): void;
@@ -142,6 +145,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
   let processTriggersAgain = false;
   const currentDate = (): Date => deps.now?.() ?? new Date();
   const gate = deps.gate;
+  const resetProjects = new Set<string>();
 
   const restoreTriggerClaims = async (
     projectKey: string,
@@ -310,6 +314,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       heartbeatMs: deps.coordinatorHeartbeatMs ?? DREAM_COORDINATOR_HEARTBEAT_MS,
       retryMs: deps.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS,
       onBecomeLeader: async () => {
+        if (resetProjects.has(projectKey)) return;
         nightlyContext = ctx;
         nightlyScheduler.start(ctx);
         void deps.sharedState.load(projectKey).catch(() => undefined);
@@ -318,7 +323,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       },
       onHeartbeat: () => {
         deps.runtime.enqueueHeartbeat();
-        void processPendingTriggers(ctx).catch(() => undefined);
+        if (!resetProjects.has(projectKey)) void processPendingTriggers(ctx).catch(() => undefined);
       },
       onLeadershipEnded: (reason) => {
         stopSchedulerLeadership(reason === "lost");
@@ -340,6 +345,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       aliases: active.projectAliases,
     }).catch(() => undefined);
     if (captureProject === undefined) return false;
+    if (resetProjects.has(captureProject.projectKey)) return false;
     const projectKey = captureProject.projectKey;
     const now = currentDate();
     const manualPeek = await deps.manualRequestStore.load(projectKey).catch(() => undefined);
@@ -496,6 +502,13 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       );
       return;
     }
+    if (resetProjects.has(captureProject.projectKey)) {
+      ctx.ui.notify(
+        "[pi-dual-mem] Dream is being reset in this session; try again after the reset finishes.",
+        "info",
+      );
+      return;
+    }
     const model = active.dream?.model ?? null;
     if (model === null) {
       ctx.ui.notify(
@@ -609,6 +622,19 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     coordinator: () => coordinator,
     coordinatorProjectKey: () => coordinatorProjectKey,
     ensureCoordinator,
+    beginReset: (projectKey) => {
+      resetProjects.add(projectKey);
+    },
+    endReset: (projectKey) => {
+      resetProjects.delete(projectKey);
+    },
+    hasPendingTrigger: async (projectKey) => {
+      const [manual, rerun] = await Promise.all([
+        deps.manualRequestStore.load(projectKey).catch(() => undefined),
+        deps.rerunStore.load(projectKey).catch(() => undefined),
+      ]);
+      return manual !== undefined || rerun !== undefined;
+    },
     stopCoordinator: async () => {
       const current = coordinator;
       coordinator = undefined;

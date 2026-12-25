@@ -7,7 +7,7 @@
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { BundleOperationInput, ProposalBundle } from "../bundle-store.js";
 import { DREAM_MAX_REPORT_CHARS } from "../dream-prompt.js";
-import { PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
+import { isProfileDocumentName, profileDocumentUpsertError } from "../library-descriptions.js";
 import {
   documentedProposalFailure,
   findProposalBundleConflict,
@@ -54,6 +54,17 @@ export class DreamFinishingTools extends DreamToolboxGroup {
       for (const key of run.groupOrder) {
         const group = run.groups.get(key);
         if (group === undefined) continue;
+        const profileNames =
+          input.libraries
+            .find((library) => library.location === "profile")
+            ?.entries.map((entry) => entry.name) ?? [];
+        for (const operation of group.operations) {
+          if (operation.action !== "upsert" || operation.scope !== "profile") continue;
+          const profileError = profileDocumentUpsertError(operation.name, profileNames);
+          if (profileError !== undefined) {
+            failures.push(`[E_INVALID] bundle "${key}": ${profileError}.`);
+          }
+        }
         const validation = await service.validate({
           summary: group.summary,
           ...(group.reason === undefined ? {} : { reason: group.reason }),
@@ -175,7 +186,7 @@ function isProfileDocumentAutoApplyBundle(operations: readonly BundleOperationIn
     if (operation.scope !== "profile") return false;
     if (operation.action === "upsert") {
       upserts += 1;
-      if (operation.name.trim() !== PROFILE_DOCUMENT_NAME) return false;
+      if (!isProfileDocumentName(operation.name)) return false;
     }
   }
   return upserts === 1;

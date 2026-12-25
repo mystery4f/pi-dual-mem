@@ -6,6 +6,7 @@
  */
 
 import { PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
+import { normalizeEntryName } from "./entry-store.js";
 
 /** What the profile library holds; reads correctly after "holds" and after "propose profile for". */
 export const PROFILE_LIBRARY_DESCRIPTION =
@@ -17,6 +18,28 @@ export const PROFILE_ADMISSION_RULE =
 
 /** Fixed entry name of the single profile persona document (ADR-0070). */
 export const PROFILE_DOCUMENT_NAME = "user-persona";
+
+/** True when `name` addresses the single profile persona document (ADR-0070). */
+export function isProfileDocumentName(name: string): boolean {
+  return normalizeEntryName(name) === PROFILE_DOCUMENT_NAME;
+}
+
+/**
+ * Error text when a profile upsert would add a second profile entry. Existing
+ * profile entries stay rewritable/deletable so legacy duplicates can be folded
+ * into the persona document and cleaned up (ADR-0070).
+ */
+export function profileDocumentUpsertError(
+  name: string,
+  existingNames: readonly string[] = [],
+): string | undefined {
+  if (isProfileDocumentName(name)) return undefined;
+  const normalized = normalizeEntryName(name);
+  if (existingNames.some((existing) => normalizeEntryName(existing) === normalized)) {
+    return undefined;
+  }
+  return `the profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}". Use the exact name "${PROFILE_DOCUMENT_NAME}" for a new profile entry; existing legacy entries may still be rewritten or deleted`;
+}
 
 /**
  * The five sections every profile persona document carries, in order (ADR-0070).
