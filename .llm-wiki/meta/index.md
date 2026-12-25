@@ -7,6 +7,7 @@
 - [[sources/adr-extend-existing-decision-for-small-config-extension]] — 小延伸只补原 ADR，不单开 ADR *(created: 2026-12-17)*
 - [[sources/agent-shell-multiline-via-script-file]] — 多行命令走脚本文件而不是套 bash -c *(created: 2026-12-13)*
 - [[sources/aihead-hc-worker-must-report-to-parent]] — aihead hc worker must be told to hc send parent *(created: 2026-12-22)*
+- [[sources/aihead-subtask-visible-under-current-session]] — aihead 子任务要挂在当前会话下才可见 *(created: 2026-12-25)*
 - [[sources/context-mode-folds-codemode-large-output]] — context-mode folds bash and codemode output over ~4KB *(created: 2026-12-22)*
 - [[sources/dream-duplicate-gate-blind-to-user-instruction-files]] — Dream duplicate gate blind to user instruction files *(created: 2026-12-23)*
 - [[sources/git-push-gh-credential-helper-stale-path]] — git push 失败：gh credential helper 指向旧 mise 路径 *(created: 2026-12-18)*
@@ -123,4 +124,4 @@
 - [[syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测]] — pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测 *(created: 2026-12-13)*
 
 ---
-*Last updated: 2026-12-25T17:36:53.763Z* | *Total pages: 114*
+*Last updated: 2026-12-25T17:58:48.690Z* | *Total pages: 115*

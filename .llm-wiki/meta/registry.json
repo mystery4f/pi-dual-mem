@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-25T17:36:53.763Z",
+  "last_updated": "2026-12-25T17:58:48.690Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -27,6 +27,15 @@
       "slug": "aihead-hc-worker-must-report-to-parent",
       "created": "2026-12-22",
       "updated": "2026-12-22"
+    },
+    "sources/aihead-subtask-visible-under-current-session": {
+      "type": "source",
+      "title": "aihead 子任务要挂在当前会话下才可见",
+      "category": "workflow",
+      "status": "insight",
+      "slug": "aihead-subtask-visible-under-current-session",
+      "created": "2026-12-25",
+      "updated": "2026-12-25"
     },
     "sources/context-mode-folds-codemode-large-output": {
       "type": "source",

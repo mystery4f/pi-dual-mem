@@ -2,6 +2,7 @@
   "sources/adr-extend-existing-decision-for-small-config-extension": [],
   "sources/agent-shell-multiline-via-script-file": [],
   "sources/aihead-hc-worker-must-report-to-parent": [],
+  "sources/aihead-subtask-visible-under-current-session": [],
   "sources/context-mode-folds-codemode-large-output": [],
   "sources/dream-duplicate-gate-blind-to-user-instruction-files": [],
   "sources/git-push-gh-credential-helper-stale-path": [],

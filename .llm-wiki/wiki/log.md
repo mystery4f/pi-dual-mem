@@ -2,6 +2,7 @@
 
 ## 2026-12-25
 
+- **retro**: {"category":"workflow","slug":"aihead-subtask-visible-under-current-session","title":"aihead 子任务要挂在当前会话下才可见"}
 - **retro**: {"category":"devops","slug":"hc-systemd-user-env-missing-mise-pi-path","title":"hc / aihead worker 找不到 mise 安装的 pi"}
 - **retro**: {"category":"workflow","slug":"llm-wiki-in-repo-is-committed-content","title":"仓库内 .llm-wiki 是跟踪内容，不是噪声，要随任务提交"}
 - **retro**: {"category":"workflow","slug":"parallel-aihead-worktrees-need-merge-worker","title":"并行 worktree 改同一批文件必冲突，用专用 merge worker 收口"}

@@ -5,6 +5,7 @@
 - [小延伸只补原 ADR，不单开 ADR](adr-extend-existing-decision-for-small-config-extension.md)
 - [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
 - [aihead hc worker must be told to hc send parent](aihead-hc-worker-must-report-to-parent.md)
+- [aihead 子任务要挂在当前会话下才可见](aihead-subtask-visible-under-current-session.md)
 - [context-mode folds bash and codemode output over ~4KB](context-mode-folds-codemode-large-output.md)
 - [Dream duplicate gate blind to user instruction files](dream-duplicate-gate-blind-to-user-instruction-files.md)
 - [git push 失败：gh credential helper 指向旧 mise 路径](git-push-gh-credential-helper-stale-path.md)

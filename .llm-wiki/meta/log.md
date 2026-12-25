@@ -350,3 +350,6 @@
 ## [2026-12-25T17:34:47.134Z] retro
 - slug: "hc-systemd-user-env-missing-mise-pi-path", title: "hc / aihead worker 找不到 mise 安装的 pi", category: "devops"
 
+## [2026-12-25T17:58:48.678Z] retro
+- slug: "aihead-subtask-visible-under-current-session", title: "aihead 子任务要挂在当前会话下才可见", category: "workflow"
+
