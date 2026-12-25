@@ -798,7 +798,10 @@ describe("pi-durable dream adapter", () => {
       const resets = (await readJsonlEntries(directory)).filter(
         (entry) => entry.kind === "pi.reset",
       );
-      expect(resets).toHaveLength(0);
+      expect(resets).toHaveLength(2);
+      const lastUserMessages =
+        fake.calls[2]?.context.messages?.filter((message) => message.role === "user") ?? [];
+      expect(lastUserMessages).toHaveLength(1);
     } finally {
       await runtime.close();
     }

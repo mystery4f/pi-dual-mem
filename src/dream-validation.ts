@@ -327,7 +327,7 @@ export function validateDreamOutput(
   return { ok: true, report, proposals };
 }
 
-export type DreamExecutorStage = "provider" | "validation" | "context";
+export type DreamExecutorStage = "provider" | "validation" | "context" | "timeout";
 
 export class DreamExecutorError extends Error {
   readonly stage: DreamExecutorStage;

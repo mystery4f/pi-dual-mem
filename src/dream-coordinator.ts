@@ -467,11 +467,19 @@ export class DreamCoordinator {
       void handle
         .heartbeat()
         .then((ok) => {
-          if (!ok) return this.handleLost();
-          this.options.onHeartbeat?.();
-          return undefined;
+          if (!ok) {
+            void this.handleLost();
+            return;
+          }
+          try {
+            this.options.onHeartbeat?.();
+          } catch {
+            // Callback failures must not be mistaken for a lost lease.
+          }
         })
-        .catch(() => this.handleLost());
+        .catch(() => {
+          void this.handleLost();
+        });
     }, heartbeatMs);
     this.heartbeatTimer.unref?.();
   }

@@ -83,7 +83,10 @@ async function setup() {
     sessionManager: { getSessionId: () => "session-1" },
     ui: { notify: vi.fn() },
   } as unknown as ExtensionContext;
-  const domainStores = { resolveAll: async () => [] } as unknown as DomainStores;
+  const domainStores = {
+    resolveAll: async () => [],
+    resolve: async () => ({ ok: true, value: { store: {} } }),
+  } as unknown as DomainStores;
   const config = resolveConfig({ dataDir });
   const run = (overrides: Partial<DreamRunOptions> = {}) =>
     runDream({
@@ -186,6 +189,40 @@ describe("dream crash recovery", () => {
     ).resolves.toBeDefined();
     const saved = await env.checkpointStore.load(PROJECT_KEY);
     expect(saved.rounds).toBe(0);
+  });
+
+  it("states how many candidates were queued when the report cannot be written", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    await mkdir(env.dataDir, { recursive: true });
+    await writeFile(join(env.dataDir, "dreams"), "blocking file", "utf8");
+    const notices: Array<{ message: string; type: string }> = [];
+    const result = await env.run({
+      executor: scriptedDreamExecutor(() =>
+        JSON.stringify({
+          report: "summary",
+          candidates: [
+            {
+              action: "upsert",
+              scope: "global",
+              category: "convention",
+              name: "queued-before-report-failure",
+              description: "candidate queued before report write failed",
+              content: "Keep this candidate pending.",
+              reason: "test",
+            },
+          ],
+        }),
+      ),
+      onNotice: (message, type) => notices.push({ message, type }),
+    });
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain("1 proposal candidate(s) were already queued");
+    expect(result.warnings.join("\n")).toContain("1 proposal candidate(s) were already queued");
+    expect(notices).toContainEqual({
+      message: expect.stringContaining("1 proposal candidate(s) were already queued"),
+      type: "warning",
+    });
   });
 
   it("writes the report through a temporary file and leaves no temporary file behind", async () => {

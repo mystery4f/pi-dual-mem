@@ -72,6 +72,42 @@ describe("dream project state", () => {
     expect(next?.last?.outcome).toBe("completed");
   });
 
+  it("finish only clears the matching active run and preserves a newer run", async () => {
+    const { projectStore } = await setup();
+    await projectStore.updateActive("project-a", {
+      runId: "run-1",
+      sessionId: "session-a",
+      pid: 7,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:05.000Z",
+      heartbeatAt: "2026-01-02T03:04:06.000Z",
+    });
+    const finished = await projectStore.finish(
+      "project-a",
+      { outcome: "completed", finishedAt: "2026-01-02T03:04:07.000Z" },
+      "run-1",
+    );
+    expect(finished.active).toBeUndefined();
+    expect(finished.last?.outcome).toBe("completed");
+
+    await projectStore.updateActive("project-a", {
+      runId: "run-2",
+      sessionId: "session-b",
+      pid: 8,
+      hostname: "host",
+      startedAt: "2026-01-02T03:04:08.000Z",
+      heartbeatAt: "2026-01-02T03:04:09.000Z",
+    });
+    const guarded = await projectStore.finish(
+      "project-a",
+      { outcome: "failed", finishedAt: "2026-01-02T03:04:10.000Z" },
+      "run-1",
+    );
+    expect(guarded.active?.runId).toBe("run-2");
+    expect(guarded.last?.outcome).toBe("completed");
+    expect((await projectStore.load("project-a"))?.active?.runId).toBe("run-2");
+  });
+
   it("ignores corrupt state files without inventing active or last values", async () => {
     const { projectStore } = await setup();
     const path = projectStore.pathFor("project-a");

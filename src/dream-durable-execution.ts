@@ -26,6 +26,9 @@ import { errorText } from "./errors.js";
 
 const DREAM_PROVIDER_RETRY_DELAYS_MS = [1_000, 3_000] as const;
 
+/** Overall wall-clock budget for one dream turn including retries. */
+export const DREAM_RUN_TIMEOUT_MS = 30 * 60_000;
+
 function abortError(): Error {
   const error = new Error("Dream cancelled.");
   error.name = "AbortError";
@@ -86,6 +89,8 @@ export type DreamSettledSubmission =
 export interface DreamConversationPort<ConversationHandle, SubmissionHandle> {
   /** Open or reopen the run conversation; apply the handoff only on a fresh one. */
   conversation(handoff: string | undefined): Promise<ConversationHandle>;
+  /** Reset the conversation to a clean context before a retry attempt. */
+  reset(conversation: ConversationHandle, handoff: string | undefined): Promise<void>;
   submit(conversation: ConversationHandle, draft: DreamSubmissionDraft): Promise<SubmissionHandle>;
   wait(
     conversation: ConversationHandle,
@@ -117,6 +122,7 @@ export interface DreamExecutionHooks {
   /** Receives the live steer handle while the conversation runs, then undefined. */
   readonly onSteer?: (steer: ((text: string) => Promise<void>) | undefined) => void;
   readonly retryDelaysMs?: readonly number[];
+  readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -128,7 +134,23 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
 ): Promise<DreamExecutorResult> {
   const retryDelays = hooks.retryDelaysMs ?? DREAM_PROVIDER_RETRY_DELAYS_MS;
   const maxAttempts = retryDelays.length + 1;
-  const signal = hooks.signal;
+  const timeoutMs = hooks.timeoutMs ?? DREAM_RUN_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+  const onExternalAbort = () => controller.abort();
+  if (hooks.signal?.aborted === true) controller.abort();
+  else hooks.signal?.addEventListener("abort", onExternalAbort, { once: true });
+  let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+  if (timeoutMs > 0) {
+    timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+    timeoutTimer.unref?.();
+  }
+  const signal = controller.signal;
+  const timeoutError = (): DreamExecutorError =>
+    new DreamExecutorError("timeout", `Dream run timed out after ${timeoutMs} ms.`);
   let attempt = 0;
   try {
     for (;;) {
@@ -140,12 +162,12 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
         ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
       });
       try {
-        const result = await runDreamAttempt(input, port, hooks, signal);
+        const result = await runDreamAttempt(input, port, hooks, signal, attempt);
         await hooks.onProgress({ outcome: "completed" });
         return result;
       } catch (error) {
         const aborted =
-          signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+          signal.aborted === true || (error instanceof Error && error.name === "AbortError");
         if (aborted) throw error;
         if (!isRetryableDreamFailure(error)) throw error;
         const delayMs = retryDelays[attempt - 1];
@@ -161,14 +183,19 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
       }
     }
   } catch (error) {
+    const finalError = timedOut ? timeoutError() : error;
     const aborted =
-      signal?.aborted === true || (error instanceof Error && error.name === "AbortError");
+      !timedOut &&
+      (hooks.signal?.aborted === true || (error instanceof Error && error.name === "AbortError"));
     await hooks.onProgress({
       outcome: aborted ? "skipped" : "failed",
       ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
-      ...(error instanceof Error ? { error: error.message } : {}),
+      ...(finalError instanceof Error ? { error: finalError.message } : {}),
     });
-    throw error;
+    throw finalError;
+  } finally {
+    if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+    hooks.signal?.removeEventListener("abort", onExternalAbort);
   }
 }
 
@@ -177,6 +204,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   port: DreamConversationPort<ConversationHandle, SubmissionHandle>,
   hooks: DreamExecutionHooks,
   signal: AbortSignal | undefined,
+  attempt: number,
 ): Promise<DreamExecutorResult> {
   throwIfDreamAborted(signal);
   if (input.projectKey !== hooks.projectKey) {
@@ -262,6 +290,9 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   let steers: readonly DreamSteerOutcome[] = [];
   try {
     const conversation = await port.conversation(handoff);
+    if (attempt > 1) {
+      await port.reset(conversation, handoff);
+    }
     throwIfDreamAborted(signal);
     const liveSteer = (text: string): Promise<void> => {
       const task = steerChain.then(async () => {

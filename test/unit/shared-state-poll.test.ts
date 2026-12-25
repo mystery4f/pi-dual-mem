@@ -9,7 +9,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DreamCoordinator } from "../../src/dream-coordinator.js";
 import type { DreamProjectState, DreamProjectStateStore } from "../../src/dream-state.js";
-import { createSharedDreamState } from "../../src/shared-dream-state.js";
+import { type ActiveDreamRun, createSharedDreamState } from "../../src/shared-dream-state.js";
 
 const PROJECT = "project-key";
 
@@ -36,12 +36,26 @@ function harness(options: { pollMs?: number; state?: () => DreamProjectState | u
   let loads = 0;
   let currentCoordinator: DreamCoordinator | undefined = coordinator();
   let leader = true;
+  const finish = vi.fn(
+    async (projectKey: string, last: Record<string, unknown>, _runId?: string) => ({
+      version: 1,
+      projectKey,
+      last,
+    }),
+  );
+  const updateActive = vi.fn(async (projectKey: string, active: Record<string, unknown>) => ({
+    version: 1,
+    projectKey,
+    active,
+  }));
   const projectStateStore = {
     load: vi.fn(async () => {
       loads += 1;
       return options.state?.();
     }),
     settleStale: vi.fn(async () => undefined),
+    finish,
+    updateActive,
   } as unknown as DreamProjectStateStore;
   const onPanelChange = vi.fn();
   const shared = createSharedDreamState({
@@ -65,6 +79,8 @@ function harness(options: { pollMs?: number; state?: () => DreamProjectState | u
     setLeader: (value: boolean) => {
       leader = value;
     },
+    finish,
+    updateActive,
   };
 }
 
@@ -171,6 +187,31 @@ describe("shared-state poll backoff", () => {
     expect(h.loads()).toBe(4);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(h.loads()).toBe(5);
+  });
+
+  it("writes terminal state even when leadership was lost", async () => {
+    const h = harness();
+    const run: ActiveDreamRun = {
+      runId: "run-1",
+      projectKey: PROJECT,
+      sessionId: "session-a",
+      startedAt: "2026-01-02T03:04:05.000Z",
+      domains: [],
+      controller: new AbortController(),
+      ownsLock: true,
+      interrupted: false,
+      finished: false,
+      latestProgress: { outcome: "running", stage: "saving", queued: 2 },
+    };
+    h.shared.enqueueActive(run, { outcome: "running", stage: "saving", queued: 2 });
+    h.setLeader(false);
+    await h.shared.finishRun(run, "completed", "/tmp/report.md", undefined);
+    expect(h.finish).toHaveBeenCalledWith(
+      PROJECT,
+      expect.objectContaining({ outcome: "completed", reportPath: "/tmp/report.md", queued: 2 }),
+      "run-1",
+    );
+    expect(h.shared.cached(PROJECT)?.last?.outcome).toBe("completed");
   });
 
   it("does not poll when pollMs is zero", async () => {

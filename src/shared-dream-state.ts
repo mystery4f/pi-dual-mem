@@ -292,8 +292,6 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
         : { reportPath: reportPath ?? progress?.reportPath }),
       ...((error ?? progress?.error) === undefined ? {} : { error: error ?? progress?.error }),
     };
-    const owningCoordinator = deps.getCoordinator();
-    if (owningCoordinator === undefined || !deps.isLeader()) return;
     projectKey = run.projectKey;
     cacheKey = run.projectKey;
     cache = {
@@ -302,8 +300,8 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
       last,
     };
     await enqueueWrite(async () => {
-      if (deps.getCoordinator() !== owningCoordinator || !deps.isLeader()) return;
-      await deps.projectStateStore.finish(run.projectKey, last);
+      const state = await deps.projectStateStore.finish(run.projectKey, last, run.runId);
+      if (cacheKey === run.projectKey) cache = state;
     });
   };
 

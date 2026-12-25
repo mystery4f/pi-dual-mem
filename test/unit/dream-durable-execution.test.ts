@@ -55,6 +55,7 @@ function deferred<T>(): {
 
 interface FakeConversation {
   readonly id: number;
+  readonly transcript: DreamSubmissionDraft[];
 }
 
 interface FakeSubmission {
@@ -80,15 +81,25 @@ class FakeConversationPort implements DreamConversationPort<FakeConversation, Fa
   readonly abortedSubmissions: FakeSubmission[] = [];
   readonly idleWaits: FakeConversation[] = [];
   abortConversations = 0;
+  readonly resets: Array<{ conversation: FakeConversation; handoff: string | undefined }> = [];
   private nextConversation = 0;
+  private currentConversation: FakeConversation | undefined;
   private nextSubmission = 0;
 
   constructor(private readonly handlers: FakePortHandlers) {}
 
   async conversation(handoff: string | undefined): Promise<FakeConversation> {
     this.handoffs.push(handoff);
-    this.nextConversation += 1;
-    return { id: this.nextConversation };
+    if (this.currentConversation === undefined) {
+      this.nextConversation += 1;
+      this.currentConversation = { id: this.nextConversation, transcript: [] };
+    }
+    return this.currentConversation;
+  }
+
+  async reset(conversation: FakeConversation, handoff: string | undefined): Promise<void> {
+    this.resets.push({ conversation, handoff });
+    conversation.transcript.length = 0;
   }
 
   async submit(
@@ -96,6 +107,7 @@ class FakeConversationPort implements DreamConversationPort<FakeConversation, Fa
     draft: DreamSubmissionDraft,
   ): Promise<FakeSubmission> {
     this.drafts.push(draft);
+    conversation.transcript.push(draft);
     this.nextSubmission += 1;
     const submission = { id: this.nextSubmission, conversation, draft };
     this.submissions.push(submission);
@@ -330,6 +342,11 @@ describe("durable dream turn execution", () => {
     );
     expect(port.handoffs).toHaveLength(3);
     expect(port.drafts).toHaveLength(3);
+    expect(port.resets).toHaveLength(2);
+    expect(port.resets.map((entry) => entry.conversation.id)).toEqual([1, 1]);
+    expect(port.resets.map((entry) => entry.handoff)).toEqual(port.handoffs.slice(1));
+    expect(port.submissions.map((submission) => submission.conversation.id)).toEqual([1, 1, 1]);
+    expect(port.submissions[0]?.conversation.transcript).toHaveLength(1);
     expect(toolRuns).toBe(3);
     expect(stages).toEqual(["provider", "provider", "provider"]);
     expect(progress.map((value) => value.outcome)).toEqual([
@@ -342,6 +359,28 @@ describe("durable dream turn execution", () => {
     expect(progress[2]).toMatchObject({ outcome: "running", attempt: 3, attempts: 3 });
     expect(progress[3]).toMatchObject({ outcome: "failed", attempt: 3, attempts: 3 });
     expect(progress[3]?.error).toContain("after 3 attempts");
+  });
+
+  it("times out a stalled answer wait, aborts the conversation and reports a timeout", async () => {
+    const waitStarted = deferred<FakeSubmission>();
+    const port = new FakeConversationPort({
+      wait: (submission) => {
+        waitStarted.resolve(submission);
+        return new Promise<DreamSettledSubmission>(() => {});
+      },
+    });
+    const progress: DreamProgress[] = [];
+    const resultPromise = runDreamTurn(input, port, baseHooks(progress, { timeoutMs: 20 })).catch(
+      (caught: unknown) => caught,
+    );
+    await waitStarted.promise;
+    const error = await resultPromise;
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).stage).toBe("timeout");
+    expect((error as DreamExecutorError).message).toContain("timed out after 20 ms");
+    expect(port.abortConversations).toBe(1);
+    expect(progress.at(-1)).toMatchObject({ outcome: "failed" });
+    expect(progress.at(-1)?.error).toContain("timed out after 20 ms");
   });
 
   it("exhausts validation retries with the staged-proposal refusal and a validation-stage error", async () => {
