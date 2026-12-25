@@ -129,6 +129,10 @@ function harness(options: HarnessOptions = {}) {
     readonly scan: DreamAdmissionScan;
   }> = [];
   let idCounter = 0;
+  const pendingIds = new Map<string, string>();
+  for (const candidate of options.activeCandidates ?? []) {
+    if (candidate.status === "pending") pendingIds.set(candidateSignature(candidate), candidate.id);
+  }
   const reviewStore = {
     async saveCandidate(
       projectKey: string,
@@ -137,9 +141,15 @@ function harness(options: HarnessOptions = {}) {
     ): Promise<ProvisionalCandidate> {
       savedCalls.push({ projectKey, proposal, scan });
       if (options.saveError !== undefined) throw new Error(options.saveError);
-      idCounter += 1;
+      const signature = candidateSignature(proposal);
+      let id = pendingIds.get(signature);
+      if (id === undefined) {
+        idCounter += 1;
+        id = `dream-${String(idCounter).padStart(8, "0")}`;
+        pendingIds.set(signature, id);
+      }
       return candidateFrom(proposal, {
-        id: `dream-${String(idCounter).padStart(8, "0")}`,
+        id,
         status: options.saveStatus ?? "pending",
       });
     },
@@ -149,6 +159,11 @@ function harness(options: HarnessOptions = {}) {
     add(write: DreamAdmissionPendingWrite): unknown {
       writes.push(write);
       return write;
+    },
+    replace(write: DreamAdmissionPendingWrite): void {
+      const index = writes.findIndex((item) => item.id === write.id);
+      if (index >= 0) writes[index] = write;
+      else writes.push(write);
     },
   };
   const quarantineRecords: Array<{
@@ -230,6 +245,7 @@ describe("dream proposal admission", () => {
       refusedCollision: 0,
       quarantined: 0,
       skipped: 0,
+      refreshed: 0,
       notes: [
         "candidate 1 queued as dream-00000001: dream upsert global (convention): pnpm-preference",
       ],
@@ -502,6 +518,7 @@ describe("dream proposal admission", () => {
         name: proposal.name,
         description: proposal.description,
         content: proposal.content,
+        reason: proposal.reason,
       },
       { id: "dream-pending", status: "pending" },
     );
@@ -626,5 +643,56 @@ describe("dream proposal admission", () => {
       "candidate 4 duplicate",
     ]);
     expect(outcome.warnings).toHaveLength(1);
+  });
+
+  it("refreshes an active pending candidate in place when the proposal content differs", async () => {
+    const proposal = upsert({ content: "Use pnpm 10 for installs.", reason: "new evidence" });
+    const active = candidateFrom(proposal, {
+      id: "dream-pending",
+      status: "pending",
+      content: "Use pnpm 9.",
+      reason: "old evidence",
+    });
+    const h = harness({ proposals: [proposal], activeCandidates: [active] });
+    const outcome = await admitDreamProposals(h.input);
+    expect(outcome).toMatchObject({
+      queued: 0,
+      duplicates: 0,
+      skipped: 0,
+      refreshed: 1,
+      savedIds: [],
+    });
+    expect(outcome.notes).toEqual([
+      "candidate 1 refreshed pending candidate dream-pending: dream upsert global (convention): pnpm-preference",
+    ]);
+    expect(h.savedCalls).toHaveLength(1);
+    expect(h.savedCalls[0]?.proposal.content).toBe("Use pnpm 10 for installs.");
+    expect(h.writes).toHaveLength(1);
+    const write = h.writes[0];
+    expect(write?.id).toBe("dream-pending");
+    expect(write?.evidence).toBe("new evidence");
+    expect(h.executed).toEqual([]);
+  });
+
+  it("queues one pending write and refreshes it when a later proposal reuses the target with different content", async () => {
+    const first = upsert();
+    const second = upsert({ content: "Use pnpm 10 everywhere.", reason: "updated evidence" });
+    const h = harness({ proposals: [first, second] });
+    const outcome = await admitDreamProposals(h.input);
+    expect(outcome).toMatchObject({
+      queued: 1,
+      duplicates: 0,
+      refreshed: 1,
+      savedIds: ["dream-00000001"],
+    });
+    expect(outcome.notes).toEqual([
+      "candidate 1 queued as dream-00000001: dream upsert global (convention): pnpm-preference",
+      "candidate 2 refreshed pending candidate dream-00000001: dream upsert global (convention): pnpm-preference",
+    ]);
+    expect(h.savedCalls).toHaveLength(2);
+    expect(h.savedCalls[1]?.proposal.content).toBe("Use pnpm 10 everywhere.");
+    expect(h.writes).toHaveLength(1);
+    expect(h.writes[0]?.id).toBe("dream-00000001");
+    expect(h.writes[0]?.evidence).toBe("updated evidence");
   });
 });
