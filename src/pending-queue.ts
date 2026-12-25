@@ -607,10 +607,20 @@ function itemFromInvalidCanonicalFile(fileName: string, reason: string): Pending
   };
 }
 
+async function readHistoryItemIds(dir: string): Promise<ReadonlySet<string>> {
+  try {
+    const names = await readdir(dir);
+    return new Set(names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)));
+  } catch {
+    return new Set();
+  }
+}
+
 async function readCanonicalPending(
   dir: string,
   projectKey: string,
   startOrder: number,
+  decidedIds: ReadonlySet<string>,
 ): Promise<CanonicalRead> {
   let names: string[];
   try {
@@ -630,6 +640,7 @@ async function readCanonicalPending(
   for (const fileName of names) {
     let parsed: unknown;
     let reason: string | undefined;
+    let stale = false;
     try {
       parsed = JSON.parse(await readFile(join(dir, fileName), "utf8"));
     } catch {
@@ -641,10 +652,15 @@ async function readCanonicalPending(
         reason = "Invalid ReviewItem v2 shape";
       } else if (fileName !== `${parsed.id}.json`) {
         reason = "File name does not match ReviewItem id";
+      } else if (parsed.status === "pending" && decidedIds.has(parsed.id)) {
+        // Stale pending copy left when a crash interrupted a decision write after
+        // history recorded it; history is authoritative, so skip the copy.
+        stale = true;
       } else if (parsed.status !== "pending") {
         reason = "ReviewItem is not pending";
       }
     }
+    if (stale) continue;
     if (reason !== undefined) {
       invalidFiles += 1;
       items.push(itemFromInvalidCanonicalFile(fileName, reason));
@@ -886,7 +902,8 @@ export class PendingQueue {
       const root = join(this.dataDir, "reviews", encodeProjectKey(projectKey));
       migrated = await pathExists(join(root, "migrated-v2.json"));
       const canonicalDir = join(root, "pending");
-      const canonical = await readCanonicalPending(canonicalDir, projectKey, order);
+      const decidedIds = await readHistoryItemIds(join(root, "history"));
+      const canonical = await readCanonicalPending(canonicalDir, projectKey, order, decidedIds);
       valid.push(...canonical.items);
       invalidFiles += canonical.invalidFiles;
       skippedFiles += canonical.skippedFiles;

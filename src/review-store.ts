@@ -980,14 +980,46 @@ export class ReviewStore {
     await rm(join(this.pendingDir(projectKey), `${id}.json`), { force: true });
   }
 
+  /**
+   * Persist a decided item safely: write the decided record into history first,
+   * then drop the pending file. A crash between the two steps leaves only a stale
+   * pending copy (history already holds the decision); read paths ignore it and
+   * locked reads remove it.
+   */
+  private async commitDecisionLocked(
+    projectKey: string,
+    existing: ReviewItem,
+    updated: ReviewItem,
+  ): Promise<void> {
+    await this.writeItem(projectKey, updated);
+    if (existing.status === "pending") {
+      await this.removeItemFile(projectKey, existing.id).catch(() => undefined);
+    }
+  }
+
+  /** Remove pending copies whose decision is already recorded in history. */
+  private async removeStalePendingLocked(projectKey: string): Promise<void> {
+    const history = await this.readCanonicalDir(this.historyDir(projectKey));
+    if (history.items.length === 0) return;
+    const decidedIds = new Set(history.items.map((item) => item.id));
+    const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
+    for (const item of pending.items) {
+      if (!decidedIds.has(item.id)) continue;
+      await this.removeItemFile(projectKey, item.id).catch(() => undefined);
+    }
+  }
+
   private async readListing(projectKey: string): Promise<ReviewListing> {
     const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
     const history = await this.readCanonicalDir(this.historyDir(projectKey));
+    const decidedIds = new Set(history.items.map((item) => item.id));
     return {
-      pending: pending.items.sort(
-        (left, right) =>
-          left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
-      ),
+      pending: pending.items
+        .filter((item) => !decidedIds.has(item.id))
+        .sort(
+          (left, right) =>
+            left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+        ),
       history: history.items.sort(
         (left, right) =>
           (right.decision?.at ?? right.updatedAt).localeCompare(
@@ -1001,7 +1033,10 @@ export class ReviewStore {
   async listDetailed(projectKey: string, options: ReviewListOptions = {}): Promise<ReviewListing> {
     if (options.readOnly === true) return this.readListing(projectKey);
     await this.migrate(projectKey);
-    return this.withProjectLock(projectKey, async () => this.readListing(projectKey));
+    return this.withProjectLock(projectKey, async () => {
+      await this.removeStalePendingLocked(projectKey);
+      return this.readListing(projectKey);
+    });
   }
 
   async list(projectKey: string): Promise<ReviewItem[]> {
@@ -1051,11 +1086,11 @@ export class ReviewStore {
   }
 
   private async getRawLocked(projectKey: string, id: string): Promise<ReviewItem | undefined> {
-    const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
-    const found = pending.items.find((item) => item.id === id);
-    if (found !== undefined) return found;
     const history = await this.readCanonicalDir(this.historyDir(projectKey));
-    return history.items.find((item) => item.id === id);
+    const decided = history.items.find((item) => item.id === id);
+    if (decided !== undefined) return decided;
+    const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
+    return pending.items.find((item) => item.id === id);
   }
 
   /**
@@ -1109,8 +1144,7 @@ export class ReviewStore {
         );
       }
       const updated: ReviewItem = this.withDecision(existing, decision);
-      await this.removeItemFile(projectKey, existing.id);
-      await this.writeItem(projectKey, updated);
+      await this.commitDecisionLocked(projectKey, existing, updated);
       return { ok: true, value: updated };
     });
   }
@@ -1228,7 +1262,8 @@ export class ReviewStore {
     return this.withProjectLock(projectKey, async () => {
       const pending = await this.readCanonicalItemsStrict(this.pendingDir(projectKey));
       const history = await this.readCanonicalItemsStrict(this.historyDir(projectKey));
-      return [...pending, ...history];
+      const decidedIds = new Set(history.map((item) => item.id));
+      return [...pending.filter((item) => !decidedIds.has(item.id)), ...history];
     });
   }
 
@@ -1424,8 +1459,7 @@ export class ReviewStore {
         at,
         by: "user",
       });
-      await this.removeItemFile(projectKey, existing.id);
-      await this.writeItem(projectKey, updated);
+      await this.commitDecisionLocked(projectKey, existing, updated);
     });
   }
 
