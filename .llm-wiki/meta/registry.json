@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-25T15:19:40.494Z",
+  "last_updated": "2026-12-25T17:36:53.763Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -79,6 +79,15 @@
       "slug": "legacy-memory-migration-curate",
       "created": "2026-12-13",
       "updated": "2026-12-13"
+    },
+    "sources/llm-wiki-in-repo-is-committed-content": {
+      "type": "source",
+      "title": "仓库内 .llm-wiki 是跟踪内容，不是噪声，要随任务提交",
+      "category": "workflow",
+      "status": "insight",
+      "slug": "llm-wiki-in-repo-is-committed-content",
+      "created": "2026-12-25",
+      "updated": "2026-12-25"
     },
     "sources/no-aihead-on-this-windows-host": {
       "type": "source",
@@ -1471,6 +1480,15 @@
       "created": "2026-12-16",
       "updated": "2026-12-16"
     },
+    "sources/parallel-aihead-worktrees-need-merge-worker": {
+      "type": "source",
+      "title": "并行 worktree 改同一批文件必冲突，用专用 merge worker 收口",
+      "category": "workflow",
+      "status": "insight",
+      "slug": "parallel-aihead-worktrees-need-merge-worker",
+      "created": "2026-12-25",
+      "updated": "2026-12-25"
+    },
     "sources/pending-overlay-full-width-solid-bg": {
       "type": "source",
       "title": "pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏",
@@ -1586,6 +1604,15 @@
       "slug": "pi-dual-mem-windows-datadir-drive-less-path",
       "created": "2026-12-18",
       "updated": "2026-12-18"
+    },
+    "sources/pi-extension-conflict-markers-block-startup": {
+      "type": "source",
+      "title": "冲突标记会让 pi 整个起不来（扩展从主仓库加载）",
+      "category": "gotcha",
+      "status": "insight",
+      "slug": "pi-extension-conflict-markers-block-startup",
+      "created": "2026-12-25",
+      "updated": "2026-12-25"
     },
     "sources/pi-frozen-prompt-append-missing-sections": {
       "type": "source",

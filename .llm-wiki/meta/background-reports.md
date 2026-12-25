@@ -24,3 +24,7 @@
 - Verification outdated: 0
 ## QMD Index
 - State: ready
+
+## 2026-12-25T17:36:54.190Z
+
+⚠️ LLM Wiki: metadata rebuilt with warnings — link_unresolved: Unresolved wikilink: pi-plugin; link_unresolved: Unresolved wikilink: pi-plugin; link_unresolved: Unresolved link: docs/adr/0028-sleep-style-capture-scan; link_unresolved: Unresolved link: docs/adr/0033-multi-session-pending; link_unresolved: Unresolved wikilink: pi-plugin

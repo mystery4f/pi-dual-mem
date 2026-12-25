@@ -13,6 +13,7 @@
 - [[sources/hashline-wide-replace-deletes-neighbors]] — hashline 大范围 replace 会静默吞掉相邻块 *(created: 2026-12-14)*
 - [[sources/intercom-check-target-context-first]] — 发 intercom 前先看目标会话的上下文占用 *(created: 2026-12-13)*
 - [[sources/legacy-memory-migration-curate]] — 旧记忆迁移靠逐库提炼而不是脚本导入 *(created: 2026-12-13)*
+- [[sources/llm-wiki-in-repo-is-committed-content]] — 仓库内 .llm-wiki 是跟踪内容，不是噪声，要随任务提交 *(created: 2026-12-25)*
 - [[sources/no-aihead-on-this-windows-host]] — 这台 Windows 环境没有 aihead 命令 *(created: 2026-12-24)*
 - [[sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件]] — Observation: pi-dual-mem v1 已安装并禁用旧记忆插件 *(created: 2026-12-12)*
 - [[sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定]] — Observation: pi-dual-mem 工具卡片与第三个读取工具已定 *(created: 2026-12-12)*
@@ -94,6 +95,7 @@
 - [[sources/obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤]] — Observation: Syncthing 冲突副本被当成坏审核文件，列目录要过滤 *(created: 2026-12-24)*
 - [[sources/obs-2026-12-25-pi-dual-mem-dream-三批改造已推送-main-bc9ad4c]] — Observation: pi-dual-mem dream 三批改造已推送 main（bc9ad4c） *(created: 2026-12-25)*
 - [[sources/old-memory-plugins-background-not-daemon]] — Old memory plugins background tasks are in-process, not daemons *(created: 2026-12-16)*
+- [[sources/parallel-aihead-worktrees-need-merge-worker]] — 并行 worktree 改同一批文件必冲突，用专用 merge worker 收口 *(created: 2026-12-25)*
 - [[sources/pending-overlay-full-width-solid-bg]] — pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏 *(created: 2026-12-24)*
 - [[sources/pending-review-module-adr-0075]] — 待确认审核模块（ADR-0075）落地 *(created: 2026-12-24)*
 - [[sources/pi-better-helper-process-pattern]] — pi-better /better helper subprocess pattern *(created: 2026-12-16)*
@@ -107,6 +109,7 @@
 - [[sources/pi-dual-mem-widget-layout-capture-folded-inner-border]] — pi-dual-mem widget layout: capture on folded line, inner border on expanded cards *(created: 2026-12-22)*
 - [[sources/pi-dual-mem-windows-ci-flaky-c395eef]] — pi-dual-mem Windows CI remains flaky across adjacent commits *(created: 2026-12-22)*
 - [[sources/pi-dual-mem-windows-datadir-drive-less-path]] — pi-dual-mem Windows dataDir 无盘符路径落盘坑 *(created: 2026-12-18)*
+- [[sources/pi-extension-conflict-markers-block-startup]] — 冲突标记会让 pi 整个起不来（扩展从主仓库加载） *(created: 2026-12-25)*
 - [[sources/pi-frozen-prompt-append-missing-sections]] — pi 冻结提示词下追加段的做法与等价读法 *(created: 2026-12-13)*
 - [[sources/pre-commit-biome-fails-on-main]] — 主目录 pre-commit 因既有 Biome 格式问题失败 *(created: 2026-12-24)*
 - [[sources/pre-commit-cannot-verify-split-commits]] — pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝 *(created: 2026-12-14)*
@@ -120,4 +123,4 @@
 - [[syntheses/pi-冻结提示词总图谁冻结谁丢段怎么修怎么测]] — pi 冻结提示词总图：谁冻结、谁丢段、怎么修、怎么测 *(created: 2026-12-13)*
 
 ---
-*Last updated: 2026-12-25T15:19:40.494Z* | *Total pages: 111*
+*Last updated: 2026-12-25T17:36:53.763Z* | *Total pages: 114*

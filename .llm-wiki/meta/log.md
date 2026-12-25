@@ -338,3 +338,15 @@
 ## [2026-12-25T15:19:40.473Z] observe
 - slug: "obs-2026-12-25-pi-dual-mem-dream-三批改造已推送-main-bc9ad4c", title: "pi-dual-mem dream 三批改造已推送 main（bc9ad4c）", relevance: "medium"
 
+## [2026-12-25T15:46:49.212Z] retro
+- slug: "pi-extension-conflict-markers-block-startup", title: "冲突标记会让 pi 整个起不来（扩展从主仓库加载）", category: "gotcha"
+
+## [2026-12-25T15:46:49.214Z] retro
+- slug: "parallel-aihead-worktrees-need-merge-worker", title: "并行 worktree 改同一批文件必冲突，用专用 merge worker 收口", category: "workflow"
+
+## [2026-12-25T15:46:49.217Z] retro
+- slug: "llm-wiki-in-repo-is-committed-content", title: "仓库内 .llm-wiki 是跟踪内容，不是噪声，要随任务提交", category: "workflow"
+
+## [2026-12-25T17:34:47.134Z] retro
+- slug: "hc-systemd-user-env-missing-mise-pi-path", title: "hc / aihead worker 找不到 mise 安装的 pi", category: "devops"
+

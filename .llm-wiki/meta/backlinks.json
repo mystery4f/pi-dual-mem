@@ -8,6 +8,7 @@
   "sources/hashline-wide-replace-deletes-neighbors": [],
   "sources/intercom-check-target-context-first": [],
   "sources/legacy-memory-migration-curate": [],
+  "sources/llm-wiki-in-repo-is-committed-content": [],
   "sources/no-aihead-on-this-windows-host": [],
   "sources/obs-2026-12-12-pi-dual-mem-v1-已安装并禁用旧记忆插件": [],
   "sources/obs-2026-12-12-pi-dual-mem-工具卡片与第三个读取工具已定": [],
@@ -131,6 +132,7 @@
   "sources/obs-2026-12-24-syncthing-冲突副本被当成坏审核文件-列目录要过滤": [],
   "sources/obs-2026-12-25-pi-dual-mem-dream-三批改造已推送-main-bc9ad4c": [],
   "sources/old-memory-plugins-background-not-daemon": [],
+  "sources/parallel-aihead-worktrees-need-merge-worker": [],
   "sources/pending-overlay-full-width-solid-bg": [],
   "sources/pending-review-module-adr-0075": [],
   "sources/pi-better-helper-process-pattern": [
@@ -150,6 +152,7 @@
   "sources/pi-dual-mem-widget-layout-capture-folded-inner-border": [],
   "sources/pi-dual-mem-windows-ci-flaky-c395eef": [],
   "sources/pi-dual-mem-windows-datadir-drive-less-path": [],
+  "sources/pi-extension-conflict-markers-block-startup": [],
   "sources/pi-frozen-prompt-append-missing-sections": [],
   "sources/pre-commit-biome-fails-on-main": [],
   "sources/pre-commit-cannot-verify-split-commits": [],
