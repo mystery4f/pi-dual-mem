@@ -45,6 +45,11 @@ describe("built-in domains", () => {
     expect(MEMORY_GUIDANCE).toContain(
       "an extension load or parse failure that stops pi from starting is pi-plugin knowledge even inside a plugin's own checkout",
     );
+    expect(MEMORY_GUIDANCE).toContain("true in another repository");
+    expect(MEMORY_GUIDANCE).toContain("description in the Active domains index is only a hint");
+    expect(MEMORY_GUIDANCE).toContain(
+      "never write reusable knowledge into the project's AGENTS.md",
+    );
   });
   it("ships a name, detection and English description for every built-in domain", () => {
     expect(BUILT_IN_DOMAINS.map((domain) => domain.name)).toEqual([

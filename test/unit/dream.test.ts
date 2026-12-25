@@ -254,6 +254,10 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain(
       "an extension load or parse failure that stops pi from starting is pi-plugin knowledge",
     );
+    expect(instructions).toContain("true in another repository");
+    expect(instructions).toContain("a description is only a hint");
+    expect(instructions).toContain("This exclusion does not cover cross-project knowledge");
+    expect(instructions).toContain("leave it unproposed and name the missing domain in the report");
     expect(instructions).toContain("Work-mode feedback");
     expect(instructions).toContain("workModeComplaints");
   });
