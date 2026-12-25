@@ -652,7 +652,7 @@ async function readCanonicalPending(
         reason = "Invalid ReviewItem v2 shape";
       } else if (fileName !== `${parsed.id}.json`) {
         reason = "File name does not match ReviewItem id";
-      } else if (parsed.status === "pending" && decidedIds.has(parsed.id)) {
+      } else if (decidedIds.has(parsed.id)) {
         // Stale pending copy left when a crash interrupted a decision write after
         // history recorded it; history is authoritative, so skip the copy.
         stale = true;

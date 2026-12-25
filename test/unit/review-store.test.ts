@@ -988,4 +988,22 @@ describe("ReviewStore", () => {
       "rev-1",
     ]);
   });
+
+  it("treats a decided pending copy as stale regardless of the stored status", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    await store.savePending(PROJECT_KEY, makeItem());
+    const decided = await store.recordDecision(PROJECT_KEY, "rev-1", {
+      outcome: "rejected",
+      at: "2026-12-17T01:00:00.000Z",
+      by: "user",
+    });
+    expect(decided.ok).toBe(true);
+    const decidedItem = await readFile(join(store.historyDir(PROJECT_KEY), "rev-1.json"), "utf8");
+    // Simulate an old crash window that left a decided copy in the pending directory.
+    await writeFile(join(store.pendingDir(PROJECT_KEY), "rev-1.json"), decidedItem, "utf8");
+    const queue = await new PendingQueue({ dataDir, readLegacySources: false }).read(PROJECT_KEY);
+    expect(queue.items).toEqual([]);
+    expect(queue.summary.invalidFiles).toBe(0);
+  });
 });
