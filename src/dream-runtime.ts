@@ -32,6 +32,7 @@ export interface DreamLockedResult {
   reportPath?: string;
   error?: string;
   overlap?: boolean;
+  overlapReason?: "running" | "lease" | "lock";
   cancelled?: boolean;
 }
 
@@ -115,8 +116,8 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
       readonly model: DreamModelConfig;
     },
   ): Promise<DreamRunRuntime> => {
-    deps.gate.requireLeader();
-    await deps.gate.assertLeadership();
+    deps.gate.requireLeader(input.projectKey);
+    await deps.gate.assertLeadership(input.projectKey);
     const dreamToolState: DreamToolState = {
       proposals: createBundleDreamProposalService({
         ctx,
@@ -221,7 +222,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
             model,
           }),
         assertOwnership: async () => {
-          await deps.gate.assertLeadership();
+          await deps.gate.assertLeadership(input.projectKey);
         },
       });
       return report;
@@ -241,16 +242,18 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         result: {
           ok: false,
           overlap: true,
+          overlapReason: "running",
           error: "Dream is already running for this project.",
         },
       };
     }
-    if (!deps.gate.holdsLease()) {
+    if (!deps.gate.holdsLease(input.projectKey)) {
       return {
         started: false,
         result: {
           ok: false,
           overlap: true,
+          overlapReason: "lease",
           error: "Dream is coordinated by another session for this project.",
         },
       };
@@ -319,6 +322,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
           return {
             ok: false,
             overlap: true,
+            overlapReason: "lock",
             ...(report.error === undefined ? {} : { error: report.error }),
           };
         }

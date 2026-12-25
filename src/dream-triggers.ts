@@ -47,9 +47,9 @@ import type { SharedDreamState } from "./shared-dream-state.js";
 export { DREAM_LEASE_LOST_MESSAGE };
 
 export interface LeaderGate {
-  readonly holdsLease: () => boolean;
-  readonly requireLeader: () => DreamCoordinator;
-  readonly assertLeadership: () => Promise<DreamCoordinator>;
+  readonly holdsLease: (projectKey: string) => boolean;
+  readonly requireLeader: (projectKey: string) => DreamCoordinator;
+  readonly assertLeadership: (projectKey: string) => Promise<DreamCoordinator>;
 }
 
 /**
@@ -57,18 +57,27 @@ export interface LeaderGate {
  * lease-lost message, `holdsLease` answers silently for guards.
  */
 export function createLeaderGate(getCoordinator: () => DreamCoordinator | undefined): LeaderGate {
-  const requireLeader = (): DreamCoordinator => {
+  const requireLeader = (projectKey: string): DreamCoordinator => {
     const coordinator = getCoordinator();
-    if (coordinator === undefined || !coordinator.isLeader()) {
+    if (
+      coordinator === undefined ||
+      coordinator.projectKey !== projectKey ||
+      !coordinator.isLeader()
+    ) {
       throw new Error(DREAM_LEASE_LOST_MESSAGE);
     }
     return coordinator;
   };
   return {
-    holdsLease: () => getCoordinator()?.isLeader() === true,
+    holdsLease: (projectKey) => {
+      const coordinator = getCoordinator();
+      return (
+        coordinator !== undefined && coordinator.projectKey === projectKey && coordinator.isLeader()
+      );
+    },
     requireLeader,
-    assertLeadership: async () => {
-      const coordinator = requireLeader();
+    assertLeadership: async (projectKey) => {
+      const coordinator = requireLeader(projectKey);
       await coordinator.assertLeadership();
       return coordinator;
     },
@@ -101,6 +110,7 @@ export interface DreamTriggerDeps {
     projectKey: string,
   ) => Promise<{ activityKey: string; captureCount: number }>;
   readonly trackBackground: (promise: Promise<unknown>) => void;
+  readonly onSchedulerError?: (error: unknown) => void;
   readonly now?: () => Date;
   readonly coordinatorTtlMs?: number;
   readonly coordinatorHeartbeatMs?: number;
@@ -134,37 +144,46 @@ export interface DreamTriggers {
   processPending(ctx: ExtensionContext): Promise<void>;
   startManualDream(ctx: ExtensionContext, runOptions?: ManualDreamRunOptions): Promise<void>;
   stopSchedulersAndDrain(): Promise<void>;
+  onConfigChanged(): Promise<void>;
 }
 
 export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
   let nightlyContext: ExtensionContext | undefined;
   let coordinator: DreamCoordinator | undefined;
   let coordinatorProjectKey: string | undefined;
-  const shuttingDown = false;
+  let shuttingDown = false;
   let processTriggersInFlight: Promise<void> | undefined;
   let processTriggersAgain = false;
+  let overlapRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastContext: ExtensionContext | undefined;
+  let coordinatorDataDir: string | undefined;
   const currentDate = (): Date => deps.now?.() ?? new Date();
   const gate = deps.gate;
   const resetProjects = new Set<string>();
 
+  const resolvePreviousError = (input: {
+    readonly manualRequest: DreamManualRequest | undefined;
+    readonly nightlyReason: boolean;
+    readonly nightlyState: { readonly lastError?: string } | undefined;
+    readonly sessionEndReason: boolean;
+    readonly sessionEndState: SessionEndDreamState | undefined;
+  }): string | undefined => {
+    if (input.manualRequest?.previousError !== undefined) return input.manualRequest.previousError;
+    if (input.nightlyReason && input.nightlyState?.lastError !== undefined) {
+      return input.nightlyState.lastError;
+    }
+    if (input.sessionEndReason && input.sessionEndState?.lastError !== undefined) {
+      return input.sessionEndState.lastError;
+    }
+    return undefined;
+  };
+
   const restoreTriggerClaims = async (
-    projectKey: string,
     manualRequest: DreamManualRequest | undefined,
     rerunRequest: DreamRerunRequest | undefined,
   ): Promise<void> => {
     if (manualRequest !== undefined) {
-      await deps.manualRequestStore
-        .enqueue({
-          projectKey,
-          sessionId: manualRequest.sessionId,
-          ...(manualRequest.domains === undefined ? {} : { domains: manualRequest.domains }),
-          ...(manualRequest.previousError === undefined
-            ? {}
-            : { previousError: manualRequest.previousError }),
-          ...(manualRequest.request === undefined ? {} : { request: manualRequest.request }),
-          ...(deps.now === undefined ? {} : { now: deps.now }),
-        })
-        .catch(() => false);
+      await deps.manualRequestStore.restore(manualRequest).catch(() => undefined);
     }
     if (rerunRequest !== undefined) {
       await deps.rerunStore.restore(rerunRequest).catch(() => undefined);
@@ -262,11 +281,15 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     getProject: deps.resolveCurrentProject,
     analyze: deps.readNightlyStats,
     isBusy: () => deps.runtime.isRunning(),
-    canWriteState: () => gate.holdsLease(),
+    canWriteState: () =>
+      coordinatorProjectKey !== undefined && gate.holdsLease(coordinatorProjectKey),
     rerunStore: deps.rerunStore,
     onTrigger: () => {
       const ctx = nightlyContext;
       if (ctx !== undefined) void processPendingTriggers(ctx).catch(() => undefined);
+    },
+    onError: (error) => {
+      deps.onSchedulerError?.(error);
     },
     run: (ctx, input) => deps.runtime.runLocked(ctx, input),
     ...(deps.now === undefined ? {} : { now: deps.now }),
@@ -278,7 +301,8 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     getProject: deps.resolveCurrentProject,
     analyze: deps.readSessionEndActivity,
     isBusy: () => deps.runtime.isRunning(),
-    canWriteState: () => gate.holdsLease(),
+    canWriteState: () =>
+      coordinatorProjectKey !== undefined && gate.holdsLease(coordinatorProjectKey),
     activityStore: deps.activityStore,
     rerunStore: deps.rerunStore,
     onTrigger: () => {
@@ -294,15 +318,43 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     ...(deps.sessionEndPollMs === undefined ? {} : { pollMs: deps.sessionEndPollMs }),
   });
 
+  const clearOverlapRetry = (): void => {
+    if (overlapRetryTimer === undefined) return;
+    clearTimeout(overlapRetryTimer);
+    overlapRetryTimer = undefined;
+  };
+
+  const scheduleOverlapRetry = (ctx: ExtensionContext, projectKey: string): void => {
+    if (shuttingDown || overlapRetryTimer !== undefined) return;
+    const delay = Math.max(100, deps.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS);
+    overlapRetryTimer = setTimeout(() => {
+      overlapRetryTimer = undefined;
+      if (shuttingDown) return;
+      if (!gate.holdsLease(projectKey)) return;
+      void processPendingTriggers(ctx).catch(() => undefined);
+    }, delay);
+    overlapRetryTimer.unref?.();
+  };
+
   const ensureCoordinator = async (
     ctx: ExtensionContext,
     projectKey: string,
   ): Promise<DreamCoordinator> => {
-    if (coordinator !== undefined && coordinatorProjectKey === projectKey) return coordinator;
+    shuttingDown = false;
+    lastContext = ctx;
+    const dataDir = deps.ensureConfig().dataDir;
+    if (
+      coordinator !== undefined &&
+      coordinatorProjectKey === projectKey &&
+      coordinatorDataDir === dataDir
+    ) {
+      return coordinator;
+    }
     if (coordinator !== undefined) {
       const previous = coordinator;
       coordinator = undefined;
       coordinatorProjectKey = undefined;
+      coordinatorDataDir = undefined;
       await previous.stop();
     }
     const created = new DreamCoordinator({
@@ -314,6 +366,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       heartbeatMs: deps.coordinatorHeartbeatMs ?? DREAM_COORDINATOR_HEARTBEAT_MS,
       retryMs: deps.coordinatorRetryMs ?? DREAM_COORDINATOR_RETRY_MS,
       onBecomeLeader: async () => {
+        if (shuttingDown) return;
         if (resetProjects.has(projectKey)) return;
         nightlyContext = ctx;
         nightlyScheduler.start(ctx);
@@ -322,21 +375,65 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
         void processPendingTriggers(ctx).catch(() => undefined);
       },
       onHeartbeat: () => {
+        if (shuttingDown) return;
         deps.runtime.enqueueHeartbeat();
         if (!resetProjects.has(projectKey)) void processPendingTriggers(ctx).catch(() => undefined);
       },
       onLeadershipEnded: (reason) => {
+        clearOverlapRetry();
         stopSchedulerLeadership(reason === "lost");
       },
     });
     coordinator = created;
     coordinatorProjectKey = projectKey;
+    coordinatorDataDir = dataDir;
     return created;
+  };
+
+  const beginLeadership = async (ctx: ExtensionContext): Promise<void> => {
+    shuttingDown = false;
+    lastContext = ctx;
+    nightlyContext = ctx;
+    nightlyScheduler.start(ctx);
+    await sessionEndScheduler.prepare(ctx).catch(() => undefined);
+    void processPendingTriggers(ctx).catch(() => undefined);
+  };
+
+  const onConfigChanged = async (): Promise<void> => {
+    void sessionEndScheduler.refreshConfig().catch(() => undefined);
+    const ctx = lastContext;
+    if (ctx === undefined || shuttingDown) return;
+    const active = deps.ensureConfig();
+    const captureProject = await resolveCaptureProject(ctx.cwd, {
+      projectKey: active.projectKey,
+      aliases: active.projectAliases,
+    }).catch(() => undefined);
+    if (captureProject === undefined) return;
+    const sameCoordinator =
+      coordinator !== undefined &&
+      coordinatorProjectKey === captureProject.projectKey &&
+      coordinatorDataDir === active.dataDir;
+    if (sameCoordinator) {
+      if (gate.holdsLease(captureProject.projectKey)) {
+        await sessionEndScheduler.prepare(ctx).catch(() => undefined);
+      }
+      return;
+    }
+    if (coordinator !== undefined) {
+      const previous = coordinator;
+      coordinator = undefined;
+      coordinatorProjectKey = undefined;
+      coordinatorDataDir = undefined;
+      await previous.stop();
+    }
+    const next = await ensureCoordinator(ctx, captureProject.projectKey);
+    await next.start();
+    if (next.isLeader()) await beginLeadership(ctx);
   };
 
   const runPendingTriggers = async (ctx: ExtensionContext): Promise<boolean> => {
     if (shuttingDown) return false;
-    if (!gate.holdsLease() || deps.runtime.isRunning()) return false;
+    if (deps.runtime.isRunning()) return false;
     const active = deps.ensureConfig();
     const model = active.dream?.model ?? null;
     if (model === null) return false;
@@ -347,6 +444,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     if (captureProject === undefined) return false;
     if (resetProjects.has(captureProject.projectKey)) return false;
     const projectKey = captureProject.projectKey;
+    if (!gate.holdsLease(projectKey)) return false;
     const now = currentDate();
     const manualPeek = await deps.manualRequestStore.load(projectKey).catch(() => undefined);
     const rerunPeek = await deps.rerunStore.load(projectKey).catch(() => undefined);
@@ -405,41 +503,47 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
         ? undefined
         : await deps.rerunStore.take(projectKey).catch(() => undefined);
     if (manualRequest === undefined && rerunRequest === undefined) return false;
-    if (!gate.holdsLease() || deps.runtime.isRunning()) {
-      await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
+    if (shuttingDown || !gate.holdsLease(projectKey) || deps.runtime.isRunning()) {
+      await restoreTriggerClaims(manualRequest, rerunRequest);
       return false;
     }
 
     const preActivityKey = sessionEndReason ? marker?.activityKey : undefined;
     const nightlyAt = nightlyReason ? active.dream?.nightly?.at : undefined;
+    const previousError = resolvePreviousError({
+      manualRequest,
+      nightlyReason,
+      nightlyState,
+      sessionEndReason,
+      sessionEndState,
+    });
     const started = deps.runtime.startLocked(ctx, {
       projectKey,
       projectRoot: captureProject.root,
       config: active,
       ...(manualRequest?.domains === undefined ? {} : { sessionDomains: manualRequest.domains }),
-      ...(manualRequest?.previousError !== undefined
-        ? { previousError: manualRequest.previousError }
-        : nightlyReason && nightlyState?.lastError !== undefined
-          ? { previousError: nightlyState.lastError }
-          : {}),
+      ...(previousError === undefined ? {} : { previousError }),
       ...(manualRequest?.request === undefined ? {} : { request: manualRequest.request }),
     });
     if (!started.started) {
-      await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
+      await restoreTriggerClaims(manualRequest, rerunRequest);
       return false;
     }
     if (manualRequest !== undefined) {
       ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
     }
+    let overlapped = false;
     deps.trackBackground(
       started.promise
         .then(async (result) => {
           if (result.overlap === true) {
-            await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
+            overlapped = true;
+            await restoreTriggerClaims(manualRequest, rerunRequest);
+            if (result.overlapReason === "lock") scheduleOverlapRetry(ctx, projectKey);
             return;
           }
-          if (!gate.holdsLease()) {
-            await restoreTriggerClaims(projectKey, manualRequest, rerunRequest);
+          if (!gate.holdsLease(projectKey)) {
+            await restoreTriggerClaims(manualRequest, rerunRequest);
             return;
           }
           const finishedAt = currentDate();
@@ -458,7 +562,9 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
         })
         .catch(() => undefined)
         .finally(() => {
-          if (gate.holdsLease()) void processPendingTriggers(ctx);
+          if (!overlapped && !shuttingDown && gate.holdsLease(projectKey)) {
+            void processPendingTriggers(ctx);
+          }
         }),
     );
     return true;
@@ -490,6 +596,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     ctx: ExtensionContext,
     runOptions: ManualDreamRunOptions = {},
   ): Promise<void> => {
+    if (shuttingDown) return;
     const active = deps.ensureConfig();
     const captureProject = await resolveCaptureProject(ctx.cwd, {
       projectKey: active.projectKey,
@@ -573,38 +680,54 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       );
       return;
     }
-    await deps.manualRequestStore.take(captureProject.projectKey).catch(() => undefined);
+    const queuedManual = await deps.manualRequestStore
+      .load(captureProject.projectKey)
+      .catch(() => undefined);
+    const mergedDomains = [...new Set([...(queuedManual?.domains ?? []), ...domainSnapshot])];
+    const effectivePreviousError = previousError ?? queuedManual?.previousError;
+    const effectiveRequest = request ?? queuedManual?.request;
     const started = deps.runtime.startLocked(ctx, {
       projectKey: captureProject.projectKey,
       projectRoot: captureProject.root,
       config: active,
-      sessionDomains: domainSnapshot,
-      ...(previousError === undefined ? {} : { previousError }),
-      ...(request === undefined ? {} : { request }),
+      sessionDomains: mergedDomains,
+      ...(effectivePreviousError === undefined ? {} : { previousError: effectivePreviousError }),
+      ...(effectiveRequest === undefined ? {} : { request: effectiveRequest }),
     });
+    if (started.started) {
+      await deps.manualRequestStore.take(captureProject.projectKey).catch(() => undefined);
+    }
     if (!started.started) {
-      const queued = await deps.manualRequestStore
-        .enqueue({
+      await deps.manualRequestStore
+        .merge({
           projectKey: captureProject.projectKey,
           sessionId,
-          domains: domainSnapshot,
-          ...(previousError === undefined ? {} : { previousError }),
-          ...(request === undefined ? {} : { request }),
+          domains: mergedDomains,
+          ...(effectivePreviousError === undefined
+            ? {}
+            : { previousError: effectivePreviousError }),
+          ...(effectiveRequest === undefined ? {} : { request: effectiveRequest }),
         })
-        .catch(() => false);
+        .catch(() => undefined);
       ctx.ui.notify(
-        `[pi-dual-mem] ${started.result.error ?? "Dream could not start."}${
-          queued ? " Manual request queued." : ""
-        }`,
+        `[pi-dual-mem] ${started.result.error ?? "Dream could not start."} Manual request queued.`,
         "info",
       );
       return;
     }
     ctx.ui.notify(`[pi-dual-mem] Dream started using ${model.provider}/${model.id}.`, "info");
+    let overlapped = false;
     deps.trackBackground(
       started.promise
         .then((result) => {
-          if (!result.ok && result.cancelled !== true && result.overlap !== true) {
+          if (result.overlap === true) {
+            overlapped = true;
+            if (result.overlapReason === "lock") {
+              scheduleOverlapRetry(ctx, captureProject.projectKey);
+            }
+            return;
+          }
+          if (!result.ok && result.cancelled !== true) {
             ctx.ui.notify(
               `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
               "warning",
@@ -612,7 +735,9 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
           }
         })
         .finally(() => {
-          if (gate.holdsLease()) void processPendingTriggers(ctx);
+          if (!overlapped && !shuttingDown && gate.holdsLease(captureProject.projectKey)) {
+            void processPendingTriggers(ctx);
+          }
         }),
     );
   };
@@ -636,12 +761,15 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       return manual !== undefined || rerun !== undefined;
     },
     stopCoordinator: async () => {
+      clearOverlapRetry();
       const current = coordinator;
       coordinator = undefined;
       coordinatorProjectKey = undefined;
+      coordinatorDataDir = undefined;
       if (current !== undefined) await current.stop();
     },
     startSchedulers: (ctx) => {
+      shuttingDown = false;
       nightlyContext = ctx;
       nightlyScheduler.start(ctx);
     },
@@ -650,31 +778,33 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       sessionEndScheduler.stop();
       nightlyScheduler.stop();
     },
-    beginLeadership: async (ctx) => {
-      nightlyContext = ctx;
-      nightlyScheduler.start(ctx);
-      await sessionEndScheduler.prepare(ctx).catch(() => undefined);
-      void processPendingTriggers(ctx).catch(() => undefined);
-    },
+    beginLeadership,
     beforeAgentStart: async (ctx) => {
-      if (!gate.holdsLease()) return;
+      if (shuttingDown) return;
+      const key = coordinatorProjectKey;
+      if (key === undefined || !gate.holdsLease(key)) return;
       sessionEndScheduler.cancel();
       await sessionEndScheduler.prepare(ctx).catch(() => undefined);
     },
     cancelSessionEnd: () => {
-      if (gate.holdsLease()) sessionEndScheduler.cancel();
+      const key = coordinatorProjectKey;
+      if (key !== undefined && gate.holdsLease(key)) sessionEndScheduler.cancel();
     },
     noteAgentSettled: (ctx) => {
-      if (gate.holdsLease()) sessionEndScheduler.noteSettled(ctx);
+      const key = coordinatorProjectKey;
+      if (key !== undefined && gate.holdsLease(key)) sessionEndScheduler.noteSettled(ctx);
     },
     processPending: (ctx) => processPendingTriggers(ctx),
     startManualDream,
     stopSchedulersAndDrain: async () => {
+      shuttingDown = true;
+      clearOverlapRetry();
       sessionEndScheduler.stop();
       nightlyScheduler.stop();
       nightlyContext = undefined;
       await sessionEndScheduler.drain();
       await nightlyScheduler.drain();
     },
+    onConfigChanged,
   };
 }

@@ -138,6 +138,12 @@ export class SessionEndDreamScheduler {
   private readonly prepared = new Set<string>();
   private lastEnqueuedActivityKey: string | undefined;
   private lastEnqueuedAttemptAt: string | undefined;
+  private triggeredReadyKey: string | undefined;
+  private tickAgain = false;
+  private debounceCancelled = false;
+  private cachedConfig: DualMemConfig | undefined;
+  private pendingTrigger = false;
+  private currentPollMs: number | undefined;
 
   constructor(options: SessionEndDreamSchedulerOptions) {
     this.options = options;
@@ -150,11 +156,21 @@ export class SessionEndDreamScheduler {
     this.prepared.clear();
     this.lastEnqueuedActivityKey = undefined;
     this.lastEnqueuedAttemptAt = undefined;
+    this.triggeredReadyKey = undefined;
+    this.tickAgain = false;
+    this.debounceCancelled = false;
+    this.cachedConfig = undefined;
+    this.pendingTrigger = false;
+    this.currentPollMs = undefined;
   }
 
   cancel(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    this.debounceCancelled = true;
+    if (!this.stopped && this.options.activityStore !== undefined) {
+      this.schedulePoll();
+    }
   }
 
   private debounceMs(): number {
@@ -165,8 +181,28 @@ export class SessionEndDreamScheduler {
     return Math.max(1, this.options.pollMs ?? DREAM_SESSION_END_POLL_MS);
   }
 
+  private config(): DualMemConfig {
+    this.cachedConfig ??= this.options.getConfig();
+    return this.cachedConfig;
+  }
+
+  private resetPollBackoff(): void {
+    this.currentPollMs = this.pollMs();
+  }
+
+  private growPollBackoff(): void {
+    const base = this.pollMs();
+    const current = this.currentPollMs ?? base;
+    this.currentPollMs = Math.min(Math.max(base, 60_000), Math.max(base, current * 2));
+  }
+
+  private markChanged(): void {
+    this.pendingTrigger = true;
+  }
+
   private schedule(delayMs: number): void {
     if (this.stopped) return;
+    this.debounceCancelled = false;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = undefined;
@@ -179,16 +215,47 @@ export class SessionEndDreamScheduler {
     this.schedule(this.pollMs());
   }
 
+  private scheduleIdlePoll(): void {
+    this.growPollBackoff();
+    this.schedule(Math.max(this.pollMs(), this.currentPollMs ?? this.pollMs()));
+  }
+
+  private stopForDisabled(): void {
+    this.stopped = true;
+    this.cancel();
+  }
+
+  async refreshConfig(): Promise<void> {
+    this.cachedConfig = undefined;
+    const config = this.config();
+    const enabled = config.dream?.sessionEnd?.enabled === true && config.dream.model !== null;
+    if (!enabled) {
+      this.stopForDisabled();
+      return;
+    }
+    const ctx = this.context;
+    if (ctx !== undefined) await this.prepare(ctx);
+  }
+
   async prepare(ctx: ExtensionContext): Promise<void> {
     if (this.options.canWriteState?.() === false) return;
     const config = this.options.getConfig();
-    if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
+    this.cachedConfig = config;
+    this.context = ctx;
+    if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) {
+      this.stopForDisabled();
+      return;
+    }
     const project = await this.options.getProject(ctx);
     if (project === undefined) return;
     this.stopped = false;
-    this.context = ctx;
+    this.debounceCancelled = false;
     const key = `${config.dataDir}\u0000${project.projectKey}`;
-    if (this.prepared.has(key)) return;
+    if (this.prepared.has(key)) {
+      this.resetPollBackoff();
+      if (this.options.activityStore !== undefined) this.schedulePoll();
+      return;
+    }
     const existing = await this.options.store.load(project.projectKey);
     if (existing === undefined) {
       const activityKey =
@@ -202,16 +269,22 @@ export class SessionEndDreamScheduler {
         projectKey: project.projectKey,
         lastActivityKey: activityKey,
       });
+      this.markChanged();
     }
     this.prepared.add(key);
+    this.resetPollBackoff();
     if (this.options.activityStore !== undefined) this.schedulePoll();
   }
 
   noteSettled(ctx: ExtensionContext): void {
     if (this.options.canWriteState?.() === false) return;
     const config = this.options.getConfig();
-    if (config.dream?.sessionEnd?.enabled !== true) return;
+    this.cachedConfig = config;
     this.context = ctx;
+    if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
+    this.stopped = false;
+    this.debounceCancelled = false;
+    this.resetPollBackoff();
     if (this.options.activityStore !== undefined) {
       this.schedule(0);
     } else {
@@ -224,13 +297,29 @@ export class SessionEndDreamScheduler {
   }
 
   async tick(): Promise<void> {
-    if (this.tickPromise !== undefined) return;
-    const work = this.runTick();
+    if (this.tickPromise !== undefined) {
+      this.tickAgain = true;
+      return this.tickPromise;
+    }
+    let failed = false;
+    const work = this.runTick().catch(() => {
+      failed = true;
+    });
     this.tickPromise = work;
     try {
       await work;
     } finally {
       if (this.tickPromise === work) this.tickPromise = undefined;
+      if (!this.stopped) {
+        if (this.tickAgain) {
+          this.tickAgain = false;
+          if (!this.debounceCancelled) this.schedule(0);
+        }
+        if (this.timer === undefined) {
+          if (this.options.activityStore !== undefined) this.schedulePoll();
+          else if (failed && !this.debounceCancelled) this.schedule(this.debounceMs());
+        }
+      }
     }
   }
 
@@ -238,9 +327,10 @@ export class SessionEndDreamScheduler {
     if (this.options.canWriteState?.() === false) return;
     const ctx = this.context;
     if (ctx === undefined) return;
-    const config = this.options.getConfig();
+    const config = this.config();
     const sessionEnd = config.dream?.sessionEnd;
     if (sessionEnd?.enabled !== true || config.dream?.model == null) return;
+    this.pendingTrigger = false;
     try {
       const project = await this.options.getProject(ctx);
       if (project === undefined) return;
@@ -251,7 +341,9 @@ export class SessionEndDreamScheduler {
         await this.tickLegacy(ctx, project, config, now);
       }
     } finally {
-      if (!this.stopped) this.options.onTrigger?.();
+      const changed = this.pendingTrigger;
+      this.pendingTrigger = false;
+      if (!this.stopped && changed) this.options.onTrigger?.();
     }
   }
 
@@ -274,11 +366,13 @@ export class SessionEndDreamScheduler {
         projectKey: project.projectKey,
         lastActivityKey: activityKey,
       });
+      this.markChanged();
+      this.resetPollBackoff();
       this.schedulePoll();
       return;
     }
     if (marker === undefined) {
-      this.schedulePoll();
+      this.scheduleIdlePoll();
       return;
     }
     if (
@@ -287,10 +381,12 @@ export class SessionEndDreamScheduler {
     ) {
       this.lastEnqueuedActivityKey = undefined;
       this.lastEnqueuedAttemptAt = undefined;
+      this.triggeredReadyKey = undefined;
     }
     if (state.lastActivityKey === marker.activityKey) {
       this.lastEnqueuedActivityKey = undefined;
       this.lastEnqueuedAttemptAt = undefined;
+      this.triggeredReadyKey = undefined;
     }
     if (
       this.options.rerunStore !== undefined &&
@@ -303,6 +399,8 @@ export class SessionEndDreamScheduler {
         reason: "session-end",
         ...(this.options.now === undefined ? {} : { now: this.options.now }),
       });
+      this.markChanged();
+      this.resetPollBackoff();
       this.lastEnqueuedActivityKey = marker.activityKey;
       this.lastEnqueuedAttemptAt = state.lastAttemptAt;
     }
@@ -312,7 +410,7 @@ export class SessionEndDreamScheduler {
       return;
     }
     if (state.lastActivityKey === marker.activityKey) {
-      this.schedulePoll();
+      this.scheduleIdlePoll();
       return;
     }
     if (state.lastAttemptAt !== undefined) {
@@ -325,6 +423,10 @@ export class SessionEndDreamScheduler {
       }
     }
     if (this.options.rerunStore !== undefined) {
+      if (this.triggeredReadyKey !== marker.activityKey) {
+        this.triggeredReadyKey = marker.activityKey;
+        this.markChanged();
+      }
       this.schedulePoll();
       return;
     }
@@ -357,6 +459,8 @@ export class SessionEndDreamScheduler {
         lastActivityKey: activityKey,
         ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
       });
+      this.markChanged();
+      this.resetPollBackoff();
       this.schedulePoll();
       return;
     }
@@ -370,6 +474,8 @@ export class SessionEndDreamScheduler {
       ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
       ...(state.lastReportPath === undefined ? {} : { lastReportPath: state.lastReportPath }),
     });
+    this.markChanged();
+    this.resetPollBackoff();
     this.schedulePoll();
   }
 
@@ -389,6 +495,7 @@ export class SessionEndDreamScheduler {
         projectKey: project.projectKey,
         lastActivityKey: activity.activityKey,
       });
+      this.markChanged();
       return;
     }
     if (state.lastActivityKey === activity.activityKey) return;
@@ -419,6 +526,7 @@ export class SessionEndDreamScheduler {
         lastActivityKey: activity.activityKey,
         ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
       });
+      this.markChanged();
       return;
     }
     if (this.options.canWriteState?.() === false) return;
@@ -431,5 +539,6 @@ export class SessionEndDreamScheduler {
       ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
       ...(state.lastReportPath === undefined ? {} : { lastReportPath: state.lastReportPath }),
     });
+    this.markChanged();
   }
 }

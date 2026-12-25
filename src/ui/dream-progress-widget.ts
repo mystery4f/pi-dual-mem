@@ -111,9 +111,33 @@ function expandedCandidateParts(progress: DreamProgress): string[] {
   return fields.length === 0 ? [] : [muted(`candidates ${fields.join(" · ")}`)];
 }
 
-function errorLine(progress: DreamProgress, width: number): string | undefined {
+const MAX_EXPANDED_ERROR_LINES = 6;
+
+function splitErrorLines(error: string): string[] {
+  return error
+    .split(/\r\n|\r|\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0);
+}
+
+function collapsedErrorText(progress: DreamProgress): string | undefined {
   if (progress.error === undefined || progress.error === "") return undefined;
-  return truncateToWidth(`${muted("error")} ${styled(progress.error, RED)}`, width, "…", false);
+  const lines = splitErrorLines(progress.error);
+  if (lines.length === 0) return undefined;
+  const suffix = lines.length > 1 ? "…" : "";
+  return `${muted("error")} ${styled(lines[0] ?? "", RED)}${muted(suffix)}`;
+}
+
+function errorLines(progress: DreamProgress, width: number): string[] {
+  if (progress.error === undefined || progress.error === "") return [];
+  const lines = splitErrorLines(progress.error);
+  if (lines.length === 0) return [];
+  const shown = lines.slice(0, MAX_EXPANDED_ERROR_LINES);
+  const rendered = shown.map((line) =>
+    truncateToWidth(`${muted("error")} ${styled(line, RED)}`, width, "…", false),
+  );
+  if (lines.length > shown.length) rendered.push(muted("error …"));
+  return rendered;
 }
 
 function reportLine(progress: DreamProgress, width: number): string | undefined {
@@ -170,9 +194,8 @@ export function formatDreamProgress(
   const header = headerLine(progress, now);
   if (!expanded) {
     const parts = [header, ...collapsedCountParts(progress)];
-    if (progress.error !== undefined && progress.error !== "") {
-      parts.push(`${muted("error")} ${styled(progress.error, RED)}`);
-    }
+    const error = collapsedErrorText(progress);
+    if (error !== undefined) parts.push(error);
     return [truncateToWidth(parts.join(` ${muted("·")} `), width, "…", false)];
   }
   const lines: string[] = [header];
@@ -183,8 +206,7 @@ export function formatDreamProgress(
   if (summary.length > 0) lines.push(...packParts(summary, width));
   const report = reportLine(progress, width);
   if (report !== undefined) lines.push(report);
-  const error = errorLine(progress, width);
-  if (error !== undefined) lines.push(error);
+  lines.push(...errorLines(progress, width));
   return lines.length === 0 ? [""] : lines;
 }
 

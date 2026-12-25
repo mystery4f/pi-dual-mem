@@ -221,6 +221,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     });
   };
   const applyConfig = (next: DualMemConfig): void => {
+    const previous = configLoaded ? config : undefined;
     config = next;
     configLoaded = true;
     configSignature = JSON.stringify(next);
@@ -228,6 +229,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     configureStores(next);
     debugLogger.configure({ enabled: next.debug.enabled, path: next.debug.path });
     debugLogger.log("config", "resolved", configSnapshot(next));
+    if (previous !== undefined) {
+      void triggers.onConfigChanged().catch(() => undefined);
+    }
   };
   const ensureConfig = (): DualMemConfig => {
     const next = loadConfig({ agentDir, cwd: configCwd });
@@ -343,7 +347,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const sharedState = createSharedDreamState({
     projectStateStore,
     getCoordinator: () => triggers.coordinator(),
-    isLeader: () => gate.holdsLease(),
+    isLeader: (projectKey) => gate.holdsLease(projectKey),
     getCoordinatorProjectKey: () => triggers.coordinatorProjectKey(),
     now: currentDate,
     ...(options.coordinatorTtlMs === undefined ? {} : { ttlMs: options.coordinatorTtlMs }),
@@ -545,6 +549,11 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     readNightlyStats,
     readSessionEndActivity,
     trackBackground,
+    onSchedulerError: (error) => {
+      debugLogger.log("dream", "nightly_scheduler_error", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    },
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.coordinatorTtlMs === undefined
       ? {}
@@ -919,7 +928,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       startManualDream: triggers.startManualDream,
       ensureCoordinator: triggers.ensureCoordinator,
     },
-    gate: { holdsLease: gate.holdsLease },
+    gate: { holdsLease: (projectKey) => gate.holdsLease(projectKey) },
     notify: (ctx, message, type) => ctx.ui.notify(message, type),
     now: currentDate,
     coordinatorTtlMs: options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS,

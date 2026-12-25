@@ -99,7 +99,7 @@ export interface DreamControlDeps<Ctx extends DreamControlContext> {
   readonly runtime: DreamControlRuntime<Ctx>;
   readonly triggers: DreamControlTriggers<Ctx>;
   readonly gate: {
-    holdsLease(): boolean;
+    holdsLease(projectKey: string): boolean;
   };
   readonly notify: (ctx: Ctx, message: string, type: "info" | "warning") => void;
   readonly now: () => Date;
@@ -202,14 +202,14 @@ export function createDreamControl<Ctx extends DreamControlContext>(
       deps.triggers.beginReset?.(project.projectKey);
       try {
         const activeCoordinator = await deps.triggers.ensureCoordinator(ctx, project.projectKey);
-        if (!deps.gate.holdsLease()) await activeCoordinator.start();
+        if (!deps.gate.holdsLease(project.projectKey)) await activeCoordinator.start();
         const state = await deps.projectStateStore.load(project.projectKey).catch(() => undefined);
         const activeState = state?.active;
         const fresh =
           activeState !== undefined &&
           activeState.sessionId !== ctx.sessionManager.getSessionId() &&
           Date.parse(activeState.heartbeatAt) + deps.coordinatorTtlMs >= deps.now().getTime();
-        if (!deps.gate.holdsLease() || fresh) {
+        if (!deps.gate.holdsLease(project.projectKey) || fresh) {
           deps.notify(
             ctx,
             `[pi-dual-mem] Dream is active or coordinated by another session${

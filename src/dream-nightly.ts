@@ -416,6 +416,7 @@ export interface NightlyDreamSchedulerOptions {
   readonly onTrigger?: () => void;
   readonly now?: () => Date;
   readonly pollMs?: number;
+  readonly onError?: (error: unknown) => void;
 }
 
 export class NightlyDreamScheduler {
@@ -432,10 +433,10 @@ export class NightlyDreamScheduler {
     this.stop();
     const pollMs = this.options.pollMs ?? DREAM_NIGHTLY_POLL_MS;
     this.timer = setInterval(() => {
-      void this.tick();
+      void this.tick().catch((error) => this.options.onError?.(error));
     }, pollMs);
     this.timer.unref?.();
-    void this.tick();
+    void this.tick().catch((error) => this.options.onError?.(error));
   }
 
   stop(): void {
@@ -569,6 +570,8 @@ export class NightlyDreamScheduler {
           error: result.error ?? "nightly dream failed",
         }),
       );
+    } catch (error) {
+      this.options.onError?.(error);
     } finally {
       this.options.onTrigger?.();
     }

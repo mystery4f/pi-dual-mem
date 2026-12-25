@@ -377,6 +377,10 @@ export class DreamCoordinator {
     this.options = options;
   }
 
+  get projectKey(): string {
+    return this.options.projectKey;
+  }
+
   isLeader(): boolean {
     return this.handle !== undefined && !this.stopping;
   }

@@ -371,13 +371,10 @@ export interface DreamManualRequest {
   readonly request?: string;
 }
 
-function parseManualRequest(raw: string, projectKey: string): DreamManualRequest | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return undefined;
-  }
+function parseManualRequestValue(
+  parsed: unknown,
+  projectKey: string,
+): DreamManualRequest | undefined {
   if (!isRecord(parsed)) return undefined;
   if (
     parsed.version !== DREAM_MANUAL_REQUEST_VERSION ||
@@ -403,6 +400,52 @@ function parseManualRequest(raw: string, projectKey: string): DreamManualRequest
     requestId: parsed.requestId,
     requestedAt: parsed.requestedAt,
     sessionId: parsed.sessionId,
+    ...(domains === undefined ? {} : { domains }),
+    ...(previousError === undefined ? {} : { previousError }),
+    ...(request === undefined ? {} : { request }),
+  };
+}
+
+function parseManualRequest(raw: string, projectKey: string): DreamManualRequest | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+  return parseManualRequestValue(parsed, projectKey);
+}
+
+function mergeDomains(
+  first: readonly string[] | undefined,
+  second: readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (first === undefined && second === undefined) return undefined;
+  const merged = [...new Set([...(first ?? []), ...(second ?? [])])];
+  return merged.length === 0 ? undefined : merged;
+}
+
+/** Merge two queued manual requests; the incoming request wins conflicting fields. */
+export function mergeManualRequest(
+  current: DreamManualRequest | undefined,
+  incoming: DreamManualRequest,
+): DreamManualRequest {
+  if (current === undefined) return incoming;
+  const currentTime = Date.parse(current.requestedAt);
+  const incomingTime = Date.parse(incoming.requestedAt);
+  const requestedAt =
+    Number.isFinite(incomingTime) && (!Number.isFinite(currentTime) || incomingTime < currentTime)
+      ? incoming.requestedAt
+      : current.requestedAt;
+  const domains = mergeDomains(current.domains, incoming.domains);
+  const previousError = incoming.previousError ?? current.previousError;
+  const request = incoming.request ?? current.request;
+  return {
+    version: DREAM_MANUAL_REQUEST_VERSION,
+    projectKey: current.projectKey,
+    requestId: current.requestId,
+    requestedAt,
+    sessionId: incoming.sessionId,
     ...(domains === undefined ? {} : { domains }),
     ...(previousError === undefined ? {} : { previousError }),
     ...(request === undefined ? {} : { request }),
@@ -481,6 +524,41 @@ export class DreamManualRequestStore {
       }
     }
     return false;
+  }
+
+  async restore(request: DreamManualRequest): Promise<DreamManualRequest> {
+    const path = this.pathFor(request.projectKey);
+    return updateSidecar(
+      path,
+      (value) => parseManualRequestValue(value, request.projectKey),
+      (current) => (current === undefined ? request : mergeManualRequest(current, request)),
+    );
+  }
+
+  async merge(options: {
+    readonly projectKey: string;
+    readonly sessionId: string;
+    readonly domains?: readonly string[];
+    readonly previousError?: string;
+    readonly request?: string;
+    readonly now?: () => Date;
+  }): Promise<void> {
+    const incoming: DreamManualRequest = {
+      version: DREAM_MANUAL_REQUEST_VERSION,
+      projectKey: options.projectKey,
+      requestId: randomUUID(),
+      requestedAt: (options.now ?? (() => new Date()))().toISOString(),
+      sessionId: options.sessionId,
+      ...(options.domains === undefined ? {} : { domains: options.domains }),
+      ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
+      ...(options.request === undefined ? {} : { request: options.request }),
+    };
+    const path = this.pathFor(options.projectKey);
+    await updateSidecar(
+      path,
+      (value) => parseManualRequestValue(value, options.projectKey),
+      (current) => mergeManualRequest(current, incoming),
+    );
   }
 
   async take(projectKey: string): Promise<DreamManualRequest | undefined> {
