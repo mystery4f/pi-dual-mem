@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -205,4 +205,13 @@ function localKey(root: string): string {
 
 function toPosixPath(path: string): string {
   return isAbsolute(path) ? path.replace(/\\/g, "/") : path;
+}
+
+/** Resolve a project-scoped JSON sidecar path under a data directory. */
+export function projectPath(
+  dataDir: string,
+  segments: readonly string[],
+  encodedProjectKey: string,
+): string {
+  return join(dataDir, ...segments, `${encodedProjectKey}.json`);
 }

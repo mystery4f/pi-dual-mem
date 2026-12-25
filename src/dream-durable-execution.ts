@@ -75,7 +75,6 @@ export interface DreamSubmissionDraft {
 export interface DreamSubmissionStatus {
   readonly status: "queued" | "placed" | "done" | "unanswered";
   readonly entry?: number;
-  readonly answer?: number;
 }
 
 export type DreamSettledSubmission =
@@ -199,6 +198,77 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
   }
 }
 
+type AdmittedSteer<SubmissionHandle> = {
+  readonly text: string;
+  readonly submission: SubmissionHandle;
+};
+
+async function waitForAnswer<ConversationHandle, SubmissionHandle>(
+  port: DreamConversationPort<ConversationHandle, SubmissionHandle>,
+  conversation: ConversationHandle,
+  prompt: string,
+  signal: AbortSignal | undefined,
+): Promise<DreamSettledSubmission> {
+  throwIfDreamAborted(signal);
+  const submission = await port.submit(conversation, { type: "input", content: prompt });
+  if (signal?.aborted) {
+    await port.abortConversation(conversation).catch(() => undefined);
+    throwIfDreamAborted(signal);
+  }
+  if (signal === undefined) return port.wait(conversation, submission);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      void port
+        .abortConversation(conversation)
+        .catch(() => undefined)
+        .finally(() => reject(abortError()));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([port.wait(conversation, submission), aborted]);
+  } catch (error) {
+    if (signal.aborted) throw abortError();
+    throw error;
+  } finally {
+    if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function settleSteers<ConversationHandle, SubmissionHandle>(
+  port: DreamConversationPort<ConversationHandle, SubmissionHandle>,
+  conversation: ConversationHandle,
+  admitted: readonly AdmittedSteer<SubmissionHandle>[],
+  answerId: number | undefined,
+): Promise<readonly DreamSteerOutcome[]> {
+  if (admitted.length === 0) return [];
+  const outcomes: DreamSteerOutcome[] = [];
+  let abortConversation = false;
+  for (const steer of admitted) {
+    const record = await port.status(steer.submission).catch(() => undefined);
+    const entry = record?.entry;
+    const placed =
+      answerId !== undefined &&
+      entry !== undefined &&
+      (record?.status === "placed" || record?.status === "done") &&
+      Number(entry) < Number(answerId);
+    if (!placed) {
+      if (record?.status === "queued") {
+        await port.abort(steer.submission).catch(() => undefined);
+      } else if (entry !== undefined) {
+        abortConversation = true;
+      }
+    }
+    outcomes.push({ text: steer.text, placed });
+  }
+  if (abortConversation) {
+    await port.abortConversation(conversation).catch(() => undefined);
+    await port.waitForIdle(conversation).catch(() => undefined);
+  }
+  return outcomes;
+}
+
 async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   input: DreamRunInput,
   port: DreamConversationPort<ConversationHandle, SubmissionHandle>,
@@ -225,68 +295,8 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   hooks.beginDreamToolRun(input, computeDreamToolResultBudget(contextWindow, promptChars));
   hooks.onStage?.("provider");
 
-  const waitForAnswer = async (conversation: ConversationHandle) => {
-    throwIfDreamAborted(signal);
-    const submission = await port.submit(conversation, { type: "input", content: prompt });
-    if (signal?.aborted) {
-      await port.abortConversation(conversation).catch(() => undefined);
-      throwIfDreamAborted(signal);
-    }
-    if (signal === undefined) return port.wait(conversation, submission);
-    let onAbort: (() => void) | undefined;
-    const aborted = new Promise<never>((_resolve, reject) => {
-      onAbort = () => {
-        void port
-          .abortConversation(conversation)
-          .catch(() => undefined)
-          .finally(() => reject(abortError()));
-      };
-      signal.addEventListener("abort", onAbort, { once: true });
-    });
-    try {
-      return await Promise.race([port.wait(conversation, submission), aborted]);
-    } catch (error) {
-      if (signal.aborted) throw abortError();
-      throw error;
-    } finally {
-      if (onAbort !== undefined) signal.removeEventListener("abort", onAbort);
-    }
-  };
-
-  const admittedSteers: { readonly text: string; readonly submission: SubmissionHandle }[] = [];
+  const admittedSteers: AdmittedSteer<SubmissionHandle>[] = [];
   let steerChain: Promise<void> = Promise.resolve();
-  const settleSteers = async (
-    conversation: ConversationHandle,
-    admitted: readonly { readonly text: string; readonly submission: SubmissionHandle }[],
-    answerId: number | undefined,
-  ): Promise<readonly DreamSteerOutcome[]> => {
-    if (admitted.length === 0) return [];
-    const outcomes: DreamSteerOutcome[] = [];
-    let abortConversation = false;
-    for (const steer of admitted) {
-      const record = await port.status(steer.submission).catch(() => undefined);
-      const entry = record?.entry;
-      const placed =
-        answerId !== undefined &&
-        entry !== undefined &&
-        (record?.status === "placed" || record?.status === "done") &&
-        Number(entry) < Number(answerId);
-      if (!placed) {
-        if (record?.status === "queued") {
-          await port.abort(steer.submission).catch(() => undefined);
-        } else if (entry !== undefined) {
-          abortConversation = true;
-        }
-      }
-      outcomes.push({ text: steer.text, placed });
-    }
-    if (abortConversation) {
-      await port.abortConversation(conversation).catch(() => undefined);
-      await port.waitForIdle(conversation).catch(() => undefined);
-    }
-    return outcomes;
-  };
-
   let steers: readonly DreamSteerOutcome[] = [];
   try {
     const conversation = await port.conversation(handoff);
@@ -308,10 +318,11 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
       return task;
     };
     hooks.onSteer?.(liveSteer);
-    const settled = await waitForAnswer(conversation);
+    const settled = await waitForAnswer(port, conversation, prompt, signal);
     hooks.onSteer?.(undefined);
     await steerChain;
     steers = await settleSteers(
+      port,
       conversation,
       admittedSteers,
       settled.status === "done" ? settled.answer : undefined,

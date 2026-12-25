@@ -8,9 +8,9 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { hostname as osHostname } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { atomicWrite, renameWithRetry, withFileLock } from "./file-lock.js";
-import { encodeProjectKey } from "./project-key.js";
+import { encodeProjectKey, projectPath } from "./project-key.js";
 
 export const DREAM_COORDINATOR_VERSION = 1 as const;
 export const DREAM_COORDINATOR_TTL_MS = 60_000;
@@ -37,7 +37,6 @@ export interface DreamCoordinatorAcquireOptions {
   readonly hostname?: string;
   readonly now?: () => Date;
   readonly ttlMs?: number;
-  readonly heartbeatMs?: number;
 }
 
 export interface DreamCoordinatorLeaseHandle {
@@ -140,7 +139,7 @@ export class DreamCoordinatorStore {
   }
 
   pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "coordinator", `${encodeProjectKey(projectKey)}.json`);
+    return projectPath(this.dataDir, ["dreams", "coordinator"], encodeProjectKey(projectKey));
   }
 
   async load(projectKey: string): Promise<DreamCoordinatorLease | undefined> {
@@ -408,9 +407,6 @@ export class DreamCoordinator {
         ...(this.options.hostname === undefined ? {} : { hostname: this.options.hostname }),
         ...(this.options.now === undefined ? {} : { now: this.options.now }),
         ...(this.options.ttlMs === undefined ? {} : { ttlMs: this.options.ttlMs }),
-        ...(this.options.heartbeatMs === undefined
-          ? {}
-          : { heartbeatMs: this.options.heartbeatMs }),
       });
       if (!result.ok) return false;
       if (this.stopping || this.handle !== undefined) {

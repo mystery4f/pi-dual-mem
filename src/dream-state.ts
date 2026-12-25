@@ -6,10 +6,10 @@
  */
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
-import type { DreamProgress, DreamProgressStage } from "./dream-run.js";
+import { dirname } from "node:path";
+import type { DreamProgress, DreamProgressCounts, DreamProgressStage } from "./dream-run.js";
 import { renameWithRetry } from "./file-lock.js";
-import { encodeProjectKey } from "./project-key.js";
+import { encodeProjectKey, projectPath } from "./project-key.js";
 import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
@@ -19,21 +19,7 @@ export const DREAM_PROJECT_STATE_TTL_MS = 60_000;
 
 export type DreamProjectOutcome = "completed" | "failed" | "cancelled" | "interrupted";
 
-export interface DreamProjectCounts {
-  readonly total?: number;
-  readonly scanned?: number;
-  readonly outsideWindow?: number;
-  readonly unreadable?: number;
-  readonly consumed?: number;
-  readonly remaining?: number;
-  readonly queued?: number;
-  readonly duplicates?: number;
-  readonly quarantined?: number;
-  readonly skipped?: number;
-  readonly refusedCollision?: number;
-  readonly attempt?: number;
-  readonly attempts?: number;
-}
+export interface DreamProjectCounts extends DreamProgressCounts {}
 
 export interface DreamProjectActiveState extends DreamProjectCounts {
   readonly runId: string;
@@ -101,15 +87,15 @@ export interface DreamProjectProgressOptions {
   readonly ttlMs?: number;
 }
 
-const DREAM_PROGRESS_STAGES: ReadonlySet<string> = new Set([
-  "scanning",
-  "asking-model",
-  "validating",
-  "queuing",
-  "saving",
-]);
+export const DREAM_PROGRESS_STAGES: Record<DreamProgressStage, true> = {
+  scanning: true,
+  "asking-model": true,
+  validating: true,
+  queuing: true,
+  saving: true,
+};
 
-const DREAM_PROGRESS_COUNT_FIELDS = [
+export const DREAM_PROGRESS_COUNT_FIELDS = [
   "total",
   "scanned",
   "outsideWindow",
@@ -123,7 +109,23 @@ const DREAM_PROGRESS_COUNT_FIELDS = [
   "refusedCollision",
   "attempt",
   "attempts",
-] as const;
+] as const satisfies readonly (keyof DreamProgress)[];
+
+export const DREAM_PROGRESS_TEXT_FIELDS = [
+  "outcome",
+  "stage",
+  "model",
+  "project",
+  "error",
+  "reportPath",
+  "finishedAt",
+] as const satisfies readonly (keyof DreamProgress)[];
+
+export type DreamProgressCountField = (typeof DREAM_PROGRESS_COUNT_FIELDS)[number];
+
+function isDreamProgressStage(value: unknown): value is DreamProgressStage {
+  return typeof value === "string" && Object.hasOwn(DREAM_PROGRESS_STAGES, value);
+}
 
 function stringField(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
@@ -152,10 +154,7 @@ export function projectStateProgress(
   const ttlMs = options.ttlMs ?? DREAM_PROJECT_STATE_TTL_MS;
   const active = state.active;
   if (active !== undefined) {
-    const stage =
-      typeof active.stage === "string" && DREAM_PROGRESS_STAGES.has(active.stage)
-        ? (active.stage as DreamProgressStage)
-        : undefined;
+    const stage = isDreamProgressStage(active.stage) ? active.stage : undefined;
     const model = stringField(active.model);
     const project = stringField(active.project) ?? state.projectKey;
     const error = stringField(active.error);
@@ -258,7 +257,7 @@ export class DreamProjectStateStore {
   }
 
   private pathForEncoded(encodedProjectKey: string): string {
-    return join(this.dataDir, "dreams", "state", `${encodedProjectKey}.json`);
+    return projectPath(this.dataDir, ["dreams", "state"], encodedProjectKey);
   }
 
   async load(projectKey: string): Promise<DreamProjectState | undefined> {
@@ -465,7 +464,7 @@ export class DreamManualRequestStore {
   }
 
   pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "requests", `${encodeProjectKey(projectKey)}.json`);
+    return projectPath(this.dataDir, ["dreams", "requests"], encodeProjectKey(projectKey));
   }
 
   async load(projectKey: string): Promise<DreamManualRequest | undefined> {

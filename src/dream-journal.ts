@@ -296,130 +296,73 @@ export function buildDreamHandoff(
       ? undefined
       : `Last success: at=${success.at}; rounds=${success.rounds}; scanned=${success.scanned}; queued=${success.queued}`;
 
-  const candidates: Array<{
-    readonly lines: readonly string[];
-    readonly excerptBudget: number;
-  }> = [];
-  const addCandidate = (include: {
+  interface HandoffSections {
     readonly run: "full" | "minimal" | "none";
-    readonly request: boolean;
     readonly extras: boolean;
     readonly error: boolean;
     readonly success: boolean;
     readonly checkpoint: boolean;
-  }): void => {
+    readonly request: boolean;
+    readonly excerpt: boolean;
+  }
+  // Ordered degradation ladder: each step drops one lower-value section from the
+  // full handoff. The first step whose rendered text fits the budget wins.
+  const degradation: readonly ((sections: HandoffSections) => HandoffSections)[] = [
+    // Drop detailed counters (outsideWindow/duplicates/refusedCollision/quarantined/skipped).
+    (sections) => ({ ...sections, extras: false }),
+    // Drop the checkpoint pointer.
+    (sections) => ({ ...sections, checkpoint: false }),
+    // Drop the previous report excerpt when its label and separators no longer fit.
+    (sections) => ({ ...sections, excerpt: false }),
+    // Drop the previous success summary, keeping the last run line and its error.
+    (sections) => ({ ...sections, success: false }),
+    // Drop the last run error, keeping the last run line.
+    (sections) => ({ ...sections, error: false }),
+    // Drop the pending request and the last run request.
+    (sections) => ({ ...sections, request: false }),
+    // Drop model/rounds/scanned/queued counters from the last run line.
+    (sections) => ({ ...sections, run: sections.run === "full" ? "minimal" : sections.run }),
+    // Keep only the framing header and note.
+    (sections) => ({ ...sections, run: "none" }),
+  ];
+  const excerpt = success?.reportExcerpt ?? "";
+  const label = "Previous report excerpt:";
+  const separator = "\n";
+  const excerptOverhead = separator.length + label.length + separator.length;
+
+  const renderHandoff = (sections: HandoffSections): string | undefined => {
     const lines = [header, note];
-    if (run !== undefined && include.run !== "none") {
+    if (run !== undefined && sections.run !== "none") {
       lines.push(
-        renderJournalRunLine(run, include.extras, include.run === "minimal", include.request),
+        renderJournalRunLine(run, sections.extras, sections.run === "minimal", sections.request),
       );
     }
-    if (include.request && pendingLine !== undefined) lines.push(pendingLine);
-    if (include.error && errorLine !== undefined) lines.push(errorLine);
-    if (include.success && successLine !== undefined) lines.push(successLine);
-    if (include.checkpoint && checkpointLine !== undefined) lines.push(checkpointLine);
-    candidates.push({ lines, excerptBudget: 0 });
+    if (sections.request && pendingLine !== undefined) lines.push(pendingLine);
+    if (sections.error && errorLine !== undefined) lines.push(errorLine);
+    if (sections.success && successLine !== undefined) lines.push(successLine);
+    if (sections.checkpoint && checkpointLine !== undefined) lines.push(checkpointLine);
+    const text = lines.join("\n");
+    if (!sections.excerpt || excerpt === "") return text.length <= limit ? text : undefined;
+    const available = limit - text.length - excerptOverhead;
+    if (available <= 0) return undefined;
+    const rendered = `${text}${separator}${label}${separator}${truncateJournalText(excerpt, available)}`;
+    return rendered.length <= limit ? rendered : undefined;
   };
 
-  addCandidate({
+  let sections: HandoffSections = {
     run: "full",
     extras: true,
     error: true,
     success: true,
     checkpoint: true,
     request: true,
-  });
-  addCandidate({
-    run: "full",
-    extras: false,
-    error: true,
-    success: true,
-    checkpoint: true,
-    request: true,
-  });
-  addCandidate({
-    run: "full",
-    extras: false,
-    error: true,
-    success: true,
-    checkpoint: false,
-    request: true,
-  });
-  addCandidate({
-    run: "full",
-    extras: false,
-    error: true,
-    success: false,
-    checkpoint: false,
-    request: true,
-  });
-  addCandidate({
-    run: "minimal",
-    extras: false,
-    error: true,
-    success: false,
-    checkpoint: false,
-    request: true,
-  });
-  addCandidate({
-    run: "minimal",
-    extras: false,
-    error: false,
-    success: false,
-    checkpoint: false,
-    request: true,
-  });
-  addCandidate({
-    run: "full",
-    extras: false,
-    error: true,
-    success: false,
-    checkpoint: false,
-    request: false,
-  });
-  addCandidate({
-    run: "minimal",
-    extras: false,
-    error: true,
-    success: false,
-    checkpoint: false,
-    request: false,
-  });
-  addCandidate({
-    run: "minimal",
-    extras: false,
-    error: false,
-    success: false,
-    checkpoint: false,
-    request: false,
-  });
-  addCandidate({
-    run: "none",
-    extras: false,
-    error: false,
-    success: false,
-    checkpoint: false,
-    request: false,
-  });
-
-  let chosen: { lines: readonly string[]; text: string } | undefined;
-  for (const candidate of candidates) {
-    const text = candidate.lines.join("\n");
-    if (text.length <= limit) {
-      chosen = { lines: candidate.lines, text };
-      break;
-    }
+    excerpt: true,
+  };
+  let chosen = renderHandoff(sections);
+  for (const step of degradation) {
+    if (chosen !== undefined) break;
+    sections = step(sections);
+    chosen = renderHandoff(sections);
   }
-  if (chosen === undefined) return undefined;
-
-  const excerpt = success?.reportExcerpt ?? "";
-  if (excerpt === "") return chosen.text;
-  const label = "Previous report excerpt:";
-  const separator = "\n";
-  const overhead = separator.length + label.length + separator.length;
-  const available = limit - chosen.text.length - overhead;
-  if (available <= 0) return chosen.text;
-  const excerptText = truncateJournalText(excerpt, available);
-  const withExcerpt = `${chosen.text}${separator}${label}${separator}${excerptText}`;
-  return withExcerpt.length <= limit ? withExcerpt : chosen.text;
+  return chosen;
 }

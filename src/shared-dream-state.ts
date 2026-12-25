@@ -10,8 +10,11 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DreamCoordinator } from "./dream-coordinator.js";
 import type { DreamProgress } from "./dream-run.js";
 import {
+  DREAM_PROGRESS_COUNT_FIELDS,
+  DREAM_PROGRESS_TEXT_FIELDS,
   DREAM_PROJECT_STATE_TTL_MS,
   DREAM_PROJECT_STATE_VERSION,
+  type DreamProgressCountField,
   type DreamProjectActiveState,
   type DreamProjectCounts,
   type DreamProjectLastState,
@@ -21,6 +24,14 @@ import {
   projectStateProgress,
 } from "./dream-state.js";
 
+/** Compare two progress projections field by field, avoiding a JSON round-trip per poll. */
+function progressEqual(a: DreamProgress | undefined, b: DreamProgress | undefined): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  for (const field of DREAM_PROGRESS_TEXT_FIELDS) if (a[field] !== b[field]) return false;
+  for (const field of DREAM_PROGRESS_COUNT_FIELDS) if (a[field] !== b[field]) return false;
+  return true;
+}
 /** Idle poll ceiling: one shared-state check a minute once the backoff has ramped. */
 const IDLE_POLL_CAP_MS = 60_000;
 
@@ -137,7 +148,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
   const poll = async (ctx: ExtensionContext): Promise<void> => {
     const targetKey = deps.getCoordinatorProjectKey() ?? projectKey;
     if (targetKey === undefined) return;
-    const before = JSON.stringify(progressForPanel());
+    const before = progressForPanel();
     const loaded = await deps.projectStateStore.load(targetKey).catch(() => undefined);
     if ((deps.getCoordinatorProjectKey() ?? projectKey) !== targetKey) return;
     const settled = await settleLoaded(targetKey, loaded);
@@ -145,7 +156,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     projectKey = targetKey;
     cacheKey = targetKey;
     cache = settled;
-    if (JSON.stringify(progressForPanel()) !== before) deps.onPanelChange(ctx);
+    if (!progressEqual(before, progressForPanel())) deps.onPanelChange(ctx);
   };
   const hasActiveDream = (): boolean => {
     const activeProjectKey = deps.getCoordinatorProjectKey() ?? projectKey;
@@ -219,21 +230,15 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     armPoll(ctx, pollDelay);
   };
 
-  const projectCountsFromProgress = (progress: DreamProgress | undefined): DreamProjectCounts => ({
-    ...(progress?.total === undefined ? {} : { total: progress.total }),
-    ...(progress?.scanned === undefined ? {} : { scanned: progress.scanned }),
-    ...(progress?.outsideWindow === undefined ? {} : { outsideWindow: progress.outsideWindow }),
-    ...(progress?.unreadable === undefined ? {} : { unreadable: progress.unreadable }),
-    ...(progress?.consumed === undefined ? {} : { consumed: progress.consumed }),
-    ...(progress?.remaining === undefined ? {} : { remaining: progress.remaining }),
-    ...(progress?.queued === undefined ? {} : { queued: progress.queued }),
-    ...(progress?.duplicates === undefined ? {} : { duplicates: progress.duplicates }),
-    ...(progress?.quarantined === undefined ? {} : { quarantined: progress.quarantined }),
-    ...(progress?.skipped === undefined ? {} : { skipped: progress.skipped }),
-    ...(progress?.refusedCollision === undefined
-      ? {}
-      : { refusedCollision: progress.refusedCollision }),
-  });
+  const projectCountsFromProgress = (progress: DreamProgress | undefined): DreamProjectCounts => {
+    const counts: Partial<Record<DreamProgressCountField, number>> = {};
+    if (progress !== undefined)
+      for (const field of DREAM_PROGRESS_COUNT_FIELDS) {
+        const value = progress[field];
+        if (typeof value === "number") counts[field] = value;
+      }
+    return counts;
+  };
 
   const enqueueActive = (run: ActiveDreamRun, progress: DreamProgress): void => {
     if (

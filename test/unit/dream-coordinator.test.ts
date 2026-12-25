@@ -53,7 +53,6 @@ describe("dream coordinator lease", () => {
       hostname: "host-a",
       now,
       ttlMs: 1000,
-      heartbeatMs: 100,
     });
     expect(first.ok).toBe(true);
     if (!first.ok) throw new Error(first.message);
@@ -106,7 +105,6 @@ describe("dream coordinator lease", () => {
       sessionId: "session-a",
       now,
       ttlMs: 100,
-      heartbeatMs: 25,
     });
     expect(first.ok).toBe(true);
     if (!first.ok) throw new Error(first.message);
@@ -283,7 +281,6 @@ describe("dream coordinator lease", () => {
       sessionId: "session-a",
       now,
       ttlMs: 1000,
-      heartbeatMs: 100,
     });
     expect(first.ok).toBe(true);
     if (!first.ok) throw new Error(first.message);

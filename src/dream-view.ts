@@ -13,7 +13,10 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type DreamJournalEntry, normalizeDreamJournal } from "./dream-journal.js";
+import type { DreamProgressBase } from "./dream-run.js";
 import {
+  DREAM_PROGRESS_COUNT_FIELDS,
+  DREAM_PROGRESS_TEXT_FIELDS,
   DREAM_PROJECT_STATE_TTL_MS,
   type DreamProjectState,
   DreamProjectStateStore,
@@ -129,26 +132,9 @@ export interface DreamViewConversationSummary {
  * document: the fields the in-session progress widget shows (stage, model,
  * record and candidate counts, error, report path).
  */
-export interface DreamViewProgress {
+export interface DreamViewProgress extends Omit<DreamProgressBase, "stage"> {
   readonly outcome?: string;
   readonly stage?: string;
-  readonly model?: string;
-  readonly project?: string;
-  readonly total?: number;
-  readonly scanned?: number;
-  readonly outsideWindow?: number;
-  readonly unreadable?: number;
-  readonly consumed?: number;
-  readonly remaining?: number;
-  readonly queued?: number;
-  readonly duplicates?: number;
-  readonly quarantined?: number;
-  readonly skipped?: number;
-  readonly refusedCollision?: number;
-  readonly attempt?: number;
-  readonly attempts?: number;
-  readonly error?: string;
-  readonly reportPath?: string;
   readonly updatedAt?: string;
   readonly finishedAt?: string;
 }
@@ -214,31 +200,7 @@ function toProjectData(builder: DreamViewDataBuilder): DreamViewProjectData {
   };
 }
 
-const PROGRESS_TEXT_FIELDS = [
-  "outcome",
-  "stage",
-  "model",
-  "project",
-  "error",
-  "reportPath",
-  "updatedAt",
-  "finishedAt",
-] as const;
-const PROGRESS_NUMBER_FIELDS = [
-  "total",
-  "scanned",
-  "outsideWindow",
-  "unreadable",
-  "consumed",
-  "remaining",
-  "queued",
-  "duplicates",
-  "quarantined",
-  "skipped",
-  "refusedCollision",
-  "attempt",
-  "attempts",
-] as const;
+const PROGRESS_TEXT_FIELDS = [...DREAM_PROGRESS_TEXT_FIELDS, "updatedAt"] as const;
 
 /** Parse the runtime document's `progress` record, dropping unknown fields. */
 function parseProgress(raw: unknown): DreamViewProgress | undefined {
@@ -248,7 +210,7 @@ function parseProgress(raw: unknown): DreamViewProgress | undefined {
     const value = stringValue(raw[field]);
     if (value !== undefined) fields[field] = value;
   }
-  for (const field of PROGRESS_NUMBER_FIELDS) {
+  for (const field of DREAM_PROGRESS_COUNT_FIELDS) {
     const value = numberValue(raw[field]);
     if (value !== undefined) fields[field] = value;
   }

@@ -65,7 +65,10 @@ export type DurableModuleLoader = (specifier: string) => Promise<unknown>;
 type DurableModule = typeof import("@earendil-works/pi-durable");
 type JsonlModule = typeof import("@earendil-works/pi-durable/storage/jsonl/node");
 type ChordContextModule = typeof import("@earendil-works/chord/context");
-type DurableModels = NonNullable<HarnessOptions["models"]>;
+type DurableModels = Extract<
+  NonNullable<HarnessOptions["models"]>,
+  { readonly getProviders: unknown }
+>;
 
 /**
  * How many model/tool rounds one durable dream run may take before the tool
@@ -157,58 +160,132 @@ function readCheckpoint(raw: string | undefined, projectKey: string): DreamCheck
  * harness. Registry streaming performs provider auth resolution itself, so
  * getAuth stays undefined; Harness only binds the method at construction.
  */
+/**
+ * pi-coding-agent and pi-durable resolve separate pi-ai copies (1.9.1 under
+ * pi-coding-agent, 1.10.0 under pi-durable). Their object shapes match at
+ * runtime, but their branded transcript types are nominally incompatible, so
+ * every forwarding edge crosses through this explicit boundary helper.
+ */
+const bridge = <T>(value: unknown): T => value as T;
+
 export function createDurableDreamModels(
   registry: ExtensionContext["modelRegistry"],
 ): DurableModels {
+  const allModels = new Map<string, ReturnType<typeof registry.getAll>>();
+  const availableModels = new Map<string, ReturnType<typeof registry.getAvailable>>();
+  const allFor = (provider?: string) => {
+    const key = provider ?? "";
+    let cached = allModels.get(key);
+    if (cached === undefined) {
+      const models = registry.getAll();
+      cached =
+        provider === undefined ? models : models.filter((model) => model.provider === provider);
+      allModels.set(key, cached);
+    }
+    return cached;
+  };
+  const availableFor = (provider?: string) => {
+    const key = provider ?? "";
+    let cached = availableModels.get(key);
+    if (cached === undefined) {
+      const models = registry.getAvailable();
+      cached =
+        provider === undefined ? models : models.filter((model) => model.provider === provider);
+      availableModels.set(key, cached);
+    }
+    return cached;
+  };
+
   const models = {
-    getProviders: () => [],
-    getProvider: () => undefined,
+    getProviders: () => {
+      const providers = new Map<string, NonNullable<ReturnType<typeof registry.getProvider>>>();
+      for (const model of registry.getAll()) {
+        if (providers.has(model.provider)) continue;
+        const provider = registry.getProvider(model.provider);
+        if (provider !== undefined) providers.set(model.provider, provider);
+      }
+      return bridge<ReturnType<DurableModels["getProviders"]>>([...providers.values()]);
+    },
+    getProvider: (id: string) =>
+      bridge<ReturnType<DurableModels["getProvider"]>>(registry.getProvider(id)),
     getModels: (provider?: string) =>
-      provider === undefined
-        ? registry.getAll()
-        : registry.getAll().filter((model) => model.provider === provider),
-    getModel: (provider: string, id: string) => registry.find(provider, id),
-    getModelsOfType: (type: never, provider?: string) => registry.getModelsOfType(type, provider),
-    getModelOfType: (type: never, provider: string, id: string) =>
-      registry.getModelOfType(type, provider, id),
+      bridge<ReturnType<DurableModels["getModels"]>>(
+        allFor(provider).filter((model) => (model.type ?? "chat") === "chat"),
+      ),
+    getModel: (provider: string, id: string) =>
+      bridge<ReturnType<DurableModels["getModel"]>>(registry.find(provider, id)),
+    getModelsOfType: ((type: Parameters<typeof registry.getModelsOfType>[0], provider?: string) =>
+      bridge<ReturnType<DurableModels["getModelsOfType"]>>(
+        registry.getModelsOfType(type, provider),
+      )) as DurableModels["getModelsOfType"],
+    getModelOfType: ((
+      type: Parameters<typeof registry.getModelOfType>[0],
+      provider: string,
+      id: string,
+    ) =>
+      bridge<ReturnType<DurableModels["getModelOfType"]>>(
+        registry.findOfType(type, provider, id),
+      )) as DurableModels["getModelOfType"],
     getAllModels: (provider?: string) =>
-      provider === undefined
-        ? registry.getAll()
-        : registry.getAll().filter((model) => model.provider === provider),
-    refresh: () => registry.refresh(),
+      bridge<ReturnType<DurableModels["getAllModels"]>>(allFor(provider)),
+    refresh: async (...args: Parameters<DurableModels["refresh"]>) => {
+      allModels.clear();
+      availableModels.clear();
+      return bridge<ReturnType<DurableModels["refresh"]>>(
+        registry.refresh(bridge<Parameters<typeof registry.refresh>[0]>(args[0])),
+      );
+    },
     checkAuth: async () => undefined,
     getAvailable: async (provider?: string) =>
-      provider === undefined
-        ? registry.getAvailable()
-        : registry.getAvailable().filter((model) => model.provider === provider),
-    getAvailableOfType: async (type: never, provider?: string) =>
-      registry.getModelsOfType(type, provider),
-    getAllAvailable: async () => registry.getAll(),
+      bridge<Awaited<ReturnType<DurableModels["getAvailable"]>>>(availableFor(provider)),
+    getAvailableOfType: (async (
+      type: Parameters<typeof registry.getAvailableOfType>[0],
+      provider?: string,
+    ) =>
+      bridge<Awaited<ReturnType<DurableModels["getAvailableOfType"]>>>(
+        availableFor(provider).filter((model) => (model.type ?? "chat") === type),
+      )) as DurableModels["getAvailableOfType"],
+    getAllAvailable: async (provider?: string) =>
+      bridge<Awaited<ReturnType<DurableModels["getAllAvailable"]>>>(availableFor(provider)),
     getAuth: async () => undefined,
     login: async () => {
       throw new Error("pi-dual-mem does not support logging in through pi-durable");
     },
     logout: async () => undefined,
-    stream: (
-      model: Parameters<typeof registry.stream>[0],
-      context: Parameters<typeof registry.stream>[1],
-      options: Parameters<typeof registry.stream>[2],
-    ) => registry.stream(model, context, options),
-    complete: (
-      model: Parameters<typeof registry.complete>[0],
-      context: Parameters<typeof registry.complete>[1],
-      options: Parameters<typeof registry.complete>[2],
-    ) => registry.complete(model, context, options),
-    streamSimple: (
-      model: Parameters<typeof registry.streamSimple>[0],
-      context: Parameters<typeof registry.streamSimple>[1],
-      options: Parameters<typeof registry.streamSimple>[2],
-    ) => registry.streamSimple(model, context, options),
-    completeSimple: (
-      model: Parameters<typeof registry.streamSimple>[0],
-      context: Parameters<typeof registry.streamSimple>[1],
-      options: Parameters<typeof registry.streamSimple>[2],
-    ) => registry.streamSimple(model, context, options).result(),
+    stream: ((...args: Parameters<typeof registry.stream>) =>
+      bridge<ReturnType<DurableModels["stream"]>>(
+        registry.stream(
+          bridge<Parameters<typeof registry.stream>[0]>(args[0]),
+          bridge<Parameters<typeof registry.stream>[1]>(args[1]),
+          bridge<Parameters<typeof registry.stream>[2]>(args[2]),
+        ),
+      )) as DurableModels["stream"],
+    complete: ((...args: Parameters<typeof registry.complete>) =>
+      bridge<ReturnType<DurableModels["complete"]>>(
+        registry.complete(
+          bridge<Parameters<typeof registry.complete>[0]>(args[0]),
+          bridge<Parameters<typeof registry.complete>[1]>(args[1]),
+          bridge<Parameters<typeof registry.complete>[2]>(args[2]),
+        ),
+      )) as DurableModels["complete"],
+    streamSimple: ((...args: Parameters<typeof registry.streamSimple>) =>
+      bridge<ReturnType<DurableModels["streamSimple"]>>(
+        registry.streamSimple(
+          bridge<Parameters<typeof registry.streamSimple>[0]>(args[0]),
+          bridge<Parameters<typeof registry.streamSimple>[1]>(args[1]),
+          bridge<Parameters<typeof registry.streamSimple>[2]>(args[2]),
+        ),
+      )) as DurableModels["streamSimple"],
+    completeSimple: ((...args: Parameters<typeof registry.streamSimple>) =>
+      bridge<ReturnType<DurableModels["completeSimple"]>>(
+        registry
+          .streamSimple(
+            bridge<Parameters<typeof registry.streamSimple>[0]>(args[0]),
+            bridge<Parameters<typeof registry.streamSimple>[1]>(args[1]),
+            bridge<Parameters<typeof registry.streamSimple>[2]>(args[2]),
+          )
+          .result(),
+      )) as DurableModels["completeSimple"],
     streamDeferred: () => {
       throw new Error("pi-dual-mem does not use deferred model fetches");
     },
@@ -222,8 +299,8 @@ export function createDurableDreamModels(
     classify: async () => {
       throw new Error("pi-dual-mem does not classify through pi-durable");
     },
-  };
-  return models as unknown as DurableModels;
+  } satisfies DurableModels;
+  return models;
 }
 
 export async function openDurableDreamRuntime(
@@ -280,14 +357,17 @@ export async function openDurableDreamRuntime(
       checkpointWhen: () => false,
     });
 
+    let docCache: DreamRuntimeDoc | undefined;
     const readDoc = async (): Promise<DreamRuntimeDoc> => {
+      if (docCache !== undefined) return docCache;
       const snapshot = await harness.snapshot(docToken, context);
-      return {
+      docCache = {
         projects: { ...(snapshot?.projects ?? {}) },
         checkpoints: { ...(snapshot?.checkpoints ?? {}) },
         ...(snapshot?.journal === undefined ? {} : { journal: { ...snapshot.journal } }),
         ...(snapshot?.progress === undefined ? {} : { progress: { ...snapshot.progress } }),
       };
+      return docCache;
     };
 
     const agentConfig: AgentChange = {
@@ -321,6 +401,7 @@ export async function openDurableDreamRuntime(
           const current = await tx.doc(docToken);
           current.projects[options.projectKey] = Number(conversationId);
         });
+        if (docCache !== undefined) docCache.projects[options.projectKey] = Number(conversationId);
         if (handoff !== undefined) {
           await conversation.configure(agentConfig, context);
           await conversation.reset(handoff, context);
@@ -356,10 +437,12 @@ export async function openDurableDreamRuntime(
         return readCheckpoint(document.checkpoints[projectKey], projectKey);
       },
       save: async (projectKey: string, checkpoint: DreamCheckpoint): Promise<void> => {
+        const serialized = JSON.stringify(checkpoint);
         await enqueueCommit(async (tx) => {
           const document = await tx.doc(docToken);
-          document.checkpoints[projectKey] = JSON.stringify(checkpoint);
+          document.checkpoints[projectKey] = serialized;
         });
+        if (docCache !== undefined) docCache.checkpoints[projectKey] = serialized;
       },
     };
 
@@ -375,32 +458,53 @@ export async function openDurableDreamRuntime(
         }
       },
       save: async (projectKey: string, journal: DreamJournalEntry): Promise<void> => {
+        const serialized = JSON.stringify(journal);
         await enqueueCommit(async (tx) => {
           const document = await tx.doc(docToken);
           document.journal = {
             ...(document.journal ?? {}),
-            [projectKey]: JSON.stringify(journal),
+            [projectKey]: serialized,
           };
         });
+        if (docCache !== undefined) {
+          docCache.journal = { ...(docCache.journal ?? {}), [projectKey]: serialized };
+        }
       },
     };
 
     // Mirror dream progress into the runtime document so /dual-mem dream-view
     // can show it read-only. Progress is advisory: a write failure is ignored.
+    let pendingProgress: Record<string, string | number> | undefined;
+    let progressFlush: Promise<void> | undefined;
+    const flushProgress = (): Promise<void> => {
+      if (progressFlush !== undefined) return progressFlush;
+      progressFlush = (async () => {
+        while (pendingProgress !== undefined) {
+          const fields = pendingProgress;
+          pendingProgress = undefined;
+          try {
+            await enqueueCommit(async (tx) => {
+              const document = await tx.doc(docToken);
+              document.progress = fields;
+            });
+            if (docCache !== undefined) docCache.progress = fields;
+          } catch {
+            // The dream outcome itself is unaffected; the panel keeps the last value.
+          }
+        }
+      })().finally(() => {
+        progressFlush = undefined;
+      });
+      return progressFlush;
+    };
     const recordProgress = async (progress: DreamProgress): Promise<void> => {
       options.onProgress?.(progress);
       const fields: Record<string, string | number> = { updatedAt: new Date().toISOString() };
       for (const [key, value] of Object.entries(progress)) {
         if (typeof value === "string" || typeof value === "number") fields[key] = value;
       }
-      try {
-        await enqueueCommit(async (tx) => {
-          const document = await tx.doc(docToken);
-          document.progress = fields;
-        });
-      } catch {
-        // The dream outcome itself is unaffected; the panel keeps the last value.
-      }
+      pendingProgress = fields;
+      await flushProgress();
     };
     const port: DreamConversationPort<Conversation, Submission> = {
       conversation: (handoff) => prepareConversation(handoff),

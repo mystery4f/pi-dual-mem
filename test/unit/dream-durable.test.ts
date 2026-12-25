@@ -974,7 +974,8 @@ describe("pi-durable dream adapter", () => {
     } finally {
       await runtime.close();
     }
-    expect(probe.calls).toBe(9);
+    // Eight concurrent progress records coalesce into two document commits plus one checkpoint save.
+    expect(probe.calls).toBe(3);
     expect(probe.maxActive).toBe(1);
     expectStrictlyIncreasingSequences(await readJsonlSequences(directory));
     const loaded = await loadDreamViewProject(directory);

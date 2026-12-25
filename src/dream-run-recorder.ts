@@ -11,6 +11,7 @@ import { join } from "node:path";
 import {
   DREAM_JOURNAL_REPORT_EXCERPT_MAX_CHARS,
   DREAM_ROUND_REQUEST_MAX_CHARS,
+  type DreamJournalEntry,
   type DreamJournalRun,
   type DreamJournalStore,
   type DreamJournalSuccess,
@@ -48,50 +49,16 @@ export interface DreamRunReport {
   readonly workModeComplaints?: readonly string[];
 }
 
-export interface DreamRunReportInput {
-  readonly ok: boolean;
-  readonly cancelled?: boolean;
-  readonly lockContention?: boolean;
-  readonly reportPath?: string;
-  readonly queued?: number;
-  readonly quarantined?: number;
-  readonly skipped?: number;
-  readonly duplicates?: number;
-  readonly refusedCollision?: number;
-  readonly totalCaptures?: number;
-  readonly scanned?: number;
-  readonly outsideWindow?: number;
-  readonly consumed?: number;
-  readonly remaining?: number;
-  readonly unreadable?: number;
-  readonly warnings?: readonly string[];
-  readonly error?: string;
-  readonly workModeComplaints?: readonly string[];
-}
-
 /** Build every run result through one shape so failure and success paths cannot drift. */
-export function buildDreamRunReport(input: DreamRunReportInput): DreamRunReport {
+export function buildDreamRunReport(
+  input: Partial<DreamRunReport> & { readonly ok: boolean },
+): DreamRunReport {
   return {
-    ok: input.ok,
-    ...(input.cancelled === undefined ? {} : { cancelled: input.cancelled }),
-    ...(input.lockContention === undefined ? {} : { lockContention: input.lockContention }),
-    ...(input.reportPath === undefined ? {} : { reportPath: input.reportPath }),
-    queued: input.queued ?? 0,
-    quarantined: input.quarantined ?? 0,
-    skipped: input.skipped ?? 0,
-    ...(input.duplicates === undefined ? {} : { duplicates: input.duplicates }),
-    ...(input.refusedCollision === undefined ? {} : { refusedCollision: input.refusedCollision }),
-    ...(input.totalCaptures === undefined ? {} : { totalCaptures: input.totalCaptures }),
-    ...(input.scanned === undefined ? {} : { scanned: input.scanned }),
-    ...(input.outsideWindow === undefined ? {} : { outsideWindow: input.outsideWindow }),
-    ...(input.consumed === undefined ? {} : { consumed: input.consumed }),
-    ...(input.remaining === undefined ? {} : { remaining: input.remaining }),
-    ...(input.unreadable === undefined ? {} : { unreadable: input.unreadable }),
-    warnings: input.warnings ?? [],
-    ...(input.error === undefined ? {} : { error: input.error }),
-    ...(input.workModeComplaints === undefined
-      ? {}
-      : { workModeComplaints: input.workModeComplaints }),
+    queued: 0,
+    quarantined: 0,
+    skipped: 0,
+    warnings: [],
+    ...input,
   };
 }
 
@@ -222,24 +189,40 @@ export async function createDreamRunRecorder(
   options: DreamRunRecorderOptions,
 ): Promise<DreamRunRecorder> {
   const { projectKey, modelLabel, notify, journalStore, request } = options;
-  const existingJournalEntry =
-    journalStore === undefined
-      ? undefined
-      : await journalStore.load(projectKey).catch(() => undefined);
-  const normalizedJournalEntry =
-    existingJournalEntry === undefined
-      ? undefined
-      : normalizeDreamJournal(existingJournalEntry, projectKey);
+  const loadNormalized = async (): Promise<DreamJournalEntry | undefined> => {
+    if (journalStore === undefined) return undefined;
+    const existing = await journalStore.load(projectKey).catch(() => undefined);
+    return existing === undefined ? undefined : normalizeDreamJournal(existing, projectKey);
+  };
+
+  const normalizedJournalEntry = await loadNormalized();
   const carriedRequest = request === undefined ? normalizedJournalEntry?.pendingRequest : undefined;
   const roundRequest = request ?? carriedRequest;
+  // Set once a run result consumed the carried request, so later journal merges drop it.
   let consumedCarriedRequest = false;
   let runSteers: readonly DreamSteerOutcome[] = [];
+
+  const mergeAndSave = async (
+    mutate: (normalizedExisting: DreamJournalEntry | undefined) => DreamJournalEntry,
+  ): Promise<string | undefined> => {
+    if (journalStore === undefined) return undefined;
+    try {
+      const normalizedExisting = await loadNormalized();
+      const entry = normalizeDreamJournal(mutate(normalizedExisting), projectKey);
+      if (entry === undefined) throw new Error("journal entry is invalid");
+      await journalStore.save(projectKey, entry);
+      return undefined;
+    } catch (error) {
+      const warning = `Dream journal could not be saved: ${errorMessage(error)}`;
+      notify(`[pi-dual-mem] ${warning}`, "warning");
+      return warning;
+    }
+  };
 
   const writeJournal = async (
     run: DreamJournalRun,
     success?: DreamJournalSuccess,
   ): Promise<string | undefined> => {
-    if (journalStore === undefined) return undefined;
     const placedSteers = runSteers.filter((steer) => steer.placed).map((steer) => steer.text);
     const unplacedSteers = runSteers.filter((steer) => !steer.placed).map((steer) => steer.text);
     const recordedRun: DreamJournalRun = {
@@ -247,10 +230,7 @@ export async function createDreamRunRecorder(
       ...(roundRequest === undefined ? {} : { request: roundRequest }),
       ...(run.steers === undefined && placedSteers.length > 0 ? { steers: placedSteers } : {}),
     };
-    try {
-      const existing = await journalStore.load(projectKey).catch(() => undefined);
-      const normalizedExisting =
-        existing === undefined ? undefined : normalizeDreamJournal(existing, projectKey);
+    return mergeAndSave((normalizedExisting) => {
       const pendingParts: string[] = [];
       if (normalizedExisting?.pendingRequest !== undefined && !consumedCarriedRequest) {
         pendingParts.push(normalizedExisting.pendingRequest);
@@ -260,25 +240,15 @@ export async function createDreamRunRecorder(
         pendingParts.length === 0
           ? undefined
           : truncateJournalText(pendingParts.join("\n"), DREAM_ROUND_REQUEST_MAX_CHARS);
-      const entry = normalizeDreamJournal(
-        {
-          version: 1,
-          projectKey,
-          updatedAt: run.at,
-          lastRun: recordedRun,
-          lastSuccess: success ?? normalizedExisting?.lastSuccess,
-          ...(pendingRequest === undefined ? {} : { pendingRequest }),
-        },
+      return {
+        version: 1,
         projectKey,
-      );
-      if (entry === undefined) throw new Error("journal entry is invalid");
-      await journalStore.save(projectKey, entry);
-      return undefined;
-    } catch (error) {
-      const warning = `Dream journal could not be saved: ${errorMessage(error)}`;
-      notify(`[pi-dual-mem] ${warning}`, "warning");
-      return warning;
-    }
+        updatedAt: run.at,
+        lastRun: recordedRun,
+        lastSuccess: success ?? normalizedExisting?.lastSuccess,
+        ...(pendingRequest === undefined ? {} : { pendingRequest }),
+      };
+    });
   };
 
   const writeCompletedJournal = (input: DreamCompletedJournalInput): Promise<string | undefined> =>
