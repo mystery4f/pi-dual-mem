@@ -1,7 +1,8 @@
 /**
  * Session-end dream trigger: any session records shared project activity when
- * it settles; the project coordinator owns the single debounce timer and runs
- * after a project-wide quiet window, respecting the minimum interval.
+ * it settles; the project coordinator owns the single debounce timer and
+ * enqueues a coalesced rerun request once the project-wide quiet window and
+ * minimum interval have passed. The dispatcher owns the actual run and outcome.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -9,13 +10,20 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
-import type { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
+import type {
+  DreamProjectActivity,
+  DreamProjectActivityStore,
+  DreamRerunRequestStore,
+} from "./dream-activity.js";
+import type { DreamLockedResult } from "./dream-runtime.js";
 import { encodeProjectKey } from "./project-key.js";
 import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
 
 export const DREAM_SESSION_END_DEBOUNCE_MS = 30_000;
 export const DREAM_SESSION_END_MIN_INTERVAL_MS = 10 * 60_000;
 export const DREAM_SESSION_END_POLL_MS = 100;
+/** Upper bound for idle polling, matching the shared-state backoff cap. */
+const DREAM_SESSION_END_MAX_IDLE_POLL_MS = 60_000;
 
 export interface SessionEndDreamState {
   readonly version: 2;
@@ -31,6 +39,23 @@ export interface SessionEndActivityInput {
   readonly captureIds: readonly string[];
 }
 
+export interface SessionEndTickInput {
+  readonly config: DualMemConfig;
+  readonly state: SessionEndDreamState | undefined;
+  readonly marker: DreamProjectActivity | undefined;
+  readonly now: Date;
+  readonly debounceMs: number;
+  readonly minIntervalMs: number;
+  /** Wall-clock instant used for the quiet window; defaults to `now`. */
+  readonly wallNowMs?: number;
+}
+
+export interface SessionEndTickPlan {
+  readonly action: "none" | "wait" | "enqueue" | "skip";
+  readonly delayMs?: number;
+  readonly activityKey?: string;
+}
+
 function parseSessionEndState(value: unknown): SessionEndDreamState | undefined {
   if (
     typeof value !== "object" ||
@@ -42,12 +67,69 @@ function parseSessionEndState(value: unknown): SessionEndDreamState | undefined 
   }
   return value as SessionEndDreamState;
 }
+/** Pure outcome transition shared by the dispatcher and session-end store. */
+export function applySessionEndOutcome(
+  current: SessionEndDreamState | undefined,
+  projectKey: string,
+  preActivityKey: string | undefined,
+  result: DreamLockedResult,
+  finishedAt: Date,
+): SessionEndDreamState {
+  const base: SessionEndDreamState =
+    current !== undefined
+      ? current
+      : {
+          version: 2,
+          projectKey,
+          ...(preActivityKey === undefined ? {} : { lastActivityKey: preActivityKey }),
+        };
+  if (result.cancelled === true) return base;
+  if (result.ok) {
+    const lastActivityKey = preActivityKey ?? base.lastActivityKey;
+    return {
+      version: 2,
+      projectKey,
+      lastAttemptAt: finishedAt.toISOString(),
+      lastSuccessAt: finishedAt.toISOString(),
+      ...(lastActivityKey === undefined ? {} : { lastActivityKey }),
+      ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
+    };
+  }
+  return {
+    ...base,
+    version: 2,
+    projectKey,
+    lastAttemptAt: finishedAt.toISOString(),
+    lastError: result.error ?? "session-end dream failed",
+  };
+}
 
 /** Stable key of project conversation capture IDs (tool records excluded). */
 export function computeSessionEndActivityKey(input: SessionEndActivityInput): string {
   return createHash("sha256")
     .update(JSON.stringify([...input.captureIds].sort()))
     .digest("hex");
+}
+
+/** Pure plan of what the session-end scheduler should do on this tick. */
+export function planSessionEndTick(input: SessionEndTickInput): SessionEndTickPlan {
+  if (input.config.dream?.sessionEnd?.enabled !== true || input.config.dream.model === null) {
+    return { action: "skip" };
+  }
+  if (input.state === undefined) return { action: "skip" };
+  if (input.marker === undefined) return { action: "none" };
+  if (input.state.lastActivityKey === input.marker.activityKey) return { action: "none" };
+  const quietRemaining =
+    input.marker.observedAtMs + input.debounceMs - (input.wallNowMs ?? input.now.getTime());
+  if (quietRemaining > 0) return { action: "wait", delayMs: quietRemaining };
+  if (input.state.lastAttemptAt !== undefined) {
+    const last = Date.parse(input.state.lastAttemptAt);
+    if (Number.isFinite(last) && input.now.getTime() - last < input.minIntervalMs) {
+      const remaining = input.minIntervalMs - (input.now.getTime() - last);
+      return { action: "wait", delayMs: remaining };
+    }
+  }
+  return { action: "enqueue", activityKey: input.marker.activityKey };
 }
 
 export class SessionEndDreamStateStore {
@@ -98,6 +180,8 @@ export interface SessionEndDreamRunResult {
 
 export interface SessionEndDreamSchedulerOptions {
   readonly store: SessionEndDreamStateStore;
+  readonly activityStore: DreamProjectActivityStore;
+  readonly rerunStore: DreamRerunRequestStore;
   readonly getConfig: () => DualMemConfig;
   readonly getProject: (
     ctx: ExtensionContext,
@@ -106,14 +190,7 @@ export interface SessionEndDreamSchedulerOptions {
     ctx: ExtensionContext,
     projectKey: string,
   ) => Promise<{ activityKey: string; captureCount?: number }>;
-  readonly isBusy: () => boolean;
   readonly canWriteState?: () => boolean;
-  readonly run: (
-    ctx: ExtensionContext,
-    input: SessionEndDreamRunInput,
-  ) => Promise<SessionEndDreamRunResult>;
-  readonly activityStore?: DreamProjectActivityStore;
-  readonly rerunStore?: DreamRerunRequestStore;
   readonly onTrigger?: () => void;
   readonly now?: () => Date;
   readonly debounceMs?: number;
@@ -132,17 +209,14 @@ function sessionIdOf(ctx: ExtensionContext): string {
 export class SessionEndDreamScheduler {
   private readonly options: SessionEndDreamSchedulerOptions;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private inFlight: Promise<void> | undefined;
+  private again = false;
+  private stopState = true;
   private context: ExtensionContext | undefined;
-  private tickPromise: Promise<void> | undefined;
-  private stopped = true;
   private readonly prepared = new Set<string>();
   private lastEnqueuedActivityKey: string | undefined;
   private lastEnqueuedAttemptAt: string | undefined;
-  private triggeredReadyKey: string | undefined;
-  private tickAgain = false;
-  private debounceCancelled = false;
   private cachedConfig: DualMemConfig | undefined;
-  private pendingTrigger = false;
   private currentPollMs: number | undefined;
 
   constructor(options: SessionEndDreamSchedulerOptions) {
@@ -150,31 +224,29 @@ export class SessionEndDreamScheduler {
   }
 
   stop(): void {
-    this.stopped = true;
-    this.cancel();
+    this.stopState = true;
+    this.clearTimer();
     this.context = undefined;
     this.prepared.clear();
     this.lastEnqueuedActivityKey = undefined;
     this.lastEnqueuedAttemptAt = undefined;
-    this.triggeredReadyKey = undefined;
-    this.tickAgain = false;
-    this.debounceCancelled = false;
+
+    this.again = false;
     this.cachedConfig = undefined;
-    this.pendingTrigger = false;
     this.currentPollMs = undefined;
   }
 
   cancel(): void {
-    if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = undefined;
-    this.debounceCancelled = true;
-    if (!this.stopped && this.options.activityStore !== undefined) {
-      this.schedulePoll();
-    }
+    this.clearTimer();
+    if (!this.stopState) this.arm(this.pollMs());
   }
 
   private debounceMs(): number {
-    return this.options.debounceMs ?? DREAM_SESSION_END_DEBOUNCE_MS;
+    return Math.max(0, this.options.debounceMs ?? DREAM_SESSION_END_DEBOUNCE_MS);
+  }
+
+  private minIntervalMs(): number {
+    return Math.max(0, this.options.minIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS);
   }
 
   private pollMs(): number {
@@ -193,36 +265,38 @@ export class SessionEndDreamScheduler {
   private growPollBackoff(): void {
     const base = this.pollMs();
     const current = this.currentPollMs ?? base;
-    this.currentPollMs = Math.min(Math.max(base, 60_000), Math.max(base, current * 2));
+    this.currentPollMs = Math.min(
+      Math.max(base, DREAM_SESSION_END_MAX_IDLE_POLL_MS),
+      Math.max(base, current * 2),
+    );
   }
 
-  private markChanged(): void {
-    this.pendingTrigger = true;
+  private idleDelayMs(): number {
+    this.growPollBackoff();
+    return Math.max(this.pollMs(), this.currentPollMs ?? this.pollMs());
   }
 
-  private schedule(delayMs: number): void {
-    if (this.stopped) return;
-    this.debounceCancelled = false;
+  private clearTimer(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      void this.tick().catch(() => undefined);
-    }, delayMs);
+    this.timer = undefined;
+  }
+
+  private arm(delayMs: number): void {
+    if (this.stopState) return;
+    this.clearTimer();
+    this.timer = setTimeout(
+      () => {
+        this.timer = undefined;
+        void this.runTick();
+      },
+      Math.max(1, delayMs),
+    );
     this.timer.unref?.();
   }
 
-  private schedulePoll(): void {
-    this.schedule(this.pollMs());
-  }
-
-  private scheduleIdlePoll(): void {
-    this.growPollBackoff();
-    this.schedule(Math.max(this.pollMs(), this.currentPollMs ?? this.pollMs()));
-  }
-
   private stopForDisabled(): void {
-    this.stopped = true;
-    this.cancel();
+    this.stopState = true;
+    this.clearTimer();
   }
 
   async refreshConfig(): Promise<void> {
@@ -239,8 +313,7 @@ export class SessionEndDreamScheduler {
 
   async prepare(ctx: ExtensionContext): Promise<void> {
     if (this.options.canWriteState?.() === false) return;
-    const config = this.options.getConfig();
-    this.cachedConfig = config;
+    const config = this.config();
     this.context = ctx;
     if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) {
       this.stopForDisabled();
@@ -248,116 +321,18 @@ export class SessionEndDreamScheduler {
     }
     const project = await this.options.getProject(ctx);
     if (project === undefined) return;
-    this.stopped = false;
-    this.debounceCancelled = false;
+    this.stopState = false;
     const key = `${config.dataDir}\u0000${project.projectKey}`;
     if (this.prepared.has(key)) {
       this.resetPollBackoff();
-      if (this.options.activityStore !== undefined) this.schedulePoll();
+      this.ensureArmed(0);
       return;
     }
     const existing = await this.options.store.load(project.projectKey);
     if (existing === undefined) {
-      const activityKey =
-        this.options.activityStore !== undefined
-          ? ((await this.options.activityStore.load(project.projectKey))?.activityKey ??
-            (await this.options.analyze(ctx, project.projectKey)).activityKey)
-          : (await this.options.analyze(ctx, project.projectKey)).activityKey;
-      if (this.options.canWriteState?.() === false) return;
-      await this.options.store.save(project.projectKey, {
-        version: 2,
-        projectKey: project.projectKey,
-        lastActivityKey: activityKey,
-      });
-      this.markChanged();
-    }
-    this.prepared.add(key);
-    this.resetPollBackoff();
-    if (this.options.activityStore !== undefined) this.schedulePoll();
-  }
-
-  noteSettled(ctx: ExtensionContext): void {
-    if (this.options.canWriteState?.() === false) return;
-    const config = this.options.getConfig();
-    this.cachedConfig = config;
-    this.context = ctx;
-    if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
-    this.stopped = false;
-    this.debounceCancelled = false;
-    this.resetPollBackoff();
-    if (this.options.activityStore !== undefined) {
-      this.schedule(0);
-    } else {
-      this.schedule(this.debounceMs());
-    }
-  }
-
-  async drain(): Promise<void> {
-    await this.tickPromise?.catch(() => undefined);
-  }
-
-  async tick(): Promise<void> {
-    if (this.tickPromise !== undefined) {
-      this.tickAgain = true;
-      return this.tickPromise;
-    }
-    let failed = false;
-    const work = this.runTick().catch(() => {
-      failed = true;
-    });
-    this.tickPromise = work;
-    try {
-      await work;
-    } finally {
-      if (this.tickPromise === work) this.tickPromise = undefined;
-      if (!this.stopped) {
-        if (this.tickAgain) {
-          this.tickAgain = false;
-          if (!this.debounceCancelled) this.schedule(0);
-        }
-        if (this.timer === undefined) {
-          if (this.options.activityStore !== undefined) this.schedulePoll();
-          else if (failed && !this.debounceCancelled) this.schedule(this.debounceMs());
-        }
-      }
-    }
-  }
-
-  private async runTick(): Promise<void> {
-    if (this.options.canWriteState?.() === false) return;
-    const ctx = this.context;
-    if (ctx === undefined) return;
-    const config = this.config();
-    const sessionEnd = config.dream?.sessionEnd;
-    if (sessionEnd?.enabled !== true || config.dream?.model == null) return;
-    this.pendingTrigger = false;
-    try {
-      const project = await this.options.getProject(ctx);
-      if (project === undefined) return;
-      const now = this.options.now?.() ?? new Date();
-      if (this.options.activityStore !== undefined) {
-        await this.tickShared(ctx, project, config, now);
-      } else {
-        await this.tickLegacy(ctx, project, config, now);
-      }
-    } finally {
-      const changed = this.pendingTrigger;
-      this.pendingTrigger = false;
-      if (!this.stopped && changed) this.options.onTrigger?.();
-    }
-  }
-
-  private async tickShared(
-    ctx: ExtensionContext,
-    project: { projectKey: string; root: string },
-    config: DualMemConfig,
-    now: Date,
-  ): Promise<void> {
-    const activityStore = this.options.activityStore;
-    if (activityStore === undefined) return;
-    const marker = await activityStore.load(project.projectKey);
-    const state = await this.options.store.load(project.projectKey);
-    if (state === undefined) {
+      const marker = await this.options.activityStore
+        .load(project.projectKey)
+        .catch(() => undefined);
       const activityKey =
         marker?.activityKey ?? (await this.options.analyze(ctx, project.projectKey)).activityKey;
       if (this.options.canWriteState?.() === false) return;
@@ -366,179 +341,140 @@ export class SessionEndDreamScheduler {
         projectKey: project.projectKey,
         lastActivityKey: activityKey,
       });
-      this.markChanged();
-      this.resetPollBackoff();
-      this.schedulePoll();
-      return;
     }
-    if (marker === undefined) {
-      this.scheduleIdlePoll();
-      return;
-    }
-    if (
-      this.lastEnqueuedActivityKey !== undefined &&
-      state.lastAttemptAt !== this.lastEnqueuedAttemptAt
-    ) {
-      this.lastEnqueuedActivityKey = undefined;
-      this.lastEnqueuedAttemptAt = undefined;
-      this.triggeredReadyKey = undefined;
-    }
-    if (state.lastActivityKey === marker.activityKey) {
-      this.lastEnqueuedActivityKey = undefined;
-      this.lastEnqueuedAttemptAt = undefined;
-      this.triggeredReadyKey = undefined;
-    }
-    if (
-      this.options.rerunStore !== undefined &&
-      state.lastActivityKey !== marker.activityKey &&
-      this.lastEnqueuedActivityKey !== marker.activityKey
-    ) {
-      await this.options.rerunStore.enqueue({
-        projectKey: project.projectKey,
-        sessionId: sessionIdOf(ctx),
-        reason: "session-end",
-        ...(this.options.now === undefined ? {} : { now: this.options.now }),
-      });
-      this.markChanged();
-      this.resetPollBackoff();
-      this.lastEnqueuedActivityKey = marker.activityKey;
-      this.lastEnqueuedAttemptAt = state.lastAttemptAt;
-    }
-    const quietRemaining = marker.observedAtMs + this.debounceMs() - Date.now();
-    if (quietRemaining > 0) {
-      this.schedule(Math.min(quietRemaining, this.pollMs()));
-      return;
-    }
-    if (state.lastActivityKey === marker.activityKey) {
-      this.scheduleIdlePoll();
-      return;
-    }
-    if (state.lastAttemptAt !== undefined) {
-      const last = Date.parse(state.lastAttemptAt);
-      const minInterval = this.options.minIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS;
-      if (Number.isFinite(last) && now.getTime() - last < minInterval) {
-        const remaining = minInterval - (now.getTime() - last);
-        this.schedule(Math.min(Math.max(1, remaining), this.pollMs()));
-        return;
-      }
-    }
-    if (this.options.rerunStore !== undefined) {
-      if (this.triggeredReadyKey !== marker.activityKey) {
-        this.triggeredReadyKey = marker.activityKey;
-        this.markChanged();
-      }
-      this.schedulePoll();
-      return;
-    }
-    if (this.options.isBusy()) {
-      this.schedulePoll();
-      return;
-    }
-    const activityKey = marker.activityKey;
-    const result = await this.options.run(ctx, {
-      projectKey: project.projectKey,
-      projectRoot: project.root,
-      config,
-      ...(state.lastError === undefined ? {} : { previousError: state.lastError }),
-    });
-    if (result.cancelled === true) {
-      this.schedulePoll();
-      return;
-    }
-    if (result.overlap === true) {
-      this.schedulePoll();
-      return;
-    }
-    if (result.ok) {
-      if (this.options.canWriteState?.() === false) return;
-      await this.options.store.save(project.projectKey, {
-        version: 2,
-        projectKey: project.projectKey,
-        lastAttemptAt: now.toISOString(),
-        lastSuccessAt: now.toISOString(),
-        lastActivityKey: activityKey,
-        ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
-      });
-      this.markChanged();
-      this.resetPollBackoff();
-      this.schedulePoll();
-      return;
-    }
-    if (this.options.canWriteState?.() === false) return;
-    await this.options.store.save(project.projectKey, {
-      version: 2,
-      projectKey: project.projectKey,
-      lastAttemptAt: now.toISOString(),
-      lastActivityKey: state.lastActivityKey,
-      lastError: result.error ?? "session-end dream failed",
-      ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
-      ...(state.lastReportPath === undefined ? {} : { lastReportPath: state.lastReportPath }),
-    });
-    this.markChanged();
+    this.prepared.add(key);
     this.resetPollBackoff();
-    this.schedulePoll();
+    this.ensureArmed(0);
   }
 
-  private async tickLegacy(
-    ctx: ExtensionContext,
-    project: { projectKey: string; root: string },
-    config: DualMemConfig,
-    now: Date,
-  ): Promise<void> {
-    if (this.options.isBusy()) return;
-    const activity = await this.options.analyze(ctx, project.projectKey);
-    const state = await this.options.store.load(project.projectKey);
-    if (state === undefined) {
-      if (this.options.canWriteState?.() === false) return;
-      await this.options.store.save(project.projectKey, {
-        version: 2,
-        projectKey: project.projectKey,
-        lastActivityKey: activity.activityKey,
-      });
-      this.markChanged();
-      return;
-    }
-    if (state.lastActivityKey === activity.activityKey) return;
-    if (state.lastAttemptAt !== undefined) {
-      const last = Date.parse(state.lastAttemptAt);
-      const minInterval = this.options.minIntervalMs ?? DREAM_SESSION_END_MIN_INTERVAL_MS;
-      if (Number.isFinite(last) && now.getTime() - last < minInterval) {
-        const remaining = minInterval - (now.getTime() - last);
-        this.schedule(Math.max(1, Math.min(minInterval, remaining)));
-        return;
-      }
-    }
-    const result = await this.options.run(ctx, {
-      projectKey: project.projectKey,
-      projectRoot: project.root,
-      config,
-      ...(state.lastError === undefined ? {} : { previousError: state.lastError }),
-    });
-    if (result.cancelled === true) return;
-    if (result.overlap === true) return;
-    if (result.ok) {
-      if (this.options.canWriteState?.() === false) return;
-      await this.options.store.save(project.projectKey, {
-        version: 2,
-        projectKey: project.projectKey,
-        lastAttemptAt: now.toISOString(),
-        lastSuccessAt: now.toISOString(),
-        lastActivityKey: activity.activityKey,
-        ...(result.reportPath === undefined ? {} : { lastReportPath: result.reportPath }),
-      });
-      this.markChanged();
-      return;
-    }
+  noteSettled(ctx: ExtensionContext): void {
     if (this.options.canWriteState?.() === false) return;
-    await this.options.store.save(project.projectKey, {
-      version: 2,
-      projectKey: project.projectKey,
-      lastAttemptAt: now.toISOString(),
-      lastActivityKey: state.lastActivityKey,
-      lastError: result.error ?? "session-end dream failed",
-      ...(state.lastSuccessAt === undefined ? {} : { lastSuccessAt: state.lastSuccessAt }),
-      ...(state.lastReportPath === undefined ? {} : { lastReportPath: state.lastReportPath }),
-    });
-    this.markChanged();
+    const config = this.config();
+    this.context = ctx;
+    if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) return;
+    this.stopState = false;
+    this.resetPollBackoff();
+    this.arm(0);
+  }
+
+  private ensureArmed(delayMs: number): void {
+    if (this.stopState) return;
+    if (this.timer !== undefined || this.inFlight !== undefined) return;
+    this.arm(delayMs);
+  }
+
+  async drain(): Promise<void> {
+    await this.inFlight?.catch(() => undefined);
+  }
+
+  tick(): Promise<void> {
+    return this.runTick();
+  }
+
+  private runTick(): Promise<void> {
+    if (this.inFlight !== undefined) {
+      this.again = true;
+      return this.inFlight;
+    }
+    let nextDelay = this.pollMs();
+    const work = this.tickOnce()
+      .then((delayMs) => {
+        nextDelay = delayMs;
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.inFlight === work) this.inFlight = undefined;
+        if (this.stopState) return;
+        if (this.again) {
+          this.again = false;
+          this.arm(0);
+          return;
+        }
+        this.arm(nextDelay);
+      });
+    this.inFlight = work;
+    return work;
+  }
+
+  /** Run one tick and return the delay until the next tick. */
+  private async tickOnce(): Promise<number> {
+    if (this.options.canWriteState?.() === false) return this.idleDelayMs();
+    const ctx = this.context;
+    if (ctx === undefined) return this.idleDelayMs();
+    const config = this.config();
+    if (config.dream?.sessionEnd?.enabled !== true || config.dream.model === null) {
+      this.stopForDisabled();
+      return this.pollMs();
+    }
+    try {
+      const project = await this.options.getProject(ctx);
+      if (project === undefined) return this.idleDelayMs();
+      const now = this.options.now?.() ?? new Date();
+      const marker = await this.options.activityStore
+        .load(project.projectKey)
+        .catch(() => undefined);
+      let state = await this.options.store.load(project.projectKey).catch(() => undefined);
+      if (state === undefined) {
+        if (this.options.canWriteState?.() === false) return this.idleDelayMs();
+        const activityKey =
+          marker?.activityKey ?? (await this.options.analyze(ctx, project.projectKey)).activityKey;
+        state = await this.options.store
+          .save(project.projectKey, {
+            version: 2,
+            projectKey: project.projectKey,
+            lastActivityKey: activityKey,
+          })
+          .then(() => this.options.store.load(project.projectKey))
+          .catch(() => undefined);
+        if (state === undefined) return this.idleDelayMs();
+      }
+      if (
+        this.lastEnqueuedActivityKey !== undefined &&
+        state.lastAttemptAt !== this.lastEnqueuedAttemptAt
+      ) {
+        this.lastEnqueuedActivityKey = undefined;
+        this.lastEnqueuedAttemptAt = undefined;
+      }
+      if (state.lastActivityKey === marker?.activityKey) {
+        this.lastEnqueuedActivityKey = undefined;
+        this.lastEnqueuedAttemptAt = undefined;
+      }
+      const plan = planSessionEndTick({
+        config,
+        state,
+        marker,
+        now,
+        debounceMs: this.debounceMs(),
+        minIntervalMs: this.minIntervalMs(),
+        wallNowMs: Date.now(),
+      });
+      if (plan.action === "wait") {
+        return Math.min(Math.max(1, plan.delayMs ?? this.pollMs()), this.pollMs());
+      }
+      if (plan.action === "enqueue" && marker !== undefined) {
+        const alreadyEnqueued =
+          this.lastEnqueuedActivityKey === marker.activityKey &&
+          this.lastEnqueuedAttemptAt === state.lastAttemptAt;
+        if (!alreadyEnqueued) {
+          await this.options.rerunStore.enqueue({
+            projectKey: project.projectKey,
+            sessionId: sessionIdOf(ctx),
+            reason: "session-end",
+            ...(this.options.now === undefined ? {} : { now: this.options.now }),
+          });
+          this.lastEnqueuedActivityKey = marker.activityKey;
+          this.lastEnqueuedAttemptAt = state.lastAttemptAt;
+          this.resetPollBackoff();
+
+          this.options.onTrigger?.();
+        }
+        return this.pollMs();
+      }
+      if (plan.action === "none" && marker === undefined) return this.idleDelayMs();
+      if (plan.action === "none") return this.idleDelayMs();
+      return this.idleDelayMs();
+    } catch {
+      return this.idleDelayMs();
+    }
   }
 }

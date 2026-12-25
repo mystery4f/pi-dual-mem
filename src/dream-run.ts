@@ -23,6 +23,7 @@ import {
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import { admitDreamProposals } from "./dream-admission.js";
 import type { DreamCheckpoint, DreamCheckpointStore, DreamJournalStore } from "./dream-journal.js";
+import { analyzeDreamInputs } from "./dream-nightly.js";
 import {
   computeDeterministicFindings,
   type DreamDomainSnapshot,
@@ -92,6 +93,13 @@ export type DreamProgressOutcome =
   | "failed"
   | "cancelled"
   | "interrupted";
+
+export const DREAM_PREVIOUS_ERROR_MAX_CHARS = 2_000;
+
+function truncatePreviousError(error: string): string {
+  if (error.length <= DREAM_PREVIOUS_ERROR_MAX_CHARS) return error;
+  return `${error.slice(0, DREAM_PREVIOUS_ERROR_MAX_CHARS)}...`;
+}
 
 export interface DreamProgress {
   readonly outcome: DreamProgressOutcome;
@@ -665,6 +673,33 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     const quarantineState = await new QuarantineStore(config.dataDir).list();
     const libraries = await readDreamLibraries(ctx, options);
     throwIfDreamAborted(signal);
+    const fingerprint = analyzeDreamInputs(
+      libraries.map((library) => ({
+        location: library.location,
+        entries: library.entries.map((entry) => ({
+          name: entry.name,
+          description: entry.description,
+          type: entry.category,
+          body: entry.body,
+        })),
+      })),
+      snapshot.records.map((record) => ({
+        id: record.id,
+        ...(record.text === undefined ? {} : { text: record.text }),
+        ...(record.thinking === undefined ? {} : { thinking: record.thinking }),
+        ...(record.tool === undefined
+          ? {}
+          : {
+              tool: {
+                name: record.tool.name,
+                outcome: record.tool.outcome,
+                ...(record.tool.path === undefined ? {} : { path: record.tool.path }),
+                ...(record.tool.error === undefined ? {} : { error: record.tool.error }),
+                ...(record.tool.target === undefined ? {} : { target: record.tool.target }),
+              },
+            }),
+      })),
+    ).fingerprint;
     const findings = computeDeterministicFindings(libraries);
     const activeDomains = resolveActiveDomains(config, options.sessionDomains);
     const definedDomains = Object.keys(config.domainDefinitions);
@@ -787,7 +822,9 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
     await assertWritable();
     const baseNotes: string[] = [];
     if (options.previousError !== undefined) {
-      baseNotes.push(`Previous scheduled dream failed: ${options.previousError}`);
+      baseNotes.push(
+        `Previous scheduled dream failed: ${truncatePreviousError(options.previousError)}`,
+      );
     }
     if (options.extraNotes !== undefined) baseNotes.push(...options.extraNotes);
     for (const bundle of result.proposalBundles ?? []) {
@@ -1080,6 +1117,7 @@ export async function runDream(options: DreamRunOptions): Promise<DreamRunReport
       consumed,
       remaining,
       unreadable: snapshot.unreadable,
+      fingerprint,
       warnings,
       ...(workModeComplaints.length === 0 ? {} : { workModeComplaints }),
     });

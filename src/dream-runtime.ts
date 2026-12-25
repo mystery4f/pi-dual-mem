@@ -30,6 +30,7 @@ import type { UsageStore } from "./usage.js";
 export interface DreamLockedResult {
   ok: boolean;
   reportPath?: string;
+  fingerprint?: string;
   error?: string;
   overlap?: boolean;
   overlapReason?: "running" | "lease" | "lock";
@@ -336,6 +337,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
           ok: report.ok,
           ...(report.cancelled === true ? { cancelled: true } : {}),
           ...(report.reportPath === undefined ? {} : { reportPath: report.reportPath }),
+          ...(report.fingerprint === undefined ? {} : { fingerprint: report.fingerprint }),
           ...(report.error === undefined ? {} : { error: report.error }),
           ...(lockContention ? { overlap: true } : {}),
         };

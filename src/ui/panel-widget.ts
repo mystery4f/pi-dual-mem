@@ -14,23 +14,17 @@ import {
 } from "@earendil-works/pi-tui";
 import type { DreamProgress } from "../dream-run.js";
 import { formatDreamProgress } from "./dream-progress-widget.js";
+import { muted } from "./palette.js";
 import {
   type ExpandedStatus,
   type FoldedStatus,
   formatExpanded,
   formatFolded,
-  MUTED_COLOR,
   padWidgetLines,
 } from "./status-widget.js";
 
-const ESC = String.fromCharCode(27);
-const RESET = `${ESC}[0m`;
 const TITLE = "pi-dual-mem";
 const MIN_BOX_WIDTH = 4;
-
-function muted(text: string): string {
-  return `${ESC}[${MUTED_COLOR}m${text}${RESET}`;
-}
 
 export interface PanelStatus {
   readonly folded: FoldedStatus;
@@ -44,6 +38,13 @@ export interface PanelWidgetOptions {
   readonly onToggleStatus: () => void;
   readonly isProgressExpanded: () => boolean;
   readonly onToggleProgress: () => void;
+}
+
+type RowOwner = "border" | "status" | "progress";
+
+interface RenderSegment {
+  readonly owner: RowOwner;
+  readonly rows: readonly string[];
 }
 
 function fitLine(line: string, width: number): string {
@@ -81,8 +82,7 @@ function innerBox(lines: readonly string[], width: number): string[] {
 }
 
 export class PanelWidget implements Component {
-  private lastStatusRows = 0;
-  private lastProgressRows = 0;
+  private rowOwners: RowOwner[] = [];
 
   constructor(private readonly options: PanelWidgetOptions) {}
 
@@ -91,58 +91,67 @@ export class PanelWidget implements Component {
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type !== "click" || event.button !== "left") return undefined;
     const row = Number.isFinite(event.y) ? Math.floor(event.y) : 0;
-    const statusStart = 1;
-    const statusEnd = statusStart + this.lastStatusRows;
-    const progressStart = statusEnd;
-    const progressEnd = progressStart + this.lastProgressRows;
-    if (this.options.progress !== undefined && row >= progressStart && row < progressEnd) {
-      this.options.onToggleProgress();
-    } else {
-      this.options.onToggleStatus();
-    }
+    if (this.rowOwners[row] === "progress") this.options.onToggleProgress();
+    else this.options.onToggleStatus();
     return { handled: true };
   }
 
   render(width: number): readonly string[] {
-    if (!Number.isFinite(width) || width < 1) return [""];
+    if (!Number.isFinite(width) || width < 1) {
+      this.rowOwners = [];
+      return [""];
+    }
     const safeWidth = Math.max(1, Math.floor(width));
     const boxWidth = safeWidth - 2;
-    if (boxWidth < MIN_BOX_WIDTH) {
-      const inner = Math.max(1, safeWidth - 2);
-      const statusLines = this.options.isStatusExpanded()
-        ? formatExpanded(this.options.status.expanded, inner)
-        : [formatFolded(this.options.status.folded, inner)];
-      const progressLines =
-        this.options.progress === undefined
-          ? []
-          : formatDreamProgress(this.options.progress, inner, this.options.isProgressExpanded());
-      return padWidgetLines([...statusLines, ...progressLines], safeWidth);
-    }
-    const innerWidth = boxWidth - 4;
-    const statusExpanded = this.options.isStatusExpanded();
-    const statusBoxed = statusExpanded && innerWidth >= 6;
-    const rawStatus = statusExpanded
-      ? formatExpanded(this.options.status.expanded, statusBoxed ? innerWidth - 4 : innerWidth)
-      : [formatFolded(this.options.status.folded, innerWidth)];
-    const statusLines = statusBoxed ? innerBox(rawStatus, innerWidth) : rawStatus;
-    const progressExpanded = this.options.isProgressExpanded();
-    const progressBoxed = progressExpanded && innerWidth >= 6;
-    const rawProgress =
-      this.options.progress === undefined
-        ? []
-        : formatDreamProgress(
-            this.options.progress,
-            progressBoxed ? innerWidth - 4 : innerWidth,
-            progressExpanded,
-          );
-    const progressLines = progressBoxed ? innerBox(rawProgress, innerWidth) : rawProgress;
-    this.lastStatusRows = statusLines.length;
-    this.lastProgressRows = progressLines.length;
+    if (boxWidth < MIN_BOX_WIDTH) return this.renderNarrow(safeWidth);
 
-    const lines = [topBorder(boxWidth)];
-    for (const line of statusLines) lines.push(contentLine(line, innerWidth));
-    for (const line of progressLines) lines.push(contentLine(line, innerWidth));
-    lines.push(bottomBorder(boxWidth));
+    const innerWidth = boxWidth - 4;
+    const segments: RenderSegment[] = [];
+    segments.push({ owner: "border", rows: [topBorder(boxWidth)] });
+    segments.push({ owner: "status", rows: this.statusRows(innerWidth) });
+    if (this.options.progress !== undefined) {
+      segments.push({ owner: "progress", rows: this.progressRows(innerWidth) });
+    }
+    segments.push({ owner: "border", rows: [bottomBorder(boxWidth)] });
+
+    const lines: string[] = [];
+    const owners: RowOwner[] = [];
+    for (const segment of segments) {
+      for (const row of segment.rows) {
+        lines.push(segment.owner === "border" ? row : contentLine(row, innerWidth));
+        owners.push(segment.owner);
+      }
+    }
+    this.rowOwners = owners;
     return lines.map((line) => ` ${line} `);
+  }
+
+  private statusRows(innerWidth: number): string[] {
+    const expanded = this.options.isStatusExpanded();
+    const boxed = expanded && innerWidth >= 6;
+    const raw = expanded
+      ? formatExpanded(this.options.status.expanded, boxed ? innerWidth - 4 : innerWidth)
+      : [formatFolded(this.options.status.folded, innerWidth)];
+    return boxed ? innerBox(raw, innerWidth) : raw;
+  }
+
+  private progressRows(innerWidth: number): string[] {
+    const progress = this.options.progress;
+    if (progress === undefined) return [];
+    const expanded = this.options.isProgressExpanded();
+    const boxed = expanded && innerWidth >= 6;
+    const raw = formatDreamProgress(progress, boxed ? innerWidth - 4 : innerWidth, expanded);
+    return boxed ? innerBox(raw, innerWidth) : raw;
+  }
+
+  private renderNarrow(safeWidth: number): readonly string[] {
+    const inner = Math.max(1, safeWidth - 2);
+    const segments: RenderSegment[] = [{ owner: "status", rows: this.statusRows(inner) }];
+    if (this.options.progress !== undefined) {
+      segments.push({ owner: "progress", rows: this.progressRows(inner) });
+    }
+    const rows = segments.flatMap((segment) => [...segment.rows]);
+    this.rowOwners = segments.flatMap((segment) => segment.rows.map(() => segment.owner));
+    return padWidgetLines(rows, safeWidth);
   }
 }

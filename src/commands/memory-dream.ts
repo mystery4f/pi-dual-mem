@@ -4,11 +4,14 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+import { readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { resolveCaptureProject } from "../capture-observation.js";
 import { activeDreamSession } from "../dream-state.js";
 import {
   type DreamViewProjectData,
+  type DreamViewProjectLoad,
   listDreamViewProjects,
   loadDreamViewProject,
 } from "../dream-view.js";
@@ -139,10 +142,43 @@ export async function showDreamView(
     };
     let refresher: DetailRefresher | undefined;
     const lastUsable = new Map<string, DreamViewProjectData>();
+    const lastSignatures = new Map<string, string>();
+    const projectSignature = async (directory: string): Promise<string> => {
+      const parts: string[] = [];
+      const appendStats = async (path: string, label: string): Promise<void> => {
+        try {
+          const info = await stat(path);
+          parts.push(`${label}:${info.mtimeMs}:${info.size}`);
+        } catch {
+          // Missing files are part of the signature; the load below reports the real state.
+        }
+      };
+      await appendStats(
+        join(config.dataDir, "dreams", "state", `${directory.split("/").at(-1) ?? ""}.json`),
+        "state",
+      );
+      try {
+        const entries = await readdir(directory, { withFileTypes: true });
+        for (const entry of entries) {
+          if (!entry.isFile()) continue;
+          await appendStats(join(directory, entry.name), entry.name);
+        }
+      } catch {
+        // Directory may not exist yet; keep the signature empty so the load runs.
+      }
+      return parts.sort().join("|");
+    };
     const loadProjectData = async (
       directory: string,
       onPartial?: (data: DreamViewProjectData) => void,
-    ) => {
+    ): Promise<DreamViewProjectLoad> => {
+      if (onPartial === undefined) {
+        const signature = await projectSignature(directory);
+        if (lastSignatures.get(directory) === signature && lastUsable.has(directory)) {
+          return { ok: true, data: lastUsable.get(directory) as DreamViewProjectData };
+        }
+        lastSignatures.set(directory, signature);
+      }
       const result = await loadDreamViewProject(directory, {
         dataDir: config.dataDir,
         ...(options.now === undefined ? {} : { now: options.now() }),

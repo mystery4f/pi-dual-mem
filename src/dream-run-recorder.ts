@@ -45,6 +45,7 @@ export interface DreamRunReport {
   readonly unreadable?: number;
   readonly warnings: readonly string[];
   readonly error?: string;
+  readonly fingerprint?: string;
   readonly workModeComplaints?: readonly string[];
 }
 
@@ -66,6 +67,7 @@ export interface DreamRunReportInput {
   readonly unreadable?: number;
   readonly warnings?: readonly string[];
   readonly error?: string;
+  readonly fingerprint?: string;
   readonly workModeComplaints?: readonly string[];
 }
 
@@ -89,6 +91,7 @@ export function buildDreamRunReport(input: DreamRunReportInput): DreamRunReport 
     ...(input.unreadable === undefined ? {} : { unreadable: input.unreadable }),
     warnings: input.warnings ?? [],
     ...(input.error === undefined ? {} : { error: input.error }),
+    ...(input.fingerprint === undefined ? {} : { fingerprint: input.fingerprint }),
     ...(input.workModeComplaints === undefined
       ? {}
       : { workModeComplaints: input.workModeComplaints }),

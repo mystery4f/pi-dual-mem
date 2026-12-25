@@ -14,22 +14,16 @@ import {
   truncateToWidth,
 } from "@earendil-works/pi-tui";
 import type { DreamProgress, DreamProgressOutcome, DreamProgressStage } from "../dream-run.js";
-import { MUTED_COLOR, packParts, padWidgetLines } from "./status-widget.js";
+import { muted, styled } from "./palette.js";
+import { formatProgressCounts } from "./progress-format.js";
+import { packParts, padWidgetLines } from "./status-widget.js";
 
-const ESC = String.fromCharCode(27);
-const RESET = `${ESC}[0m`;
 const PADDING_X = 1;
 const GREEN = "38;2;104;183;141";
 const BLUE = "38;2;105;173;208";
 const AMBER = "38;2;222;141;90";
 const RED = "38;2;224;108;108";
 
-function muted(text: string): string {
-  return `${ESC}[${MUTED_COLOR}m${text}${RESET}`;
-}
-function styled(text: string, color: string): string {
-  return `${ESC}[${color}m${text}${RESET}`;
-}
 function outcomeColor(outcome: DreamProgressOutcome): string {
   switch (outcome) {
     case "completed":
@@ -54,9 +48,8 @@ export const STAGE_LABELS: Record<DreamProgressStage, string> = {
 
 function contextParts(progress: DreamProgress): string[] {
   const parts: string[] = [];
-  if (progress.model !== undefined && progress.model !== "") {
-    parts.push(muted(`model ${progress.model}`));
-  }
+  const counts = formatProgressCounts(progress);
+  if (counts.model !== undefined) parts.push(muted(`model ${counts.model}`));
   if (progress.project !== undefined && progress.project !== "") {
     parts.push(muted(`project ${progress.project}`));
   }
@@ -64,44 +57,23 @@ function contextParts(progress: DreamProgress): string[] {
 }
 
 function recordParts(progress: DreamProgress): string[] {
+  const counts = formatProgressCounts(progress);
   const parts: string[] = [];
-  if (progress.scanned !== undefined || progress.total !== undefined) {
-    parts.push(muted(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`));
-  }
-  if (progress.unreadable !== undefined && progress.unreadable > 0) {
-    parts.push(muted(`unreadable ${progress.unreadable}`));
-  }
+  if (counts.records !== undefined) parts.push(muted(counts.records));
+  if (counts.unreadable !== undefined) parts.push(muted(counts.unreadable));
   return parts;
 }
 
 function candidateFields(progress: DreamProgress): string[] {
-  const fields: string[] = [];
-  if (progress.queued !== undefined && progress.queued > 0) {
-    fields.push(`queued ${progress.queued}`);
-  }
-  if (progress.duplicates !== undefined && progress.duplicates > 0) {
-    fields.push(`duplicates ${progress.duplicates}`);
-  }
-  if (progress.quarantined !== undefined && progress.quarantined > 0) {
-    fields.push(`quarantined ${progress.quarantined}`);
-  }
-  if (progress.skipped !== undefined && progress.skipped > 0) {
-    fields.push(`skipped ${progress.skipped}`);
-  }
-  if (progress.refusedCollision !== undefined && progress.refusedCollision > 0) {
-    fields.push(`refusedCollision ${progress.refusedCollision}`);
-  }
-  return fields;
+  return [...formatProgressCounts(progress).candidates];
 }
 
 function collapsedCountParts(progress: DreamProgress): string[] {
+  const counts = formatProgressCounts(progress);
   const parts: string[] = [];
-  if (progress.scanned !== undefined || progress.total !== undefined) {
-    parts.push(muted(`records ${progress.scanned ?? 0}/${progress.total ?? 0}`));
-  }
-  const fields = candidateFields(progress);
-  if (fields.length > 0) {
-    parts.push(muted(`candidates ${fields.join(" · ")}`));
+  if (counts.records !== undefined) parts.push(muted(counts.records));
+  if (counts.candidates.length > 0) {
+    parts.push(muted(`candidates ${counts.candidates.join(" · ")}`));
   }
   return parts;
 }

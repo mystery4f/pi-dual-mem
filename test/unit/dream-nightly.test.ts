@@ -10,6 +10,7 @@ import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import { type DualMemConfig, resolveConfig } from "../../src/config.js";
+import { DreamRerunRequestStore } from "../../src/dream-activity.js";
 import {
   analyzeDreamInputs,
   applyNightlyOutcome,
@@ -325,55 +326,35 @@ describe("nightly schedule store", () => {
 });
 
 describe("NightlyDreamScheduler", () => {
-  class FakeStore extends NightlyScheduleStore {}
-
   function createScheduler(options: {
     readonly config: DualMemConfig;
-    readonly run: Parameters<typeof makeOptions>[0]["run"];
     readonly canWriteState?: boolean;
-    readonly busy?: boolean;
     readonly analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
   }) {
     const rootPromise = mkdtemp(join(tmpdir(), "pi-dual-mem-nightly-scheduler-"));
     return rootPromise.then((root) => {
       roots.push(root);
-      const store = new FakeStore(root);
+      const store = new NightlyScheduleStore(root);
+      const rerunStore = new DreamRerunRequestStore(root);
       const now = localDate(3, 1);
       const scheduler = new NightlyDreamScheduler(
         makeOptions({
           store,
+          rerunStore,
           config: options.config,
-          run: options.run,
-          busy: options.busy,
           canWriteState: options.canWriteState,
           analyze: options.analyze,
           now,
         }),
       );
-      return { scheduler, store, now };
+      return { scheduler, store, rerunStore, now };
     });
   }
 
   function makeOptions(input: {
     store: NightlyScheduleStore;
+    rerunStore: DreamRerunRequestStore;
     config: DualMemConfig;
-    run: (
-      ctx: ExtensionContext,
-      input: {
-        projectKey: string;
-        projectRoot: string;
-        config: DualMemConfig;
-        previousError?: string;
-        notes: readonly string[];
-      },
-    ) => Promise<{
-      ok: boolean;
-      reportPath?: string;
-      error?: string;
-      overlap?: boolean;
-      cancelled?: boolean;
-    }>;
-    busy?: boolean;
     canWriteState?: boolean;
     analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
     now: Date;
@@ -389,115 +370,54 @@ describe("NightlyDreamScheduler", () => {
       getProject: async () => ({ projectKey: "key", root: "/tmp/project" }),
       analyze: async () =>
         input.analyze?.() ?? { fingerprint: "same", entryCount: 2, inputChars: 10 },
-      isBusy: () => input.busy === true,
-      run: input.run,
       now: () => input.now,
       canWriteState: () => input.canWriteState !== false,
+      rerunStore: input.rerunStore,
       ...(input.pollMs === undefined ? {} : { pollMs: input.pollMs }),
       ...(input.onError === undefined ? {} : { onError: input.onError }),
     };
   }
 
-  it("runs a due slot, saves success and records the report path", async () => {
+  it("enqueues a rerun request for a due slot and keeps the slot due", async () => {
     const config = enabledConfig();
-    const { scheduler, store } = await createScheduler({
-      config,
-      run: async () => ({ ok: true, reportPath: "/tmp/report.md" }),
-    });
-    await store.save("key", {
+    const { scheduler, store, rerunStore } = await createScheduler({ config });
+    const due = {
       ...initialNightlyState("key", "03:00", localDate(2, 0)),
       nextRunAt: localDate(3, 0).toISOString(),
-    });
+    };
+    await store.save("key", due);
     await scheduler.tick();
+    const request = await rerunStore.load("key");
+    expect(request).toMatchObject({ reasons: ["nightly"], scheduledFor: due.nextRunAt });
     const state = await store.load("key");
-    expect(state).toMatchObject({
-      failureCount: 0,
-      nextRunKind: "nightly",
-      lastReportPath: "/tmp/report.md",
-    });
-    expect(state?.lastSuccessAt).toBeDefined();
-  });
-
-  it("records a failure and schedules a retry", async () => {
-    const config = enabledConfig();
-    const { scheduler, store } = await createScheduler({
-      config,
-      run: async () => ({ ok: false, error: "provider unavailable" }),
-    });
-    await store.save("key", {
-      ...initialNightlyState("key", "03:00", localDate(2, 0)),
-      nextRunAt: localDate(3, 0).toISOString(),
-    });
-    await scheduler.tick();
-    const state = await store.load("key");
-    expect(state).toMatchObject({
-      failureCount: 1,
-      lastError: "provider unavailable",
-      nextRunKind: "retry",
-    });
+    expect(state).toMatchObject({ failureCount: 0, nextRunAt: due.nextRunAt, skipped: [] });
+    expect(state?.lastSuccessAt).toBeUndefined();
   });
 
   it("does nothing while nightly is disabled", async () => {
     const config = resolveConfig({ dream: { model: { provider: "test", id: "dream-1" } } });
-    let runs = 0;
-    const { scheduler } = await createScheduler({
-      config,
-      run: async () => {
-        runs += 1;
-        return { ok: true };
-      },
+    const { scheduler, store, rerunStore } = await createScheduler({ config });
+    await store.save("key", {
+      ...initialNightlyState("key", "03:00", localDate(2, 0)),
+      nextRunAt: localDate(3, 0).toISOString(),
     });
     await scheduler.tick();
-    expect(runs).toBe(0);
+    expect(await rerunStore.load("key")).toBeUndefined();
   });
 
-  it("skips a due slot when another dream is running", async () => {
+  it("does not write a due slot without coordinator leadership", async () => {
     const config = enabledConfig();
-    const { scheduler, store } = await createScheduler({
-      config,
-      busy: true,
-      run: async () => ({ ok: true }),
-    });
-    await store.save("key", {
-      ...initialNightlyState("key", "03:00", localDate(2, 0)),
-      nextRunAt: localDate(3, 0).toISOString(),
-    });
-    await scheduler.tick();
-    const state = await store.load("key");
-    expect(state?.skipped.at(-1)?.reason).toBe("overlap");
-  });
-  it("does not record a cancelled run as a failure", async () => {
-    const config = enabledConfig();
-    const { scheduler, store } = await createScheduler({
-      config,
-      run: async () => ({ ok: false, cancelled: true, error: "Dream cancelled." }),
-    });
-    await store.save("key", {
-      ...initialNightlyState("key", "03:00", localDate(2, 0)),
-      nextRunAt: localDate(3, 0).toISOString(),
-    });
-    await scheduler.tick();
-    const state = await store.load("key");
-    expect(state).toMatchObject({ failureCount: 0, nextRunKind: "nightly" });
-    expect(state?.lastError).toBeUndefined();
-  });
-  it("does not run or write a due slot without coordinator leadership", async () => {
-    const config = enabledConfig();
-    let runs = 0;
-    const { scheduler, store } = await createScheduler({
+    const { scheduler, store, rerunStore } = await createScheduler({
       config,
       canWriteState: false,
-      run: async () => {
-        runs += 1;
-        return { ok: true };
-      },
     });
-    await store.save("key", {
+    const due = {
       ...initialNightlyState("key", "03:00", localDate(2, 0)),
       nextRunAt: localDate(3, 0).toISOString(),
-    });
+    };
+    await store.save("key", due);
     await scheduler.tick();
-    expect(runs).toBe(0);
+    expect(await rerunStore.load("key")).toBeUndefined();
     const state = await store.load("key");
     expect(state).toMatchObject({
       failureCount: 0,
@@ -527,8 +447,8 @@ describe("NightlyDreamScheduler", () => {
     const scheduler = new NightlyDreamScheduler(
       makeOptions({
         store,
+        rerunStore: new DreamRerunRequestStore(root),
         config: enabledConfig(),
-        run: async () => ({ ok: true }),
         now: localDate(3, 1),
         pollMs: 5,
         onError: () => {
@@ -555,8 +475,8 @@ describe("NightlyDreamScheduler", () => {
     const scheduler = new NightlyDreamScheduler(
       makeOptions({
         store: new NightlyScheduleStore(root),
+        rerunStore: new DreamRerunRequestStore(root),
         config: enabledConfig(),
-        run: async () => ({ ok: true }),
         now: localDate(3, 1),
         pollMs: 10_000,
         getContext: () => {
