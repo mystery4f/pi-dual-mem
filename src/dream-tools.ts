@@ -255,13 +255,23 @@ export function createDreamToolExtension(state: DreamToolState): {
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal,
-      "Withdraw one whole dream-owned proposal: pass bundle=<staged bundle name> to drop a staged bundle before finish, or id=<pending bundle id> to withdraw a persisted pending bundle from an earlier round. Whole-bundle only; records the decision as withdrawn (distinct from user rejection or policy refusal) and never applies memory or config. Optional reason is stored as the decision note.",
+      "Withdraw one whole dream-owned proposal: pass bundle=<staged bundle name> to drop a staged bundle before finish, or id=<pending bundle id> to withdraw a persisted pending bundle from an earlier round. Whole-bundle only (ids accepts an array of pending bundle ids to withdraw in one call); records the decision as withdrawn (distinct from user rejection or policy refusal) and never applies memory or config. Optional reason is stored as the decision note.",
       Type.Object({
         bundle: Type.Optional(Type.String()),
         id: Type.Optional(Type.String()),
+        ids: Type.Optional(Type.Array(Type.String())),
         reason: Type.Optional(Type.String()),
       }),
       withInput(state, (toolbox, run, args) => toolbox.proposals.withdrawProposal(run, args)),
+    ),
+    tool(
+      DREAM_PROPOSAL_TOOL_NAMES.dropOperation,
+      "Drop one operation out of a staged bundle by bundle name and 1-based index, leaving the rest of the bundle intact. Use before finishing instead of abandoning the whole bundle. Does not touch persisted bundles.",
+      Type.Object({
+        bundle: Type.String(),
+        index: Type.Number(),
+      }),
+      withInput(state, (toolbox, run, args) => toolbox.proposals.dropOperation(run, args)),
     ),
     tool(
       DREAM_PROPOSAL_TOOL_NAMES.validateProposal,

@@ -31,11 +31,12 @@ import {
 } from "../dream-prompt.js";
 import type { DreamRunInput } from "../dream-validation.js";
 import type { ProvisionalCandidate } from "../provisional-store.js";
+import { REJECTION_CODE_DESCRIPTIONS } from "../review-store.js";
 import type { DreamToolRunState } from "./tool-state.js";
 import { DreamToolboxGroup, textResult } from "./tool-support.js";
 
 const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 50;
+const MAX_LIMIT = 100;
 const DOC_DEFAULT_LIMIT = 10;
 const DOC_MAX_LIMIT = 20;
 const DOC_READ_DEFAULT_LINES = 200;
@@ -239,12 +240,19 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
           left.library.location.localeCompare(right.library.location) ||
           left.entry.name.localeCompare(right.entry.name),
       );
-      const page = matches.slice(offset, offset + limit);
+      const seenEntries = new Set<string>();
+      const uniqueMatches = matches.filter(({ library, entry }) => {
+        const key = `${library.location}\u0000${entry.name}`;
+        if (seenEntries.has(key)) return false;
+        seenEntries.add(key);
+        return true;
+      });
+      const page = uniqueMatches.slice(offset, offset + limit);
       const lines = [
-        `memory matches: total=${matches.length} offset=${offset} limit=${limit} returned=${page.length}`,
+        `memory matches: total=${uniqueMatches.length} offset=${offset} limit=${limit} returned=${page.length}`,
         ...page.map(({ library, entry }) => {
           const usageInfo = entryUsage(entry);
-          return `- [${domainLabel(library.location)}] ${entry.name} (category=${entry.category}, provenance=${entry.provenance}, usage=${entry.injections + entry.reads + entry.lists}${usageInfo.used ? "" : ", never used"}${usageInfo.stale ? ", stale" : ""}, modified=${entry.modifiedAt ?? entry.createdAt ?? "unknown"}): ${entry.description}`;
+          return `- [${domainLabel(library.location)}] ${entry.name} (category=${entry.category}, provenance=${entry.provenance}, usage=${entry.injections + entry.reads + entry.lists}${usageInfo.used ? "" : ", never used"}${usageInfo.stale ? ", stale" : ""}, modified=${entry.modifiedAt ?? entry.createdAt ?? "unknown"}): ${entry.description.replace(/\s+/g, " ").trim()}`;
         }),
       ];
       if (matches.length === 0) lines.push("(no matching entries)");
@@ -331,7 +339,11 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
           true,
         );
       }
-      const limit = clampLimit(args.limit, DEFAULT_LIMIT, MAX_LIMIT);
+      const defaultLimit =
+        scope === "window" && input.windowIds.size > 0
+          ? Math.min(input.windowIds.size, MAX_LIMIT)
+          : DEFAULT_LIMIT;
+      const limit = clampLimit(args.limit, defaultLimit, MAX_LIMIT);
       const offset = clampOffset(args.offset);
       const activeIds = input.activeCaptureIds;
       const matches: { record: CaptureRecord; archived: boolean }[] = [];
@@ -472,7 +484,7 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
             .map((operation) => `${operation.action} ${operation.domain}:${operation.target}`)
             .join("; ");
           rows.push(
-            `- ${rejection.id} [${rejection.outcome === "rejected" ? "rejected by user" : "refused by policy"}] signature=${rejection.signature} action=${rejection.action} target=${rejection.target} domain=${rejection.domain} operations=${JSON.stringify(operations)}${rejection.code === undefined ? "" : ` code=${rejection.code}`}${rejection.note === undefined ? "" : ` note=${JSON.stringify(rejection.note)}`} at=${rejection.at}`,
+            `- ${rejection.id} [${rejection.outcome === "rejected" ? "rejected by user" : "refused by policy"}] signature=${rejection.signature} action=${rejection.action} target=${rejection.target} domain=${rejection.domain} operations=${JSON.stringify(operations)}${rejection.code === undefined ? "" : ` code=${rejection.code} (${REJECTION_CODE_DESCRIPTIONS[rejection.code]})`}${rejection.note === undefined ? "" : ` note=${JSON.stringify(rejection.note)}`} at=${rejection.at}`,
           );
         }
       }
@@ -488,7 +500,8 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
         `candidates: total=${rows.length} offset=${offset} limit=${limit} returned=${page.length}`,
         ...page,
       ];
-      if (rows.length === 0) lines.push("(no candidates)");
+      if (rows.length === 0)
+        lines.push(`(no candidates for status=${status}; pass status=all to list every state)`);
       return textResult(lines.join("\n"));
     });
   }

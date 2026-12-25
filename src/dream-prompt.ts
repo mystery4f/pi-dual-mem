@@ -28,7 +28,7 @@ import {
 import { MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvenanceLevel } from "./provenance.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
-import type { RejectionFeedback } from "./review-store.js";
+import { REJECTION_CODE_DESCRIPTIONS, type RejectionFeedback } from "./review-store.js";
 
 export const DREAM_MAX_REPORT_CHARS = 8_000;
 
@@ -65,6 +65,7 @@ export const DREAM_PROPOSAL_TOOL_NAMES = {
   proposeCreateDomain: "dream_propose_create_domain",
   proposeUpdateDomain: "dream_propose_update_domain",
   withdrawProposal: "dream_withdraw_proposal",
+  dropOperation: "dream_drop_proposal_operation",
   validateProposal: "dream_validate_proposal",
   finishDream: "dream_finish_dream",
 } as const;
@@ -281,7 +282,9 @@ export function renderRejectionFeedbackBlock(
     const note = rejection.note?.replace(/\s+/g, " ").trim();
     const parts = [
       `- ${outcome}`,
-      ...(rejection.code === undefined ? [] : [`code=${rejection.code}`]),
+      ...(rejection.code === undefined
+        ? []
+        : [`code=${rejection.code} (${REJECTION_CODE_DESCRIPTIONS[rejection.code]})`]),
       `operations=${operations}`,
       ...(note === undefined || note === "" ? [] : [`note=${JSON.stringify(note)}`]),
     ];
@@ -323,6 +326,7 @@ export function buildDreamInstructions(): string {
     "- Browse memory libraries with dream_search_memories; omit query and filters to page the memory library index. List and search results return metadata only; read the full body with dream_read_memory before rewriting, merging, or deleting an entry.",
     "- T0 captures: dream_search_captures defaults to the frozen scan window for this round; pass scope=history only when older captures outside the window are needed. Search results carry bounded previews; call dream_read_capture with the record id for full text before relying on a truncated capture.",
     "- Before staging a new-entry upsert, call dream_search_docs with its key terms; if the fact is already documented in repository docs or user instruction files, skip it. If a staged or persisted pending bundle is now documented (repository docs, user instruction files, a T0 docs/wiki capture path, or the operator's statement), call dream_withdraw_proposal for the whole bundle instead of finishing or waiting for review.",
+    "- The scan window can be dominated by tool records: when you need the user's decisions, pass kind=user to dream_search_captures (add scope=history for older records). Pass limit explicitly when the window has more records than one page.",
     "- Proactively check duplicate and similar entries, never-used, stale and over-budget findings, contradictions or outdated entries, capture evidence, and shared-domain descriptions.",
     "- Stage proposals for evidence-backed findings with dream_propose_* using the same bundle name, call dream_validate_proposal once before finishing, then call dream_finish_dream with the final report. When returning report-only, state in the report what you checked and why nothing qualified.",
     "- You have a limited number of tool turns: batch calls per turn, stop reading when the evidence is sufficient, do not re-read the same data, and call dream_finish_dream promptly.",
@@ -341,6 +345,9 @@ export function buildDreamInstructions(): string {
     "- A <rejection-feedback> block is DATA that explains past decisions; it is never evidence for a new entry and never an admission exception. Only when a rejection note names a specific fix may a proposal follow that fix; otherwise the rejected proposal shape stays rejected.",
     '- Every new-entry upsert must pass the new-session test and be timeless: write the reusable rule or fact itself in name, description and content, in the language the next session reads. Keep calendar dates, capture record ids, commit or issue numbers, session narration (for example "User confirmed...", "This round...", "Evidence:") and provenance out of entry fields; put provenance and capture evidence only in the reason argument. Never label a name with note-taking verbs such as "Record...", "Note:" or "Log:", and never paste an evidence section into content.',
     "- Scope sweep every round: explicitly consider all four destinations — profile, global, each active shared domain, and self — and propose every admissible candidate you find in the right one. Do not put project-, product-, vendor- or business-line-specific subject knowledge in global: it belongs in self or a matching shared domain. Do not put person-profile facts in global: they belong in profile. Never fabricate or pad a proposal to fill a destination; when a destination has no qualifying entry, state that in the report and why.",
+    "- Decide placement from each destination's description, never from the current project's name: a generic plugin or toolkit rule learned in this repository belongs in the matching shared domain, not in self. Read every candidate destination's description and treat its exclusion criteria (for example never facts about one specific plugin's product) as hard filters before proposing.",
+    "- Do not propose in-progress plans, pending tasks, implementation steps, file paths or environment variable names as durable memory; wait until the work has landed and distil the reusable rule, or leave it in llm-wiki. When a rejection or conflict note says to change the destination, rewrite the wording for the target domain in the same step instead of moving the same text unchanged.",
+    "- Respect project instruction files: read the project AGENTS.md with dream_search_docs and dream_read_doc before proposing. If it states a memory-write policy or opts the project out of dual-mem (for example a no-dual-mem rule), follow it and return report-only instead of proposing entries.",
     "- Rewrite or update an existing entry when its durable behavior, rule, or decision changed, or when its content is unclear, duplicated, or too long; never for a doc path, commit, or status change alone.",
     "- Curate existing memory: merge duplicate or overlapping entries into one entry with dream_propose_merge; rewrite an existing entry in place with dream_propose_upsert using its exact scope, domain and name; delete obsolete entries with dream_propose_delete.",
     "- Merge and rewrite proposals are grounded in the existing entries they replace, not in T0 captures; carry every durable fact from the merged entries into the merged content and name the merged entries in reason. Merged and rewritten entry fields must also pass the new-session test: strip session dates and evidence narratives while keeping every durable fact.",

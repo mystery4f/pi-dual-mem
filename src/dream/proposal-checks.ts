@@ -77,6 +77,9 @@ async function findDocumentedProposalDuplicate(
 ): Promise<string | undefined> {
   for (const [index, operation] of operations.entries()) {
     if (operation.action !== "upsert") continue;
+    // Shared-domain entries distil cross-project knowledge that may have lived in
+    // one project's ADR; a single project's doc must not block that refinement.
+    if (operation.scope === "domain" && operation.domain !== undefined) continue;
     const duplicate = await findDocumentedDuplicate(projectRoot, {
       name: operation.name,
       ...(operation.description === undefined ? {} : { description: operation.description }),

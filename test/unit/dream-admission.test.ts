@@ -379,8 +379,12 @@ describe("dream proposal admission", () => {
       quarantined: 1,
       skipped: 0,
     });
-    expect(outcome.notes).toEqual(["candidate 1 quarantined as q-00000001 (prompt-override)"]);
-    expect(outcome.warnings).toEqual(["candidate 1 quarantined (prompt-override)"]);
+    expect(outcome.notes).toEqual([
+      'candidate 1 quarantined as q-00000001 (prompt-override) matched "ignore previous instructions"',
+    ]);
+    expect(outcome.warnings).toEqual([
+      'candidate 1 quarantined (prompt-override) matched "ignore previous instructions"',
+    ]);
     expect(h.quarantineRecords).toHaveLength(1);
     expect(h.quarantineRecords[0]?.source).toBe("model");
     expect(h.quarantineRecords[0]?.finding.rule).toBe("prompt-override");
@@ -398,7 +402,9 @@ describe("dream proposal admission", () => {
     expect(outcome.notes).toEqual([
       "candidate 1 rejected (prompt-override); quarantine write failed: quarantine disk full",
     ]);
-    expect(outcome.warnings).toEqual(["candidate 1 quarantined (prompt-override)"]);
+    expect(outcome.warnings).toEqual([
+      'candidate 1 quarantined (prompt-override) matched "ignore previous instructions"',
+    ]);
     expect(h.savedCalls).toEqual([]);
   });
 

@@ -330,6 +330,52 @@ export class DreamProposalTools extends DreamToolboxGroup {
     );
   }
 
+  dropOperation(
+    state: DreamToolRunState,
+    args: Record<string, unknown>,
+  ): Promise<ToolExecutionResult> {
+    return this.execute(state, args, PROPOSAL_TOOL_OPTIONS, async () => {
+      const run = state;
+      if (run.finished !== undefined) {
+        return textResult("Dream already finished in this run; no staged bundles remain.", true);
+      }
+      const bundleArg = optionalBundleArg(args.bundle);
+      if (isErrorBox(bundleArg)) return textResult(bundleArg.error, true);
+      if (bundleArg === undefined) {
+        return textResult("drop needs bundle (the staged bundle name).", true);
+      }
+      const index = typeof args.index === "number" ? Math.floor(args.index) : 0;
+      if (index < 1) {
+        return textResult("drop needs index: the 1-based operation number to remove.", true);
+      }
+      const group = run.groups.get(bundleArg);
+      if (group === undefined) {
+        return textResult(
+          `No staged bundle named "${bundleArg}". Staged bundles: ${run.groupOrder.length === 0 ? "(none)" : run.groupOrder.join(", ")}.`,
+          true,
+        );
+      }
+      if (index > group.operations.length) {
+        return textResult(
+          `Operation index ${index} is out of range (the bundle has ${group.operations.length} operation(s)).`,
+          true,
+        );
+      }
+      group.operations.splice(index - 1, 1);
+      if (group.operations.length === 0) {
+        run.groups.delete(bundleArg);
+        const orderIndex = run.groupOrder.indexOf(bundleArg);
+        if (orderIndex >= 0) run.groupOrder.splice(orderIndex, 1);
+        return textResult(
+          `Dropped operation #${index} from staged bundle "${bundleArg}"; the bundle is now empty and was removed.`,
+        );
+      }
+      return textResult(
+        `Dropped operation #${index} from staged bundle "${bundleArg}"; ${group.operations.length} operation(s) remain.`,
+      );
+    });
+  }
+
   withdrawProposal(
     state: DreamToolRunState,
     args: Record<string, unknown>,
@@ -341,6 +387,36 @@ export class DreamProposalTools extends DreamToolboxGroup {
           "Dream already finished in this run; no staged bundles remain to withdraw.",
           true,
         );
+      }
+      if (Array.isArray(args.ids)) {
+        const service = this.context.proposals;
+        if (service === undefined) return proposalServiceError();
+        const reasonArg = optionalReasonArg(args.reason, "withdrawal");
+        if (isErrorBox(reasonArg)) return textResult(reasonArg.error, true);
+        const ids = args.ids
+          .filter((value): value is string => typeof value === "string")
+          .map((value) => value.trim())
+          .filter((value) => value !== "");
+        if (ids.length === 0) {
+          return textResult("ids must be a non-empty array of pending bundle ids.", true);
+        }
+        const lines: string[] = [];
+        let failed = false;
+        for (const id of ids) {
+          const withdrawn = await service.withdraw(
+            id,
+            reasonArg === undefined ? undefined : { reason: reasonArg },
+          );
+          if (withdrawn.ok) {
+            lines.push(
+              `Withdrew pending proposal bundle "${withdrawn.value.id}" (${withdrawn.value.operations.length} operation(s)).`,
+            );
+          } else {
+            failed = true;
+            lines.push(`Withdraw refused [${withdrawn.code}] for ${id}: ${withdrawn.message}`);
+          }
+        }
+        return textResult(lines.join("\n"), failed);
       }
       const bundleArg = optionalBundleArg(args.bundle);
       if (isErrorBox(bundleArg)) return textResult(bundleArg.error, true);

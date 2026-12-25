@@ -49,6 +49,18 @@ export const REJECTION_CODES = [
 ] as const;
 export type RejectionCode = (typeof REJECTION_CODES)[number];
 
+/** Short human-readable meaning for each rejection code, shown with the code. */
+export const REJECTION_CODE_DESCRIPTIONS: Record<RejectionCode, string> = {
+  duplicate: "already covered by an existing entry or documentation",
+  "not-worth": "does not meet the memory admission bar",
+  "wrong-scope": "placed in the wrong library (profile/global/self)",
+  "wrong-domain": "belongs in a different shared domain or in self",
+  "wrong-category": "wrong memory category",
+  "bad-wording": "wording is unclear, not timeless or includes session noise",
+  unsafe: "contains secrets or prompt-like unsafe text",
+  other: "user declined without a standard reason",
+};
+
 export type ReviewItemKind = "bundle" | "single";
 export type ReviewStatus = "pending" | "applied" | "rejected" | "refused" | "withdrawn";
 export type ReviewDecisionOutcome = "confirmed" | "rejected" | "refused" | "withdrawn";

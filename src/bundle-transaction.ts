@@ -303,7 +303,7 @@ async function scanProposalText(
     }
     return failure(
       "E_QUARANTINED",
-      `${label}: text was quarantined as ${stored.value.id} (${finding.rule}) and cannot be proposed or applied. Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
+      `${label}: text was quarantined as ${stored.value.id} (${finding.rule}) and cannot be proposed or applied.${finding.matched === undefined ? "" : ` Matched fragment: "${finding.matched}".`} Remove secret or prompt-like text and retry. Nothing was applied or staged.`,
     );
   } catch (error) {
     return failure(
@@ -1379,7 +1379,7 @@ export async function withdrawBundle(
             }
             return failure(
               "E_STALE",
-              `Proposal bundle "${id}" is already ${bundleStatusWord(item.status)} and cannot be withdrawn.`,
+              `Proposal bundle "${id}" is already ${bundleStatusWord(item.status)} and cannot be withdrawn.${item.status === "applied" ? " Propose a new update bundle to supersede it." : ""}`,
             );
           }
           const now = (options.now ?? (() => new Date()))().toISOString();

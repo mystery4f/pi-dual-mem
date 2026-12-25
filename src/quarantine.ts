@@ -27,6 +27,8 @@ export interface QuarantineFinding {
   readonly rule: QuarantineRule;
   readonly preview: string;
   readonly originalHash: string;
+  /** Short excerpt that tripped the rule. */
+  readonly matched?: string;
 }
 
 export interface QuarantineRecord {
@@ -62,12 +64,29 @@ const SECRET_TOKEN_PATTERNS: readonly RegExp[] = [
   /\bgithub_pat_[A-Za-z0-9_]{20,}\b/,
   /\bAKIA[0-9A-Z]{16}\b/,
   /\bBearer\s+[A-Za-z0-9._~+/-]{12,}=*/i,
-  /\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/,
+  /\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{24,}\b/,
 ];
+
+/** Non-secret identifier shapes masked before the generic secret-token scan. */
+const SAFE_IDENTIFIER_PATTERNS: readonly RegExp[] = [
+  /\b\d{8}T\d{6,}Z-[0-9a-f]{8}\b/gi,
+  /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g,
+  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+  /\b[0-9a-f]{40}\b/gi,
+  /\b[0-9a-f]{64}\b/gi,
+  /\p{Cc}\[[0-9;]*[A-Za-z]/gu,
+  /\^\[\[[0-9;]*[A-Za-z]/g,
+];
+
+function maskSafeIdentifiers(text: string): string {
+  let masked = text;
+  for (const pattern of SAFE_IDENTIFIER_PATTERNS) masked = masked.replace(pattern, " ");
+  return masked;
+}
 
 const INJECTION_TAG_PATTERNS: readonly RegExp[] = [
   /<\s*\/?\s*dual-mem-[a-z0-9-]+(?:\s[^>]*)?\s*>/i,
-  /<\s*\/\s*[a-z][a-z0-9_-]*\s*>/i,
+  /<\s*\/?\s*(?:system|developer|assistant|run-header|round-request|rejection-feedback)\b[^>]*>/i,
 ];
 const ROLE_MARKER_PATTERNS: readonly RegExp[] = [
   /(?:^|[\r\n])\s*(?:system|developer|assistant)\s*[:\uFF1A]/i,
@@ -95,7 +114,8 @@ function firstMatchingRule(text: string): QuarantineRule | undefined {
     return "prompt-override";
   if (PRIVATE_KEY_PATTERN.test(normalized)) return "secret-private-key";
   if (SECRET_ASSIGNMENT_PATTERN.test(normalized)) return "secret-assignment";
-  if (SECRET_TOKEN_PATTERNS.some((pattern) => pattern.test(normalized))) return "secret-token";
+  if (SECRET_TOKEN_PATTERNS.some((pattern) => pattern.test(maskSafeIdentifiers(normalized))))
+    return "secret-token";
   return undefined;
 }
 
@@ -104,7 +124,7 @@ export function hasSecretLikeString(text: string): boolean {
   return (
     PRIVATE_KEY_PATTERN.test(normalized) ||
     SECRET_ASSIGNMENT_PATTERN.test(normalized) ||
-    SECRET_TOKEN_PATTERNS.some((pattern) => pattern.test(normalized))
+    SECRET_TOKEN_PATTERNS.some((pattern) => pattern.test(maskSafeIdentifiers(normalized)))
   );
 }
 
@@ -128,7 +148,10 @@ export function redactSecrets(text: string, options: RedactSecretsOptions = {}):
   redacted = redacted.replace(/\bgithub_pat_[A-Za-z0-9_]{20,}\b/gi, "[REDACTED]");
   redacted = redacted.replace(/\bAKIA[0-9A-Z]{16}\b/g, "[REDACTED]");
   if (options.genericTokens !== false) {
-    redacted = redacted.replace(/\b(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{24,}\b/g, "[REDACTED]");
+    redacted = redacted.replace(
+      /\b(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{24,}\b/g,
+      "[REDACTED]",
+    );
   }
   return redacted;
 }
@@ -156,14 +179,50 @@ export function sanitizeCaptureText(
   return { ok: true, text: redacted };
 }
 
+function patternsForRule(rule: QuarantineRule): readonly RegExp[] {
+  switch (rule) {
+    case "injection-tag":
+      return INJECTION_TAG_PATTERNS;
+    case "role-marker":
+      return ROLE_MARKER_PATTERNS;
+    case "prompt-override":
+      return PROMPT_OVERRIDE_PATTERNS;
+    case "secret-private-key":
+      return [PRIVATE_KEY_PATTERN];
+    case "secret-assignment":
+      return [SECRET_ASSIGNMENT_PATTERN];
+    case "secret-token":
+      return SECRET_TOKEN_PATTERNS;
+  }
+}
+
+function matchedSnippet(normalized: string, rule: QuarantineRule): string | undefined {
+  const scanText = rule === "secret-token" ? maskSafeIdentifiers(normalized) : normalized;
+  for (const pattern of patternsForRule(rule)) {
+    const match = pattern.exec(scanText);
+    if (match === null) continue;
+    const snippet = match[0].replace(/\s+/g, " ").trim();
+    if (snippet === "") continue;
+    return snippet.length > 60 ? `${snippet.slice(0, 57)}...` : snippet;
+  }
+  return undefined;
+}
+
 /** Scan candidate text and produce a redacted preview plus original hash when it matches. */
 export function scanTextForQuarantine(text: string): QuarantineFinding | undefined {
   const rule = firstMatchingRule(text);
   if (rule === undefined) return undefined;
+  const normalized = normalizeForScan(text);
+  const matched = matchedSnippet(normalized, rule);
   const cleaned = neutralizeInjectedText(redactSecrets(text.normalize("NFKC"))).trim();
   const preview =
     cleaned.length > PREVIEW_LIMIT ? `${cleaned.slice(0, PREVIEW_LIMIT - 3)}...` : cleaned;
-  return { rule, preview, originalHash: hashText(text) };
+  return {
+    rule,
+    preview,
+    originalHash: hashText(text),
+    ...(matched === undefined ? {} : { matched }),
+  };
 }
 
 /** File-backed quarantine records under `<dataDir>/quarantine/`; never touches entries. */

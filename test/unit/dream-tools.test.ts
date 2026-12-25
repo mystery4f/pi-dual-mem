@@ -315,7 +315,7 @@ describe("dream investigation tools", () => {
     expect(extension.name).toBe("pi-dual-mem-dream");
     const names = list.map((tool) => tool.name);
     expect(names).toEqual([...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]);
-    expect(names).toHaveLength(20);
+    expect(names).toHaveLength(21);
     expect(new Set(names).size).toBe(names.length);
   });
 

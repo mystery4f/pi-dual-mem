@@ -190,13 +190,17 @@ export async function admitDreamProposals(
       const stored = await quarantine.record({ source: "model", finding });
       quarantined += 1;
       if (stored.ok) {
-        notes.push(`${label} quarantined as ${stored.value.id} (${finding.rule})`);
+        notes.push(
+          `${label} quarantined as ${stored.value.id} (${finding.rule})${finding.matched === undefined ? "" : ` matched "${finding.matched}"`}`,
+        );
       } else {
         notes.push(
           `${label} rejected (${finding.rule}); quarantine write failed: ${stored.message}`,
         );
       }
-      warnings.push(`${label} quarantined (${finding.rule})`);
+      warnings.push(
+        `${label} quarantined (${finding.rule})${finding.matched === undefined ? "" : ` matched "${finding.matched}"`}`,
+      );
       continue;
     }
     if (proposal.action === "upsert") {
