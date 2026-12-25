@@ -7,12 +7,7 @@
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { BundleOperation } from "../bundle-store.js";
 import { DREAM_PROPOSAL_TOOL_NAMES } from "../dream-prompt.js";
-import {
-  documentedProposalFailure,
-  findProposalBundleConflict,
-  proposalBundleConflictReason,
-  proposalServiceError,
-} from "./proposal-checks.js";
+import { checkProposalGroup, proposalServiceError } from "./proposal-checks.js";
 import type { DreamToolRunState } from "./tool-state.js";
 import {
   DreamToolboxGroup,
@@ -61,40 +56,15 @@ export class DreamValidationTools extends DreamToolboxGroup {
       for (const key of keys) {
         const group = run.groups.get(key);
         if (group === undefined) continue;
-        const validation = await service.validate({
-          summary: group.summary,
-          ...(group.reason === undefined ? {} : { reason: group.reason }),
-          operations: group.operations,
-        });
-        if (!validation.ok) {
-          failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
-          continue;
-        }
-        const documentedFailure = await documentedProposalFailure(
-          input,
-          validation.value.operations,
-          {
-            mode: "report",
-            key,
-          },
-        );
-        if (documentedFailure !== undefined) {
-          failures.push(documentedFailure);
-          continue;
-        }
-        const conflict = findProposalBundleConflict(
-          input,
-          group.summary,
-          validation.value.operations,
-        );
-        if (conflict !== undefined) {
-          failures.push(`[E_STALE] bundle "${key}": ${proposalBundleConflictReason(conflict)}.`);
+        const check = await checkProposalGroup(input, service, group, "report");
+        if (!check.ok) {
+          failures.push(check.failure);
           continue;
         }
         successes.push(
-          `bundle "${key}" (${validation.value.operations.length} operation(s)): ${group.summary}`,
+          `bundle "${key}" (${check.operations.length} operation(s)): ${group.summary}`,
         );
-        for (const [index, operation] of validation.value.operations.entries()) {
+        for (const [index, operation] of check.operations.entries()) {
           successes.push(`  ${describeBundleOperation(operation, index)}`);
         }
       }

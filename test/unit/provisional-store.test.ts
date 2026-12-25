@@ -8,11 +8,11 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { normalizeEntryNameKey } from "../../src/entry-name.js";
 import {
   candidateSignature,
   countLegacyProvisional,
   listLegacyProvisionalDetailed,
-  normalizeCandidateName,
   provisionalCandidateId,
   readLegacyProvisionalActive,
 } from "../../src/provisional-store.js";
@@ -63,7 +63,7 @@ function legacyCandidate(overrides: Record<string, unknown> = {}) {
 
 describe("provisional candidates", () => {
   it("normalizes signatures and keeps ids stable per project", () => {
-    const normalized = normalizeCandidateName("  Use   PNPM ");
+    const normalized = normalizeEntryNameKey("  Use   PNPM ");
     expect(normalized).toBe("use pnpm");
     expect(candidateSignature(proposal)).toBe(
       candidateSignature({ ...proposal, name: "use pnpm" }),

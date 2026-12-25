@@ -53,10 +53,6 @@ export function textResult(
   };
 }
 
-function asTextBlock(message: string): string {
-  return message;
-}
-
 export abstract class DreamToolboxGroup {
   protected readonly context: DreamToolboxContext;
 
@@ -79,7 +75,7 @@ export abstract class DreamToolboxGroup {
 }
 
 function resultText(result: string | ToolExecutionResult): { text: string; isError: boolean } {
-  if (typeof result === "string") return { text: asTextBlock(result), isError: false };
+  if (typeof result === "string") return { text: result, isError: false };
   const blocks = Array.isArray(result.output) ? result.output : [];
   const text = blocks
     .map((block) =>
@@ -125,10 +121,10 @@ function runWithBudget(
       if (accountResult) run.remainingChars = Math.max(0, run.remainingChars - text.length);
       return textResult(text, isError, control);
     } catch (error) {
-      return textResult(
-        `Dream tool failed: ${error instanceof Error ? error.message : String(error)}`,
-        true,
-      );
+      const failure = `Dream tool failed: ${error instanceof Error ? error.message : String(error)}`;
+      if (budgeted) return textResult(consumeResultBudget(run, failure), true);
+      if (accountResult) run.remainingChars = Math.max(0, run.remainingChars - failure.length);
+      return textResult(failure, true);
     }
   })();
 }

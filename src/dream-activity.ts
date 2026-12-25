@@ -6,10 +6,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir, rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { renameWithRetry, withFileLock } from "./file-lock.js";
-import { hostScopedName, isHostScopedFileName } from "./host-file.js";
+import { hostScopedName, listHostScopedFiles } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
 import { readSidecar, readSidecarFamily, updateSidecar } from "./project-sidecar.js";
 
@@ -61,14 +61,17 @@ function parseActivity(value: unknown, projectKey: string): DreamProjectActivity
   }
   if (
     typeof value.revision !== "number" ||
-    !Number.isFinite(value.revision) ||
+    !Number.isInteger(value.revision) ||
+    value.revision < 0 ||
     typeof value.lastSettleAt !== "string" ||
     typeof value.lastSettleSessionId !== "string" ||
     typeof value.activityKey !== "string" ||
     typeof value.captureCount !== "number" ||
-    !Number.isFinite(value.captureCount) ||
+    !Number.isInteger(value.captureCount) ||
+    value.captureCount < 0 ||
     typeof value.observedAtMs !== "number" ||
     !Number.isFinite(value.observedAtMs) ||
+    value.observedAtMs < 0 ||
     typeof value.updatedAt !== "string"
   ) {
     return undefined;
@@ -113,15 +116,7 @@ export class DreamProjectActivityStore {
   /** Merge all hosts' markers for the project and keep the newest one. */
   async load(projectKey: string): Promise<DreamProjectActivity | undefined> {
     const dir = join(this.dataDir, "dreams", "activity");
-    let names: string[];
-    try {
-      names = await readdir(dir);
-    } catch {
-      return undefined;
-    }
-    const paths = names
-      .filter((name) => isHostScopedFileName(name, encodeProjectKey(projectKey), ".json"))
-      .map((name) => join(dir, name));
+    const paths = await listHostScopedFiles(dir, encodeProjectKey(projectKey), ".json");
     return readSidecarFamily(paths, (value) => parseActivity(value, projectKey), isNewerActivity);
   }
 
@@ -132,19 +127,20 @@ export class DreamProjectActivityStore {
       (value) => parseActivity(value, options.projectKey),
       (current) => {
         const now = options.now ?? (() => new Date());
-        const settledAt = now().toISOString();
+        const settledDate = now();
+        const settledAt = settledDate.toISOString();
+        const settledAtMs = settledDate.getTime();
+        const keepPrevious =
+          current !== undefined && Date.parse(current.lastSettleAt) > settledAtMs;
         return {
           version: DREAM_PROJECT_ACTIVITY_VERSION,
           projectKey: options.projectKey,
           revision: (current?.revision ?? 0) + 1,
-          lastSettleAt:
-            current !== undefined && Date.parse(current.lastSettleAt) > Date.parse(settledAt)
-              ? current.lastSettleAt
-              : settledAt,
+          lastSettleAt: keepPrevious ? current.lastSettleAt : settledAt,
           lastSettleSessionId: options.sessionId,
           activityKey: options.activityKey,
           captureCount: options.captureCount,
-          observedAtMs: options.observedAtMs ?? Date.now(),
+          observedAtMs: keepPrevious ? current.observedAtMs : (options.observedAtMs ?? Date.now()),
           updatedAt: settledAt,
         };
       },

@@ -7,13 +7,7 @@
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { BundleOperationInput } from "../bundle-store.js";
 import { DREAM_PROPOSAL_TOOL_NAMES, DREAM_TOOL_NAMES } from "../dream-prompt.js";
-import type { DreamProposalService } from "../dream-proposals.js";
-import {
-  documentedProposalFailure,
-  findProposalBundleConflict,
-  proposalBundleConflictReason,
-  proposalServiceError,
-} from "./proposal-checks.js";
+import { checkProposalGroup, proposalServiceError } from "./proposal-checks.js";
 import {
   createDomainOperation,
   deleteOperation,
@@ -84,13 +78,9 @@ export class DreamProposalTools extends DreamToolboxGroup {
     const revert = (): void => {
       revertStagedGroup(run, group, created, operations.length, previousSummary, previousReason);
     };
-    let validation: Awaited<ReturnType<DreamProposalService["validate"]>>;
+    let check: Awaited<ReturnType<typeof checkProposalGroup>>;
     try {
-      validation = await service.validate({
-        summary: group.summary,
-        ...(group.reason === undefined ? {} : { reason: group.reason }),
-        operations: group.operations,
-      });
+      check = await checkProposalGroup(input, service, group, "stage");
     } catch (error) {
       revert();
       return textResult(
@@ -98,28 +88,9 @@ export class DreamProposalTools extends DreamToolboxGroup {
         true,
       );
     }
-    if (!validation.ok) {
+    if (!check.ok) {
       revert();
-      return textResult(
-        `Proposal refused [${validation.code}] in bundle "${group.key}": ${validation.message}${validation.message.includes("Nothing was") ? "" : " Nothing was staged."}`,
-        true,
-      );
-    }
-    const documentedFailure = await documentedProposalFailure(input, validation.value.operations, {
-      mode: "stage",
-      key: group.key,
-    });
-    if (documentedFailure !== undefined) {
-      revert();
-      return textResult(documentedFailure, true);
-    }
-    const conflict = findProposalBundleConflict(input, group.summary, validation.value.operations);
-    if (conflict !== undefined) {
-      revert();
-      return textResult(
-        `Proposal refused [E_STALE] in bundle "${group.key}": ${proposalBundleConflictReason(conflict)}. Nothing was staged.`,
-        true,
-      );
+      return textResult(check.failure, true);
     }
     return [
       `Staged ${operations.length} operation(s) in bundle "${group.key}" (${group.operations.length} total).`,

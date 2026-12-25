@@ -6,14 +6,11 @@
  */
 import type { ToolExecutionResult } from "@earendil-works/pi-durable";
 import type { BundleOperationInput, ProposalBundle } from "../bundle-store.js";
+import { type BundleOperation, bundleSignature } from "../bundle-store.js";
 import { DREAM_MAX_REPORT_CHARS } from "../dream-prompt.js";
-import { isProfileDocumentName, profileDocumentUpsertError } from "../library-descriptions.js";
-import {
-  documentedProposalFailure,
-  findProposalBundleConflict,
-  proposalBundleConflictReason,
-  proposalServiceError,
-} from "./proposal-checks.js";
+import { profileTargetIssue } from "../entry-rules.js";
+import { isProfileDocumentName } from "../library-descriptions.js";
+import { checkProposalGroup, proposalServiceError } from "./proposal-checks.js";
 import type { DreamToolRunState } from "./tool-state.js";
 import {
   DreamToolboxGroup,
@@ -51,6 +48,7 @@ export class DreamFinishingTools extends DreamToolboxGroup {
       if (isErrorBox(complaintsArg)) return textResult(complaintsArg.error, true);
       const workModeComplaints = complaintsArg;
       const failures: string[] = [];
+      const validated = new Map<string, readonly BundleOperation[]>();
       for (const key of run.groupOrder) {
         const group = run.groups.get(key);
         if (group === undefined) continue;
@@ -60,39 +58,39 @@ export class DreamFinishingTools extends DreamToolboxGroup {
             ?.entries.map((entry) => entry.name) ?? [];
         for (const operation of group.operations) {
           if (operation.action !== "upsert" || operation.scope !== "profile") continue;
-          const profileError = profileDocumentUpsertError(operation.name, profileNames);
+          const profileError = profileTargetIssue(operation.name, profileNames);
           if (profileError !== undefined) {
             failures.push(`[E_INVALID] bundle "${key}": ${profileError}.`);
           }
         }
-        const validation = await service.validate({
-          summary: group.summary,
-          ...(group.reason === undefined ? {} : { reason: group.reason }),
-          operations: group.operations,
-        });
-        if (!validation.ok) {
-          failures.push(`[${validation.code}] bundle "${key}": ${validation.message}`);
+        const check = await checkProposalGroup(input, service, group, "report");
+        if (!check.ok) {
+          failures.push(check.failure);
           continue;
         }
-        const documentedFailure = await documentedProposalFailure(
-          input,
-          validation.value.operations,
-          {
-            mode: "report",
-            key,
-          },
-        );
-        if (documentedFailure !== undefined) {
-          failures.push(documentedFailure);
-          continue;
-        }
-        const conflict = findProposalBundleConflict(
-          input,
-          group.summary,
-          validation.value.operations,
-        );
-        if (conflict !== undefined) {
-          failures.push(`[E_STALE] bundle "${key}": ${proposalBundleConflictReason(conflict)}.`);
+        validated.set(key, check.operations);
+      }
+      const seenSignatures = new Map<string, string>();
+      for (const [key, operations] of validated) {
+        for (const [otherKey, otherOperations] of validated) {
+          if (otherKey === key) continue;
+          const signature = bundleSignature(
+            input.projectKey,
+            run.groups.get(key)?.summary ?? "",
+            operations,
+          );
+          const otherSignature = bundleSignature(
+            input.projectKey,
+            run.groups.get(otherKey)?.summary ?? "",
+            otherOperations,
+          );
+          if (signature !== otherSignature) continue;
+          const pairKey = key < otherKey ? `${key}|${otherKey}` : `${otherKey}|${key}`;
+          if (seenSignatures.has(pairKey)) continue;
+          seenSignatures.set(pairKey, signature);
+          failures.push(
+            `[E_STALE] bundle "${key}": it matches another staged bundle "${otherKey}" in this run (signature ${signature}); merge or withdraw one of them before finishing.`,
+          );
         }
       }
       if (failures.length > 0) {
@@ -107,11 +105,14 @@ export class DreamFinishingTools extends DreamToolboxGroup {
         const group = run.groups.get(key);
         if (group === undefined) continue;
         if (isProfileDocumentAutoApplyBundle(group.operations) && service.apply !== undefined) {
-          const applied = await service.apply({
-            summary: group.summary,
-            ...(group.reason === undefined ? {} : { reason: group.reason }),
-            operations: group.operations,
-          });
+          const applied = await service.apply(
+            {
+              summary: group.summary,
+              ...(group.reason === undefined ? {} : { reason: group.reason }),
+              operations: group.operations,
+            },
+            validated.get(key),
+          );
           if (!applied.ok) {
             return textResult(
               `Could not apply profile document bundle "${key}" [${applied.code}]: ${applied.message}`,
@@ -121,11 +122,14 @@ export class DreamFinishingTools extends DreamToolboxGroup {
           appliedDirect.push({ summary: group.summary, operationCount: group.operations.length });
           continue;
         }
-        const saved = await service.create({
-          summary: group.summary,
-          ...(group.reason === undefined ? {} : { reason: group.reason }),
-          operations: group.operations,
-        });
+        const saved = await service.create(
+          {
+            summary: group.summary,
+            ...(group.reason === undefined ? {} : { reason: group.reason }),
+            operations: group.operations,
+          },
+          validated.get(key),
+        );
         if (!saved.ok) {
           const partial =
             bundles.length === 0
