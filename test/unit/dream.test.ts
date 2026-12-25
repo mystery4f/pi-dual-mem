@@ -250,6 +250,10 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain(
       "never project-, product-, vendor- or business-line-specific subject knowledge",
     );
+    expect(instructions).toContain("even when the fact was learned inside this project");
+    expect(instructions).toContain(
+      "an extension load or parse failure that stops pi from starting is pi-plugin knowledge",
+    );
     expect(instructions).toContain("Work-mode feedback");
     expect(instructions).toContain("workModeComplaints");
   });

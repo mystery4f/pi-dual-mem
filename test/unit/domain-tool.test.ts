@@ -232,16 +232,16 @@ describe("dual_mem_list_domains", () => {
     const text = textOf(result);
     expect(text).toContain("domains defined: 4");
     expect(text).toContain(
-      "inactive git [built-in] — Git workflows and repository conventions: branching, commit and PR hygiene, release practices. (0 entries)",
+      "inactive git [built-in] — Git workflows and repository conventions: branching, merging and conflict resolution, commit and PR hygiene, release practices, and dirty-worktree handling. (0 entries)",
     );
     expect(text).toContain(
-      "inactive java [built-in] — Java code conventions, build tools and pitfalls in Java projects. (0 entries)",
+      "inactive java [built-in] — Java code conventions, build tools, testing and runtime pitfalls in Java projects. (0 entries)",
     );
     expect(text).toContain(
-      "inactive pi-plugin [built-in] — Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product. (0 entries)",
+      "inactive pi-plugin [built-in] — Pi extension and plugin development and runtime behavior: extension API, tool/command/prompt-section registration, card and panel rendering, settings and env keys, package layout, and startup or load failures (extension load/parse errors, conflict markers in a locally installed plugin checkout). Never facts about one specific plugin's product behavior or project-specific paths. (0 entries)",
     );
     expect(text).toContain(
-      "inactive typescript [built-in] — TypeScript code conventions, patterns and pitfalls in TypeScript projects. (0 entries)",
+      "inactive typescript [built-in] — TypeScript code conventions, type-system patterns, and build and test tooling pitfalls in TypeScript projects. (0 entries)",
     );
     expect(text).toContain("activated in this project: (none)");
   });

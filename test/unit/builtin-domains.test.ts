@@ -40,6 +40,12 @@ describe("built-in domains", () => {
       `use an existing shared domain such as ${names} when it is active in this project.`,
     );
   });
+  it("routes shared subject knowledge by subject, not by the learning repository", () => {
+    expect(MEMORY_GUIDANCE).toContain("Route by the fact's subject, never by the repository");
+    expect(MEMORY_GUIDANCE).toContain(
+      "an extension load or parse failure that stops pi from starting is pi-plugin knowledge even inside a plugin's own checkout",
+    );
+  });
   it("ships a name, detection and English description for every built-in domain", () => {
     expect(BUILT_IN_DOMAINS.map((domain) => domain.name)).toEqual([
       "pi-plugin",
@@ -61,7 +67,7 @@ describe("built-in domains", () => {
         name: "git",
         reason: "git repository",
         description:
-          "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
+          "Git workflows and repository conventions: branching, merging and conflict resolution, commit and PR hygiene, release practices, and dirty-worktree handling.",
       },
     ]);
   });

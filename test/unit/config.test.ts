@@ -457,7 +457,7 @@ describe("loadConfig files", () => {
     const config = loadConfig({ agentDir, cwd: join(root, "src") });
     expect(config.domainDefinitions["pi-plugin"]?.name).toBe("pi-plugin");
     expect(config.domainDefinitions["pi-plugin"]?.description).toBe(
-      "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product.",
+      "Pi extension and plugin development and runtime behavior: extension API, tool/command/prompt-section registration, card and panel rendering, settings and env keys, package layout, and startup or load failures (extension load/parse errors, conflict markers in a locally installed plugin checkout). Never facts about one specific plugin's product behavior or project-specific paths.",
     );
     expect(config.activeDomains).toEqual(["pi-plugin", "git"]);
     expect(config.detectedDomains).toEqual([
@@ -465,13 +465,13 @@ describe("loadConfig files", () => {
         name: "pi-plugin",
         reason: "package.json pi manifest",
         description:
-          "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product.",
+          "Pi extension and plugin development and runtime behavior: extension API, tool/command/prompt-section registration, card and panel rendering, settings and env keys, package layout, and startup or load failures (extension load/parse errors, conflict markers in a locally installed plugin checkout). Never facts about one specific plugin's product behavior or project-specific paths.",
       },
       {
         name: "git",
         reason: "git repository",
         description:
-          "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
+          "Git workflows and repository conventions: branching, merging and conflict resolution, commit and PR hygiene, release practices, and dirty-worktree handling.",
       },
     ]);
   });
@@ -479,13 +479,13 @@ describe("loadConfig files", () => {
   it("seeds every built-in definition with its description", () => {
     const config = loadConfig({ agentDir, cwd: projectDir });
     expect(config.domainDefinitions.git?.description).toBe(
-      "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
+      "Git workflows and repository conventions: branching, merging and conflict resolution, commit and PR hygiene, release practices, and dirty-worktree handling.",
     );
     expect(config.domainDefinitions.java?.description).toBe(
-      "Java code conventions, build tools and pitfalls in Java projects.",
+      "Java code conventions, build tools, testing and runtime pitfalls in Java projects.",
     );
     expect(config.domainDefinitions.typescript?.description).toBe(
-      "TypeScript code conventions, patterns and pitfalls in TypeScript projects.",
+      "TypeScript code conventions, type-system patterns, and build and test tooling pitfalls in TypeScript projects.",
     );
   });
 

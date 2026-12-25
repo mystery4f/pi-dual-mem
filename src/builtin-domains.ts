@@ -51,23 +51,25 @@ export const BUILT_IN_DOMAINS: readonly BuiltInDomain[] = [
   {
     name: "pi-plugin",
     description:
-      "Generic pi extension and plugin development only: extension API, tool and card rendering, settings keys and package layout gotchas; never facts about one specific plugin's product.",
+      "Pi extension and plugin development and runtime behavior: extension API, tool/command/prompt-section registration, card and panel rendering, settings and env keys, package layout, and startup or load failures (extension load/parse errors, conflict markers in a locally installed plugin checkout). Never facts about one specific plugin's product behavior or project-specific paths.",
     detect: detectPiPlugin,
   },
   {
     name: "git",
     description:
-      "Git workflows and repository conventions: branching, commit and PR hygiene, release practices.",
+      "Git workflows and repository conventions: branching, merging and conflict resolution, commit and PR hygiene, release practices, and dirty-worktree handling.",
     detect: detectGit,
   },
   {
     name: "java",
-    description: "Java code conventions, build tools and pitfalls in Java projects.",
+    description:
+      "Java code conventions, build tools, testing and runtime pitfalls in Java projects.",
     detect: detectJava,
   },
   {
     name: "typescript",
-    description: "TypeScript code conventions, patterns and pitfalls in TypeScript projects.",
+    description:
+      "TypeScript code conventions, type-system patterns, and build and test tooling pitfalls in TypeScript projects.",
     detect: detectTypeScript,
   },
 ];
