@@ -10,6 +10,7 @@
 
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { clearApplyIntent, readApplyIntent, writeApplyIntent } from "./apply-intent.js";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
 import type { ProposalBundle } from "./bundle-store.js";
 import { CaptureStore } from "./capture-store.js";
@@ -448,50 +449,135 @@ export async function executeProvisionalCandidate(
         isError: true,
       };
     }
-    let result: PendingToolResult;
-    if (candidate.action === "delete") {
-      result = await performDreamDelete(
-        resolved.value.store,
-        location,
-        {
-          action: "delete",
-          scope: candidate.scope,
-          ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
-          name: candidate.name,
-          ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
-        },
-        options,
-      );
-    } else {
-      if (
-        candidate.category === undefined ||
+    if (
+      candidate.action === "upsert" &&
+      (candidate.category === undefined ||
         !isMemoryCategory(candidate.category) ||
-        candidate.content === undefined
-      ) {
-        const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
+        candidate.content === undefined)
+    ) {
+      const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
+      return {
+        content: [{ type: "text", text }],
+        details: { ok: false, id: candidateId, stale: true, message: text },
+        isError: true,
+      };
+    }
+    const dataDir = options.config.dataDir;
+    const intentBase = { schema: 1 as const, id: candidateId, projectKey };
+    const existingIntent = await readApplyIntent(dataDir, projectKey, candidateId);
+    let skipApply = existingIntent?.state === "applied";
+    if (existingIntent?.state === "applying") {
+      const state = await resolved.value.store.read();
+      const landed =
+        candidate.action === "delete"
+          ? !state.entries.some((entry) => entry.name === candidate.name.trim())
+          : state.entries.some(
+              (entry) =>
+                entry.name === candidate.name.trim() &&
+                entry.body === candidate.content &&
+                entry.type === candidate.category &&
+                (entry.description ?? "") === (candidate.description ?? ""),
+            );
+      if (landed) {
+        skipApply = true;
+        try {
+          await writeApplyIntent(dataDir, projectKey, {
+            ...intentBase,
+            state: "applied",
+            at: new Date().toISOString(),
+          });
+        } catch {
+          // Keep the applying intent; the next retry re-verifies the landed change.
+        }
+      }
+    }
+    let result: PendingToolResult;
+    if (skipApply) {
+      result = {
+        content: [{ type: "text", text: `Pending write ${candidateId} was already applied.` }],
+        details: { ok: true, id: candidateId, applied: true },
+      };
+    } else {
+      try {
+        await writeApplyIntent(dataDir, projectKey, {
+          ...intentBase,
+          state: "applying",
+          at: new Date().toISOString(),
+        });
+      } catch (error) {
+        const text = `Pending write ${candidateId} was not applied because its apply intent could not be recorded: ${errorMessage(error)}`;
         return {
           content: [{ type: "text", text }],
-          details: { ok: false, id: candidateId, stale: true, message: text },
+          details: { ok: false, id: candidateId, message: text },
           isError: true,
         };
       }
-      result = await performDreamUpsert(
-        resolved.value.store,
-        location,
-        {
-          action: "upsert",
-          scope: candidate.scope,
-          ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
-          category: candidate.category,
-          name: candidate.name,
-          description: candidate.description,
-          content: candidate.content,
-          ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
-        },
-        options,
-      );
+      if (candidate.action === "delete") {
+        result = await performDreamDelete(
+          resolved.value.store,
+          location,
+          {
+            action: "delete",
+            scope: candidate.scope,
+            ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+            name: candidate.name,
+            ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
+          },
+          options,
+        );
+      } else {
+        const category = candidate.category;
+        const content = candidate.content;
+        if (category === undefined || !isMemoryCategory(category) || content === undefined) {
+          const text = `Pending dream candidate ${candidateId} is invalid or stale.`;
+          return {
+            content: [{ type: "text", text }],
+            details: { ok: false, id: candidateId, stale: true, message: text },
+            isError: true,
+          };
+        }
+        result = await performDreamUpsert(
+          resolved.value.store,
+          location,
+          {
+            action: "upsert",
+            scope: candidate.scope,
+            ...(candidate.domain === undefined ? {} : { domain: candidate.domain }),
+            category,
+            name: candidate.name,
+            description: candidate.description,
+            content,
+            ...(candidate.reason === undefined ? {} : { reason: candidate.reason }),
+          },
+          options,
+        );
+      }
+      if (result.isError === true) {
+        try {
+          await clearApplyIntent(dataDir, projectKey, candidateId);
+        } catch {
+          try {
+            await writeApplyIntent(dataDir, projectKey, {
+              ...intentBase,
+              state: "failed",
+              at: new Date().toISOString(),
+            });
+          } catch {
+            // Best effort: the original failure is what the caller needs to see.
+          }
+        }
+        return result;
+      }
+      try {
+        await writeApplyIntent(dataDir, projectKey, {
+          ...intentBase,
+          state: "applied",
+          at: new Date().toISOString(),
+        });
+      } catch {
+        // The applying intent still exists; the next retry verifies whether the change landed.
+      }
     }
-    if (result.isError === true) return result;
     const recorded = await reviewStore.recordDecision(projectKey, candidateId, {
       outcome: "confirmed",
       at: new Date().toISOString(),
@@ -504,6 +590,11 @@ export async function executeProvisionalCandidate(
         details: { ok: false, id: candidateId, message: text },
         isError: true,
       };
+    }
+    try {
+      await clearApplyIntent(dataDir, projectKey, candidateId);
+    } catch {
+      // A stale intent for a resolved candidate is harmless.
     }
     return result;
   });

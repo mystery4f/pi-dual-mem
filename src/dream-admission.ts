@@ -10,6 +10,7 @@
 import { findUnsafeContent } from "./content-safety.js";
 import type { MemoryLocation } from "./domain-stores.js";
 import type { DreamProposal } from "./dream-validation.js";
+import { normalizeEntryNameKey } from "./entry-name.js";
 import { describeLocation } from "./entry-write.js";
 import { errorMessage } from "./errors.js";
 import type { PendingToolResult } from "./pending.js";
@@ -41,6 +42,7 @@ export interface DreamAdmissionOutcome {
   readonly notes: readonly string[];
   readonly warnings: readonly string[];
   readonly savedIds: readonly string[];
+  readonly refreshed: number;
 }
 
 /** The pending write admission enqueues; structurally compatible with `PendingWrites.add`. */
@@ -69,6 +71,8 @@ export interface DreamAdmissionReviewStore {
 
 export interface DreamAdmissionPendingQueue {
   add(write: DreamAdmissionPendingWrite): unknown;
+  /** Overwrite metadata of an already queued shared candidate after an in-place refresh. */
+  replace?(write: DreamAdmissionPendingWrite): unknown;
 }
 
 export interface DreamAdmissionQuarantine {
@@ -111,6 +115,24 @@ export function proposalDescription(proposal: DreamProposal, location: MemoryLoc
   return `dream delete ${label}: ${proposal.name}`;
 }
 
+type CandidateContent = Pick<
+  ProvisionalCandidate,
+  "action" | "scope" | "domain" | "category" | "name" | "description" | "content" | "reason"
+>;
+
+function sameCandidateContent(left: CandidateContent, right: CandidateContent): boolean {
+  return (
+    left.action === right.action &&
+    left.scope === right.scope &&
+    (left.domain ?? "") === (right.domain ?? "") &&
+    normalizeEntryNameKey(left.name) === normalizeEntryNameKey(right.name) &&
+    (left.category ?? "") === (right.category ?? "") &&
+    left.description === right.description &&
+    (left.content ?? "") === (right.content ?? "") &&
+    (left.reason ?? "") === (right.reason ?? "")
+  );
+}
+
 /**
  * Apply the dream admission policy to one model response in proposal order.
  * Every refusal rule and counter lives here so a run and a direct test see the
@@ -145,6 +167,7 @@ export async function admitDreamProposals(
   let refusedCollision = 0;
   let quarantined = 0;
   let skipped = 0;
+  let refreshed = 0;
 
   const activeBySignature = new Map<string, ProvisionalCandidate>();
   for (const candidate of activeCandidates) {
@@ -154,7 +177,10 @@ export async function admitDreamProposals(
   for (const rejection of recentRejections) {
     recentRejectedBySignature.set(rejection.signature, rejection);
   }
-  const seenKeys = new Set<string>();
+  const seenProposals = new Map<
+    string,
+    { readonly proposal: ProvisionalCandidateProposal; readonly id?: string }
+  >();
 
   for (const [index, proposal] of proposals.entries()) {
     await beforeWrite();
@@ -167,14 +193,39 @@ export async function admitDreamProposals(
       ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
       name: proposal.name,
     });
-    if (seenKeys.has(signature)) {
-      duplicates += 1;
-      notes.push(
-        `${label} duplicate: same signature appeared earlier in this response (${description})`,
-      );
-      continue;
+    const proposalRecord: ProvisionalCandidateProposal =
+      proposal.action === "upsert"
+        ? {
+            action: "upsert",
+            scope: proposal.scope,
+            ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
+            category: proposal.category,
+            name: proposal.name,
+            description: proposal.description,
+            content: proposal.content,
+            ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+          }
+        : {
+            action: "delete",
+            scope: proposal.scope,
+            ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
+            name: proposal.name,
+            description,
+            ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
+          };
+    const prior = seenProposals.get(signature);
+    let refreshId: string | undefined;
+    if (prior !== undefined) {
+      if (sameCandidateContent(prior.proposal, proposalRecord)) {
+        duplicates += 1;
+        notes.push(
+          `${label} duplicate: same signature appeared earlier in this response (${description})`,
+        );
+        continue;
+      }
+      if (prior.id !== undefined) refreshId = prior.id;
     }
-    seenKeys.add(signature);
+    seenProposals.set(signature, { proposal: proposalRecord });
     const priorRejection = recentRejectedBySignature.get(signature);
     if (priorRejection !== undefined) {
       refusedCollision += 1;
@@ -225,12 +276,19 @@ export async function admitDreamProposals(
       notes.push(`${label} refused-collision: ${description} matches refused ${existing.id}`);
       continue;
     }
-    if (existing?.status === "pending") {
-      duplicates += 1;
-      notes.push(`${label} duplicate: already pending as ${existing.id} (${description})`);
-      continue;
+    if (refreshId === undefined && existing?.status === "pending") {
+      if (sameCandidateContent(existing, proposalRecord)) {
+        duplicates += 1;
+        notes.push(`${label} duplicate: already pending as ${existing.id} (${description})`);
+        continue;
+      }
+      refreshId = existing.id;
     }
-    if (existing === undefined && initialActiveSignatures.has(signature)) {
+    if (
+      refreshId === undefined &&
+      existing === undefined &&
+      initialActiveSignatures.has(signature)
+    ) {
       skipped += 1;
       notes.push(`${label} skipped: candidate was resolved during this dream run (${description})`);
       continue;
@@ -241,26 +299,6 @@ export async function admitDreamProposals(
       notes.push(`${label} skipped: ${resolved.message}`);
       continue;
     }
-    const proposalRecord: ProvisionalCandidateProposal =
-      proposal.action === "upsert"
-        ? {
-            action: "upsert",
-            scope: proposal.scope,
-            ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
-            category: proposal.category,
-            name: proposal.name,
-            description: proposal.description,
-            content: proposal.content,
-            ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
-          }
-        : {
-            action: "delete",
-            scope: proposal.scope,
-            ...(proposal.domain === undefined ? {} : { domain: proposal.domain }),
-            name: proposal.name,
-            description,
-            ...(proposal.reason === undefined ? {} : { reason: proposal.reason }),
-          };
     let saved: ProvisionalCandidate;
     try {
       await beforeWrite();
@@ -277,7 +315,7 @@ export async function admitDreamProposals(
       notes.push(`${label} refused-collision: ${description} matches refused ${saved.id}`);
       continue;
     }
-    pendingWrites.add({
+    const pendingWrite: DreamAdmissionPendingWrite = {
       id: saved.id,
       createdAt: saved.createdAt,
       scope: proposal.scope,
@@ -290,11 +328,31 @@ export async function admitDreamProposals(
       proposalOnly: true,
       execute: () => executeCandidate(saved.id),
       onReject: (rejection) => rejectCandidate(saved.id, rejection),
-    });
+    };
+    if (refreshId !== undefined) {
+      if (pendingWrites.replace !== undefined) pendingWrites.replace(pendingWrite);
+      else pendingWrites.add(pendingWrite);
+      refreshed += 1;
+      seenProposals.set(signature, { proposal: proposalRecord, id: saved.id });
+      notes.push(`${label} refreshed pending candidate ${saved.id}: ${description}`);
+      continue;
+    }
+    pendingWrites.add(pendingWrite);
     queued += 1;
     savedIds.push(saved.id);
+    seenProposals.set(signature, { proposal: proposalRecord, id: saved.id });
     notes.push(`${label} queued as ${saved.id}: ${description}`);
   }
 
-  return { queued, duplicates, refusedCollision, quarantined, skipped, notes, warnings, savedIds };
+  return {
+    queued,
+    duplicates,
+    refusedCollision,
+    quarantined,
+    skipped,
+    refreshed,
+    notes,
+    warnings,
+    savedIds,
+  };
 }

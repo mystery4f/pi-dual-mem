@@ -78,6 +78,11 @@ export class PendingWrites {
     return pending;
   }
 
+  /** Overwrite one queued write in place so a refreshed candidate keeps its id and metadata. */
+  replace(pending: PendingWrite): void {
+    this.pending.set(pending.id, pending);
+  }
+
   has(id: string): boolean {
     return this.pending.has(id);
   }
