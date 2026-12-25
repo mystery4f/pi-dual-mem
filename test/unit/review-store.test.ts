@@ -8,7 +8,7 @@
 import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BundleOperation } from "../../src/bundle-store.js";
 import { PendingQueue } from "../../src/pending-queue.js";
 import { encodeProjectKey } from "../../src/project-key.js";
@@ -887,5 +887,123 @@ describe("ReviewStore", () => {
       "legacy-bundle": 0,
       "legacy-provisional": 0,
     });
+  });
+  it("keeps the decision durable when removing the pending file fails", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    await store.savePending(PROJECT_KEY, makeItem());
+    const spy = vi
+      .spyOn(
+        store as unknown as {
+          removeItemFile: (projectKey: string, id: string) => Promise<void>;
+        },
+        "removeItemFile",
+      )
+      .mockRejectedValueOnce(new Error("disk busy"));
+
+    const decided = await store.recordDecision(PROJECT_KEY, "rev-1", {
+      outcome: "rejected",
+      at: "2026-12-17T01:00:00.000Z",
+      by: "user",
+    });
+    expect(decided.ok).toBe(true);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await readFile(join(store.historyDir(PROJECT_KEY), "rev-1.json"), "utf8")).toContain(
+      '"outcome": "rejected"',
+    );
+    // The stale pending copy stayed behind but is hidden and then healed on the next locked read.
+    expect(await readdir(store.pendingDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    const queue = await new PendingQueue({ dataDir, readLegacySources: false }).read(PROJECT_KEY);
+    expect(queue.items).toEqual([]);
+    expect(queue.summary.invalidFiles).toBe(0);
+    const readOnly = await store.listDetailed(PROJECT_KEY, { readOnly: true });
+    expect(readOnly.pending).toEqual([]);
+    expect(readOnly.history.map((item) => item.id)).toEqual(["rev-1"]);
+    expect(await readdir(store.pendingDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    const healed = await store.listDetailed(PROJECT_KEY);
+    expect(healed.pending).toEqual([]);
+    expect(await readdir(store.pendingDir(PROJECT_KEY))).toEqual([]);
+    const again = await store.recordDecision(PROJECT_KEY, "rev-1", {
+      outcome: "rejected",
+      at: "2026-12-17T02:00:00.000Z",
+      by: "user",
+    });
+    expect(again.ok).toBe(false);
+    expect(again.ok ? "" : again.code).toBe("E_STALE");
+  });
+
+  it("writes the applied record to history before dropping the pending file", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    await store.savePending(PROJECT_KEY, makeItem());
+    const spy = vi
+      .spyOn(
+        store as unknown as {
+          removeItemFile: (projectKey: string, id: string) => Promise<void>;
+        },
+        "removeItemFile",
+      )
+      .mockRejectedValueOnce(new Error("disk busy"));
+
+    await store.finalizeApplied(PROJECT_KEY, "rev-1", "2026-12-17T03:00:00.000Z");
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(await readFile(join(store.historyDir(PROJECT_KEY), "rev-1.json"), "utf8")).toContain(
+      '"status": "applied"',
+    );
+    expect(await readdir(store.pendingDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    expect(await store.listPending(PROJECT_KEY)).toEqual([]);
+    expect(await readdir(store.pendingDir(PROJECT_KEY))).toEqual([]);
+    const history = await store.listHistory(PROJECT_KEY);
+    expect(history.map((item) => [item.id, item.status])).toEqual([["rev-1", "applied"]]);
+  });
+
+  it("treats a pending copy as stale when history already holds the decision", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    await store.savePending(PROJECT_KEY, makeItem());
+    const decided = await store.recordDecision(PROJECT_KEY, "rev-1", {
+      outcome: "rejected",
+      at: "2026-12-17T01:00:00.000Z",
+      by: "user",
+    });
+    expect(decided.ok).toBe(true);
+    await writeFile(
+      join(store.pendingDir(PROJECT_KEY), "rev-1.json"),
+      JSON.stringify(makeItem()),
+      "utf8",
+    );
+    const queue = await new PendingQueue({ dataDir, readLegacySources: false }).read(PROJECT_KEY);
+    expect(queue.items).toEqual([]);
+    expect(queue.summary.invalidFiles).toBe(0);
+    const readOnly = await store.listDetailed(PROJECT_KEY, { readOnly: true });
+    expect(readOnly.pending).toEqual([]);
+    expect(readOnly.history.map((item) => item.id)).toEqual(["rev-1"]);
+    expect(await store.get(PROJECT_KEY, "rev-1")).toMatchObject({
+      id: "rev-1",
+      status: "rejected",
+    });
+    expect((await store.lookup(PROJECT_KEY, "rev-1"))?.status).toBe("rejected");
+    expect(await store.listCandidates(PROJECT_KEY)).toEqual([]);
+    expect((await store.listProposalBundles(PROJECT_KEY)).map((bundle) => bundle.id)).toEqual([
+      "rev-1",
+    ]);
+  });
+
+  it("treats a decided pending copy as stale regardless of the stored status", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    await store.savePending(PROJECT_KEY, makeItem());
+    const decided = await store.recordDecision(PROJECT_KEY, "rev-1", {
+      outcome: "rejected",
+      at: "2026-12-17T01:00:00.000Z",
+      by: "user",
+    });
+    expect(decided.ok).toBe(true);
+    const decidedItem = await readFile(join(store.historyDir(PROJECT_KEY), "rev-1.json"), "utf8");
+    // Simulate an old crash window that left a decided copy in the pending directory.
+    await writeFile(join(store.pendingDir(PROJECT_KEY), "rev-1.json"), decidedItem, "utf8");
+    const queue = await new PendingQueue({ dataDir, readLegacySources: false }).read(PROJECT_KEY);
+    expect(queue.items).toEqual([]);
+    expect(queue.summary.invalidFiles).toBe(0);
   });
 });
