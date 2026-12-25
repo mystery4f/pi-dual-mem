@@ -5,7 +5,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { BundleOperationInput } from "../bundle-store.js";
-import type { DreamRunInput } from "../dream-validation.js";
+import { type DreamRunInput, normalizeDreamDomain } from "../dream-validation.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import { isErrorBox, optionalReasonArg, requireRawArg, requireTrimmedArg } from "./tool-support.js";
 
@@ -25,23 +25,24 @@ export function readEntryScope(
     return { error: `${scopeKey} must be "global", "domain", or "profile".` };
   }
   const scope: "global" | "domain" | "profile" = rawScope;
-  const rawDomain = args[domainKey];
-  if (rawDomain !== undefined && rawDomain !== null && typeof rawDomain !== "string") {
+  const rawDomainArg = args[domainKey];
+  if (rawDomainArg !== undefined && rawDomainArg !== null && typeof rawDomainArg !== "string") {
     return { error: `${domainKey} must be a string when present.` };
   }
-  const trimmedDomain = typeof rawDomain === "string" ? rawDomain.trim() : "";
+  const trimmedDomain = typeof rawDomainArg === "string" ? rawDomainArg.trim() : "";
   if ((scope === "global" || scope === "profile") && trimmedDomain !== "") {
     return { error: `${scopeKey} "${scope}" must not set ${domainKey}.` };
   }
-  if (scope === "domain" && (trimmedDomain === "global" || trimmedDomain === "profile")) {
+  const rawDomain = normalizeDreamDomain(rawDomainArg);
+  if (typeof rawDomain === "object" && rawDomain !== null) {
+    return { error: `${domainKey} ${rawDomain.error}.` };
+  }
+  const domain = rawDomain;
+  if (scope === "domain" && (domain === "global" || domain === "profile")) {
     return {
-      error: `${domainKey} "${trimmedDomain}" is reserved for a built-in library and cannot be targeted here.`,
+      error: `${domainKey} "${domain}" is reserved for a built-in library and cannot be targeted here.`,
     };
   }
-  const domain =
-    scope === "domain" && trimmedDomain !== "" && trimmedDomain !== "self"
-      ? trimmedDomain
-      : undefined;
   return {
     scope,
     ...(domain === undefined ? {} : { domain }),

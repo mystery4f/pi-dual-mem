@@ -308,6 +308,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   if (finishedResult !== undefined) {
     return {
       report: finishedResult.report,
+      // Legacy JSON proposals are @test-only; production runs stage proposal bundles via tools.
       proposals: [],
       proposalBundles: finishedResult.proposalBundles,
       ...(finishedResult.workModeComplaints === undefined

@@ -1,6 +1,8 @@
 /**
  * Dream model-output validation: strict candidate parsing, executor result
- * validation, context-window checks and the executor error type.
+ * validation, context-window checks and the executor error type. The legacy
+ * JSON candidate parser (`validateDreamOutput` / `validateDreamResult`) is
+ * @test-only; production runs stage proposal bundles through the dream tools.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -16,14 +18,11 @@ import {
   type DreamDomainSnapshot,
   type DreamLibrarySnapshot,
   type DreamSteerOutcome,
+  resolveDreamContentLimits,
 } from "./dream-prompt.js";
-import {
-  DEFAULT_DESCRIPTION_LIMIT,
-  DEFAULT_ENTRY_BODY_LIMIT,
-  ENTRY_NAME_LIMIT,
-  PROFILE_DOCUMENT_CHAR_LIMIT,
-} from "./entry-file.js";
+import { ENTRY_NAME_LIMIT, PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
 import { errorMessage } from "./errors.js";
+import { profileDocumentUpsertError } from "./library-descriptions.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 import type { QuarantineRecord } from "./quarantine.js";
@@ -117,11 +116,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function normalizeOptionalDomain(value: unknown): string | null | { error: string } {
-  if (value === undefined || value === null) return null;
+/** Shared scope-domain normalization for legacy JSON validation and dream proposal tools. */
+export function normalizeDreamDomain(value: unknown): string | undefined | { error: string } {
+  if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") return { error: "domain must be a string when present" };
   const domain = value.trim();
-  if (domain === "") return { error: "domain must be non-empty when present" };
+  if (domain === "" || domain === "self") return undefined;
   return domain;
 }
 
@@ -169,6 +169,7 @@ function resolveProposalLocation(
   return domain;
 }
 
+/** @test-only Legacy JSON candidate parser kept for unit and scripted-executor tests. */
 export function validateDreamOutput(
   raw: string,
   options: DreamValidationOptions,
@@ -214,14 +215,7 @@ export function validateDreamOutput(
       error: `candidates must contain at most ${DREAM_MAX_CANDIDATES} items`,
     };
   }
-  const descriptionLimit = Math.min(
-    options.descriptionLimit ?? DEFAULT_DESCRIPTION_LIMIT,
-    DEFAULT_DESCRIPTION_LIMIT,
-  );
-  const bodyLimit = Math.min(
-    options.bodyLimit ?? DEFAULT_ENTRY_BODY_LIMIT,
-    DEFAULT_ENTRY_BODY_LIMIT,
-  );
+  const { descriptionLimit, bodyLimit } = resolveDreamContentLimits(options);
   const proposals: DreamProposal[] = [];
   for (const [index, candidate] of candidates.entries()) {
     const label = `candidate ${index + 1}`;
@@ -255,11 +249,11 @@ export function validateDreamOutput(
       return { ok: false, error: `${label} scope must be "global", "domain", or "profile"` };
     }
     const scope = candidate.scope;
-    const rawDomain = normalizeOptionalDomain(candidate.domain);
+    const rawDomain = normalizeDreamDomain(candidate.domain);
     if (typeof rawDomain === "object" && rawDomain !== null) {
       return { ok: false, error: `${label} ${rawDomain.error}` };
     }
-    const domain = rawDomain === null ? undefined : rawDomain;
+    const domain = rawDomain;
     const location = resolveProposalLocation(scope, domain, options, label);
     if (typeof location === "object") return { ok: false, error: location.error };
     const reason = optionalReason(candidate.reason, label);
@@ -287,6 +281,16 @@ export function validateDreamOutput(
         ...(reason === undefined ? {} : { reason }),
       });
       continue;
+    }
+    if (scope === "profile") {
+      const profile = options.libraries.find((library) => library.location === "profile");
+      const profileError = profileDocumentUpsertError(
+        name,
+        profile?.entries.map((entry) => entry.name) ?? [],
+      );
+      if (profileError !== undefined) {
+        return { ok: false, error: `${label} profile upsert refused: ${profileError}.` };
+      }
     }
     if (typeof candidate.category !== "string" || !isMemoryCategory(candidate.category)) {
       return {
@@ -363,7 +367,7 @@ export function assertDreamPromptFitsContext(
   );
 }
 
-/** Validate raw model output with the shared strict parser and throw validation-stage errors. */
+/** @test-only Validate raw legacy JSON model output and throw validation-stage errors. */
 export function validateDreamResult(
   raw: string,
   input: DreamRunInput,

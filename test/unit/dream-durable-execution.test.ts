@@ -387,4 +387,43 @@ describe("durable dream turn execution", () => {
     ]);
     expect(progress[3]).toMatchObject({ outcome: "failed", attempt: 3, attempts: 3 });
   });
+
+  it("returns finished proposal bundles for the report notice", async () => {
+    const pendingBundle = {
+      version: 1 as const,
+      id: "pending-bundle-1",
+      projectKey: "project",
+      summary: "Update preference",
+      operations: [
+        {
+          action: "upsert" as const,
+          scope: "global" as const,
+          category: "preference" as const,
+          name: "prefers concise replies",
+          content: "Prefers concise replies.",
+          baseline: "test-baseline",
+        },
+      ],
+      status: "pending" as const,
+      source: "dream" as const,
+      createdAt: "2026-12-18T00:00:00.000Z",
+      updatedAt: "2026-12-18T00:00:00.000Z",
+    };
+    const port = new FakeConversationPort({
+      wait: async (submission) => ({ status: "done", answer: submission.id + 100 }),
+    });
+    const progress: DreamProgress[] = [];
+    const result = await runDreamTurn(
+      input,
+      port,
+      baseHooks(progress, {
+        getFinishedDreamResult: () => ({ report: "done", proposalBundles: [pendingBundle] }),
+      }),
+    );
+    expect(result).toEqual({
+      report: "done",
+      proposals: [],
+      proposalBundles: [pendingBundle],
+    });
+  });
 });

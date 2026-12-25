@@ -50,6 +50,7 @@ import {
 } from "./entry-store.js";
 import { errorCode, errorText } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
+import { profileDocumentUpsertError } from "./library-descriptions.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   describeMemoryAdmissionViolation,
@@ -381,6 +382,7 @@ async function simulateBundle(
   }
   const moveSourceEntries = new Map<string, EntryRecord>();
   const sourceStoreSnapshots = new Map<string, Map<string, EntryRecord>>();
+  const initialStoreEntries = new Map<string, readonly string[]>();
   for (const operation of operations) {
     if (operation.action !== "delete") continue;
     const name = normalizeBundleEntryName(operation.name);
@@ -476,6 +478,10 @@ async function simulateBundle(
     if (simulated === undefined) {
       simulated = await store.beginDryRun();
       dryRuns.set(store.dir, simulated);
+      initialStoreEntries.set(
+        store.dir,
+        simulated.read().entries.map((entry) => entry.name),
+      );
     }
 
     if (operation.action === "upsert") {
@@ -496,6 +502,15 @@ async function simulateBundle(
         return failure(planned.code, `Operation ${label}: ${planned.message}`);
       }
       const plan = planned.value;
+      if (location === "profile") {
+        const profileError = profileDocumentUpsertError(
+          operation.name,
+          initialStoreEntries.get(store.dir) ?? [],
+        );
+        if (profileError !== undefined) {
+          return failure("E_INVALID", `Operation ${label}: ${profileError}. Nothing was applied.`);
+        }
+      }
       const normalizedName = normalizeBundleEntryName(operation.name);
       const sourceLocations = moveSourceLocations.get(normalizedName);
       let pureMove = false;
@@ -719,27 +734,41 @@ function assertSafeSnapshot(snapshot: BundleSnapshot): void {
   }
 }
 
-async function restoreSnapshots(snapshots: readonly BundleSnapshot[]): Promise<void> {
-  for (const snapshot of snapshots) {
-    assertSafeSnapshot(snapshot);
-    if (snapshot.kind === "file") {
-      if (snapshot.existed) {
-        await mkdir(dirname(snapshot.path), { recursive: true });
-        await atomicWrite(snapshot.path, snapshot.content ?? "");
-      } else {
-        await rm(snapshot.path, { force: true });
-      }
-      continue;
+async function restoreSnapshot(snapshot: BundleSnapshot): Promise<void> {
+  assertSafeSnapshot(snapshot);
+  if (snapshot.kind === "file") {
+    if (snapshot.existed) {
+      await mkdir(dirname(snapshot.path), { recursive: true });
+      await atomicWrite(snapshot.path, snapshot.content ?? "");
+    } else {
+      await rm(snapshot.path, { force: true });
     }
-    await rm(snapshot.path, { recursive: true, force: true });
-    if (snapshot.existed === false) continue;
-    await mkdir(snapshot.path, { recursive: true });
-    for (const file of snapshot.files) {
-      const target = join(snapshot.path, file.path);
-      await mkdir(dirname(target), { recursive: true });
-      await atomicWrite(target, file.content);
-    }
+    return;
   }
+  await rm(snapshot.path, { recursive: true, force: true });
+  if (snapshot.existed === false) return;
+  await mkdir(snapshot.path, { recursive: true });
+  for (const file of snapshot.files) {
+    const target = join(snapshot.path, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await atomicWrite(target, file.content);
+  }
+}
+
+async function rollbackJournal(store: ReviewStore, journal: BundleJournal): Promise<void> {
+  let progress: BundleJournal =
+    journal.state === "rolling-back"
+      ? { ...journal, restoredSnapshots: journal.restoredSnapshots ?? 0 }
+      : { ...journal, state: "rolling-back", restoredSnapshots: 0 };
+  if (journal.state !== "rolling-back") await store.writeJournal(progress);
+  for (let index = progress.restoredSnapshots ?? 0; index < progress.snapshots.length; index += 1) {
+    const snapshot = progress.snapshots[index];
+    if (snapshot === undefined) continue;
+    await restoreSnapshot(snapshot);
+    progress = { ...progress, restoredSnapshots: index + 1 };
+    await store.writeJournal(progress);
+  }
+  await store.writeJournal({ ...progress, state: "rolled-back" });
 }
 
 async function withResourceLocks<T>(
@@ -803,11 +832,9 @@ async function recoverUnlocked(
       );
     }
     try {
-      if (journal.state === "prepared") {
-        const rolledBackJournal: BundleJournal = { ...journal, state: "rolled-back" };
+      if (journal.state === "prepared" || journal.state === "rolling-back") {
         await withResourceLocks(recoveryLockPaths(journal.snapshots), async () => {
-          await restoreSnapshots(journal.snapshots);
-          await store.writeJournal(rolledBackJournal);
+          await rollbackJournal(store, journal);
           await store.removeJournal(journal.projectKey, journal.transactionId, journal.bundleId);
         });
         actions.push({
@@ -1069,9 +1096,7 @@ async function applyBundle(
     const mapped = failWithOperation(currentIndex, currentOperation, error);
     if (journalPath === undefined) return mapped;
     try {
-      await restoreSnapshots(snapshots);
-      const rolledBackJournal: BundleJournal = { ...preparedJournal, state: "rolled-back" };
-      await store.writeJournal(rolledBackJournal);
+      await rollbackJournal(store, preparedJournal);
       await store.removeJournal(options.projectKey, transactionId, bundle.id);
       journalPath = undefined;
       return failure(
@@ -1081,7 +1106,7 @@ async function applyBundle(
     } catch (rollbackError) {
       return failure(
         "E_MEMORY_UNAVAILABLE",
-        `The bundle failed (${mapped.message}) and rollback also failed (${errorText(rollbackError)}). The journal at ${journalPath} records the rollback state; run recovery before retrying.`,
+        `The bundle failed (${mapped.message}) and rollback also failed (${errorText(rollbackError)}). The journal at ${journalPath} was kept; run recovery before retrying.`,
       );
     }
   }
