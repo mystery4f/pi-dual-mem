@@ -1,6 +1,6 @@
 {
   "version": "1.0",
-  "last_updated": "2026-12-24T16:53:30.018Z",
+  "last_updated": "2026-12-25T15:19:40.494Z",
   "pages": {
     "sources/adr-extend-existing-decision-for-small-config-extension": {
       "type": "source",
@@ -1443,6 +1443,24 @@
       "source_context": "修 pending 面板满屏「Unreadable review item file(s)」红字",
       "created": "2026-12-24",
       "updated": "2026-12-24"
+    },
+    "sources/obs-2026-12-25-pi-dual-mem-dream-三批改造已推送-main-bc9ad4c": {
+      "type": "source",
+      "title": "Observation: pi-dual-mem dream 三批改造已推送 main（bc9ad4c）",
+      "tags": [
+        "pi-dual-mem",
+        "dream",
+        "refactor",
+        "review-gate",
+        "worktree"
+      ],
+      "status": "observation",
+      "slug": "obs-2026-12-25-pi-dual-mem-dream-三批改造已推送-main-bc9ad4c",
+      "relevance": "medium",
+      "observed_at": "2026-12-25T15:19:40.470Z",
+      "source_context": "dream 逻辑三批改造收尾",
+      "created": "2026-12-25",
+      "updated": "2026-12-25"
     },
     "sources/old-memory-plugins-background-not-daemon": {
       "type": "source",

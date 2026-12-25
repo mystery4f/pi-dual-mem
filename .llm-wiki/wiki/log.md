@@ -1,5 +1,9 @@
 # Wiki Update Log
 
+## 2026-12-25
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-25-pi-dual-mem-dream-三批改造已推送-main-bc9ad4c","title":"pi-dual-mem dream 三批改造已推送 main（bc9ad4c）"}
+
 ## 2026-12-24
 
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-24-pi-dual-mem-架构治理第三轮十项全部合并","title":"pi-dual-mem 架构治理第三轮十项全部合并"}
