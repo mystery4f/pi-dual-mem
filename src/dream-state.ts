@@ -424,7 +424,7 @@ function mergeDomains(
   return merged.length === 0 ? undefined : merged;
 }
 
-/** Merge two queued manual requests; the incoming request wins conflicting fields. */
+/** Merge two queued manual requests; the newer requestedAt wins conflicting fields. */
 export function mergeManualRequest(
   current: DreamManualRequest | undefined,
   incoming: DreamManualRequest,
@@ -432,19 +432,19 @@ export function mergeManualRequest(
   if (current === undefined) return incoming;
   const currentTime = Date.parse(current.requestedAt);
   const incomingTime = Date.parse(incoming.requestedAt);
-  const requestedAt =
-    Number.isFinite(incomingTime) && (!Number.isFinite(currentTime) || incomingTime < currentTime)
-      ? incoming.requestedAt
-      : current.requestedAt;
-  const domains = mergeDomains(current.domains, incoming.domains);
-  const previousError = incoming.previousError ?? current.previousError;
-  const request = incoming.request ?? current.request;
+  const incomingIsNewer =
+    Number.isFinite(incomingTime) && (!Number.isFinite(currentTime) || incomingTime >= currentTime);
+  const winner = incomingIsNewer ? incoming : current;
+  const loser = incomingIsNewer ? current : incoming;
+  const domains = mergeDomains(loser.domains, winner.domains);
+  const previousError = winner.previousError ?? loser.previousError;
+  const request = winner.request ?? loser.request;
   return {
     version: DREAM_MANUAL_REQUEST_VERSION,
     projectKey: current.projectKey,
-    requestId: current.requestId,
-    requestedAt,
-    sessionId: incoming.sessionId,
+    requestId: winner.requestId,
+    requestedAt: winner.requestedAt,
+    sessionId: winner.sessionId,
     ...(domains === undefined ? {} : { domains }),
     ...(previousError === undefined ? {} : { previousError }),
     ...(request === undefined ? {} : { request }),

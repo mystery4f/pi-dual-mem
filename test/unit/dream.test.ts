@@ -201,11 +201,11 @@ describe("dream instructions and run prompt", () => {
     expect(prompt).not.toContain(instructions);
   });
 
-  it("states configured character limits in the instructions", () => {
-    const instructions = buildDreamInstructions({ descriptionLimit: 321, bodyLimit: 5432 });
-    expect(instructions).toContain("description non-empty and <=321 characters");
-    expect(instructions).toContain("content non-empty and <=5432 characters");
-    expect(instructions).toContain("profile document body is <=2000 characters");
+  it("clamps configured character limits to the defaults in the instructions", () => {
+    const high = buildDreamInstructions({ descriptionLimit: 321, bodyLimit: 5432 });
+    expect(high).toContain("description non-empty and <=200 characters");
+    expect(high).toContain("content non-empty and <=4000 characters");
+    expect(high).toContain("profile document body is <=2000 characters");
 
     const lowered = buildDreamInstructions({ descriptionLimit: 120, bodyLimit: 1500 });
     expect(lowered).toContain("description non-empty and <=120 characters");
@@ -505,7 +505,7 @@ describe("dream output validation", () => {
     expect(global.ok).toBe(true);
   });
 
-  it("honors configured limits and enforces the single profile document name", () => {
+  it("clamps configured limits and enforces the single profile document name", () => {
     const high = validateDreamOutput(
       JSON.stringify({
         report: "r",
@@ -522,7 +522,8 @@ describe("dream output validation", () => {
       }),
       { ...validationOptions, descriptionLimit: 300, bodyLimit: 5000 },
     );
-    expect(high.ok).toBe(true);
+    expect(high.ok).toBe(false);
+    if (!high.ok) expect(high.error).toContain("<=200 characters");
 
     const low = validateDreamOutput(
       JSON.stringify({

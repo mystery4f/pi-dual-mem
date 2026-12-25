@@ -14,6 +14,7 @@ import type {
   ProposalBundle,
 } from "../../src/bundle-store.js";
 import {
+  applyBundleImmediately,
   type BundleTransactionOptions,
   confirmBundle,
   createBundleProposal,
@@ -691,6 +692,32 @@ describe("bundle transactions", () => {
         expect(rejected.message).toContain("was refused, but recording its review decision failed");
         expect(rejected.message).toContain("decision store down");
       }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("returns success when an applied profile bundle cannot record its decision", async () => {
+    const env = await setup();
+    const spy = vi.spyOn(ReviewStore.prototype, "recordDecision").mockResolvedValue({
+      ok: false,
+      code: "E_MEMORY_UNAVAILABLE",
+      message: "decision store down",
+    });
+    try {
+      const result = await applyBundleImmediately(env.options, {
+        summary: "Immediate profile update",
+        operations: [
+          {
+            action: "upsert",
+            scope: "profile",
+            category: "preference",
+            name: "user-persona",
+            content: "body",
+          },
+        ],
+      });
+      expect(result.ok).toBe(true);
     } finally {
       spy.mockRestore();
     }

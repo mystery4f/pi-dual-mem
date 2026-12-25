@@ -639,8 +639,11 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       ...(effectivePreviousError === undefined ? {} : { previousError: effectivePreviousError }),
       ...(effectiveRequest === undefined ? {} : { request: effectiveRequest }),
     });
+    let claimedManual: DreamManualRequest | undefined;
     if (started.started) {
-      await deps.manualRequestStore.take(captureProject.projectKey).catch(() => undefined);
+      claimedManual = await deps.manualRequestStore
+        .take(captureProject.projectKey)
+        .catch(() => undefined);
     }
     if (!started.started) {
       await deps.manualRequestStore
@@ -664,9 +667,10 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     let overlapped = false;
     deps.trackBackground(
       started.promise
-        .then((result) => {
+        .then(async (result) => {
           if (result.overlap === true) {
             overlapped = true;
+            await restoreTriggerClaims(claimedManual, undefined);
             if (result.overlapReason === "lock") {
               scheduleOverlapRetry(ctx, captureProject.projectKey);
             }
