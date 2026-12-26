@@ -29,6 +29,11 @@ The five canonical triage roles use their default label strings (`needs-triage`,
 
 Single-context: one `GLOSSARY.md` plus `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+
+- Write an ADR for any change that makes a decision a future reader would otherwise have to reconstruct: a new module, file format or protocol, a change to write order, recovery behaviour or admission policy, or a choice between competing options.
+- Put the ADR in `docs/adr/` with the next free four-digit number (`NNNN-short-title.md`) and the four sections: Background, Decision, Rejected options, Consequences. Do not rewrite earlier ADRs; supersede them by naming them in the new one.
+- A bug fix that merely restores the behaviour an existing ADR already describes does not need a new ADR; cite that ADR in the issue or handoff instead.
+- Record the ADR path in the issue or handoff so the reviewer can check the decision against the acceptance criteria.
 ### Review gate
 
 A non-trivial change needs an independent review before it is pushed or its issue is closed. The implementer cannot self-approve.
