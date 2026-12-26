@@ -10,7 +10,7 @@ Install the package with Pi's package manager:
 pi install git:github.com/mystery4f/pi-dual-mem
 ```
 
-With an npm registry that publishes the package, `pi install npm:pi-dual-mem` works the same way. The package ships one runtime dependency, `@earendil-works/pi-durable` `1.10.0`, used by the optional dream runtime; Pi's installer fetches it with the package.
+With an npm registry that publishes the package, `pi install npm:pi-dual-mem` works the same way. The package ships one runtime dependency, `@earendil-works/pi-durable` `1.10.0`, used by the dream runtime; Pi's installer fetches it with the package.
 
 After installing, start a fresh Pi session and check the wiring:
 

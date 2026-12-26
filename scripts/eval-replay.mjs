@@ -842,7 +842,7 @@ async function runTask({
       retrievalHits: [],
     };
   } finally {
-    await rm(runRoot, { recursive: true, force: true });
+    await rm(runRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
@@ -1137,7 +1137,7 @@ async function main() {
     );
     if (errors.length > 0) process.exit(1);
   } finally {
-    await rm(tempRoot, { recursive: true, force: true });
+    await rm(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 
