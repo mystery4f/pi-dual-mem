@@ -101,7 +101,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 | [`docs/tools-v1.md`](docs/tools-v1.md) | 中文 | `dual_mem_*` 工具契约、写入行为、卡片和条目格式。 |
 | [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md) | 中文 | 插件读取或写入的每个文件和目录；英文版 [`docs/persistence-architecture.md`](docs/persistence-architecture.md)。 |
 | [`GLOSSARY.md`](GLOSSARY.md) | 中文 | 设计文档使用的领域术语。 |
-| [`docs/adr/`](docs/adr/) | English | 架构决策记录，ADR-0001 至 ADR-0101。 |
+| [`docs/adr/`](docs/adr/) | English | 架构决策记录，ADR-0001 至 ADR-0104。 |
 | [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | 中文 | 多 remote 与多仓库项目的项目身份（ADR-0021）。 |
 | [`docs/eval-curation.md`](docs/eval-curation.md) | 中文 | 确定性整理评估、holdout 和回放夹具。 |
 | [`docs/eval-replay.zh-CN.md`](docs/eval-replay.zh-CN.md) | 中文 | 记忆回放评估、冻结快照、任务夹具和报告隔离。 |

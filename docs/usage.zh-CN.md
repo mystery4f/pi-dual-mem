@@ -10,7 +10,7 @@
 pi install git:github.com/mystery4f/pi-dual-mem
 ```
 
-npm registry 上有这个包时，`pi install npm:pi-dual-mem` 等价。包带一个运行时依赖 `@earendil-works/pi-durable` `1.10.0`，只给可选的 dream 运行时用，Pi 的安装器会随包一起装。
+npm registry 上有这个包时，`pi install npm:pi-dual-mem` 等价。包带一个运行时依赖 `@earendil-works/pi-durable` `1.10.0`，给 dream 运行时用，Pi 的安装器会随包一起装。
 
 装好之后开一个新的 Pi 会话，检查一下接线：
 
