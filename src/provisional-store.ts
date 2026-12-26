@@ -8,8 +8,8 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { normalizeEntryNameKey } from "./entry-name.js";
 import { encodeProjectKey } from "./project-key.js";
 
@@ -110,6 +110,27 @@ export function legacyProvisionalArchiveDir(dataDir: string, projectKey: string)
   return join(legacyProvisionalDir(dataDir, projectKey), "archive");
 }
 
+/**
+ * Whether a readdir ENOENT means the directory is genuinely absent. Windows
+ * reports ENOENT when an ancestor is a regular file, where Linux reports
+ * ENOTDIR; walking up the existing ancestors tells the two apart so both
+ * platforms treat a broken layout as unreadable instead of empty.
+ */
+async function isMissingDirectory(dir: string): Promise<boolean> {
+  let current = dir;
+  for (;;) {
+    try {
+      const info = await stat(current);
+      return info.isDirectory();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
+    }
+    const parent = dirname(current);
+    if (parent === current) return true;
+    current = parent;
+  }
+}
+
 function sortCandidates(candidates: readonly ProvisionalCandidate[]): ProvisionalCandidate[] {
   return [...candidates].sort(
     (left, right) =>
@@ -131,7 +152,10 @@ export async function readLegacyProvisionalActive(
   try {
     names = await readdir(dir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, candidates: [] };
+    const code = (error as NodeJS.ErrnoException).code;
+    if ((code === "ENOENT" || code === "ENOTDIR") && (await isMissingDirectory(dir))) {
+      return { ok: true, candidates: [] };
+    }
     return { ok: false };
   }
   const candidates: ProvisionalCandidate[] = [];
@@ -167,7 +191,8 @@ export async function listLegacyProvisionalDetailed(
   try {
     names = await readdir(dir);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+    const code = (error as NodeJS.ErrnoException).code;
+    if ((code === "ENOENT" || code === "ENOTDIR") && (await isMissingDirectory(dir))) {
       return { candidates: [], invalid: [] };
     }
     return {
