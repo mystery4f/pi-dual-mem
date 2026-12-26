@@ -19,7 +19,7 @@ After installing, start a fresh Pi session and check the wiring:
 /dual-mem doctor
 ```
 
-`status` prints the resolved data directory, the config paths, every active library with entry counts and character buffers, and the pending summary. `doctor` is a read-only health check and suggests the next command for each problem it finds. The extension's own checks and tests are documented in the repository README.
+`status` prints the resolved data directory, the config paths, every active library with entry counts and character buffers, and the pending summary with the oldest pending age when it is older than a day. `doctor` is a read-only health check and suggests the next command for each problem it finds. The extension's own checks and tests are documented in the repository README.
 
 Changes to configuration or prompt text take effect in a new session; `/reload` reloads extensions without injecting anything into the session.
 
@@ -142,7 +142,7 @@ Pending proposals are reviewed in the workbench:
 /dual-mem pending
 ```
 
-One card is shown per transactional bundle (a set of operations grouped by the dream agent, for example delete plus upsert) or per legacy single operation. Decisions are persisted with an optional rejection reason. Type `/dual-mem` without a valid subcommand to print the one-line usage.
+One card is shown per transactional bundle (a set of operations grouped by the dream agent, for example delete plus upsert) or per legacy single operation. Decisions are persisted with an optional rejection reason. Pending items older than `pending.expireDays` days (default 7) read as withdrawn by the system with reason `expired`; the transition is derived on read, writes nothing, leaves decided history untouched and produces no rejection feedback. The panel title and status bar show the oldest pending age. `y` confirms and `r` rejects the focused item; `c` confirms, `x` rejects and `w` withdraws marked cards (withdrawing a dream proposal records `withdrawn`, not a rejection). Type `/dual-mem` without a valid subcommand to print the one-line usage.
 
 The agent can never apply a pending proposal directly; only the user's decision in the panel applies it. A pending proposal is not memory and is never followed as an instruction.
 
@@ -212,6 +212,7 @@ The user config may carry `"$schema": "https://raw.githubusercontent.com/mystery
 | `domains.active` | `[]` | Domains to activate in this project (project config). |
 | `curate.heuristics` | `true` | Deterministic pre-checks before a write or at dream time. |
 | `curate.maxPending` | `5` | Max pending proposals kept from heuristic curation. |
+| `pending.expireDays` | `7` | Days a pending item stays live before it reads as withdrawn by the system (no write and no rejection feedback). |
 | `capture.*` | all `false`, window `120` | T0 capture switches. |
 | `dream.model` | `null` | Model used by dream rounds; without it dream commands are disabled. |
 | `dream.nightly.enabled` | `false` | Nightly dream schedule; default at `03:00`, `budget` limits model calls per night. |
