@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -114,6 +114,22 @@ describe("dream scan cancellation", () => {
     roots.push(root);
     const dataDir = join(root, "data");
     const captureStore = new CaptureStore(dataDir);
+    await mkdir(captureStore.recordsDir("post-model-project"), { recursive: true });
+    await writeFile(
+      join(captureStore.recordsDir("post-model-project"), "rec-1.json"),
+      JSON.stringify({
+        v: 1,
+        id: "rec-1",
+        projectKey: "post-model-project",
+        root,
+        cwd: root,
+        sessionId: "post-model-session",
+        createdAt: "2026-12-20T00:00:00.000Z",
+        kind: "user",
+        text: "capture for post-model abort",
+      }),
+      "utf8",
+    );
     const controller = new AbortController();
     const progress: DreamProgress[] = [];
     const ctx = {

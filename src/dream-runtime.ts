@@ -32,6 +32,7 @@ export interface DreamLockedResult {
   reportPath?: string;
   fingerprint?: string;
   error?: string;
+  skipReason?: string;
   overlap?: boolean;
   overlapReason?: "running" | "lease" | "lock";
   cancelled?: boolean;
@@ -210,6 +211,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         quarantine: deps.quarantine,
         usage: deps.usage,
         modelLabel: `${model.provider}/${model.id}`,
+        now: deps.now,
         ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
         ...(input.request === undefined ? {} : { request: input.request }),
         ...(lastDreamState?.last === undefined ? {} : { lastDream: lastDreamState.last }),
@@ -341,6 +343,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
           ...(report.reportPath === undefined ? {} : { reportPath: report.reportPath }),
           ...(report.fingerprint === undefined ? {} : { fingerprint: report.fingerprint }),
           ...(report.error === undefined ? {} : { error: report.error }),
+          ...(report.skipReason === undefined ? {} : { skipReason: report.skipReason }),
           ...(lockContention ? { overlap: true } : {}),
         };
       } catch (error) {

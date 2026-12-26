@@ -21,6 +21,10 @@ export interface DreamCheckpoint {
   readonly lastScannedIds: readonly string[];
   readonly pendingArchive: readonly string[];
   readonly updatedAt: string;
+  /** Capture ids attempted by the last terminal run; failed retries reuse this cursor. */
+  readonly lastAttemptCaptureIds?: readonly string[];
+  /** Candidate signatures seen by the last terminal run; empty keeps them eligible again. */
+  readonly lastAttemptCandidateKeys?: readonly string[];
 }
 
 export interface DreamCheckpointStore {
@@ -44,6 +48,7 @@ export interface DreamJournalRun {
   readonly quarantined?: number;
   readonly skipped?: number;
   readonly error?: string;
+  readonly skipReason?: string;
   readonly request?: string;
   readonly steers?: readonly string[];
 }
@@ -99,6 +104,12 @@ export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamChec
     ...(typeof raw.lastSuccessAt === "string" ? { lastSuccessAt: raw.lastSuccessAt } : {}),
     lastScannedIds: strings(raw.lastScannedIds),
     pendingArchive: [...new Set(strings(raw.pendingArchive))],
+    ...(Array.isArray(raw.lastAttemptCaptureIds)
+      ? { lastAttemptCaptureIds: strings(raw.lastAttemptCaptureIds) }
+      : {}),
+    ...(Array.isArray(raw.lastAttemptCandidateKeys)
+      ? { lastAttemptCandidateKeys: [...new Set(strings(raw.lastAttemptCandidateKeys))] }
+      : {}),
     updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : now,
   };
 }
@@ -144,6 +155,9 @@ function normalizeJournalRun(raw: unknown): DreamJournalRun | undefined {
     ...(skipped === undefined ? {} : { skipped }),
     ...(typeof raw.error === "string" && raw.error !== ""
       ? { error: truncateJournalText(raw.error, DREAM_JOURNAL_ERROR_MAX_CHARS) }
+      : {}),
+    ...(typeof raw.skipReason === "string" && raw.skipReason !== ""
+      ? { skipReason: truncateJournalText(raw.skipReason, DREAM_JOURNAL_ERROR_MAX_CHARS) }
       : {}),
     ...(typeof raw.request === "string" && raw.request !== ""
       ? { request: truncateJournalText(raw.request, DREAM_ROUND_REQUEST_MAX_CHARS) }
@@ -239,6 +253,7 @@ function renderJournalRunLine(
     if (run.queued !== undefined) parts.push(`queued=${run.queued}`);
   }
   if (extras) {
+    if (run.skipReason !== undefined) parts.push(`skipReason=${run.skipReason}`);
     if (run.outsideWindow !== undefined) parts.push(`outsideWindow=${run.outsideWindow}`);
     if (run.duplicates !== undefined) parts.push(`duplicates=${run.duplicates}`);
     if (run.refusedCollision !== undefined) parts.push(`refusedCollision=${run.refusedCollision}`);

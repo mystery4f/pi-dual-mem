@@ -40,6 +40,7 @@ export interface DreamControlJournalEntry {
   readonly lastRun?: {
     readonly outcome: "completed" | "failed" | "skipped";
     readonly error?: string;
+    readonly skipReason?: string;
   };
 }
 
@@ -156,10 +157,11 @@ export function createDreamControl<Ctx extends DreamControlContext>(
         .loadJournal(active.dataDir, project.projectKey)
         .catch(() => undefined);
       const lastRun = journal?.lastRun;
-      if (
-        lastRun === undefined ||
-        (lastRun.outcome !== "failed" && lastRun.outcome !== "skipped")
-      ) {
+      const retryable =
+        lastRun !== undefined &&
+        (lastRun.outcome === "failed" ||
+          (lastRun.outcome === "skipped" && lastRun.skipReason === undefined));
+      if (!retryable) {
         deps.notify(
           ctx,
           "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
@@ -168,7 +170,7 @@ export function createDreamControl<Ctx extends DreamControlContext>(
         return;
       }
       await deps.triggers.startManualDream(ctx, {
-        previousError: lastRun.error ?? "previous dream failed",
+        previousError: lastRun?.error ?? "previous dream failed",
       });
     },
     dreamReset: async (ctx) => {

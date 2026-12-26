@@ -327,6 +327,11 @@ describe("project dream coordination", () => {
       "session-a",
     );
 
+    await sessionA.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "coordinator leader seed" },
+      sessionA.ctx,
+    );
     const started = await command(sessionA, "dream-run");
     expect(started).toContain("Dream started using test/dream-1.");
     await firstStarted;
@@ -353,6 +358,11 @@ describe("project dream coordination", () => {
     expect(callsB).toBe(0);
     expect(opensB).toBe(0);
 
+    await sessionB.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "coordinator follow-up seed" },
+      sessionB.ctx,
+    );
     releaseFirst(JSON.stringify({ report: "first report", candidates: [] }));
     await waitUntil(async () => {
       const state = await new DreamProjectStateStore(dataDir).load(PROJECT_KEY);
@@ -495,6 +505,11 @@ describe("project dream coordination", () => {
       "session_start",
       { type: "session_start", reason: "startup" },
       sessionB.ctx,
+    );
+    await sessionA.fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "interrupted run seed" },
+      sessionA.ctx,
     );
     const startedResult = await command(sessionA, "dream-run");
     expect(startedResult).toContain("Dream started using test/dream-1.");

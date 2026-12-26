@@ -3,7 +3,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -26,6 +26,25 @@ import { memoryDreamCheckpointStore, memoryDreamJournalStore } from "../support/
 import { createFakeContext, createFakePi } from "../support/fake-pi.js";
 
 const PROJECT_KEY = "dream-say-project";
+
+async function addActiveCapture(captureStore: CaptureStore, id: string): Promise<void> {
+  await mkdir(captureStore.recordsDir(PROJECT_KEY), { recursive: true });
+  await writeFile(
+    join(captureStore.recordsDir(PROJECT_KEY), `${id}.json`),
+    JSON.stringify({
+      v: 1,
+      id,
+      projectKey: PROJECT_KEY,
+      root: "/tmp/dream-say-project",
+      cwd: "/tmp/dream-say-project",
+      sessionId: "session-1",
+      createdAt: "2026-12-20T00:00:00.000Z",
+      kind: "user",
+      text: `message ${id}`,
+    }),
+    "utf8",
+  );
+}
 
 async function runSay(
   options: Partial<MemoryCommandOptions>,
@@ -425,6 +444,7 @@ describe("runDream steers and carried requests", () => {
   it("reports placed and carried steers separately", async () => {
     const env = await setup();
     try {
+      await addActiveCapture(new CaptureStore(join(env.root, "data")), "steer-1");
       await env.run({
         executor: {
           async run() {
@@ -453,6 +473,7 @@ describe("runDream steers and carried requests", () => {
   it("omits the steers notice when no steer arrived", async () => {
     const env = await setup();
     try {
+      await addActiveCapture(new CaptureStore(join(env.root, "data")), "steer-2");
       await env.run({
         executor: {
           async run() {

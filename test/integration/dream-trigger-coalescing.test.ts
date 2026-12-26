@@ -5,11 +5,12 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
+import { CaptureStore } from "../../src/capture-store.js";
 import { DreamProjectActivityStore, DreamRerunRequestStore } from "../../src/dream-activity.js";
 import { initialNightlyState, NightlyScheduleStore } from "../../src/dream-nightly.js";
 import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
@@ -45,6 +46,26 @@ afterEach(async () => {
   );
   roots.length = 0;
 });
+
+async function addActiveCapture(dataDir: string, id: string): Promise<void> {
+  const store = new CaptureStore(dataDir);
+  await mkdir(store.recordsDir(PROJECT_KEY), { recursive: true });
+  await writeFile(
+    join(store.recordsDir(PROJECT_KEY), `${id}.json`),
+    JSON.stringify({
+      v: 1,
+      id,
+      projectKey: PROJECT_KEY,
+      root: "/tmp/trigger-coalescing",
+      cwd: "/tmp/trigger-coalescing",
+      sessionId: "seed-session",
+      createdAt: "2026-12-17T00:00:00.000Z",
+      kind: "user",
+      text: `trigger seed ${id}`,
+    }),
+    "utf8",
+  );
+}
 
 async function setup(config: Record<string, unknown>) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-trigger-coalescing-"));
@@ -275,6 +296,7 @@ describe("project trigger coalescing", () => {
       sessionB.ctx,
     );
 
+    await addActiveCapture(dataDir, "coalesce-initial");
     const started = await command(sessionA, "dream-run");
     expect(started).toContain("Dream started using test/dream-1.");
     await firstStarted;
@@ -365,6 +387,7 @@ describe("project trigger coalescing", () => {
       },
       "writer-b",
     );
+    await addActiveCapture(dataDir, "single-writer-seed");
     await sessionA.fake.emit(
       "session_start",
       { type: "session_start", reason: "startup" },
@@ -463,6 +486,7 @@ describe("project trigger coalescing", () => {
       },
       "missed-window",
     );
+    await addActiveCapture(dataDir, "missed-window-seed");
     await session.fake.emit(
       "session_start",
       { type: "session_start", reason: "startup" },
@@ -602,6 +626,7 @@ describe("project trigger coalescing", () => {
       },
       "previous-error-nightly-priority",
     );
+    await addActiveCapture(dataDir, "nightly-priority-seed");
     await session.fake.emit(
       "session_start",
       { type: "session_start", reason: "startup" },
@@ -651,6 +676,7 @@ describe("project trigger coalescing", () => {
       },
       "previous-error-manual-priority",
     );
+    await addActiveCapture(dataDir, "manual-priority-seed");
     await session.fake.emit(
       "session_start",
       { type: "session_start", reason: "startup" },

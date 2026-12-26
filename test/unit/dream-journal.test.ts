@@ -455,6 +455,7 @@ describe("runDream journal updates", () => {
     expect(afterFailed?.lastRun?.error?.length).toBeLessThanOrEqual(DREAM_JOURNAL_ERROR_MAX_CHARS);
     expect(afterFailed?.lastSuccess).toEqual(previousJournal().lastSuccess);
 
+    await addActive(env.captureStore, "rec-2");
     const invalid = await env.run({
       executor: {
         async run() {
@@ -537,6 +538,7 @@ describe("runDream journal updates", () => {
 
   it("completion without a journal store leaves checkpoint/report intact", async () => {
     const env = await setup();
+    await addActive(env.captureStore, "rec-1");
     const result = await env.run({
       journalStore: undefined,
       executor: {

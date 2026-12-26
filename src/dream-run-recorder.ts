@@ -46,6 +46,8 @@ export interface DreamRunReport {
   readonly unreadable?: number;
   readonly warnings: readonly string[];
   readonly error?: string;
+  /** Set when the deterministic guard skipped the model call for this run. */
+  readonly skipReason?: string;
   readonly fingerprint?: string;
   readonly workModeComplaints?: readonly string[];
 }
@@ -77,6 +79,27 @@ export interface DreamReportFileInput {
   readonly report: string;
   readonly notes: readonly string[];
   readonly workModeComplaints?: readonly string[];
+}
+
+export interface DreamSkippedReportFileInput {
+  readonly timestamp: string;
+  readonly modelLabel: string;
+  readonly projectKey: string;
+  readonly reason: string;
+}
+
+/** Render the small report written when the deterministic guard skips a model call. */
+export function buildSkippedDreamReportFile(input: DreamSkippedReportFileInput): string {
+  return [
+    `# Dream report — ${input.timestamp}`,
+    "",
+    `- Generated: ${input.timestamp}`,
+    "- Outcome: skipped",
+    `- Reason: ${input.reason}`,
+    `- Model: ${input.modelLabel}`,
+    `- Project: ${input.projectKey}`,
+    "",
+  ].join("\n");
 }
 
 export function buildDreamReportFile(input: DreamReportFileInput): string {

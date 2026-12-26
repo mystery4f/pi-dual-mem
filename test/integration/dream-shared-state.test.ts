@@ -176,6 +176,11 @@ describe("shared project dream state across sessions", () => {
       content: "pending local content",
     });
     try {
+      await sessionA.fake.emit(
+        "before_agent_start",
+        { ...createBeforeAgentStartEvent(), prompt: "shared state seed capture" },
+        sessionA.ctx,
+      );
       const started = await command(sessionA, "dream-run");
       expect(started).toContain("Dream started using test/dream-1.");
       const stateStore = new DreamProjectStateStore(dataDir);

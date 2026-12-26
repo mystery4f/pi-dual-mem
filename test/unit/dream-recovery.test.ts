@@ -378,6 +378,7 @@ describe("dream crash recovery", () => {
         return { report: "summary", proposals: [] };
       },
     };
+    await addActive(env.captureStore, "rec-bundle");
     const result = await env.run({ executor });
     expect(result.ok).toBe(true);
     expect(seen?.proposalBundles?.map((bundle) => [bundle.id, bundle.status])).toEqual([
@@ -413,6 +414,7 @@ describe("dream crash recovery", () => {
         return { report: "summary", proposals: [], proposalBundles: [pendingBundle] };
       },
     };
+    await addActive(env.captureStore, "rec-pending-bundle");
     const result = await env.run({
       executor,
       onNotice: (message, type) => notices.push({ message, type }),

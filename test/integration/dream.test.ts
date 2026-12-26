@@ -17,7 +17,12 @@ import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { seedUserConfig } from "../support/config.js";
 import { fakeDreamRuntimeOpener, memoryDreamJournalStore } from "../support/dream-runtime.js";
-import { createFakeContext, createFakePi, createMouseEvent } from "../support/fake-pi.js";
+import {
+  createBeforeAgentStartEvent,
+  createFakeContext,
+  createFakePi,
+  createMouseEvent,
+} from "../support/fake-pi.js";
 import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
@@ -27,6 +32,19 @@ let instances: Array<{
   ctx: ReturnType<typeof createFakeContext>;
 }> = [];
 const ESC = String.fromCharCode(27);
+let captureSeedSeq = 0;
+
+async function seedCapture(
+  fake: ReturnType<typeof createFakePi>,
+  ctx: ReturnType<typeof createFakeContext>,
+): Promise<void> {
+  captureSeedSeq += 1;
+  await fake.emit(
+    "before_agent_start",
+    { ...createBeforeAgentStartEvent(), prompt: `dream seed capture ${captureSeedSeq}` },
+    ctx,
+  );
+}
 function stripAnsi(text: string): string {
   return text.replace(new RegExp(`${ESC}\\[[0-9;]*m`, "g"), "");
 }
@@ -165,6 +183,7 @@ describe("manual dream integration", () => {
       }),
       openDreamRuntime: fakeDreamRuntimeOpener(async () => '{"report":"Retry accepted."}'),
     });
+    await seedCapture(fake, ctx);
     const result = await runCommand(fake, ctx, "dream-retry");
     expect(result.message).not.toContain("No failed dream to retry");
     const notice = await waitForDream(ctx);
@@ -189,6 +208,7 @@ describe("manual dream integration", () => {
         return JSON.stringify({ report: "retried cleanly", candidates: [] });
       }),
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-retry");
     expect(started.type).toBe("info");
     expect(started.message).toContain("Dream started");
@@ -210,6 +230,7 @@ describe("manual dream integration", () => {
     const { dataDir, fake, ctx } = await setup(DREAM_MODEL, {
       openDreamRuntime: fakeDreamRuntimeOpener(async () => '{"report":"Only a report."}'),
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
@@ -251,6 +272,7 @@ describe("manual dream integration", () => {
       name: PROFILE_DOCUMENT_NAME,
       content: "Prefers concise replies.",
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
@@ -290,6 +312,7 @@ describe("manual dream integration", () => {
       content: "use pnpm here",
     });
 
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.type).toBe("info");
     expect(started.message).toContain("Dream started");
@@ -344,6 +367,7 @@ describe("manual dream integration", () => {
       }),
     });
 
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
@@ -363,6 +387,7 @@ describe("manual dream integration", () => {
       }),
     });
 
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
@@ -384,6 +409,7 @@ describe("manual dream integration", () => {
         return pending;
       }),
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const again = await runCommand(fake, ctx, "dream-run");
@@ -429,6 +455,7 @@ describe("manual dream integration", () => {
     expect(projectKey).toBeDefined();
     expect((await journalStore.load(projectKey ?? ""))?.lastRun?.request).toBe("review auth ADR");
 
+    await seedCapture(fake, ctx);
     const beforeSecond = ctx.testUi.notifications.length;
     await runCommand(fake, ctx, "dream-run");
     const deadline = Date.now() + 15_000;
@@ -459,6 +486,7 @@ describe("manual dream integration", () => {
     expect(over.message).toBe("Dream round request must be at most 500 characters.");
     expect(prompts).toHaveLength(0);
 
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run    ");
     expect(started.message).toContain("Dream started");
     expect((await waitForDream(ctx)).message).toContain("Dream report:");
@@ -495,6 +523,7 @@ describe("manual dream integration", () => {
         return JSON.stringify({ report: "drained run", candidates: [] });
       }),
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const queued = await runCommand(fake, ctx, "dream-run focus queued pass");
@@ -548,6 +577,7 @@ describe("manual dream integration", () => {
       }),
     });
 
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const result = await waitForDream(ctx);
@@ -579,6 +609,7 @@ describe("manual dream integration", () => {
         });
       }),
     });
+    await seedCapture(fake, ctx);
     await runCommand(fake, ctx, "dream-run");
     await waitForDream(ctx);
     const status = await runCommand(fake, ctx, "status");
@@ -624,6 +655,7 @@ describe("manual dream integration", () => {
       description: "local pending note",
       content: "use pnpm for installs",
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
 
@@ -761,6 +793,7 @@ describe("manual dream integration", () => {
       };
       const { dataDir, fake, ctx } = await setup({ ...DEFAULT_DREAM_MODEL });
       Object.assign(ctx, { modelRegistry: registry });
+      await seedCapture(fake, ctx);
       const started = await runCommand(fake, ctx, "dream-run");
       expect(started.message).toContain("Dream started");
       const deadline = Date.now() + 15_000;
@@ -895,9 +928,11 @@ describe("manual dream integration", () => {
         throw new Error("dream did not finish");
       };
 
+      await seedCapture(fake, ctx);
       const beforeFirst = ctx.testUi.notifications.length;
       await runCommand(fake, ctx, "dream-run");
       expect((await waitForNewDream(beforeFirst)).message).toContain("Dream report:");
+      await seedCapture(fake, ctx);
       const beforeSecond = ctx.testUi.notifications.length;
       await runCommand(fake, ctx, "dream-run");
       expect((await waitForNewDream(beforeSecond)).message).toContain("Dream report:");
@@ -932,6 +967,7 @@ describe("manual dream integration", () => {
         return "{}";
       }),
     });
+    await seedCapture(fake, ctx);
     const startedResult = await runCommand(fake, ctx, "dream-run");
     expect(startedResult.message).toContain("Dream started");
     await started;
@@ -990,6 +1026,7 @@ describe("manual dream integration", () => {
         });
       }),
     });
+    await seedCapture(fake, ctx);
     const started = await runCommand(fake, ctx, "dream-run");
     expect(started.message).toContain("Dream started");
     const deadline = Date.now() + 15_000;
@@ -1036,6 +1073,7 @@ describe("manual dream integration", () => {
         },
       ),
     });
+    await seedCapture(fake, ctx);
     const startedResult = await runCommand(fake, ctx, "dream-run");
     expect(startedResult.message).toContain("Dream started");
     await started;
