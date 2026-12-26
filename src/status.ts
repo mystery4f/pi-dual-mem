@@ -8,6 +8,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { indexCapacity } from "./capacity.js";
 import type { DualMemConfig } from "./config.js";
 import type { DomainStores } from "./domain-stores.js";
+import type { InjectionReport } from "./injection.js";
 import { formatPendingSummary, type PendingSummary } from "./pending.js";
 import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 
@@ -20,6 +21,8 @@ export interface CaptureCounts {
 export interface StatusLines {
   readonly folded: FoldedStatus;
   readonly expanded: ExpandedStatus;
+  /** Last injection accounting (ADR-0108); absent on legacy snapshots. */
+  readonly injection?: InjectionReport;
 }
 
 export function configSnapshot(config: DualMemConfig): Record<string, unknown> {
@@ -49,6 +52,7 @@ export async function buildStatus(
   indexLimit: number,
   pendingSummary: PendingSummary,
   capture?: CaptureCounts,
+  injectionReport?: InjectionReport,
 ): Promise<StatusLines> {
   try {
     const libraries = await domainStores.resolveAll(ctx);
@@ -94,7 +98,11 @@ export async function buildStatus(
         : { pending: stylePending("pending", pendingSummary.total) }),
       ...(captureDetail === undefined ? {} : { capture: captureDetail }),
     };
-    return { folded, expanded };
+    return {
+      folded,
+      expanded,
+      ...(injectionReport === undefined ? {} : { injection: injectionReport }),
+    };
   } catch {
     return {
       folded: { usage: "memory unavailable" },

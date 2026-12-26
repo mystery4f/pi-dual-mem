@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
-import { PROFILE_ADMISSION_RULE, PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
+import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { ProvenanceStore } from "../../src/provenance.js";
 import { seedUserConfig } from "../support/config.js";
 import {
@@ -114,6 +114,27 @@ describe("global memory injection", () => {
     );
   });
 
+  it("refuses an upsert that would push the injection over the cap", async () => {
+    const { fake } = await setup({ limits: { injection: 2050 } });
+    const ctx = createFakeContext({ sessionId: "session-cap" });
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const result = await upsert?.execute(
+      "cap-1",
+      {
+        scope: "global",
+        category: "preference",
+        name: "huge",
+        content: "huge content",
+        description: `huge ${"d".repeat(190)}`,
+      },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBe(true);
+    expect(JSON.stringify(result)).toContain("E_INJECTION_OVER_CAP");
+  });
+
   it("keeps both memory sections empty when the library is empty", async () => {
     const { fake } = await setup();
     const event = createBeforeAgentStartEvent();
@@ -152,9 +173,12 @@ describe("global memory injection", () => {
     expect(sections["dual-mem-profile"]).toContain("summary: Prefers short answers.");
     expect(sections["dual-mem-profile"]).toContain("Body.");
     expect(sections["dual-mem-profile"]).not.toContain("full text: dual_mem_read");
-    expect(sections["dual-mem-guidance"]).toContain(PROFILE_ADMISSION_RULE);
+    expect(sections["dual-mem-guidance"]).toContain("admission is eager for person facts");
     expect(sections["dual-mem-guidance"]).not.toContain("never logs of single events");
     expect(sections["dual-mem-guidance"]).toContain("body <= 2000 characters");
+    expect(Object.keys(sections).indexOf("dual-mem-guidance")).toBeLessThan(
+      Object.keys(sections).indexOf("dual-mem-profile"),
+    );
     expect(Object.keys(sections).indexOf("dual-mem-profile")).toBeLessThan(
       Object.keys(sections).indexOf("dual-mem-global"),
     );
@@ -185,21 +209,18 @@ describe("global memory injection", () => {
       createFakeContext({ sessionId: "session-guidance" }),
     );
     const guidance = event.systemPromptOptions.sections["dual-mem-guidance"] ?? "";
+    expect(guidance.length).toBeLessThanOrEqual(2000);
     expect(guidance).not.toContain("replaces");
     expect(guidance).toContain("using the same name and library");
     expect(guidance).toContain('add its name to the "domains" array');
     expect(guidance).toContain("declared but inactive domain is rejected");
     expect(guidance).toContain("memory-detail or notes layer");
     expect(guidance).toContain("repository docs");
-    expect(guidance).toContain(
-      "Locate, read and edit memory entries only through the dual_mem_* tools",
-    );
-    expect(guidance).toContain(
-      "Never grep, find or hand-edit other files under the data directory",
-    );
+    expect(guidance).toContain("Locate/read/edit entries only via dual_mem_* tools");
+    expect(guidance).toContain("Never grep/find/hand-edit other files under the data directory");
     expect(guidance).toContain("ordinary file tools");
     expect(guidance).toContain("assistant's first-person perspective");
-    expect(guidance).toContain("Tool results already include each entry's file path");
+    expect(guidance).toContain("tool results include file paths");
   });
 });
 

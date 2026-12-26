@@ -13,6 +13,7 @@ import {
 } from "../config.js";
 import { renderEntryIndexBlock } from "../entry-store.js";
 import { hostScopedPath } from "../host-file.js";
+import { formatInjectionLine } from "../injection.js";
 import { formatPendingBacklogWarningForCount, formatPendingSummary } from "../pending.js";
 import { formatPendingReviewDetails } from "../pending-review.js";
 import { provenanceCounts, provenanceLabel } from "../provenance.js";
@@ -228,6 +229,14 @@ export async function showStatus(
     lines.push(
       `budget: ${budget.used} / ${budget.limit} characters, hidden ${budget.hidden} entries, over limit by ${budget.overLimitBy} characters`,
     );
+    if (budget.report !== undefined) {
+      lines.push(formatInjectionLine(budget.report));
+      const ratio =
+        budget.report.capChars > 0 ? budget.report.totalChars / budget.report.capChars : 0;
+      if (ratio >= 0.8) {
+        lines.push(`injection warning: at ${Math.round(ratio * 100)}% of limits.injection`);
+      }
+    }
     if (budget.unreadable.length > 0) {
       lines.push(`snapshot warnings: ${budget.unreadable.join("; ")}`);
     }

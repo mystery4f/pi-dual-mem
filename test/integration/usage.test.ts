@@ -6,12 +6,13 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { ProvenanceStore } from "../../src/provenance.js";
 import { type UsageEntry, UsageStore } from "../../src/usage.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
 import {
@@ -55,6 +56,28 @@ function selfEntry(
     ([key]) => key.startsWith("domains/self/") && key.endsWith(`/entries/${name}`),
   );
   return match?.[1];
+}
+
+function selfDirName(absolutePath: string): string {
+  const posix = absolutePath.replaceAll("\\", "/").replace(/^\/+/, "");
+  return `local__${posix.replace(/\//g, "__").replace(/[^A-Za-z0-9._-]/g, "_")}`;
+}
+
+async function writeManualEntry(
+  dataDir: string,
+  dir: string,
+  slug: string,
+  name: string,
+  type: string,
+  body: string,
+): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeFile(
+    join(dir, `${slug}.md`),
+    `---\nname: ${name}\ndescription: ${name} entry\ntype: ${type}\ncreated: 2026-12-14T10:00:00.000Z\n---\n\n${body}\n`,
+    "utf8",
+  );
+  await new ProvenanceStore(dataDir).record({ dir, name }, "manual", "upsert");
 }
 
 async function callTool(
@@ -238,15 +261,30 @@ describe("usage counters integration", () => {
       domains: { definitions: { "pi-plugin": "Pi plugin work" } },
     });
     await seedProjectConfig(root, { domains: { active: ["pi-plugin"] } });
-    await save(fake, ctx, { scope: "global", category: "preference", name: "alpha", content: "a" });
-    await save(fake, ctx, { category: "preference", name: "beta", content: "b" });
-    await save(fake, ctx, {
-      scope: "domain",
-      domain: "pi-plugin",
-      category: "convention",
-      name: "gamma",
-      content: "shared fact long enough to exceed the tiny injection budget",
-    });
+    await writeManualEntry(
+      dataDir,
+      join(dataDir, "global", "entries"),
+      "alpha",
+      "alpha",
+      "preference",
+      "a",
+    );
+    await writeManualEntry(
+      dataDir,
+      join(dataDir, "domains", "self", selfDirName(root), "entries"),
+      "beta",
+      "beta",
+      "preference",
+      "b",
+    );
+    await writeManualEntry(
+      dataDir,
+      join(dataDir, "domains", "pi-plugin", "entries"),
+      "gamma",
+      "gamma",
+      "convention",
+      "shared fact long enough to exceed the tiny injection budget",
+    );
 
     await fake.emit("before_agent_start", createBeforeAgentStartEvent(), ctx);
     const entries = await usageEntries(dataDir);

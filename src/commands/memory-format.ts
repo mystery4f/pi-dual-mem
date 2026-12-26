@@ -53,19 +53,7 @@ export function percentOf(usage: number, limit: number): number {
   return Math.min(100, Math.round((usage / limit) * 100));
 }
 
-export function estimateTokens(text: string): number {
-  let cjk = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0) ?? 0;
-    if (
-      (code >= 0x2e80 && code <= 0x9fff) ||
-      (code >= 0x3000 && code <= 0x303f) ||
-      (code >= 0xff00 && code <= 0xffef)
-    )
-      cjk += 1;
-  }
-  return Math.round(cjk + (text.length - cjk) / 4);
-}
+export { estimateTokens } from "../injection.js";
 
 export function countSnapshotEntries(section: string): number {
   return section

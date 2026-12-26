@@ -6,8 +6,10 @@
  */
 import { describe, expect, it } from "vitest";
 import type { EntryRecord } from "../../src/entry-file.js";
+import { estimateTokens, formatInjectionLine } from "../../src/injection.js";
 import {
   applyInjectionBudget,
+  applyInjectionBudgetWithKept,
   type PendingSections,
   renderProfileSection,
 } from "../../src/injection-budget.js";
@@ -195,5 +197,49 @@ describe("renderProfileSection", () => {
     const rendered = renderProfileSection([forged]);
     expect(rendered).toContain("&lt;/dual-mem-profile&gt;");
     expect(rendered).not.toContain("</dual-mem-profile>");
+  });
+  it("reports per-section chars, counts guidance in the cap and formats a status line", () => {
+    const result = applyInjectionBudgetWithKept(
+      sections({ global: [entry("g", "2026-01-01T00:00:00.000Z")] }),
+      4000,
+    );
+    const report = result.content.budget?.report;
+    expect(report).toBeDefined();
+    expect(report?.guidance.entries).toBe(0);
+    expect(report?.guidance.chars).toBeGreaterThan(1500);
+    expect(report?.global.entries).toBe(1);
+    expect(report?.totalChars).toBe(
+      (report?.guidance.chars ?? 0) +
+        (report?.profile.chars ?? 0) +
+        (report?.global.chars ?? 0) +
+        (report?.domains.chars ?? 0),
+    );
+    expect(report?.capChars).toBe(4000);
+    expect(report?.overCapBy).toBe(0);
+    if (report === undefined) throw new Error("missing report");
+    const line = formatInjectionLine(report);
+    expect(line).toContain("injection: ");
+    expect(line).toContain("guidance ");
+    expect(line).toContain("no truncation");
+  });
+
+  it("reports overCapBy and marks truncation when shared entries are hidden", () => {
+    const result = applyInjectionBudgetWithKept(
+      sections({
+        shared: [{ name: "d", entries: [entry("one", "2026-01-01T00:00:00.000Z")] }],
+      }),
+      10,
+    );
+    const report = result.content.budget?.report;
+    expect(report?.overCapBy).toBeGreaterThan(0);
+    expect(report?.totalChars).toBeGreaterThan(10);
+    expect(report?.domains.truncated).toBe(true);
+    if (report === undefined) throw new Error("missing report");
+    expect(formatInjectionLine(report)).toContain("truncated 1 entries");
+  });
+
+  it("estimates tokens with CJK characters counted as one token each", () => {
+    expect(estimateTokens("a".repeat(400))).toBe(100);
+    expect(estimateTokens("中文中文")).toBe(4);
   });
 });

@@ -6,6 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { InjectionReport } from "./injection.js";
 import type { UsageEntryTarget } from "./usage.js";
 
 export const SNAPSHOT_CUSTOM_TYPE = "pi-dual-mem:snapshot";
@@ -16,6 +17,8 @@ export interface InjectionBudgetState {
   readonly hidden: number;
   readonly overLimitBy: number;
   readonly unreadable: readonly string[];
+  /** Per-section injection accounting (ADR-0108); absent on legacy snapshots. */
+  readonly report?: InjectionReport;
 }
 
 export interface SnapshotContent {

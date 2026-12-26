@@ -8,6 +8,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import type { CaptureStore } from "../capture-store.js";
 import type { ChangeLog } from "../changes.js";
 import type { DualMemConfig } from "../config.js";
+import type { DomainLayout } from "../domain-store.js";
 import type { DomainStores } from "../domain-stores.js";
 import type { DreamCoordinatorStore } from "../dream-coordinator.js";
 import type { NightlyScheduleStore } from "../dream-nightly.js";
@@ -24,6 +25,7 @@ import type { WorkModeFeedbackStore } from "../work-mode-feedback.js";
 
 export interface MemoryCommandOptions {
   readonly domainStores: DomainStores;
+  readonly layout?: DomainLayout;
   readonly snapshots: SnapshotService;
   readonly usage?: UsageStore;
   readonly provenance?: ProvenanceStore;

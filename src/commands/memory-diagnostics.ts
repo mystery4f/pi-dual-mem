@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { resolveCaptureProject } from "../capture-observation.js";
 import { formatDoctorReport, runDoctor } from "../doctor.js";
+import { previewInjection } from "../injection-budget.js";
 import { formatMemorySearchReport, searchMemories } from "../memory-search.js";
 import { readSessionDomains, resolveActiveDomains } from "../session-domains.js";
 import type { MemoryCommandOptions } from "./memory-options.js";
@@ -31,6 +32,27 @@ export async function runDoctorCommand(
     ctx.ui.notify("Doctor is unavailable; could not resolve the project key.", "warning");
     return;
   }
+  const injectionReport = await (async () => {
+    if (options.layout !== undefined) {
+      try {
+        const preview = await previewInjection(
+          options.layout,
+          options.domainStores,
+          ctx as unknown as Parameters<typeof previewInjection>[2],
+          {
+            dataDir: config.dataDir,
+            injectionCharLimit: config.injectionCharLimit,
+            descriptionCharLimit: config.descriptionCharLimit,
+            ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+          },
+        );
+        return preview.content.budget?.report;
+      } catch {
+        return undefined;
+      }
+    }
+    return options.snapshots?.getCurrent()?.budget?.report;
+  })();
   const report = await runDoctor({
     config,
     projectKey,
@@ -49,6 +71,7 @@ export async function runDoctorCommand(
     manualRequestStore: options.manualRequestStore,
     scheduleStore: options.scheduleStore,
     sessionEndStore: options.sessionEndStore,
+    injectionReport,
   });
   const level = report.counts.fail > 0 ? "error" : report.counts.warn > 0 ? "warning" : "info";
   ctx.ui.notify(formatDoctorReport(report), level);
