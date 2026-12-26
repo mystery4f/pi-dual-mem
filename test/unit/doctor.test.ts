@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig, resolveConfig } from "../../src/config.js";
+import { displayMemoryPath } from "../../src/display-path.js";
 import { formatDoctorReport, runDoctor } from "../../src/doctor.js";
 import { DreamCoordinatorStore } from "../../src/dream-coordinator.js";
 import { NightlyScheduleStore } from "../../src/dream-nightly.js";
@@ -234,13 +235,13 @@ describe("runDoctor", () => {
       ["WARN", "cannot read usage sidecar: EACCES"],
       ["WARN", "1 damaged quarantine record(s)"],
     ]);
-    expect(sidecars[1]?.path).toBe(`${usagePath}.unreadable`);
-    expect(sidecars[2]?.path).toBe(damagedQuarantine);
+    expect(sidecars[1]?.path).toBe(displayMemoryPath(`${usagePath}.unreadable`));
+    expect(sidecars[2]?.path).toBe(displayMemoryPath(damagedQuarantine));
     const coordinator = report.findings.find((finding) => finding.check === "coordinator");
     expect(coordinator).toMatchObject({
       status: "WARN",
       message: "coordinator lease is damaged",
-      path: coordinatorPath,
+      path: displayMemoryPath(coordinatorPath),
       next: "/dual-mem dream-run",
     });
     const reviews = report.findings.filter((finding) => finding.check === "reviews");
@@ -249,7 +250,7 @@ describe("runDoctor", () => {
         check: "reviews",
         status: "WARN",
         message: "2 unreadable review or provisional file(s)",
-        path: brokenReview,
+        path: displayMemoryPath(brokenReview),
         next: "/dual-mem pending",
       },
     ]);
@@ -289,13 +290,13 @@ describe("runDoctor", () => {
     expect(sidecars).toMatchObject({
       status: "WARN",
       message: "Cannot read quarantine directory at quarantine: EACCES",
-      path: quarantineDir,
+      path: displayMemoryPath(quarantineDir),
     });
     const coordinator = report.findings.find((finding) => finding.check === "coordinator");
     expect(coordinator).toMatchObject({
       status: "WARN",
       message: "coordinator lease is unreadable: EACCES",
-      path: coordinatorPath,
+      path: displayMemoryPath(coordinatorPath),
     });
   });
 
@@ -361,7 +362,7 @@ describe("runDoctor", () => {
       check: "reviews",
       status: "WARN",
       message: "1 unresolved Syncthing conflict(s)",
-      path: join(historyDir, "rev-1.json"),
+      path: displayMemoryPath(join(historyDir, "rev-1.json")),
       next: "/dual-mem conflicts",
     });
     const entries = report.findings.filter((finding) => finding.check === "entries");
@@ -369,7 +370,7 @@ describe("runDoctor", () => {
       check: "entries",
       status: "WARN",
       message: "global: 1 unresolved Syncthing conflict(s); entry bodies are never merged",
-      path: join(dataDir, "global", "entries"),
+      path: displayMemoryPath(join(dataDir, "global", "entries")),
       next: "/dual-mem conflicts",
     });
   });

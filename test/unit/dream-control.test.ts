@@ -202,7 +202,7 @@ describe("dream control actions", () => {
 
       await actions.dreamRetry(ctx);
       expect(notifications.at(-1)).toEqual(expected);
-      expect(mocks.loadJournal).toHaveBeenLastCalledWith("/data", "project-key");
+      expect(mocks.loadJournal).toHaveBeenLastCalledWith(DREAM_CONFIG.dataDir, "project-key");
 
       mocks.loadJournal.mockResolvedValueOnce({});
       await actions.dreamRetry(ctx);
