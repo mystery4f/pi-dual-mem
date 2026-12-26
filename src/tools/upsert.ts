@@ -229,7 +229,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         };
       }
 
-      let policy = writePolicyFor(
+      const policy = writePolicyFor(
         typeof options.writePolicy === "function" ? options.writePolicy() : options.writePolicy,
         location,
       );
@@ -254,8 +254,6 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             params.content,
           );
         }
-        // The profile persona document applies directly (ADR-0070); writePolicy=off already returned above.
-        if (policy === "confirm") policy = "auto";
       }
       let admission = findMemoryAdmissionViolation(params);
       if (admission?.field === "name") {

@@ -12,6 +12,8 @@ import {
   validateBundleProposal,
   withdrawBundle,
 } from "./bundle-transaction.js";
+import type { WritePolicy } from "./config.js";
+import { writePolicyFor } from "./policy.js";
 import type { ReviewItem } from "./review-store.js";
 import type { MemoryResult } from "./store.js";
 
@@ -35,6 +37,8 @@ export interface DreamProposalService {
     input: BundleProposalInput,
     preparedOperations?: readonly BundleOperation[],
   ): Promise<MemoryResult<ProposalBundle>>;
+  /** Effective write policy for the profile library; confirm keeps a profile document bundle pending. */
+  readonly profileWritePolicy?: WritePolicy;
 }
 
 export function createBundleDreamProposalService(
@@ -45,5 +49,6 @@ export function createBundleDreamProposalService(
     create: (input, prepared) => createBundleProposal(options, input, prepared),
     withdraw: (id, withdrawOptions) => withdrawBundle(options, id, withdrawOptions),
     apply: (input, prepared) => applyBundleImmediately(options, input, prepared),
+    profileWritePolicy: writePolicyFor(options.writePolicy, "profile"),
   };
 }

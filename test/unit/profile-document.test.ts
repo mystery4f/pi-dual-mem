@@ -1,6 +1,6 @@
 /**
  * Profile persona document contract: rendering, fixed-name upsert enforcement,
- * direct-apply of document writes, body limit, and dream bundle auto-apply.
+ * write policy behavior of document writes, body limit, and dream bundle handling.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -8,6 +8,7 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { confirmBundle } from "../../src/bundle-transaction.js";
 import { ChangeLog } from "../../src/changes.js";
 import { loadConfig } from "../../src/config.js";
 import { DomainLayout } from "../../src/domain-store.js";
@@ -17,6 +18,7 @@ import { DREAM_PROPOSAL_TOOL_NAMES } from "../../src/dream-prompt.js";
 import { createBundleDreamProposalService } from "../../src/dream-proposals.js";
 import { createDreamToolExtension } from "../../src/dream-tools.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
+import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension from "../../src/index.js";
 import { PROFILE_DOCUMENT_NAME } from "../../src/library-descriptions.js";
 import { ReviewStore } from "../../src/review-store.js";
@@ -26,6 +28,7 @@ import {
   createFakeContext,
   createFakePi,
 } from "../support/fake-pi.js";
+import { resolvePendingViaPanel } from "../support/pending-panel.js";
 
 const roots: string[] = [];
 
@@ -93,9 +96,18 @@ function resultText(result: unknown): string {
   return content?.map((item) => item.text ?? "").join("\n") ?? "";
 }
 
+async function profileEntryFiles(dataDir: string): Promise<string[]> {
+  try {
+    return (await readdir(join(dataDir, "profile", "entries"))).filter((file) =>
+      file.endsWith(".md"),
+    );
+  } catch {
+    return [];
+  }
+}
 describe("profile persona document", () => {
   it("renders the full persona document body in dual-mem-profile without a read hint", async () => {
-    const { fake } = await setupExtension();
+    const { fake } = await setupExtension({ writePolicy: { profile: "auto" } });
     const body = personaBody();
     const result = await callUpsert(fake, {
       scope: "profile",
@@ -121,7 +133,7 @@ describe("profile persona document", () => {
   });
 
   it("refreshes the injected profile after the persona document is edited on disk", async () => {
-    const { fake, dataDir } = await setupExtension();
+    const { fake, dataDir } = await setupExtension({ writePolicy: { profile: "auto" } });
     const result = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
@@ -168,8 +180,41 @@ describe("profile persona document", () => {
     expect(resultText(result)).toContain(PROFILE_DOCUMENT_NAME);
   });
 
-  it("applies a document upsert directly even when writePolicy.profile is confirm", async () => {
-    const { fake } = await setupExtension({ writePolicy: { profile: "confirm" } });
+  it("holds a document upsert as pending under writePolicy.profile confirm and writes only on confirmation", async () => {
+    const { root, fake, dataDir } = await setupExtension({ writePolicy: { profile: "confirm" } });
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+    });
+    expect(result?.isError).toBeFalsy();
+    const details = result?.details as { pendingId?: string } | undefined;
+    expect(details?.pendingId).toMatch(/^pending-\d+$/);
+    expect(resultText(result)).toContain("Pending confirmation");
+    expect(await profileEntryFiles(dataDir)).toHaveLength(0);
+
+    const confirmed = await resolvePendingViaPanel(
+      fake,
+      createFakeContext({ cwd: root, sessionId: "profile-confirm" }),
+      "confirm",
+    );
+    expect(confirmed.message).toContain("Saved");
+    const files = await profileEntryFiles(dataDir);
+    expect(files).toHaveLength(1);
+    const saved = await readFile(join(dataDir, "profile", "entries", files[0] as string), "utf8");
+    expect(saved).toContain("## 核心定位与关注领域");
+    expect(saved).toContain("summary: Section summary 1.");
+    const changes = (await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { scope?: string; operation?: string });
+    expect(changes.at(-1)).toMatchObject({ scope: "profile", operation: "upsert" });
+  });
+
+  it("writes a document upsert directly under writePolicy.profile auto", async () => {
+    const { fake, dataDir } = await setupExtension({ writePolicy: { profile: "auto" } });
     const result = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
@@ -182,22 +227,10 @@ describe("profile persona document", () => {
     expect(details?.pendingId).toBeUndefined();
     expect(details?.action).not.toBe("pending");
     expect(resultText(result)).not.toContain("Pending confirmation");
-
-    const event = createBeforeAgentStartEvent();
-    await fake.emit(
-      "before_agent_start",
-      event,
-      createFakeContext({ sessionId: "session-confirm" }),
-    );
-    const sections = event.systemPromptOptions.sections as Record<string, string>;
-    const profile = sections["dual-mem-profile"] ?? "";
-    expect(profile).toContain("## 核心定位与关注领域");
-    expect(profile).toContain("summary: Section summary 1.");
-    expect(profile).not.toContain("full text: dual_mem_read");
+    expect(await profileEntryFiles(dataDir)).toHaveLength(1);
   });
-
   it("refuses a document upsert when writePolicy.profile is off", async () => {
-    const { fake } = await setupExtension({ writePolicy: { profile: "off" } });
+    const { fake, dataDir } = await setupExtension({ writePolicy: { profile: "off" } });
     const result = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
@@ -207,10 +240,11 @@ describe("profile persona document", () => {
     });
     expect(result?.isError).toBe(true);
     expect(resultText(result)).toContain("disabled");
+    expect(await profileEntryFiles(dataDir)).toHaveLength(0);
   });
 
   it("enforces the 2,000-character profile limit independently of the 4,000 default", async () => {
-    const { fake } = await setupExtension();
+    const { fake } = await setupExtension({ writePolicy: { profile: "auto" } });
     const accepted = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
@@ -243,7 +277,10 @@ describe("profile persona document", () => {
   });
 
   it("applies a lower configured entryBodyCharLimit to the profile document", async () => {
-    const { fake } = await setupExtension({ limits: { entryBody: 1500 } });
+    const { fake } = await setupExtension({
+      limits: { entryBody: 1500 },
+      writePolicy: { profile: "auto" },
+    });
     const result = await callUpsert(fake, {
       scope: "profile",
       category: "preference",
@@ -283,13 +320,16 @@ function runInput(overrides: Partial<DreamRunInput> = {}): DreamRunInput {
   };
 }
 
-async function setupDreamEnv() {
+async function setupDreamEnv(settings: Record<string, unknown> = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-profile-dream-"));
   roots.push(root);
   const projectDir = join(root, "project");
   await mkdir(projectDir, { recursive: true });
   const dataDir = join(root, "data");
-  const { agentDir, configPath: userConfigPath } = await seedUserConfig(root, { dataDir });
+  const { agentDir, configPath: userConfigPath } = await seedUserConfig(root, {
+    dataDir,
+    ...settings,
+  });
   const projectConfigPath = await seedProjectConfig(projectDir, {});
   const config = loadConfig({ agentDir, cwd: projectDir });
   const layout = new DomainLayout({
@@ -320,6 +360,7 @@ async function setupDreamEnv() {
     projectConfigPath,
     domainStores,
     changeLog,
+    writePolicy: config.writePolicy,
   };
   const state: DreamToolState = { proposals: createBundleDreamProposalService(options) };
   const { tools } = createDreamToolExtension(state);
@@ -335,12 +376,13 @@ async function setupDreamEnv() {
     reviewStore,
     state,
     tool,
+    options,
   };
 }
 
 describe("profile persona document in dream proposals", () => {
   it("applies a profile document bundle directly without entering the review store", async () => {
-    const env = await setupDreamEnv();
+    const env = await setupDreamEnv({ writePolicy: { profile: "auto" } });
     env.state.current = runInput();
     const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
     const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
@@ -377,6 +419,70 @@ describe("profile persona document in dream proposals", () => {
     const entryText = await readFile(join(env.profileEntriesDir, files[0] as string), "utf8");
     expect(entryText).toContain(PROFILE_DOCUMENT_NAME);
     expect(entryText).toContain("核心定位与关注领域");
+  });
+  it("keeps a profile document bundle pending under writePolicy.profile confirm and applies it on confirmation", async () => {
+    const env = await setupDreamEnv({ writePolicy: { profile: "confirm" } });
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+
+    const staged = await proposeUpsert({
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+      reason: "User statement in captures",
+      bundle: "profile-doc",
+      summary: "Update persona document",
+    });
+    expect(staged.isError).toBeUndefined();
+
+    const finished = await finish({ report: "Updated persona document from captures." });
+    expect(finished.isError).toBeUndefined();
+    expect(resultText(finished)).not.toContain("Applied directly (profile document)");
+    expect(resultText(finished)).toContain("Pending proposal bundles (1)");
+    const pending = (await env.reviewStore.listProposalBundles("project-a")).filter(
+      (bundle) => bundle.status === "pending",
+    );
+    expect(pending).toHaveLength(1);
+    expect(await profileEntryFiles(env.dataDir)).toHaveLength(0);
+
+    const confirmed = await confirmBundle(env.options, pending[0]?.id as string);
+    expect(confirmed.ok).toBe(true);
+    const files = await profileEntryFiles(env.dataDir);
+    expect(files).toHaveLength(1);
+    const entryText = await readFile(join(env.profileEntriesDir, files[0] as string), "utf8");
+    expect(entryText).toContain(PROFILE_DOCUMENT_NAME);
+    expect(entryText).toContain("核心定位与关注领域");
+  });
+
+  it("refuses a profile document bundle under writePolicy.profile off and stages nothing", async () => {
+    const env = await setupDreamEnv({ writePolicy: { profile: "off" } });
+    env.state.current = runInput();
+    const proposeUpsert = env.tool(DREAM_PROPOSAL_TOOL_NAMES.proposeUpsert);
+    const finish = env.tool(DREAM_PROPOSAL_TOOL_NAMES.finishDream);
+
+    const staged = await proposeUpsert({
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: personaBody(),
+      reason: "User statement in captures",
+      bundle: "profile-doc",
+      summary: "Update persona document",
+    });
+    expect(staged.isError).toBeUndefined();
+
+    const finished = await finish({ report: "Updated persona document from captures." });
+    expect(finished.isError).toBe(true);
+    expect(await profileEntryFiles(env.dataDir)).toHaveLength(0);
+    expect(
+      (await env.reviewStore.listProposalBundles("project-a")).filter(
+        (bundle) => bundle.status === "pending",
+      ),
+    ).toHaveLength(0);
   });
   it("rejects an oversized profile document proposal while accepting a same-sized non-profile one", async () => {
     const env = await setupDreamEnv();
