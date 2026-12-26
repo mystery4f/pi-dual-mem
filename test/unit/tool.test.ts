@@ -917,7 +917,7 @@ describe("profile library", () => {
     expect(records.at(-1)).toMatchObject({ scope: "profile", operation: "delete" });
   });
 
-  it("defaults to confirm for profile writes and can be turned off", async () => {
+  it("holds profile writes as pending by default, applies them on confirmation and refuses them when off", async () => {
     const { root, dataDir, fake } = await setup();
     const ctx = createFakeContext({ cwd: root });
     const upsert = fake.tools.get("dual_mem_upsert");
@@ -933,9 +933,19 @@ describe("profile library", () => {
       undefined,
       ctx,
     );
-    expect(textOf(result as { content: Array<{ type: string; text?: string }> })).toContain(
-      "Saved",
-    );
+    expect(result?.isError).toBeFalsy();
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("Pending confirmation");
+    const details = result?.details as { pendingId?: string } | undefined;
+    expect(details?.pendingId).toMatch(/^pending-\d+$/);
+    expect(
+      (await readdir(join(dataDir, "profile", "entries")).catch(() => [])).filter((file) =>
+        file.endsWith(".md"),
+      ),
+    ).toHaveLength(0);
+
+    const confirmed = await resolvePendingViaPanel(fake, ctx, "confirm");
+    expect(confirmed.message).toContain("Saved");
     expect(
       (await readdir(join(dataDir, "profile", "entries"))).filter((file) => file.endsWith(".md")),
     ).toHaveLength(1);
@@ -953,6 +963,11 @@ describe("profile library", () => {
     expect(textOf(refused as { content: Array<{ type: string; text?: string }> })).toContain(
       "writePolicy=off",
     );
+    expect(
+      (await readdir(join(off.dataDir, "profile", "entries")).catch(() => [])).filter((file) =>
+        file.endsWith(".md"),
+      ),
+    ).toHaveLength(0);
   });
 
   it("moves entries into and out of the profile library", async () => {

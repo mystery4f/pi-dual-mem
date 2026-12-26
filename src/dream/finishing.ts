@@ -1,6 +1,6 @@
 /**
  * Dream finishing tool: validate staged bundles, persist pending bundles,
- * directly apply the profile document bundle and record the final report.
+ * directly apply the profile document bundle under auto and record the final report.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -37,6 +37,7 @@ export class DreamFinishingTools extends DreamToolboxGroup {
       }
       const service = this.context.proposals;
       if (service === undefined) return proposalServiceError();
+      const profilePolicy = service.profileWritePolicy ?? "auto";
       const reportArg = requireRawArg(args.report, "report");
       if (isErrorBox(reportArg)) return textResult(reportArg.error, true);
       const report = reportArg.trim();
@@ -110,7 +111,11 @@ export class DreamFinishingTools extends DreamToolboxGroup {
       for (const key of [...run.groupOrder]) {
         const group = run.groups.get(key);
         if (group === undefined) continue;
-        if (isProfileDocumentAutoApplyBundle(group.operations) && service.apply !== undefined) {
+        if (
+          profilePolicy !== "confirm" &&
+          isProfileDocumentAutoApplyBundle(group.operations) &&
+          service.apply !== undefined
+        ) {
           const applied = await service.apply(
             {
               summary: group.summary,
@@ -187,7 +192,7 @@ export class DreamFinishingTools extends DreamToolboxGroup {
   }
 }
 
-/** A profile-only bundle whose single upsert is the persona document applies directly (ADR-0070). */
+/** A profile-only bundle whose single upsert is the persona document applies directly under writePolicy.profile=auto (ADR-0070, narrowed by ADR-0105). */
 function isProfileDocumentAutoApplyBundle(operations: readonly BundleOperationInput[]): boolean {
   if (operations.length === 0) return false;
   let upserts = 0;

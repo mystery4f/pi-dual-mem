@@ -162,7 +162,7 @@ function textOf(result: { output?: readonly { type: string; text?: string }[] })
     .join("\n");
 }
 
-function fakeProposalService() {
+function fakeProposalService(profileWritePolicy: "auto" | "confirm" = "auto") {
   const validated: BundleProposalInput[] = [];
   const created: BundleProposalInput[] = [];
   const applied: BundleProposalInput[] = [];
@@ -211,6 +211,7 @@ function fakeProposalService() {
       withdrawn.push({ id, ...(options?.reason === undefined ? {} : { reason: options.reason }) });
       return { ok: false, code: "E_STALE", message: "not used in this fixture" };
     },
+    profileWritePolicy,
   };
   return { service, validated, created, applied, withdrawn };
 }
@@ -418,6 +419,32 @@ describe("dream toolbox direct seam", () => {
     expect(textOf(finished)).toContain("Pending proposal bundles (0)");
     expect(fake.applied).toHaveLength(1);
     expect(fake.created).toHaveLength(0);
+  });
+  it("keeps a profile document bundle pending under the profile confirm policy", async () => {
+    const fake = fakeProposalService("confirm");
+    const current = input();
+    const run = createDreamToolRunState(current);
+    const toolbox = new DreamToolbox({ input: current, proposals: fake.service });
+
+    const staged = await toolbox.proposals.proposeUpsert(run, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content: "Concise persona body.",
+      bundle: "profile-doc",
+      summary: "Update persona document",
+    });
+    expect(staged.isError).toBeUndefined();
+
+    const finished = await toolbox.finishing.finishDream(run, {
+      report: "Updated persona document.",
+    });
+    expect(finished.isError).toBeUndefined();
+    expect(textOf(finished)).toContain("Pending proposal bundles (1)");
+    expect(textOf(finished)).not.toContain("Applied directly (profile document)");
+    expect(fake.applied).toHaveLength(0);
+    expect(fake.created).toHaveLength(1);
   });
 
   it("scans finish work-mode complaints for tag and format-character safety", async () => {
