@@ -5,7 +5,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,12 +27,17 @@ const SCRIPT = resolve(process.cwd(), "scripts/eval-replay.mjs");
 const FIXTURE = resolve(process.cwd(), "eval/replay/tasks.json");
 
 afterEach(async () => {
-  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
-  roots.length = 0;
+  await Promise.all(
+    roots
+      .splice(0)
+      .map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })),
+  );
 });
 
 async function tempRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-eval-replay-"));
+  // Windows mkdtemp can hand back an 8.3 short path (ADMINI~1); the replay
+  // script realpaths its inputs, so key the fixture off the same real path.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dual-mem-eval-replay-")));
   roots.push(root);
   return root;
 }
@@ -176,18 +181,19 @@ describe("replay pure helpers", () => {
 
   it("builds isolated pi arguments for on and off runs", async () => {
     const task = (await readFixture())[0] as ReplayTask;
+    const fixtureRoot = join(tmpdir(), "pi-dual-mem-replay-fixture");
     const base = {
       task,
       model: "provider/model",
       thinking: "low",
-      agentDir: "/tmp/agent",
-      sessionDir: "/tmp/sessions",
-      repoRoot: "/tmp/repo",
+      agentDir: join(fixtureRoot, "agent"),
+      sessionDir: join(fixtureRoot, "sessions"),
+      repoRoot: join(fixtureRoot, "repo"),
     };
     const onArgs = buildPiArgs({ ...base, mode: "on" });
     const offArgs = buildPiArgs({ ...base, mode: "off" });
     expect(onArgs).toContain("--extension");
-    expect(onArgs).toContain(join("/tmp/repo", "src", "index.ts"));
+    expect(onArgs).toContain(join(base.repoRoot, "src", "index.ts"));
     expect(onArgs).toContain("--no-extensions");
     expect(onArgs).toContain("--mode");
     expect(onArgs).toContain("json");

@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   collectDocumentationSources,
@@ -11,13 +11,26 @@ import {
 
 const roots: string[] = [];
 afterEach(async () => {
-  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+  await Promise.all(
+    roots
+      .splice(0)
+      .map((root) => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })),
+  );
 });
 
 async function tempRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-doc-dup-"));
+  // Windows mkdtemp can hand back an 8.3 short path (ADMINI~1), while the code
+  // under test realpaths every path; key the fixture off the same real path.
+  const root = await realpath(await mkdtemp(join(tmpdir(), "pi-dual-mem-doc-dup-")));
   roots.push(root);
   return root;
+}
+
+/** Whether `child` sits inside `parent`; case-folded on Windows where paths are case-insensitive. */
+function isInsideDir(child: string, parent: string): boolean {
+  const fold = (value: string) => (process.platform === "win32" ? value.toLowerCase() : value);
+  const rel = relative(fold(parent), fold(child));
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
 }
 
 describe("documentation duplicates with user instruction files", () => {
@@ -59,7 +72,8 @@ describe("documentation duplicates with user instruction files", () => {
     expect(match).toBeDefined();
     const realAgentDir = await realpath(agentDir);
     const realParentDir = dirname(realAgentDir);
-    expect(match?.path.startsWith(realAgentDir) || match?.path.startsWith(realParentDir)).toBe(
+    const matchPath = match?.path ?? "";
+    expect(isInsideDir(matchPath, realAgentDir) || isInsideDir(matchPath, realParentDir)).toBe(
       true,
     );
     expect(match?.line).toBeGreaterThan(0);
