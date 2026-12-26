@@ -340,6 +340,7 @@ describe("/dual-mem dream-view", () => {
       "dream-retry",
       "dream-reset",
       "dream-view",
+      "dream-stats",
     ]);
   });
 });

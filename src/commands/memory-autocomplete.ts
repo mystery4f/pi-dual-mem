@@ -120,6 +120,11 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Browse durable dream transcripts read-only",
   },
   {
+    value: "dream-stats",
+    label: "dream-stats",
+    description: "Last 7 days of dream runs: model calls, failures, skips, candidates and models",
+  },
+  {
     value: "domain",
     label: "domain",
     description: "Manage domains: domain new|update <name> <description>",
