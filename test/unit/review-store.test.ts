@@ -1295,4 +1295,39 @@ describe("ReviewStore sync conflict merge", () => {
     expect(queue.items[0]).toMatchObject({ id: "rev-1", status: "conflict", state: "conflict" });
     expect(queue.items[0]?.detail).toContain(copyName);
   });
+  it("drops the history record when the kept copy is pending", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const historyDir = store.historyDir(PROJECT_KEY);
+    const pendingDir = store.pendingDir(PROJECT_KEY);
+    await mkdir(historyDir, { recursive: true });
+    await mkdir(pendingDir, { recursive: true });
+    await writeFile(
+      join(historyDir, "rev-1.json"),
+      `${JSON.stringify(
+        makeItem({
+          status: "applied",
+          updatedAt: "2026-12-23T12:23:00.000Z",
+          decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(pendingDir, copyName),
+      `${JSON.stringify(
+        makeItem({ status: "pending", updatedAt: "2026-12-23T12:25:00.000Z" }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const kept = await store.resolveConflict(PROJECT_KEY, "rev-1", "copy");
+    expect(kept.ok).toBe(true);
+    if (kept.ok) expect(kept.value.status).toBe("pending");
+    expect(await readdir(historyDir)).toEqual([]);
+    expect(await readdir(pendingDir)).toEqual(["rev-1.json"]);
+  });
 });

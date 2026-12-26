@@ -1535,7 +1535,11 @@ export class ReviewStore {
           `Could not resolve the sync conflict for "${id}": ${error instanceof Error ? error.message : String(error)}`,
         );
       }
-      if (kept.status !== "pending") {
+      if (kept.status === "pending") {
+        await rm(join(this.historyDir(projectKey), `${id}.json`), { force: true }).catch(
+          () => undefined,
+        );
+      } else {
         await this.removeItemFile(projectKey, id).catch(() => undefined);
       }
       return { ok: true, value: kept };
