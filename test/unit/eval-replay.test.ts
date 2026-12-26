@@ -69,7 +69,7 @@ async function writeFakeRunner(root: string): Promise<string> {
     path,
     [
       'import { readdirSync, readFileSync } from "node:fs";',
-      'import { join } from "node:path";',
+      'import { basename, join } from "node:path";',
       "",
       'const request = JSON.parse(readFileSync(process.argv[2], "utf8"));',
       "function walk(dir) {",
@@ -87,7 +87,7 @@ async function writeFakeRunner(root: string): Promise<string> {
       ");",
       'const config = JSON.parse(readFileSync(join(request.agentDir, "pi-dual-mem.json"), "utf8"));',
       'const configOff = Object.values(config.writePolicy).every((value) => value === "off");',
-      'const provenance = JSON.parse(readFileSync(files.find((file) => /(^|\\/)provenance(-[a-z0-9-]+)?\\.json$/.test(file)), "utf8"));',
+      'const provenance = JSON.parse(readFileSync(files.find((file) => /^provenance(-[a-z0-9-]+)?\\.json$/.test(basename(file))), "utf8"));',
       "const seeded = Object.values(provenance.entries ?? {}).some(",
       '  (entry) => entry.source === "confirm" && entry.level === "manual" && entry.createdAt,',
       ");",

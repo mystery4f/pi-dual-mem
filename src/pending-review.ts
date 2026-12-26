@@ -608,6 +608,8 @@ export class PendingReviewService implements PendingReview {
       userConfigPath: this.deps.userConfigPath,
       domainStores: this.deps.domainStores,
       ...(this.deps.changeLog === undefined ? {} : { changeLog: this.deps.changeLog }),
+      ...(this.deps.provenance === undefined ? {} : { provenance: this.deps.provenance }),
+      writePolicy: this.deps.getConfig().writePolicy,
       onConfigChanged: () => {
         this.deps.getConfig();
       },

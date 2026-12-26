@@ -128,6 +128,8 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         userConfigPath: userConfigPath(deps.agentDir),
         domainStores: deps.domainStores,
         changeLog: deps.changeLog,
+        provenance: deps.provenance,
+        writePolicy: input.config.writePolicy,
         onConfigChanged: async () => {
           await deps.refreshStatus(ctx).catch(() => undefined);
         },

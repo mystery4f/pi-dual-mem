@@ -29,6 +29,7 @@ import { addDomainDefinition } from "../../src/config-writer.js";
 import { DomainLayout } from "../../src/domain-store.js";
 import { DomainStores } from "../../src/domain-stores.js";
 import { EntryStore } from "../../src/entry-store.js";
+import { ProvenanceStore } from "../../src/provenance.js";
 import { QuarantineStore } from "../../src/quarantine.js";
 import { proposalBundleFromReviewItem, ReviewStore } from "../../src/review-store.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
@@ -81,6 +82,7 @@ async function setup(extra: SetupOptions = {}) {
   });
   const reviewStore = new ReviewStore(config.dataDir);
   const changeLog = new ChangeLog(config.dataDir);
+  const provenance = new ProvenanceStore(config.dataDir);
   const projectKey = "project-a";
   const options: BundleTransactionOptions = {
     ctx: createFakeContext({ cwd: projectDir }) as unknown as BundleTransactionOptions["ctx"],
@@ -91,6 +93,7 @@ async function setup(extra: SetupOptions = {}) {
     projectConfigPath,
     domainStores,
     changeLog,
+    provenance,
   };
   const selfStore = (await domainStores.resolve(options.ctx, "self")).ok
     ? (
@@ -117,6 +120,7 @@ async function setup(extra: SetupOptions = {}) {
     domainStores,
     reviewStore,
     changeLog,
+    provenance,
     projectKey,
     options,
     selfStore,
@@ -405,6 +409,35 @@ describe("bundle transactions", () => {
     expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
   });
 
+  it("records confirmed bundle provenance and removes it on delete", async () => {
+    const env = await setup();
+    await env.selfStore.upsert({ name: "old", type: "convention", body: "old body" });
+    const created = await createBundleProposal(env.options, {
+      summary: "Apply with provenance",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "pnpm-rule",
+          content: "Use pnpm.",
+        },
+        { action: "delete", scope: "domain", name: "old" },
+      ],
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const confirmed = await confirmBundle(env.options, created.value.id);
+    expect(confirmed.ok).toBe(true);
+    const state = await env.provenance.read();
+    expect(state.ok).toBe(true);
+    expect(state.records[env.provenance.keyFor(env.globalStore.dir, "pnpm-rule")]).toMatchObject({
+      level: "manual",
+      source: "confirm",
+    });
+    expect(state.records[env.provenance.keyFor(env.selfStore.dir, "old")]).toBeUndefined();
+  });
+
   it("creates and activates a shared domain with its entries atomically", async () => {
     const env = await setup({
       user: { domains: { definitions: { work: "work domain" } } },
@@ -562,6 +595,58 @@ describe("bundle transactions", () => {
     expect(await env.changeLog.read()).toEqual([]);
     expect(await env.reviewStore.listJournalPaths(env.projectKey)).toEqual([]);
     expect((await activeBundle(env, created.value.id))?.status).toBe("pending");
+  });
+
+  it("resolves a delete or move source by normalized name when exact spelling differs", async () => {
+    const env = await setup();
+    const seeded = await env.selfStore.upsert({
+      name: "Use $ah-aihead Worker",
+      type: "convention",
+      description: "desc",
+      body: "body",
+    });
+    expect(seeded.ok).toBe(true);
+
+    const deleted = await createBundleProposal(env.options, {
+      summary: "Delete with loose name",
+      operations: [{ action: "delete", scope: "domain", name: "use  $ah-aihead worker" }],
+    });
+    expect(deleted.ok).toBe(true);
+    if (!deleted.ok) return;
+    expect(deleted.value.operations[0]).toMatchObject({ name: "Use $ah-aihead Worker" });
+    const confirmed = await confirmBundle(env.options, deleted.value.id);
+    expect(confirmed.ok).toBe(true);
+    expect((await env.selfStore.read()).entries).toEqual([]);
+
+    const moved = await env.selfStore.upsert({
+      name: "Move Source",
+      type: "convention",
+      description: "desc",
+      body: "body",
+    });
+    expect(moved.ok).toBe(true);
+    const move = await createBundleProposal(env.options, {
+      summary: "Move with loose source name",
+      operations: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "Move Source",
+          description: "desc",
+          content: "body",
+        },
+        { action: "delete", scope: "domain", name: "move  source" },
+      ],
+    });
+    expect(move.ok).toBe(true);
+    if (!move.ok) return;
+    const movedConfirmed = await confirmBundle(env.options, move.value.id);
+    expect(movedConfirmed.ok).toBe(true);
+    expect((await env.selfStore.read()).entries).toEqual([]);
+    expect((await env.globalStore.read()).entries.map((entry) => entry.name)).toEqual([
+      "Move Source",
+    ]);
   });
 
   it("validates conflicts and invalid operations before saving", async () => {

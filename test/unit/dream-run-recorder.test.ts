@@ -191,7 +191,7 @@ describe("dream report file rendering", () => {
     );
     expect(text).toContain("Candidates are proposals only; review them in /dual-mem pending.");
     expect(text).toContain(
-      "Merges are not atomic across entries: a merged upsert and its delete candidates confirm separately.",
+      "Operations in one proposal bundle are confirmed or rejected together, including a merge's upsert and deletes.",
     );
     const findingsIndex = text.indexOf("## Deterministic findings");
     const reportIndex = text.indexOf("## Model report");

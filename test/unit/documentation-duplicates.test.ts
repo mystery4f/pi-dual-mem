@@ -1,6 +1,6 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   collectDocumentationSources,
@@ -39,13 +39,12 @@ describe("documentation duplicates with user instruction files", () => {
     await writeFile(join(agentDir, "skills", "demo", "SKILL.md"), `# Skill\n\n${fact}\n`);
 
     const sources = await collectDocumentationSources(projectRoot, agentDir);
-    expect(sources.map((source) => source.path)).toEqual(
-      expect.arrayContaining([
-        join(agentDir, "AGENTS.md"),
-        join(root, ".pi", "AGENTS.md"),
-        join(agentDir, "ctx", "style.md"),
-      ]),
-    );
+    const expectedPaths = await Promise.all([
+      realpath(join(agentDir, "AGENTS.md")),
+      realpath(join(root, ".pi", "AGENTS.md")),
+      realpath(join(agentDir, "ctx", "style.md")),
+    ]);
+    expect(sources.map((source) => source.path)).toEqual(expect.arrayContaining(expectedPaths));
     expect(sources.some((source) => source.path.includes("skills"))).toBe(false);
 
     const match = await findDocumentedDuplicate(
@@ -58,7 +57,9 @@ describe("documentation duplicates with user instruction files", () => {
       { agentDir },
     );
     expect(match).toBeDefined();
-    expect(match?.path.startsWith(agentDir) || match?.path.startsWith(join(root, ".pi"))).toBe(
+    const realAgentDir = await realpath(agentDir);
+    const realParentDir = dirname(realAgentDir);
+    expect(match?.path.startsWith(realAgentDir) || match?.path.startsWith(realParentDir)).toBe(
       true,
     );
     expect(match?.line).toBeGreaterThan(0);

@@ -29,6 +29,7 @@ import {
   type ProposalBundle,
 } from "./bundle-store.js";
 import { type ChangeLog, changeLogLockPath, changeOriginFor } from "./changes.js";
+import type { WritePolicyConfig } from "./config.js";
 import {
   loadConfig as loadDualMemConfig,
   projectConfigPath as projectConfigFile,
@@ -42,6 +43,7 @@ import {
 } from "./config-writer.js";
 import type { DomainStores } from "./domain-stores.js";
 import type { EntryRecord } from "./entry-file.js";
+import { normalizeEntryNameKey } from "./entry-name.js";
 import { profileTargetIssue } from "./entry-rules.js";
 import {
   type EntryStore,
@@ -57,6 +59,8 @@ import {
   findMemoryAdmissionViolation,
   MEMORY_ADMISSION_PROPOSAL_GUIDANCE,
 } from "./memory-admission.js";
+import { writePolicyFor } from "./policy.js";
+import type { ProvenanceStore } from "./provenance.js";
 import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import {
   isRejectionCode,
@@ -74,6 +78,14 @@ import {
   withLock,
 } from "./store.js";
 
+function findEntryLoose(entries: readonly EntryRecord[], name: string): EntryRecord | undefined {
+  const exact = entries.find((entry) => entry.name === name);
+  if (exact !== undefined) return exact;
+  const key = normalizeEntryNameKey(name);
+  if (key === "") return undefined;
+  const matches = entries.filter((entry) => normalizeEntryNameKey(entry.name) === key);
+  return matches.length === 1 ? matches[0] : undefined;
+}
 export interface BundleTransactionOptions {
   readonly ctx: ExtensionContext;
   readonly projectKey: string;
@@ -90,6 +102,10 @@ export interface BundleTransactionOptions {
   readonly domainStores: DomainStores;
   /** When present, every applied entry change is appended to this log. */
   readonly changeLog?: ChangeLog;
+  /** When present, applied upserts are attributed to the user and deleted entries lose their record. */
+  readonly provenance?: ProvenanceStore;
+  /** Write policy to enforce before applying entry operations; off refuses the whole bundle. */
+  readonly writePolicy?: WritePolicyConfig;
   readonly now?: () => Date;
   /** Called after a bundle changed configuration and the transaction committed. */
   readonly onConfigChanged?: () => void | Promise<void>;
@@ -379,7 +395,7 @@ async function simulateBundle(
   const moveSourceLocations = new Map<string, Set<string>>();
   for (const operation of operations) {
     if (operation.action !== "delete") continue;
-    const name = normalizeBundleEntryName(operation.name);
+    const name = normalizeEntryNameKey(operation.name);
     const locations = moveSourceLocations.get(name) ?? new Set<string>();
     locations.add(entryLocation(operation));
     moveSourceLocations.set(name, locations);
@@ -389,8 +405,8 @@ async function simulateBundle(
   const initialStoreEntries = new Map<string, readonly string[]>();
   for (const operation of operations) {
     if (operation.action !== "delete") continue;
-    const name = normalizeBundleEntryName(operation.name);
-    if (name === "") continue;
+    const key = normalizeEntryNameKey(operation.name);
+    if (key === "") continue;
     const location = entryLocation(operation);
     try {
       const resolved = await options.domainStores.resolveWithExtras(options.ctx, location, extras);
@@ -402,8 +418,15 @@ async function simulateBundle(
         entries = new Map(state.entries.map((entry) => [entry.name, entry]));
         sourceStoreSnapshots.set(store.dir, entries);
       }
-      const entry = entries.get(name);
-      if (entry !== undefined) moveSourceEntries.set(`${location}\u0000${name}`, entry);
+      const entry = findEntryLoose([...entries.values()], operation.name);
+      if (entry !== undefined) {
+        for (const entryKey of new Set([key, normalizeEntryNameKey(entry.name)])) {
+          const locations = moveSourceLocations.get(entryKey) ?? new Set<string>();
+          locations.add(location);
+          moveSourceLocations.set(entryKey, locations);
+          moveSourceEntries.set(`${location}\u0000${entryKey}`, entry);
+        }
+      }
     } catch {}
   }
 
@@ -515,8 +538,7 @@ async function simulateBundle(
           return failure("E_INVALID", `Operation ${label}: ${profileError}. Nothing was applied.`);
         }
       }
-      const normalizedName = normalizeBundleEntryName(operation.name);
-      const sourceLocations = moveSourceLocations.get(normalizedName);
+      const sourceLocations = moveSourceLocations.get(normalizeEntryNameKey(operation.name));
       let pureMove = false;
       if (sourceLocations !== undefined) {
         const targetFields = normalizeEntryFields({
@@ -526,7 +548,9 @@ async function simulateBundle(
         });
         for (const sourceLocation of sourceLocations) {
           if (sourceLocation === location) continue;
-          const sourceEntry = moveSourceEntries.get(`${sourceLocation}\u0000${normalizedName}`);
+          const sourceEntry = moveSourceEntries.get(
+            `${sourceLocation}\u0000${normalizeEntryNameKey(operation.name)}`,
+          );
           if (sourceEntry === undefined) continue;
           const sourceFields = normalizeEntryFields({
             name: sourceEntry.name,
@@ -579,19 +603,20 @@ async function simulateBundle(
         `Operation ${label}: the entry name must not be empty. Nothing was applied.`,
       );
     }
-    const existing = simulated.find(normalizedName);
+    const existing = findEntryLoose(simulated.read().entries, normalizedName);
+    const resolvedName = existing?.name ?? normalizedName;
     const baseline = entryFingerprint(existing);
     const stale = baselineMismatch(mode, label, storedBaseline, baseline);
     if (stale !== undefined) return stale;
-    const deleted = simulated.deleteExact(normalizedName);
+    const deleted = simulated.deleteExact(resolvedName);
     if (!deleted.ok) {
       return failure(
         "E_CONFLICT",
-        `Operation ${label}: no entry named "${normalizedName}" exists in ${location}. Nothing was applied.`,
+        `Operation ${label}: no entry named "${normalizedName}" exists in ${location}. If this entry came from an earlier run-start snapshot, it has since been removed: drop this operation and re-validate the remaining bundle. Nothing was applied.`,
       );
     }
     touchedDryRuns.set(store.dir, simulated);
-    normalizedOperations.push({ ...operation, name: normalizedName, baseline } as BundleOperation);
+    normalizedOperations.push({ ...operation, name: resolvedName, baseline } as BundleOperation);
   }
 
   for (const simulated of touchedDryRuns.values()) {
@@ -984,6 +1009,9 @@ async function applyBundle(
   if (options.changeLog !== undefined) {
     filePaths.add(resolve(options.changeLog.filePath));
   }
+  if (options.provenance !== undefined) {
+    filePaths.add(resolve(options.provenance.path));
+  }
   for (const path of [...filePaths].sort()) {
     snapshots.push(await snapshotFile(path));
   }
@@ -1074,6 +1102,17 @@ async function applyBundle(
       const target = await resolveBundleEntryTarget(options, operation, extras);
       if (!target.ok) throw new BundleApplyError(target);
       const { location, store: targetStore } = target.value;
+      if (
+        options.writePolicy !== undefined &&
+        writePolicyFor(options.writePolicy, location) === "off"
+      ) {
+        throw new BundleApplyError(
+          failure(
+            "E_INVALID",
+            `Memory writes are disabled for library "${location}" (writePolicy=off).`,
+          ),
+        );
+      }
       if (operation.action === "upsert") {
         const input: EntryUpsertInput = {
           name: operation.name,
@@ -1084,6 +1123,13 @@ async function applyBundle(
         const result = await targetStore.upsertUnlocked(input, { skipIndexLimitCheck: true });
         if (!result.ok) throw new BundleApplyError(result);
         const outcome = result.value;
+        if (options.provenance !== undefined) {
+          await options.provenance.record(
+            { dir: targetStore.dir, name: outcome.entry.name },
+            "manual",
+            "confirm",
+          );
+        }
         if (outcome.action !== "unchanged" && options.changeLog !== undefined) {
           await options.changeLog.appendUnlocked({
             ...changeOriginFor(location),
@@ -1111,6 +1157,9 @@ async function applyBundle(
       const result = await targetStore.deleteExactUnlocked(operation.name);
       if (!result.ok) throw new BundleApplyError(result);
       const deleted = result.value.deleted;
+      if (options.provenance !== undefined) {
+        await options.provenance.remove({ dir: targetStore.dir, name: deleted.name });
+      }
       if (options.changeLog !== undefined) {
         await options.changeLog.appendUnlocked({
           ...changeOriginFor(location),

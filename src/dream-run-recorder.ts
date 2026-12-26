@@ -117,7 +117,7 @@ export function buildDreamReportFile(input: DreamReportFileInput): string {
   lines.push("");
   lines.push("Candidates are proposals only; review them in /dual-mem pending.");
   lines.push(
-    "Merges are not atomic across entries: a merged upsert and its delete candidates confirm separately.",
+    "Operations in one proposal bundle are confirmed or rejected together, including a merge's upsert and deletes.",
   );
   lines.push("");
   return lines.join("\n");

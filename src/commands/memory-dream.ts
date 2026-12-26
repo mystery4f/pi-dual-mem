@@ -5,7 +5,7 @@
  */
 
 import { readdir, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { resolveCaptureProject } from "../capture-observation.js";
 import { activeDreamSession } from "../dream-state.js";
@@ -15,10 +15,20 @@ import {
   listDreamViewProjects,
   loadDreamViewProject,
 } from "../dream-view.js";
+import { projectPath } from "../project-key.js";
 import { DreamViewPanel } from "../ui/dream-view-panel.js";
 import { type DetailRefresher, startDetailRefresher } from "../ui/dream-view-refresh.js";
 import { dreamRoundRequestError, joinRequestText } from "./memory-grammar.js";
 import { DEFAULT_DREAM_VIEW_REFRESH_MS, type MemoryCommandOptions } from "./memory-options.js";
+
+/**
+ * The dream state file for one durable transcript directory. The directory's
+ * final segment is its encoded project key; using `basename` keeps this right
+ * on Windows, where splitting on "/" would leave the whole path as the segment.
+ */
+export function dreamStatePath(dataDir: string, directory: string): string {
+  return projectPath(dataDir, ["dreams", "state"], basename(directory));
+}
 
 export async function handleDreamSay(
   ctx: ExtensionCommandContext,
@@ -153,10 +163,7 @@ export async function showDreamView(
           // Missing files are part of the signature; the load below reports the real state.
         }
       };
-      await appendStats(
-        join(config.dataDir, "dreams", "state", `${directory.split("/").at(-1) ?? ""}.json`),
-        "state",
-      );
+      await appendStats(dreamStatePath(config.dataDir, directory), "state");
       try {
         const entries = await readdir(directory, { withFileTypes: true });
         for (const entry of entries) {
