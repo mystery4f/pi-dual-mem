@@ -155,6 +155,7 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
   }));
   let totalEntries = 0;
   const failures: Array<{ label: string; message: string; path: string }> = [];
+  const conflictLibraries: Array<{ label: string; count: number; path: string }> = [];
   for (const library of libraries) {
     try {
       const state = await library.store.read();
@@ -163,6 +164,13 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
         failures.push({
           label: library.label,
           message: `${state.invalid.length} invalid entry file(s)`,
+          path: library.dir,
+        });
+      }
+      if (state.conflicts.length > 0) {
+        conflictLibraries.push({
+          label: library.label,
+          count: state.conflicts.length,
           path: library.dir,
         });
       }
@@ -201,6 +209,14 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
       );
     }
   }
+  for (const conflict of conflictLibraries.slice(0, MAX_PER_CHECK)) {
+    add(
+      "entries",
+      "WARN",
+      `${conflict.label}: ${conflict.count} unresolved Syncthing conflict(s); entry bodies are never merged`,
+      { path: conflict.path, next: "/dual-mem conflicts" },
+    );
+  }
   if (legacyPaths.length > 0) {
     add(
       "entries",
@@ -209,7 +225,7 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
       { path: legacyPaths[0], next: "/dual-mem status" },
     );
   }
-  if (failures.length === 0 && legacyPaths.length === 0) {
+  if (failures.length === 0 && legacyPaths.length === 0 && conflictLibraries.length === 0) {
     add(
       "entries",
       "OK",
@@ -348,6 +364,8 @@ async function reviewMigrationDone(dataDir: string, projectKey: string): Promise
 
 async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<void> {
   let damaged = 0;
+  let conflicts = 0;
+  let firstConflict: string | undefined;
   let firstDamaged: string | undefined;
   const pendingPath = options.reviewStore?.pendingDir(options.projectKey);
   if (options.reviewStore !== undefined) {
@@ -356,6 +374,8 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
     });
     damaged += listing.invalid.length;
     if (listing.invalid.length > 0) firstDamaged ??= listing.invalid[0]?.path;
+    conflicts += listing.conflicts.length;
+    if (listing.conflicts.length > 0) firstConflict ??= listing.conflicts[0]?.canonicalPath;
   }
   if (!(await reviewMigrationDone(options.config.dataDir, options.projectKey))) {
     const legacy = await listLegacyProvisionalDetailed(
@@ -376,13 +396,19 @@ async function checkReviews(options: DoctorOptions, add: AddFinding): Promise<vo
       next: "/dual-mem pending",
     });
   }
+  if (conflicts > 0) {
+    add("reviews", "WARN", `${conflicts} unresolved Syncthing conflict(s)`, {
+      path: firstConflict ?? pendingPath,
+      next: "/dual-mem conflicts",
+    });
+  }
   if (totalPending > 0) {
     add("reviews", "WARN", `${totalPending} pending item(s) awaiting review`, {
       path: pendingPath,
       next: "/dual-mem pending",
     });
   }
-  if (damaged === 0 && totalPending === 0) {
+  if (damaged === 0 && totalPending === 0 && conflicts === 0) {
     add("reviews", "OK", "no pending reviews and no unreadable review files", {
       path: pendingPath,
     });
@@ -410,8 +436,15 @@ async function checkBundles(options: DoctorOptions, add: AddFinding): Promise<vo
         ? 0
         : legacy.bundles.filter((bundle) => bundle.status === "pending").length;
     const legacyInvalid = legacy?.invalid.length ?? 0;
+    const legacyConflicts = legacy?.conflicts.length ?? 0;
     const invalid = canonicalInvalid + legacyInvalid;
     const pending = canonicalPending + legacyPending;
+    if (legacyConflicts > 0) {
+      add("bundles", "WARN", `${legacyConflicts} unresolved Syncthing conflict(s)`, {
+        path: activeDir,
+        next: "/dual-mem conflicts",
+      });
+    }
     if (invalid > 0) {
       add("bundles", "WARN", `${invalid} invalid proposal bundle file(s)`, {
         path: activeDir,
@@ -424,7 +457,7 @@ async function checkBundles(options: DoctorOptions, add: AddFinding): Promise<vo
         next: "/dual-mem pending",
       });
     }
-    if (invalid === 0 && pending === 0) {
+    if (invalid === 0 && pending === 0 && legacyConflicts === 0) {
       add("bundles", "OK", "no pending proposal bundles", { path: activeDir });
     }
   } catch (error) {

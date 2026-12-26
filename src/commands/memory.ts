@@ -17,6 +17,7 @@ import {
   selectSessionDomains,
   updateDomain,
 } from "./memory-config.js";
+import { showConflictsCommand } from "./memory-conflicts.js";
 import { showEntries, showLog, showMemoryPanel, undo } from "./memory-crud.js";
 import { runDoctorCommand, runSearchCommand } from "./memory-diagnostics.js";
 import {
@@ -57,6 +58,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       }
       if (action === "captures") {
         await runCapturesCommand(ctx, options, parts.slice(1));
+        return;
+      }
+      if (action === "conflicts" && parts.length <= 1) {
+        await showConflictsCommand(ctx, options);
         return;
       }
       options.ensureConfig?.();

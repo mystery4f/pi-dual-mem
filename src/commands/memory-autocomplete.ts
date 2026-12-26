@@ -65,6 +65,11 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Read-only health check: OK/WARN/FAIL findings with next steps",
   },
   {
+    value: "conflicts",
+    label: "conflicts",
+    description: "Read-only list of unresolved Syncthing conflict copies",
+  },
+  {
     value: "search",
     label: "search",
     description: "Read-only search of global, active shared and self entries",
