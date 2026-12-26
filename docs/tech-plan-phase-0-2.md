@@ -16,16 +16,16 @@
 
 现状证据：`src/config-catalog.ts:597-603` 默认值写 `confirm`，枚举允许 `auto/confirm/off`；但 `src/tools/upsert.ts:258` 硬把 `confirm` 改写成 `auto`；`src/dream-prompt.ts:329` 对 profile 文档包同样是直接落盘。
 
-设计（推荐做法：把 `confirm` 做成真确认，和产品总监倾向一致）：
+老板拍板：把 `confirm` 做成真确认（2026-12-26）。设计：
 
 - 删掉 `src/tools/upsert.ts:258` 的那行改写；`src/pending.ts:34` 的 `MemoryScope` 已经包含 `profile`，走现成的 `pendingWrites.add`（`src/tools/upsert.ts:305-323`）即可，确认后再执行，校验/容量/变更日志与直接写走同一条路。
 - dream 产出的 profile 文档包在 `writePolicy.profile=confirm` 时也必须进 pending，不再直接应用（改动点在 `src/dream-prompt.ts` 的 profile 说明与 dream 收尾落盘路径）。
 - `off` 行为不变：直接拒绝。
 - 用户配置里已有的 `confirm` 立刻生效，不需要迁移。
 
-若老板拍板「删掉 confirm 选项」：改 `src/config-catalog.ts` 的 profile 枚举与默认值（`auto`）加配置校验告警（现有值 `confirm` → 用 `auto` 并警告一行），面板与 README 写明「画像恒直接应用，只有 off 能拦」。这条路径更小，但要在面板里把话说清楚。
+被否决的选项：删掉 `confirm` 只留 `auto/off`。
 
-验收（两条路径通用）：单测断言「配置值 = 实际行为」——`confirm` 时 upsert profile 返回 pendingId、store 内容未变，确认后才写入；`auto` 直接写；`off` 拒绝且不写。schema、面板、README 三处文字与代码一致。
+验收：单测断言「配置值 = 实际行为」——`confirm` 时 upsert profile 返回 pendingId、store 内容未变，确认后才写入；`auto` 直接写；`off` 拒绝且不写。schema、面板、README 三处文字与代码一致。
 
 ### T0-2 Syncthing 冲突副本来显式合并（issue #95，ADR-0106）
 
