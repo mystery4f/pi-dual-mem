@@ -19,6 +19,12 @@ import {
 } from "./bundle-store.js";
 import { errorMessage } from "./errors.js";
 import type { PendingOrigin, PendingProvenance, PendingWrite, PendingWrites } from "./pending.js";
+import {
+  expireReviewItem,
+  oldestPendingDays,
+  type PendingExpiryOptions,
+  pendingExpireDays,
+} from "./pending-expiry.js";
 import { encodeProjectKey } from "./project-key.js";
 import {
   countLegacyProvisional,
@@ -168,6 +174,7 @@ export interface PendingQueueSummary extends PendingQueueCounts {
   readonly skippedFiles: number;
   readonly provisionalRefused?: number;
   readonly quarantine?: number;
+  readonly oldestPendingDays?: number;
   readonly errors: readonly string[];
 }
 
@@ -181,6 +188,9 @@ export interface PendingQueueOptions {
   readonly quarantine?: QuarantineStore;
   /** Read retired legacy directories before migration; disable for partial read models. */
   readonly readLegacySources?: boolean;
+  /** Days a pending item stays live before it is read as system-withdrawn. */
+  readonly expireDays?: number;
+  readonly now?: () => number;
 }
 
 export interface PendingQueueReadOptions {
@@ -422,13 +432,19 @@ export function pendingQueueItemFromReview(
     readonly origin?: PendingQueueOrigin;
     readonly sourceOrder?: number;
     readonly overlay?: PendingQueueReviewOverlay;
+    readonly expireDays?: number;
+    readonly nowMs?: number;
   } = {},
 ): PendingQueueItem {
+  const source = expireReviewItem(item, {
+    ...(options.expireDays === undefined ? {} : { expireDays: options.expireDays }),
+    ...(options.nowMs === undefined ? {} : { nowMs: options.nowMs }),
+  });
   const origin = options.origin ?? "canonical";
-  let reviewState = reviewStatusState(item);
+  let reviewState = reviewStatusState(source);
   const scanFinding =
-    item.kind === "bundle" && item.status === "pending" && item.quarantine === undefined
-      ? scanTextForQuarantine(reviewItemScanText(item))
+    source.kind === "bundle" && source.status === "pending" && source.quarantine === undefined
+      ? scanTextForQuarantine(reviewItemScanText(source))
       : undefined;
   const scanDetail =
     scanFinding === undefined
@@ -440,54 +456,63 @@ export function pendingQueueItemFromReview(
     reviewState === "pending" && overlayState !== undefined && overlayState !== "pending"
       ? overlayState
       : reviewState;
-  const operations = item.operations.map(queueOperationFromReview);
+  const operations = source.operations.map(queueOperationFromReview);
   const risks =
-    item.risks !== undefined ? [...item.risks] : state === "quarantine" ? ["quarantine"] : [];
-  const sourceMeta = sourceMetaFor(item.source);
+    source.risks !== undefined ? [...source.risks] : state === "quarantine" ? ["quarantine"] : [];
+  const sourceMeta = sourceMetaFor(source.source);
   const detail = options.overlay?.detail ?? scanDetail;
-  const revision = options.overlay?.revision ?? item.revision;
+  const revision = options.overlay?.revision ?? source.revision;
   return {
-    id: item.id,
-    signature: item.signature,
-    kind: item.kind,
+    id: source.id,
+    signature: source.signature,
+    kind: source.kind,
     origin,
     sourceOrder: options.sourceOrder ?? 0,
-    title: item.title,
-    description: item.summary,
-    status: item.status,
-    createdAt: item.createdAt,
-    updatedAt: item.updatedAt,
+    title: source.title,
+    description: source.summary,
+    status: source.status,
+    createdAt: source.createdAt,
+    updatedAt: source.updatedAt,
     revision,
-    ...(item.reason === undefined ? {} : { reason: item.reason }),
+    ...(source.reason === undefined ? {} : { reason: source.reason }),
     operations,
-    source: item.source,
-    ...(item.evidence === undefined ? {} : { evidence: item.evidence }),
+    source: source.source,
+    ...(source.evidence === undefined ? {} : { evidence: source.evidence }),
     risks,
-    ...(item.quarantine === undefined
+    ...(source.quarantine === undefined
       ? detail !== undefined && state === "quarantine"
         ? { quarantine: detail }
         : {}
-      : { quarantine: item.quarantine }),
+      : { quarantine: source.quarantine }),
     ...(detail === undefined ? {} : { detail }),
-    ...(item.decision === undefined ? {} : { decision: item.decision }),
-    ...(item.legacyId === undefined ? {} : { legacyId: item.legacyId }),
+    ...(source.decision === undefined ? {} : { decision: source.decision }),
+    ...(source.legacyId === undefined ? {} : { legacyId: source.legacyId }),
     state,
-    displayTitle: item.kind === "single" ? reviewItemTitle(item) : item.title,
-    displaySummary: item.summary,
+    displayTitle: source.kind === "single" ? reviewItemTitle(source) : source.title,
+    displaySummary: source.summary,
     domains: collectDomains(operations),
-    sourceLabel: reviewSourceLabel(item.source.kind, item.kind, state),
+    sourceLabel: reviewSourceLabel(source.source.kind, source.kind, state),
     ...(sourceMeta === undefined ? {} : { sourceMeta }),
-    panelSource: item.source.kind,
+    panelSource: source.source.kind,
     ...(options.overlay?.unreadable === true ? { unreadable: true } : {}),
   };
 }
 
-function itemFromBundle(bundle: ProposalBundle, sourceOrder: number): PendingQueueItem {
+function itemFromBundle(
+  bundle: ProposalBundle,
+  sourceOrder: number,
+  expiry: PendingExpiryOptions,
+): PendingQueueItem {
   const item = reviewItemFromBundle(bundle);
   const finding = bundle.status === "pending" ? quarantineFindingForBundle(bundle) : undefined;
   const detail =
     finding === undefined ? undefined : `Quarantine rule ${finding.rule}: ${finding.preview}`;
-  const base = pendingQueueItemFromReview(item, { origin: "legacy-bundle", sourceOrder });
+  const base = pendingQueueItemFromReview(item, {
+    origin: "legacy-bundle",
+    sourceOrder,
+    expireDays: expiry.expireDays,
+    nowMs: expiry.nowMs,
+  });
   return {
     ...base,
     displayTitle: bundle.summary,
@@ -561,10 +586,16 @@ function isPendingLegacyCandidate(candidate: ProvisionalCandidate, projectKey: s
   );
 }
 
-function itemFromCandidate(candidate: ProvisionalCandidate, sourceOrder: number): PendingQueueItem {
+function itemFromCandidate(
+  candidate: ProvisionalCandidate,
+  sourceOrder: number,
+  expiry: PendingExpiryOptions,
+): PendingQueueItem {
   return pendingQueueItemFromReview(reviewItemFromCandidate(candidate), {
     origin: "legacy-provisional",
     sourceOrder,
+    expireDays: expiry.expireDays,
+    nowMs: expiry.nowMs,
   });
 }
 
@@ -706,6 +737,7 @@ async function readCanonicalPending(
   projectKey: string,
   startOrder: number,
   decidedIds: ReadonlySet<string>,
+  expiry: PendingExpiryOptions,
 ): Promise<CanonicalRead> {
   let names: string[];
   try {
@@ -754,7 +786,14 @@ async function readCanonicalPending(
       continue;
     }
     const valid = parsed as ReviewItem;
-    items.push(pendingQueueItemFromReview(valid, { origin: "canonical", sourceOrder: order }));
+    items.push(
+      pendingQueueItemFromReview(valid, {
+        origin: "canonical",
+        sourceOrder: order,
+        expireDays: expiry.expireDays,
+        nowMs: expiry.nowMs,
+      }),
+    );
     order += 1;
   }
   return { items, invalidFiles, skippedFiles };
@@ -830,6 +869,7 @@ function buildReadItems(
   diskItems: readonly PendingQueueItem[],
   pendingWrites: readonly PendingWrite[] | undefined,
   reviewItems: readonly ReviewItem[] | undefined,
+  expiry: PendingExpiryOptions,
 ): PendingQueueItem[] {
   const writes = pendingWrites ?? [];
   if (reviewItems === undefined) {
@@ -890,6 +930,8 @@ function buildReadItems(
       origin: "canonical",
       sourceOrder: items.length,
       ...(overlay === undefined ? {} : { overlay }),
+      ...(expiry.expireDays === undefined ? {} : { expireDays: expiry.expireDays }),
+      ...(expiry.nowMs === undefined ? {} : { nowMs: expiry.nowMs }),
     });
     items.push(converted);
     seen.add(converted.id);
@@ -953,11 +995,15 @@ export class PendingQueue {
   private readonly dataDir: string | undefined;
   private readonly readLegacySources: boolean;
   private readonly quarantine: QuarantineStore | undefined;
+  private readonly expireDays: number;
+  private readonly now: () => number;
 
   constructor(options: PendingQueueOptions = {}) {
     this.dataDir = options.dataDir;
     this.readLegacySources = options.readLegacySources !== false;
     this.quarantine = options.quarantine;
+    this.expireDays = pendingExpireDays(options.expireDays);
+    this.now = options.now ?? Date.now;
   }
 
   /** Canonical read over session pending writes only, without touching disk. */
@@ -973,6 +1019,10 @@ export class PendingQueue {
       if (write.origin === "shared") shared += 1;
       else local += 1;
     }
+    const oldest = oldestPendingDays(
+      items.filter((item) => item.status === "pending").map((item) => item.createdAt),
+      Date.now(),
+    );
     return {
       items,
       summary: {
@@ -982,6 +1032,7 @@ export class PendingQueue {
         byOrigin: { canonical: 0, "legacy-bundle": 0, "legacy-provisional": 0 },
         invalidFiles: 0,
         skippedFiles: 0,
+        ...(oldest === undefined || oldest === 0 ? {} : { oldestPendingDays: oldest }),
         errors: [],
       },
     };
@@ -995,13 +1046,21 @@ export class PendingQueue {
     const valid: PendingQueueItem[] = [];
     const invalid: PendingQueueItem[] = [];
 
+    const nowMs = this.now();
+    const expiry: PendingExpiryOptions = { expireDays: this.expireDays, nowMs };
     let migrated = false;
     if (this.dataDir !== undefined) {
       const root = join(this.dataDir, "reviews", encodeProjectKey(projectKey));
       migrated = await pathExists(join(root, "migrated-v2.json"));
       const canonicalDir = join(root, "pending");
       const decidedIds = await readHistoryItemIds(join(root, "history"));
-      const canonical = await readCanonicalPending(canonicalDir, projectKey, order, decidedIds);
+      const canonical = await readCanonicalPending(
+        canonicalDir,
+        projectKey,
+        order,
+        decidedIds,
+        expiry,
+      );
       valid.push(...canonical.items);
       invalidFiles += canonical.invalidFiles;
       skippedFiles += canonical.skippedFiles;
@@ -1018,7 +1077,7 @@ export class PendingQueue {
         invalidFiles += listing.invalid.length;
         for (const bundle of listing.bundles) {
           const pending = bundle.status === "pending";
-          valid.push(itemFromBundle(bundle, order));
+          valid.push(itemFromBundle(bundle, order, expiry));
           if (pending) order += 1;
         }
         for (const conflict of listing.conflicts) {
@@ -1062,7 +1121,7 @@ export class PendingQueue {
       if (candidates !== undefined) {
         for (const candidate of candidates) {
           if (!isPendingLegacyCandidate(candidate, projectKey)) continue;
-          valid.push(itemFromCandidate(candidate, order));
+          valid.push(itemFromCandidate(candidate, order, expiry));
           order += 1;
         }
       }
@@ -1110,6 +1169,13 @@ export class PendingQueue {
       diskItems,
       options.pendingWrites === undefined ? undefined : writes,
       options.reviewItems,
+      expiry,
+    );
+    const oldest = oldestPendingDays(
+      items
+        .filter((item) => item.status === "pending" && item.unreadable !== true)
+        .map((item) => item.createdAt),
+      nowMs,
     );
     return {
       items,
@@ -1122,6 +1188,7 @@ export class PendingQueue {
         skippedFiles,
         ...(provisionalRefused === undefined ? {} : { provisionalRefused }),
         ...(quarantine === undefined ? {} : { quarantine }),
+        ...(oldest === undefined || oldest === 0 ? {} : { oldestPendingDays: oldest }),
         errors,
       },
     };

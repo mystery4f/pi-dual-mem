@@ -60,8 +60,8 @@ function makeItem(overrides: Partial<ReviewItem> = {}): ReviewItem {
     title: "Add rule",
     summary: "Add rule",
     source: { kind: "dream" },
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     operations: [reviewOperationFromBundle(operation())],
     status: "pending",
     ...overrides,
@@ -80,8 +80,8 @@ function legacyCandidate(overrides: Record<string, unknown> = {}) {
     content: "legacy body",
     status: "pending",
     source: "dream",
-    createdAt: "2026-12-16T00:00:00.000Z",
-    updatedAt: "2026-12-16T00:00:00.000Z",
+    createdAt: "2099-12-16T00:00:00.000Z",
+    updatedAt: "2099-12-16T00:00:00.000Z",
     ...overrides,
   };
 }
@@ -94,8 +94,8 @@ function legacyBundle(overrides: Record<string, unknown> = {}) {
     summary: "Legacy bundle",
     status: "pending",
     source: "dream",
-    createdAt: "2026-12-16T00:00:00.000Z",
-    updatedAt: "2026-12-16T00:00:00.000Z",
+    createdAt: "2099-12-16T00:00:00.000Z",
+    updatedAt: "2099-12-16T00:00:00.000Z",
     operations: [operation({ name: "bundle-rule" })],
     ...overrides,
   };
@@ -445,8 +445,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-09aa1361",
           status: "refused",
-          createdAt: "2026-12-19T10:00:00.000Z",
-          updatedAt: "2026-12-19T10:30:34.000Z",
+          createdAt: "2099-12-19T10:00:00.000Z",
+          updatedAt: "2099-12-19T10:30:34.000Z",
         }),
       ),
       "utf8",
@@ -457,8 +457,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-09aa1361",
           status: "pending",
-          createdAt: "2026-12-19T06:22:03.000Z",
-          updatedAt: "2026-12-19T06:22:03.000Z",
+          createdAt: "2099-12-19T06:22:03.000Z",
+          updatedAt: "2099-12-19T06:22:03.000Z",
         }),
       ),
       "utf8",
@@ -481,14 +481,14 @@ describe("ReviewStore", () => {
         legacyId: "dream-09aa1361",
         status: "refused",
         outcome: "refused",
-        at: "2026-12-19T10:30:34.000Z",
+        at: "2099-12-19T10:30:34.000Z",
       },
       {
         id: "dream-09aa1361-archive",
         legacyId: "dream-09aa1361",
         status: "applied",
         outcome: "confirmed",
-        at: "2026-12-19T06:22:03.000Z",
+        at: "2099-12-19T06:22:03.000Z",
       },
     ]);
     const second = await store.listDetailed(PROJECT_KEY);
@@ -508,8 +508,8 @@ describe("ReviewStore", () => {
     const activeCandidate = legacyCandidate({
       id: "dream-partial",
       status: "refused",
-      createdAt: "2026-12-19T10:00:00.000Z",
-      updatedAt: "2026-12-19T10:30:34.000Z",
+      createdAt: "2099-12-19T10:00:00.000Z",
+      updatedAt: "2099-12-19T10:30:34.000Z",
     });
     await writeFile(
       join(base, "active", "dream-partial.json"),
@@ -522,8 +522,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-partial",
           status: "pending",
-          createdAt: "2026-12-19T06:22:03.000Z",
-          updatedAt: "2026-12-19T06:22:03.000Z",
+          createdAt: "2099-12-19T06:22:03.000Z",
+          updatedAt: "2099-12-19T06:22:03.000Z",
         }),
       ),
       "utf8",
@@ -561,14 +561,14 @@ describe("ReviewStore", () => {
     const keepCandidate = legacyCandidate({
       id: "dream-keep",
       status: "pending",
-      createdAt: "2026-12-19T09:00:00.000Z",
-      updatedAt: "2026-12-19T09:00:00.000Z",
+      createdAt: "2099-12-19T09:00:00.000Z",
+      updatedAt: "2099-12-19T09:00:00.000Z",
     });
     const activeRefused = legacyCandidate({
       id: "dream-09aa1361",
       status: "refused",
-      createdAt: "2026-12-19T10:00:00.000Z",
-      updatedAt: "2026-12-19T10:30:34.000Z",
+      createdAt: "2099-12-19T10:00:00.000Z",
+      updatedAt: "2099-12-19T10:30:34.000Z",
     });
     await writeFile(join(base, "active", "dream-keep.json"), JSON.stringify(keepCandidate), "utf8");
     await writeFile(
@@ -582,8 +582,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-09aa1361",
           status: "pending",
-          createdAt: "2026-12-19T06:22:03.000Z",
-          updatedAt: "2026-12-19T06:22:03.000Z",
+          createdAt: "2099-12-19T06:22:03.000Z",
+          updatedAt: "2099-12-19T06:22:03.000Z",
         }),
       ),
       "utf8",
@@ -664,8 +664,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-sync",
           status: "pending",
-          createdAt: "2026-12-19T10:00:00.000Z",
-          updatedAt: "2026-12-19T10:00:00.000Z",
+          createdAt: "2099-12-19T10:00:00.000Z",
+          updatedAt: "2099-12-19T10:00:00.000Z",
         }),
       ),
       "utf8",
@@ -676,8 +676,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-sync",
           status: "pending",
-          createdAt: "2026-12-19T06:22:03.000Z",
-          updatedAt: "2026-12-19T06:22:03.000Z",
+          createdAt: "2099-12-19T06:22:03.000Z",
+          updatedAt: "2099-12-19T06:22:03.000Z",
         }),
       ),
       "utf8",
@@ -706,8 +706,8 @@ describe("ReviewStore", () => {
         legacyCandidate({
           id: "dream-sync",
           status: "refused",
-          createdAt: "2026-12-19T10:00:00.000Z",
-          updatedAt: "2026-12-19T11:00:00.000Z",
+          createdAt: "2099-12-19T10:00:00.000Z",
+          updatedAt: "2099-12-19T11:00:00.000Z",
         }),
       ),
       "utf8",

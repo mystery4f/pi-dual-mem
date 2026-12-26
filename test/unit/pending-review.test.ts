@@ -40,8 +40,8 @@ function makeReviewItem(id: string, overrides: Partial<ReviewItem> = {}): Review
     title: `Title ${id}`,
     summary: `Summary ${id}`,
     source: { kind: "dream" },
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     operations: [
       {
         action: "upsert",
@@ -74,8 +74,8 @@ function makeCandidate(
     content: "shared body",
     reason: "shared reason",
     status: "pending",
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     ...overrides,
   } as ProvisionalCandidate;
 }
@@ -190,7 +190,7 @@ function localPending(
     evidence: `evidence for ${id}`,
     provenance: "capture" as const,
     proposalOnly: true,
-    createdAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
     execute:
       execute ??
       (async () => ({ content: [{ type: "text", text: `saved ${id}` }], details: { ok: true } })),
@@ -722,5 +722,67 @@ describe("PendingReviewService sync conflicts", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("PendingReviewService withdraw", () => {
+  it("withdraws a pending dream review item without rejection feedback", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-withdraw-"));
+    const dataDir = join(root, "data");
+    const reviewStore = new ReviewStore(dataDir);
+    const now = new Date().toISOString();
+    const saved = await reviewStore.savePending(
+      PROJECT_KEY,
+      makeReviewItem("dream-withdraw-panel", { createdAt: now, updatedAt: now }),
+    );
+    expect(saved.ok).toBe(true);
+    const config = {
+      dataDir,
+      projectKey: PROJECT_KEY,
+      projectAliases: [],
+    } as unknown as DualMemConfig;
+    const module = new PendingReviewService({
+      pendingWrites: new PendingWrites(),
+      reviewStore,
+      domainStores: {} as DomainStores,
+      snapshots: { refresh: async () => undefined } as unknown as SnapshotService,
+      getConfig: () => config,
+      userConfigPath: join(root, "user-config.json"),
+      executeProvisionalCandidate: async () => ({
+        content: [{ type: "text", text: "shared executed" }],
+        details: { ok: true },
+      }),
+    });
+    try {
+      await module.refresh(ctx());
+      expect(module.listItems()[0]).toMatchObject({ id: "dream-withdraw-panel", state: "pending" });
+      const result = await module.withdraw("dream-withdraw-panel");
+      expect(result).toEqual({
+        ok: true,
+        message: "Withdrew review item dream-withdraw-panel; nothing was written.",
+      });
+      expect(await reviewStore.lookup(PROJECT_KEY, "dream-withdraw-panel")).toMatchObject({
+        status: "withdrawn",
+        decision: { outcome: "withdrawn", by: "dream" },
+      });
+      expect(await reviewStore.recentRejections(PROJECT_KEY)).toEqual([]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("discards a local pending write without running its reject hook", async () => {
+    const pendingWrites = new PendingWrites();
+    const onReject = vi.fn();
+    pendingWrites.add(localPending("pending-1", undefined, onReject));
+    const env = setup({ pendingWrites });
+    await env.module.refresh(ctx());
+    const result = await env.module.withdraw("pending-1");
+    expect(result).toEqual({
+      ok: true,
+      message: "Withdrew pending write pending-1; nothing was written.",
+    });
+    expect(pendingWrites.list()).toEqual([]);
+    expect(onReject).not.toHaveBeenCalled();
   });
 });

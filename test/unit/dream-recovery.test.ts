@@ -360,8 +360,8 @@ describe("dream crash recovery", () => {
       ],
       status: "pending",
       source: "dream",
-      createdAt: "2026-12-18T00:00:00.000Z",
-      updatedAt: "2026-12-18T00:00:00.000Z",
+      createdAt: "2099-12-18T00:00:00.000Z",
+      updatedAt: "2099-12-18T00:00:00.000Z",
     });
     expect(saved.ok).toBe(true);
     const withdrawn = await reviewStore.recordDecision(PROJECT_KEY, "withdrawn-bundle", {
@@ -405,8 +405,8 @@ describe("dream crash recovery", () => {
       ],
       status: "pending" as const,
       source: "dream" as const,
-      createdAt: "2026-12-18T00:00:00.000Z",
-      updatedAt: "2026-12-18T00:00:00.000Z",
+      createdAt: "2099-12-18T00:00:00.000Z",
+      updatedAt: "2099-12-18T00:00:00.000Z",
     };
     const executor: DreamExecutor = {
       async run() {

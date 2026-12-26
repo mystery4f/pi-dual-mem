@@ -9,6 +9,7 @@ import { indexCapacity } from "./capacity.js";
 import type { DualMemConfig } from "./config.js";
 import type { DomainStores } from "./domain-stores.js";
 import { formatPendingSummary, type PendingSummary } from "./pending.js";
+import { formatOldestPending } from "./pending-expiry.js";
 import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 
 export interface CaptureCounts {
@@ -91,7 +92,7 @@ export async function buildStatus(
       domains: domainCountStyled,
       ...(pendingSummary.total === 0
         ? {}
-        : { pending: stylePending("pending", pendingSummary.total) }),
+        : { pending: stylePending("pending", pendingSummary.total, pendingSummary.oldestDays) }),
       ...(captureDetail === undefined ? {} : { capture: captureDetail }),
     };
     return { folded, expanded };
@@ -131,8 +132,10 @@ function styleCount(label: string, count: number): string {
 }
 
 /** Muted label with an amber count for pending candidates awaiting review. */
-function stylePending(label: string, count: number): string {
-  return `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;222;141;90m${count}\x1b[0m`;
+function stylePending(label: string, count: number, oldestDays?: number): string {
+  const base = `\x1b[${MUTED_COLOR}m${label}\x1b[0m \x1b[38;2;222;141;90m${count}\x1b[0m`;
+  if (oldestDays === undefined) return base;
+  return `${base} \x1b[${MUTED_COLOR}m· ${formatOldestPending(oldestDays)}\x1b[0m`;
 }
 
 const DOMAIN_BADGE_COLORS = [

@@ -7,6 +7,7 @@
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { clipWidth, oneLine as flattenOneLine, sanitizeDisplayText } from "../display-text.js";
 import type { PendingBundleState, PendingMeta } from "../pending-bundles.js";
+import { formatOldestPending, oldestPendingDays } from "../pending-expiry.js";
 import type { PendingReviewItem, PendingReviewOperation } from "../pending-review.js";
 
 export type PaintColor =
@@ -128,6 +129,9 @@ export function sanitizeCard(card: PendingReviewItem): PendingReviewItem {
             ...(card.decision.note === undefined
               ? {}
               : { note: sanitizeDisplayText(card.decision.note) }),
+            ...(card.decision.reason === undefined
+              ? {}
+              : { reason: sanitizeDisplayText(card.decision.reason) }),
           },
         }),
     sourceLabel: oneLine(card.sourceLabel),
@@ -173,6 +177,7 @@ export interface HeaderSummaryInput {
   readonly displayState: (card: Card) => PendingBundleState;
   readonly checkedCount: number;
   readonly meta?: PendingMeta;
+  readonly nowMs?: number;
 }
 
 /**
@@ -208,6 +213,11 @@ export function buildHeaderSegments(input: HeaderSummaryInput): string[] {
     segments.push(`${singleCount} ${singleCount === 1 ? "single" : "singles"}`);
   }
   if (input.checkedCount > 0) segments.push(`marked ${input.checkedCount}`);
+  const oldestDays = oldestPendingDays(
+    cards.filter((card) => input.displayState(card) === "pending").map((card) => card.createdAt),
+    input.nowMs ?? Date.now(),
+  );
+  if (oldestDays !== undefined && oldestDays > 0) segments.push(formatOldestPending(oldestDays));
 
   const metaLine = buildMetaLine(input.meta);
   if (metaLine !== undefined) {

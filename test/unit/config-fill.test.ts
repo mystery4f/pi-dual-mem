@@ -50,7 +50,7 @@ describe("fillConfigDefaults", () => {
     expect(result.value.configPath).toBe(configPath);
     expect(result.value.backupPath).toBeUndefined();
     expect(result.value.addedKeys[0]).toBe("$schema");
-    expect(result.value.addedKeys).toHaveLength(12);
+    expect(result.value.addedKeys).toHaveLength(13);
 
     const config = await readConfig();
     expect(Object.keys(config)[0]).toBe("$schema");
@@ -72,6 +72,9 @@ describe("fillConfigDefaults", () => {
       curate: {
         heuristics: true,
         maxPending: 5,
+      },
+      pending: {
+        expireDays: 7,
       },
       capture: {
         assistant: false,

@@ -130,13 +130,16 @@ export class PendingWrites {
 /** One status line: total pending count and its shared/local split. */
 export function formatPendingSummary(summary: PendingSummary): string {
   if (summary.total === 0) return "pending: 0";
-  return `pending: ${summary.total} (shared ${summary.shared} · local ${summary.local})`;
+  const base = `pending: ${summary.total} (shared ${summary.shared} · local ${summary.local})`;
+  return summary.oldestDays === undefined ? base : `${base} · oldest ${summary.oldestDays}d`;
 }
 
 export interface PendingSummary {
   readonly total: number;
   readonly shared: number;
   readonly local: number;
+  /** Whole days since the oldest pending item was created, when any exists. */
+  readonly oldestDays?: number;
 }
 
 /** Dedupe by id and split the merged pending view by origin category. */

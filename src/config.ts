@@ -23,6 +23,7 @@ import {
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   DEFAULT_INJECTION_CHAR_LIMIT,
+  DEFAULT_PENDING_EXPIRE_DAYS,
   DEFAULT_RECALL_AUTO_ENABLED,
   DEFAULT_RECALL_MAX_CHARS,
   DEFAULT_RECALL_MAX_CONFIRMED,
@@ -55,6 +56,7 @@ export {
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
   DEFAULT_INJECTION_CHAR_LIMIT,
+  DEFAULT_PENDING_EXPIRE_DAYS,
   DEFAULT_RECALL_AUTO_ENABLED,
   DEFAULT_RECALL_MAX_CHARS,
   DEFAULT_RECALL_MAX_CONFIRMED,
@@ -76,6 +78,11 @@ export type WritePolicyConfig = Readonly<Record<MemoryScope, WritePolicy>>;
 export interface CurateConfig {
   readonly heuristics: boolean;
   readonly maxPending: number;
+}
+
+/** Pending review lifecycle settings; user-level only. */
+export interface PendingConfig {
+  readonly expireDays: number;
 }
 
 /** Grouped T0 capture switches; every switch defaults off (window defaults to 120). */
@@ -164,6 +171,7 @@ export interface DualMemConfig {
   readonly entryBodyCharLimit: number;
   readonly descriptionCharLimit: number;
   readonly curate?: CurateConfig;
+  readonly pending?: PendingConfig;
   readonly capture?: CaptureConfig;
   readonly dream?: DreamConfig;
   readonly semantic?: SemanticConfig;
@@ -224,6 +232,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
   const domainDefinitions = resolveDomainDefinitions(domains.definitions, warnings);
   const domainDetectors = resolveDomainDetectors(domains.detectors, warnings);
   const curate = resolveCurateConfig(values, warnings);
+  const pending = resolvePendingConfig(values, warnings);
   const dream = resolveDreamConfig(values, warnings);
   const capture = resolveCaptureConfig(values, warnings);
   const semantic = resolveSemanticConfig(values, warnings);
@@ -244,6 +253,7 @@ export function resolveConfig(input: unknown): DualMemConfig {
     projectKey,
     writePolicy,
     curate,
+    pending,
     capture,
     dream,
     semantic,
@@ -468,6 +478,12 @@ function resolveCurateConfig(values: Record<string, unknown>, warnings: string[]
   const heuristics = resolveConfigBool(curate, "heuristics", "curate.heuristics", warnings);
   const maxPending = resolvePositiveLimit(curate.maxPending, "curate.maxPending", warnings);
   return { heuristics, maxPending };
+}
+
+function resolvePendingConfig(values: Record<string, unknown>, warnings: string[]): PendingConfig {
+  const pending = resolveConfigGroup(values, "pending", ["expireDays"], warnings);
+  const expireDays = resolvePositiveLimit(pending.expireDays, "pending.expireDays", warnings);
+  return { expireDays };
 }
 
 /** Read one boolean field of an object, warning and falling back on a non-boolean. */

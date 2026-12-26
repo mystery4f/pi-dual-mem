@@ -24,6 +24,7 @@ import { oneLine as flattenOneLine } from "./display-text.js";
 import { normalizeEntryNameKey } from "./entry-name.js";
 import { atomicWrite } from "./file-lock.js";
 import type { MemoryCategory } from "./memory.js";
+import { expireReviewItem, pendingExpireDays } from "./pending-expiry.js";
 import { encodeProjectKey } from "./project-key.js";
 import {
   candidateSignature,
@@ -73,13 +74,15 @@ export const REJECTION_CODE_DESCRIPTIONS: Record<RejectionCode, string> = {
 export type ReviewItemKind = "bundle" | "single";
 export type ReviewStatus = "pending" | "applied" | "rejected" | "refused" | "withdrawn";
 export type ReviewDecisionOutcome = "confirmed" | "rejected" | "refused" | "withdrawn";
-export type ReviewDecisionActor = "user" | "policy" | "dream";
+export type ReviewDecisionActor = "user" | "policy" | "dream" | "system";
 export type ReviewSourceKind = "dream" | "heuristic" | "model" | "legacy";
 
 export interface ReviewDecision {
   readonly outcome: ReviewDecisionOutcome;
   readonly code?: RejectionCode;
   readonly note?: string;
+  /** System-side outcome reason, such as `expired` for derived expiry. */
+  readonly reason?: string;
   readonly at: string;
   readonly by: ReviewDecisionActor;
 }
@@ -624,14 +627,22 @@ export function isReviewItem(value: unknown): value is ReviewItem {
     if (
       value.decision.by !== "user" &&
       value.decision.by !== "policy" &&
-      value.decision.by !== "dream"
+      value.decision.by !== "dream" &&
+      value.decision.by !== "system"
     )
       return false;
-    if (outcome === "withdrawn" && value.decision.by !== "dream") return false;
-    if (outcome !== "withdrawn" && value.decision.by === "dream") return false;
+    if (outcome === "withdrawn" && value.decision.by !== "dream" && value.decision.by !== "system")
+      return false;
+    if (
+      outcome !== "withdrawn" &&
+      (value.decision.by === "dream" || value.decision.by === "system")
+    )
+      return false;
     if (typeof value.decision.at !== "string") return false;
     if (value.decision.code !== undefined && !isRejectionCode(value.decision.code)) return false;
     if (value.decision.note !== undefined && typeof value.decision.note !== "string") return false;
+    if (value.decision.reason !== undefined && typeof value.decision.reason !== "string")
+      return false;
   }
   return value.operations.every((operation) => {
     if (!isRecord(operation)) return false;
@@ -894,21 +905,36 @@ export const REVIEW_LOCK_STALE_MS = 60_000;
 export interface ReviewStoreOptions {
   readonly lockWaitMs?: number;
   readonly lockStaleMs?: number;
+  readonly expireDays?: number;
+  readonly now?: () => number;
+}
+
+export interface ReviewStoreConfigureOptions {
+  readonly expireDays?: number;
 }
 
 export class ReviewStore {
   private dataDir: string;
   private lockWaitMs: number;
   private lockStaleMs: number;
+  private expireDays: number;
+  private now: () => number;
 
   constructor(dataDir: string, options: ReviewStoreOptions = {}) {
     this.dataDir = dataDir;
     this.lockWaitMs = options.lockWaitMs ?? REVIEW_LOCK_WAIT_MS;
     this.lockStaleMs = options.lockStaleMs ?? REVIEW_LOCK_STALE_MS;
+    this.expireDays = pendingExpireDays(options.expireDays);
+    this.now = options.now ?? Date.now;
   }
 
-  configure(dataDir: string): void {
+  configure(dataDir: string, options: ReviewStoreConfigureOptions = {}): void {
     this.dataDir = dataDir;
+    if (options.expireDays !== undefined) this.expireDays = pendingExpireDays(options.expireDays);
+  }
+
+  private projectPendingItem(item: ReviewItem): ReviewItem {
+    return expireReviewItem(item, { expireDays: this.expireDays, nowMs: this.now() });
   }
 
   /**
@@ -1239,6 +1265,16 @@ export class ReviewStore {
     const pendingConflicts = await scanReviewConflicts(this.pendingDir(projectKey), "pending");
     const historyConflicts = await scanReviewConflicts(this.historyDir(projectKey), "history");
     const decidedIds = new Set(history.items.map((item) => item.id));
+    // Expiry is derived on read: an expired pending item is reported as withdrawn
+    // by the system without touching its file or the decided history records.
+    const projectedPending = pending.items.map((item) => this.projectPendingItem(item));
+    const expiredPending = projectedPending.filter(
+      (item) =>
+        item.status === "withdrawn" && item.decision?.by === "system" && !decidedIds.has(item.id),
+    );
+    const livePending = projectedPending.filter(
+      (item) => !(item.status === "withdrawn" && item.decision?.by === "system"),
+    );
     const invalid: ReviewInvalidFile[] = [];
     const seenInvalid = new Set<string>();
     for (const entry of [
@@ -1253,13 +1289,13 @@ export class ReviewStore {
       invalid.push(entry);
     }
     return {
-      pending: pending.items
+      pending: livePending
         .filter((item) => !decidedIds.has(item.id))
         .sort(
           (left, right) =>
             left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
         ),
-      history: history.items.sort(
+      history: [...history.items, ...expiredPending].sort(
         (left, right) =>
           (right.decision?.at ?? right.updatedAt).localeCompare(
             left.decision?.at ?? left.updatedAt,
@@ -1332,7 +1368,8 @@ export class ReviewStore {
     const decided = history.items.find((item) => item.id === id);
     if (decided !== undefined) return decided;
     const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
-    return pending.items.find((item) => item.id === id);
+    const found = pending.items.find((item) => item.id === id);
+    return found === undefined ? undefined : this.projectPendingItem(found);
   }
 
   /**
@@ -1352,7 +1389,7 @@ export class ReviewStore {
       if (decision.code !== undefined) {
         return failure("E_INVALID", "A withdrawn decision does not take a rejection code.");
       }
-    } else if (decision.by === "dream") {
+    } else if (decision.by === "dream" || decision.by === "system") {
       return failure("E_INVALID", "The dream source can only record withdrawn decisions.");
     }
     if (decision.outcome !== "confirmed" && decision.code !== undefined) {
@@ -1581,7 +1618,9 @@ export class ReviewStore {
   private async canonicalItemsSnapshot(projectKey: string): Promise<ReviewItem[]> {
     await this.migrate(projectKey);
     return this.withProjectLock(projectKey, async () => {
-      const pending = await this.readCanonicalItemsStrict(this.pendingDir(projectKey));
+      const pending = (await this.readCanonicalItemsStrict(this.pendingDir(projectKey))).map(
+        (item) => this.projectPendingItem(item),
+      );
       const history = await this.readCanonicalItemsStrict(this.historyDir(projectKey));
       const decidedIds = new Set(history.map((item) => item.id));
       return [...pending.filter((item) => !decidedIds.has(item.id)), ...history];

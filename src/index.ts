@@ -193,7 +193,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     provenance.configure(next.dataDir);
     quarantine.configure(next.dataDir);
     captureStore.configure(next.dataDir);
-    reviewStore.configure(next.dataDir);
+    reviewStore.configure(next.dataDir, { expireDays: next.pending?.expireDays });
     nightlyStore.configure(next.dataDir);
     coordinatorStore.configure(next.dataDir);
     projectStateStore.configure(next.dataDir);

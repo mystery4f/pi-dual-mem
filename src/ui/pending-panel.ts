@@ -277,7 +277,7 @@ function buildPendingHintText(state: PendingHintState): string {
     }
     return short
       ? muted("Enter detail · y keep canonical · r keep copy · Esc close")
-      : `${muted("↑↓/jk move · Enter detail")}${sep}${conflictActions}${sep}${muted("Space mark · c/x batch · q close")}`;
+      : `${muted("↑↓/jk move · Enter detail")}${sep}${conflictActions}${sep}${muted("Space mark · c/x/w batch · q close")}`;
   }
   if (viewMode === "detail") {
     if (selected === undefined) return muted("Esc back · q close");
@@ -300,14 +300,14 @@ function buildPendingHintText(state: PendingHintState): string {
   if (short) {
     return muted(
       filterQuery !== ""
-        ? "Enter detail · y/r current · c/x marked · Esc clear filter"
-        : "Enter detail · y/r current · c/x marked · Esc close",
+        ? "Enter detail · y/r current · c/x/w marked · Esc clear filter"
+        : "Enter detail · y/r current · c/x/w marked · Esc close",
     );
   }
   const groups = [
     muted("↑↓/jk move · Enter detail"),
     muted("current: y confirm · r reject"),
-    muted("marked: Space mark · c/x batch"),
+    muted("marked: Space mark · c/x/w batch"),
     filterQuery !== ""
       ? muted("/ filter · Esc clear filter · q close")
       : muted("/ filter · Esc close"),
@@ -332,7 +332,7 @@ function buildPendingHintLines(state: PendingHintState): string[] {
       : "current: y confirm · r reject";
     const line1 = [muted("↑↓/jk move · Enter detail"), muted(actionHint)].join(sep);
     const line2 = [
-      muted("marked: Space mark · c/x batch"),
+      muted("marked: Space mark · c/x/w batch"),
       muted(filterQuery !== "" ? "/ filter · Esc clear filter" : "/ filter · Esc close"),
     ].join(sep);
     if (visibleWidth(line1) <= contentWidth && visibleWidth(line2) <= contentWidth) {
@@ -413,11 +413,12 @@ interface PendingListHeaderState {
   readonly meta: PendingMeta | undefined;
   readonly position: string | undefined;
   readonly filterLines: readonly string[];
+  readonly nowMs: number;
   readonly style: PendingFrameStyle;
 }
 
 function buildPendingListHeader(state: PendingListHeaderState): LineBlock {
-  const { allCards, displayState, checkedCount, meta, position, filterLines, style } = state;
+  const { allCards, displayState, checkedCount, meta, position, filterLines, nowMs, style } = state;
   const posWidth = position === undefined ? 0 : 1 + visibleWidth(position);
   const maxTitle = Math.max(1, style.safeWidth - 6 - posWidth);
   const segments = buildHeaderSegments({
@@ -425,6 +426,7 @@ function buildPendingListHeader(state: PendingListHeaderState): LineBlock {
     displayState,
     checkedCount,
     meta,
+    nowMs,
   });
   const titleStyled = fitHeaderSegments(segments, maxTitle, style.paint);
   const lines: string[] = [pendingTopBorder(style, titleStyled, position)];
@@ -581,6 +583,7 @@ function buildPendingListFrame(state: PendingListFrameState): PendingListFrameRe
     meta,
     position,
     filterLines,
+    nowMs,
     style,
   });
   const body = buildPendingListBody({
@@ -1150,6 +1153,10 @@ export class PendingPanel implements Component {
       void this.runMarked("reject");
       return;
     }
+    if (data === "w") {
+      void this.runMarked("withdraw");
+      return;
+    }
     if (data === "r") {
       const blocked = this.blockedAction(card, "reject");
       if (blocked !== undefined) {
@@ -1526,12 +1533,12 @@ export class PendingPanel implements Component {
     this.requestRender();
   }
 
-  private blockedAction(card: Card, action: "confirm" | "reject"): string | undefined {
+  private blockedAction(card: Card, action: "confirm" | "reject" | "withdraw"): string | undefined {
     const display = this.displayCard(card);
     return pendingReviewBlockedReason(card, display.state, action);
   }
 
-  private async runMarked(action: "confirm" | "reject"): Promise<void> {
+  private async runMarked(action: "confirm" | "reject" | "withdraw"): Promise<void> {
     const cards = this.cards().filter((card) => this.state.isChecked(card.id));
     if (cards.length === 0) {
       this.state.setResult("No items marked; press space to mark visible items first.", false);
@@ -1543,7 +1550,7 @@ export class PendingPanel implements Component {
 
   private async runCard(
     card: Card,
-    action: "confirm" | "reject",
+    action: "confirm" | "reject" | "withdraw",
     rejection?: RejectionInput,
     returnToList = false,
   ): Promise<void> {
@@ -1552,7 +1559,7 @@ export class PendingPanel implements Component {
 
   private async runCards(
     cards: readonly Card[],
-    action: "confirm" | "reject",
+    action: "confirm" | "reject" | "withdraw",
     rejection?: RejectionInput,
     returnToList = false,
   ): Promise<void> {
@@ -1615,11 +1622,16 @@ export class PendingPanel implements Component {
 
   private async executeCard(
     card: Card,
-    action: "confirm" | "reject",
+    action: "confirm" | "reject" | "withdraw",
     rejection?: RejectionInput,
   ): Promise<PendingActionResult> {
     if (action === "confirm") return this.options.pendingReview.confirm(card.id);
-    return this.options.pendingReview.reject(card.id, rejection);
+    if (action === "reject") return this.options.pendingReview.reject(card.id, rejection);
+    const withdraw = this.options.pendingReview.withdraw;
+    if (withdraw === undefined) {
+      return { ok: false, message: `Withdraw is unavailable for ${card.id}.` };
+    }
+    return withdraw.call(this.options.pendingReview, card.id);
   }
 
   private syncSources(): void {
