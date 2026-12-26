@@ -4,6 +4,10 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
 import type { ChangeRecord } from "../../src/changes.js";
@@ -15,6 +19,7 @@ import {
   openConfigPanel,
   selectSessionDomains,
 } from "../../src/commands/memory-config.js";
+import { showConflictsCommand } from "../../src/commands/memory-conflicts.js";
 import { showEntries, showLog, undo } from "../../src/commands/memory-crud.js";
 import { runDoctorCommand, runSearchCommand } from "../../src/commands/memory-diagnostics.js";
 import {
@@ -42,7 +47,9 @@ import {
   resetUsageCounters,
   showStatus,
 } from "../../src/commands/memory-status.js";
+import { resolveConfig } from "../../src/config.js";
 import { DREAM_ROUND_REQUEST_MAX_CHARS } from "../../src/dream-journal.js";
+import { ReviewStore } from "../../src/review-store.js";
 import { createFakeContext } from "../support/fake-pi.js";
 
 function options(overrides: Partial<MemoryCommandOptions> = {}): MemoryCommandOptions {
@@ -211,6 +218,8 @@ describe("direct handler calls", () => {
     const pi = {} as never;
     await runDoctorCommand(ctx, options());
     expect(lastMessage(ctx)).toContain("Doctor is unavailable");
+    await showConflictsCommand(ctx, options());
+    expect(lastMessage(ctx)).toBe("Conflicts are unavailable; no data directory is configured.");
     await runSearchCommand(ctx, options(), []);
     expect(lastMessage(ctx)).toBe("Usage: /dual-mem search <query...>");
     await selectSessionDomains(pi, ctx, options());
@@ -274,5 +283,92 @@ describe("direct handler calls", () => {
     );
     expect(lastMessage(ctx)).toContain("pi-dual-mem status");
     expect(lastMessage(ctx)).toContain("snapshot: profile 0");
+  });
+});
+
+describe("showConflictsCommand", () => {
+  it("lists unresolved review and entry conflicts read-only", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-conflicts-command-"));
+    const dataDir = join(root, "data");
+    const projectKey = "project-a";
+    const config = resolveConfig({ dataDir, project: { key: projectKey } });
+    const reviewStore = new ReviewStore(dataDir);
+    const historyDir = reviewStore.historyDir(projectKey);
+    await mkdir(historyDir, { recursive: true });
+    const item = (status: string, outcome: string, updatedAt: string) =>
+      JSON.stringify(
+        {
+          schema: 2,
+          id: "rev-1",
+          projectKey,
+          kind: "bundle",
+          revision: `${updatedAt}:${status}`,
+          signature: "sig-1",
+          title: "Add rule",
+          summary: "Add rule",
+          source: { kind: "dream" },
+          createdAt: "2026-12-23T12:00:00.000Z",
+          updatedAt,
+          operations: [],
+          status,
+          decision: { outcome, at: updatedAt, by: "user" },
+        },
+        null,
+        2,
+      );
+    await writeFile(
+      join(historyDir, "rev-1.json"),
+      item("applied", "confirmed", "2026-12-23T12:23:00.000Z"),
+      "utf8",
+    );
+    await writeFile(
+      join(historyDir, "rev-1.sync-conflict-20261224-004145-ABCD123.json"),
+      item("rejected", "rejected", "2026-12-23T12:25:00.000Z"),
+      "utf8",
+    );
+    const entriesDir = join(dataDir, "global", "entries");
+    await mkdir(entriesDir, { recursive: true });
+    const entryText = "---\nname: fact\ntype: gotcha\n---\nbody\n";
+    await writeFile(join(entriesDir, "fact.md"), entryText, "utf8");
+    await writeFile(
+      join(entriesDir, "fact.sync-conflict-20261224-004145-ABCD123.md"),
+      entryText.replace("body", "other body"),
+      "utf8",
+    );
+    const ctx = context();
+    try {
+      await showConflictsCommand(
+        ctx,
+        options({
+          loadDoctorConfig: () => config,
+          reviewStore,
+          domainStores: {} as never,
+        }),
+      );
+      const message = lastMessage(ctx);
+      expect(message).toContain("sync conflicts: 2");
+      expect(message).toContain("- review rev-1 [history] outcome diverged: confirmed vs declined");
+      expect(message).toContain("rev-1.sync-conflict-20261224-004145-ABCD123.json");
+      expect(message).toContain("- entry global entry content differs");
+      expect(message).toContain("entry bodies are never merged");
+      expect(ctx.testUi.notifications.at(-1)?.type).toBe("warning");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reports when there are no conflicts", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-conflicts-command-"));
+    const config = resolveConfig({
+      dataDir: join(root, "data"),
+      project: { key: "project-a" },
+    });
+    const ctx = context();
+    try {
+      await showConflictsCommand(ctx, options({ loadDoctorConfig: () => config }));
+      expect(lastMessage(ctx)).toBe("No unresolved Syncthing conflicts.");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

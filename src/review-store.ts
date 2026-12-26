@@ -16,13 +16,13 @@ import {
   type BundleOperationAction,
   bundleSignature,
   isProposalBundle,
+  mergeLegacyBundleConflicts,
   type ProposalBundle,
   parseBundleJournal,
 } from "./bundle-store.js";
 import { oneLine as flattenOneLine } from "./display-text.js";
 import { normalizeEntryNameKey } from "./entry-name.js";
 import { atomicWrite } from "./file-lock.js";
-import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
 import {
@@ -32,6 +32,15 @@ import {
   provisionalCandidateId,
 } from "./provisional-store.js";
 import { scanTextForQuarantine } from "./quarantine.js";
+import {
+  type ConflictCopy,
+  type ConflictRecordCodec,
+  type ConflictVerdict,
+  isConflictCopyName,
+  mergeConflictCopies,
+  sameRecord,
+  scanConflictCopies,
+} from "./store/sync-conflict.js";
 import { failure, type MemoryResult, withLock } from "./store.js";
 
 /** Tracks review locks held by the current async flow so nested calls re-enter safely. */
@@ -138,7 +147,33 @@ export interface ReviewListing {
   readonly pending: readonly ReviewItem[];
   readonly history: readonly ReviewItem[];
   readonly invalid: readonly ReviewInvalidFile[];
+  readonly conflicts: readonly ReviewConflict[];
 }
+
+/** One Syncthing conflict copy still unresolved next to a canonical review file. */
+export interface ReviewConflictCopy {
+  readonly name: string;
+  readonly path: string;
+  readonly at: string;
+  readonly host: string;
+  readonly item: ReviewItem;
+}
+
+/**
+ * Unresolved conflict for one review item id: the canonical record and the
+ * copies that diverge from it. Derived from disk on every read; never stored.
+ */
+export interface ReviewConflict {
+  readonly id: string;
+  readonly directory: "pending" | "history";
+  readonly canonicalPath: string;
+  readonly canonical: ReviewItem | undefined;
+  readonly copies: readonly ReviewConflictCopy[];
+  readonly reason: string;
+}
+
+/** Which side of a conflict the user kept when resolving it. */
+export type ReviewConflictSide = "canonical" | "copy";
 
 export interface ReviewMigrationResult {
   readonly migrated: boolean;
@@ -612,6 +647,164 @@ export function isReviewItem(value: unknown): value is ReviewItem {
   });
 }
 
+/** Outcome class of one review record: records in the same class never diverge. */
+export type ReviewOutcomeClass = "pending" | "confirmed" | "declined" | "withdrawn";
+
+export function reviewOutcomeClass(item: ReviewItem): ReviewOutcomeClass {
+  if (item.status === "pending") return "pending";
+  if (item.status === "applied") return "confirmed";
+  if (item.status === "withdrawn") return "withdrawn";
+  return "declined";
+}
+
+function mergeNoteLine(copyName: string): string {
+  return `merged ${copyName}`;
+}
+
+/** Append the `merged <copy name>` audit line to a decided record's note. */
+export function appendMergeNote(item: ReviewItem, copyName: string): ReviewItem {
+  const decision = item.decision;
+  if (decision === undefined) return item;
+  const line = mergeNoteLine(copyName);
+  const note = decision.note ?? "";
+  if (note.split("\n").includes(line)) return item;
+  return {
+    ...item,
+    decision: { ...decision, note: note === "" ? line : `${note}\n${line}` },
+  };
+}
+
+/**
+ * Compare one Syncthing conflict copy with the canonical review record:
+ * identical content is dropped, the same outcome with different metadata keeps
+ * the newer `updatedAt` record and notes the merge, and diverging outcomes or
+ * proposal content are an explicit conflict.
+ */
+export function compareReviewItems(
+  canonical: ReviewItem | undefined,
+  copy: ReviewItem,
+  copyName: string,
+): ConflictVerdict<ReviewItem> {
+  if (canonical === undefined) return { kind: "merged", record: copy };
+  if (sameRecord(canonical, copy)) return { kind: "identical" };
+  if (canonical.id !== copy.id) return { kind: "conflict", reason: "record id differs" };
+  if (canonical.signature !== copy.signature) {
+    return { kind: "conflict", reason: "proposal content differs" };
+  }
+  const canonicalOutcome = reviewOutcomeClass(canonical);
+  const copyOutcome = reviewOutcomeClass(copy);
+  if (canonicalOutcome !== copyOutcome) {
+    return {
+      kind: "conflict",
+      reason: `outcome diverged: ${canonicalOutcome} vs ${copyOutcome}`,
+    };
+  }
+  if (canonical.decision?.note?.split("\n").includes(mergeNoteLine(copyName)) === true) {
+    return { kind: "identical" };
+  }
+  const winner = copy.updatedAt > canonical.updatedAt ? copy : canonical;
+  return { kind: "merged", record: appendMergeNote(winner, copyName) };
+}
+
+function serializeReviewItem(item: ReviewItem): string {
+  return `${JSON.stringify(item, null, 2)}\n`;
+}
+
+const reviewConflictCodec: ConflictRecordCodec<ReviewItem> = {
+  parse: (text) => {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      return isReviewItem(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  compare: compareReviewItems,
+  serialize: serializeReviewItem,
+};
+
+type ReviewFileRead =
+  | { readonly state: "absent" }
+  | { readonly state: "ok"; readonly record: ReviewItem }
+  | { readonly state: "failed"; readonly reason: string };
+
+async function readReviewItemFile(path: string): Promise<ReviewFileRead> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { state: "absent" };
+    return { state: "failed", reason: error instanceof Error ? error.message : String(error) };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { state: "failed", reason: "Invalid JSON" };
+  }
+  if (!isReviewItem(parsed)) return { state: "failed", reason: "Invalid ReviewItem v2 shape" };
+  return { state: "ok", record: parsed };
+}
+
+/**
+ * Read-only conflict scan of one canonical directory: unresolved copies are
+ * returned as conflicts, unreadable copies or canonicals as invalid files.
+ * Nothing is written; the locked read path merges mergeable copies first.
+ */
+export async function scanReviewConflicts(
+  dir: string,
+  directory: "pending" | "history",
+): Promise<{ conflicts: ReviewConflict[]; invalid: ReviewInvalidFile[] }> {
+  let groups: Awaited<ReturnType<typeof scanConflictCopies>>;
+  try {
+    groups = await scanConflictCopies(dir, ".json");
+  } catch {
+    // The canonical directory read reports an unreadable directory itself.
+    return { conflicts: [], invalid: [] };
+  }
+  const conflicts: ReviewConflict[] = [];
+  const invalid: ReviewInvalidFile[] = [];
+  for (const group of groups) {
+    const canonical = await readReviewItemFile(group.originalPath);
+    if (canonical.state === "failed") {
+      invalid.push({ path: group.originalPath, reason: canonical.reason });
+      continue;
+    }
+    const canonicalItem = canonical.state === "ok" ? canonical.record : undefined;
+    const copies: ReviewConflictCopy[] = [];
+    let reason: string | undefined;
+    for (const copy of group.copies) {
+      const read = await readReviewItemFile(copy.path);
+      if (read.state === "failed") {
+        invalid.push({ path: copy.path, reason: read.reason });
+        continue;
+      }
+      if (read.state === "absent") continue;
+      const verdict = compareReviewItems(canonicalItem, read.record, copy.name);
+      if (verdict.kind !== "conflict") continue;
+      reason ??= verdict.reason;
+      copies.push({
+        name: copy.name,
+        path: copy.path,
+        at: copy.at,
+        host: copy.host,
+        item: read.record,
+      });
+    }
+    if (copies.length === 0 || reason === undefined) continue;
+    const id = group.originalName.replace(/\.json$/, "");
+    conflicts.push({
+      id,
+      directory,
+      canonicalPath: group.originalPath,
+      canonical: canonicalItem,
+      copies,
+      reason,
+    });
+  }
+  return { conflicts, invalid };
+}
+
 function isLegacyCandidate(value: unknown): value is ProvisionalCandidate {
   if (!isRecord(value)) return false;
   return (
@@ -677,7 +870,7 @@ async function readJsonFiles(dir: string): Promise<{
   const files: Array<{ path: string; value: unknown }> = [];
   const errors: LegacyFileError[] = [];
   for (const name of names.sort()) {
-    if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
+    if (!name.endsWith(".json") || isConflictCopyName(name)) continue;
     const path = join(dir, name);
     let text: string;
     try {
@@ -905,6 +1098,7 @@ export class ReviewStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
+    await mergeLegacyBundleConflicts(this.dataDir, projectKey);
     const { snapshot } = await this.readLegacy(projectKey, { failOnInvalid: true });
     const existingPending = await this.readCanonicalDir(this.pendingDir(projectKey));
     const existingHistory = await this.readCanonicalDir(this.historyDir(projectKey));
@@ -1009,10 +1203,55 @@ export class ReviewStore {
     }
   }
 
-  private async readListing(projectKey: string): Promise<ReviewListing> {
+  /**
+   * Merge Syncthing conflict copies in the canonical pending and history
+   * directories. Must run under the project lock; failures stay untouched and
+   * are returned so the listing reports them as invalid files.
+   */
+  private async mergeConflictsLocked(projectKey: string): Promise<ReviewInvalidFile[]> {
+    const invalid: ReviewInvalidFile[] = [];
+    for (const dir of [this.pendingDir(projectKey), this.historyDir(projectKey)]) {
+      try {
+        const report = await mergeConflictCopies(dir, ".json", reviewConflictCodec);
+        for (const failure of report.failed) invalid.push(failure);
+      } catch (error) {
+        invalid.push({
+          path: dir,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+    return invalid;
+  }
+
+  /** Merge legacy active bundle conflicts while the migration has not run yet. */
+  private async mergeLegacyBundlesLocked(projectKey: string): Promise<void> {
+    if (await pathExists(this.markerPath(projectKey))) return;
+    await mergeLegacyBundleConflicts(this.dataDir, projectKey);
+  }
+
+  private async readListing(
+    projectKey: string,
+    extraInvalid: readonly ReviewInvalidFile[] = [],
+  ): Promise<ReviewListing> {
     const pending = await this.readCanonicalDir(this.pendingDir(projectKey));
     const history = await this.readCanonicalDir(this.historyDir(projectKey));
+    const pendingConflicts = await scanReviewConflicts(this.pendingDir(projectKey), "pending");
+    const historyConflicts = await scanReviewConflicts(this.historyDir(projectKey), "history");
     const decidedIds = new Set(history.items.map((item) => item.id));
+    const invalid: ReviewInvalidFile[] = [];
+    const seenInvalid = new Set<string>();
+    for (const entry of [
+      ...pending.invalid,
+      ...history.invalid,
+      ...pendingConflicts.invalid,
+      ...historyConflicts.invalid,
+      ...extraInvalid,
+    ]) {
+      if (seenInvalid.has(entry.path)) continue;
+      seenInvalid.add(entry.path);
+      invalid.push(entry);
+    }
     return {
       pending: pending.items
         .filter((item) => !decidedIds.has(item.id))
@@ -1026,7 +1265,8 @@ export class ReviewStore {
             left.decision?.at ?? left.updatedAt,
           ) || left.id.localeCompare(right.id),
       ),
-      invalid: [...pending.invalid, ...history.invalid],
+      invalid,
+      conflicts: [...pendingConflicts.conflicts, ...historyConflicts.conflicts],
     };
   }
 
@@ -1034,8 +1274,10 @@ export class ReviewStore {
     if (options.readOnly === true) return this.readListing(projectKey);
     await this.migrate(projectKey);
     return this.withProjectLock(projectKey, async () => {
+      await this.mergeLegacyBundlesLocked(projectKey);
+      const mergeInvalid = await this.mergeConflictsLocked(projectKey);
       await this.removeStalePendingLocked(projectKey);
-      return this.readListing(projectKey);
+      return this.readListing(projectKey, mergeInvalid);
     });
   }
 
@@ -1225,6 +1467,81 @@ export class ReviewStore {
     return this.withProjectLock(projectKey, () => this.getRawLocked(projectKey, id));
   }
 
+  /**
+   * Resolve one Syncthing conflict by keeping one side: the canonical record
+   * (`canonical`) or the newest readable copy (`copy`). The kept record is
+   * written back to its canonical path (pending or history by its status) and
+   * every copy of the group is deleted.
+   */
+  async resolveConflict(
+    projectKey: string,
+    id: string,
+    side: ReviewConflictSide,
+  ): Promise<MemoryResult<ReviewItem>> {
+    if (!isSafeId(id)) return failure("E_INVALID", `Invalid review item id "${id}".`);
+    await this.migrate(projectKey);
+    return this.withProjectLock(projectKey, async () => {
+      const groups: Array<{
+        dir: string;
+        group: { originalPath: string; copies: readonly ConflictCopy[] };
+      }> = [];
+      for (const dir of [this.pendingDir(projectKey), this.historyDir(projectKey)]) {
+        for (const group of await scanConflictCopies(dir, ".json")) {
+          if (group.originalName === `${id}.json`) groups.push({ dir, group });
+        }
+      }
+      if (groups.length === 0) {
+        return failure("E_NO_BUNDLE", `No unresolved sync conflict exists for "${id}".`);
+      }
+      let kept: ReviewItem | undefined;
+      if (side === "canonical") {
+        for (const { group } of groups) {
+          const canonical = await readReviewItemFile(group.originalPath);
+          if (canonical.state === "ok") kept = canonical.record;
+        }
+        if (kept === undefined) {
+          return failure(
+            "E_NO_BUNDLE",
+            `The canonical file for "${id}" is missing; keep the conflict copy instead.`,
+          );
+        }
+      } else {
+        let best: { at: string; record: ReviewItem } | undefined;
+        for (const { group } of groups) {
+          for (const copy of group.copies) {
+            const read = await readReviewItemFile(copy.path);
+            if (read.state !== "ok") continue;
+            if (best === undefined || copy.at > best.at) {
+              best = { at: copy.at, record: read.record };
+            }
+          }
+        }
+        if (best === undefined) {
+          return failure(
+            "E_NO_BUNDLE",
+            `No readable conflict copy exists for "${id}"; keep the canonical version instead.`,
+          );
+        }
+        kept = best.record;
+      }
+      try {
+        await atomicWrite(this.itemPath(projectKey, kept), serializeReviewItem(kept));
+        for (const { group } of groups) {
+          for (const copy of group.copies) await rm(copy.path, { force: true });
+        }
+      } catch (error) {
+        return failure(
+          "E_MEMORY_UNAVAILABLE",
+          `Could not resolve the sync conflict for "${id}": ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      if (kept.status !== "pending") {
+        await this.removeItemFile(projectKey, id).catch(() => undefined);
+      }
+      return { ok: true, value: kept };
+    });
+  }
+
   private async readCanonicalItemsStrict(dir: string): Promise<ReviewItem[]> {
     let names: string[];
     try {
@@ -1235,7 +1552,7 @@ export class ReviewStore {
     }
     const items: ReviewItem[] = [];
     for (const name of names) {
-      if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
+      if (!name.endsWith(".json") || isConflictCopyName(name)) continue;
       const path = join(dir, name);
       let raw: string;
       try {

@@ -11,9 +11,16 @@
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { isSyncConflictName } from "./host-file.js";
 import type { MemoryCategory } from "./memory.js";
 import { encodeProjectKey } from "./project-key.js";
+import {
+  type ConflictRecordCodec,
+  type ConflictVerdict,
+  isConflictCopyName,
+  mergeConflictCopies,
+  sameRecord,
+  scanConflictCopies,
+} from "./store/sync-conflict.js";
 
 export type BundleOperationAction = "upsert" | "delete" | "create_domain" | "update_domain";
 export type BundleEntryScope = "global" | "domain" | "profile";
@@ -133,9 +140,18 @@ export interface BundleInvalidFile {
   readonly reason: string;
 }
 
+/** Unresolved Syncthing conflict for one legacy active bundle file. */
+export interface BundleConflict {
+  readonly id: string;
+  readonly canonicalPath: string;
+  readonly copies: readonly string[];
+  readonly reason: string;
+}
+
 export interface BundleActiveListing {
   readonly bundles: ProposalBundle[];
   readonly invalid: BundleInvalidFile[];
+  readonly conflicts: BundleConflict[];
 }
 
 export function normalizeBundleEntryName(value: string): string {
@@ -380,6 +396,80 @@ async function readLegacyActiveFile(
   return { ok: true, value: parsed };
 }
 
+function bundleOutcomeClass(bundle: ProposalBundle): "pending" | "declined" | "withdrawn" {
+  if (bundle.status === "refused") return "declined";
+  if (bundle.status === "withdrawn") return "withdrawn";
+  return "pending";
+}
+
+/**
+ * Compare one Syncthing conflict copy with the canonical legacy bundle: equal
+ * content is dropped, the same outcome with different metadata keeps the newer
+ * `updatedAt` record, and diverging outcomes or operations are a conflict.
+ */
+export function compareProposalBundles(
+  canonical: ProposalBundle | undefined,
+  copy: ProposalBundle,
+  _copyName: string,
+): ConflictVerdict<ProposalBundle> {
+  if (canonical === undefined) return { kind: "merged", record: copy };
+  if (sameRecord(canonical, copy)) return { kind: "identical" };
+  if (canonical.id !== copy.id) return { kind: "conflict", reason: "bundle id differs" };
+  const canonicalOutcome = bundleOutcomeClass(canonical);
+  const copyOutcome = bundleOutcomeClass(copy);
+  if (canonicalOutcome !== copyOutcome) {
+    return { kind: "conflict", reason: `outcome diverged: ${canonicalOutcome} vs ${copyOutcome}` };
+  }
+  const canonicalSignature = bundleSignature(
+    canonical.projectKey,
+    canonical.summary,
+    canonical.operations,
+  );
+  const copySignature = bundleSignature(copy.projectKey, copy.summary, copy.operations);
+  if (canonicalSignature !== copySignature) {
+    return { kind: "conflict", reason: "proposal content differs" };
+  }
+  return { kind: "merged", record: copy.updatedAt > canonical.updatedAt ? copy : canonical };
+}
+
+const proposalBundleCodec: ConflictRecordCodec<ProposalBundle> = {
+  parse: (text) => {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      return isProposalBundle(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  },
+  compare: compareProposalBundles,
+  serialize: (bundle) => `${JSON.stringify(bundle, null, 2)}\n`,
+};
+
+/**
+ * Merge Syncthing conflict copies of legacy active bundle files: identical or
+ * same-outcome copies collapse into the canonical file, diverging copies stay
+ * as an explicit conflict. The caller must hold the review project lock.
+ */
+export async function mergeLegacyBundleConflicts(
+  dataDir: string,
+  projectKey: string,
+): Promise<{ readonly merged: readonly string[]; readonly conflicts: readonly BundleConflict[] }> {
+  const report = await mergeConflictCopies(
+    legacyBundleActiveDir(dataDir, projectKey),
+    ".json",
+    proposalBundleCodec,
+  );
+  return {
+    merged: report.merged,
+    conflicts: report.conflicts.map((group) => ({
+      id: group.originalName.replace(/\.json$/, ""),
+      canonicalPath: group.originalPath,
+      copies: group.copies.map((copy) => copy.name),
+      reason: "conflict copy diverges from the canonical bundle",
+    })),
+  };
+}
+
 /**
  * Read-only listing of legacy active bundle files with invalid-file reporting.
  * A missing directory is an empty listing; other directory read errors throw.
@@ -394,14 +484,14 @@ export async function listLegacyActiveBundles(
     names = await readdir(dir);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return { bundles: [], invalid: [] };
+      return { bundles: [], invalid: [], conflicts: [] };
     }
     throw error;
   }
   const bundles: ProposalBundle[] = [];
   const invalid: BundleInvalidFile[] = [];
   for (const name of names.sort()) {
-    if (!name.endsWith(".json") || isSyncConflictName(name)) continue;
+    if (!name.endsWith(".json") || isConflictCopyName(name)) continue;
     const fileName = name;
     const id = name.slice(0, -".json".length);
     const parsed = await readLegacyActiveFile(join(dir, name));
@@ -425,7 +515,34 @@ export async function listLegacyActiveBundles(
     }
     bundles.push(bundle);
   }
-  return { bundles, invalid };
+  const conflicts: BundleConflict[] = [];
+  for (const group of await scanConflictCopies(dir, ".json")) {
+    const canonical = await readLegacyActiveFile(group.originalPath);
+    const canonicalBundle = canonical?.ok === true ? canonical.value : undefined;
+    const copies: string[] = [];
+    let reason: string | undefined;
+    for (const copy of group.copies) {
+      const parsed = await readLegacyActiveFile(copy.path);
+      if (parsed === undefined) continue;
+      if (!parsed.ok) {
+        reason ??= `unreadable conflict copy ${copy.name}: ${parsed.reason}`;
+        copies.push(copy.name);
+        continue;
+      }
+      const verdict = compareProposalBundles(canonicalBundle, parsed.value, copy.name);
+      if (verdict.kind !== "conflict") continue;
+      reason ??= verdict.reason;
+      copies.push(copy.name);
+    }
+    if (copies.length === 0) continue;
+    conflicts.push({
+      id: group.originalName.replace(/\.json$/, ""),
+      canonicalPath: group.originalPath,
+      copies,
+      reason: reason ?? "conflict copy diverges from the canonical bundle",
+    });
+  }
+  return { bundles, invalid, conflicts };
 }
 
 /** Read one legacy active bundle file, used by read-only legacy surfaces. */

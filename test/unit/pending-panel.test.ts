@@ -479,6 +479,44 @@ function makeBundlePanel(initial: readonly PendingReviewItem[], overrides: MakeP
   };
 }
 
+describe("PendingPanel sync conflicts", () => {
+  const conflictItem = makeItem("rev-1", {
+    kind: "review-item",
+    shape: "single",
+    state: "conflict",
+    stateDetail:
+      "history: outcome diverged: confirmed vs declined · copies rev-1.sync-conflict-20261224-004145-ABCD123.json",
+    sourceLabel: "dream",
+    unreadable: undefined,
+  });
+
+  it("shows a conflict as its own row with conflict hints and no unreadable warning", () => {
+    const { panel } = makePanel([conflictItem], {
+      summary: { total: 1, shared: 1, local: 0 },
+    });
+    const text = panel.render(80).join("\n");
+    expect(text).toContain("[conflict]");
+    expect(text).toContain("1 conflict");
+    expect(text).toContain("y keep canonical · r keep copy");
+    expect(text).not.toContain("Unreadable review item file(s)");
+  });
+
+  it("resolves the conflict with y and r without opening the reject reason picker", async () => {
+    const confirmPanel = makePanel([conflictItem]);
+    confirmPanel.panel.handleInput("y");
+    await flush();
+    expect(confirmPanel.confirm).toHaveBeenCalledTimes(1);
+    expect(confirmPanel.confirm.mock.calls[0]?.[0]).toBe("rev-1");
+
+    const rejectPanel = makePanel([conflictItem, makeItem("pending-2")]);
+    rejectPanel.panel.handleInput("r");
+    await flush();
+    expect(rejectPanel.reject).toHaveBeenCalledTimes(1);
+    expect(rejectPanel.reject.mock.calls[0]?.[0]).toBe("rev-1");
+    expect(rejectPanel.panel.resultMessage).toContain("rev-1");
+  });
+});
+
 describe("PendingPanel proposal bundles", () => {
   it("renders bundle cards, ordered operations, state counts and hints within the width", () => {
     const bundleA = makeBundle("bundle-a", {

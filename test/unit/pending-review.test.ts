@@ -7,7 +7,8 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
@@ -18,7 +19,7 @@ import { PendingReviewService } from "../../src/pending-review.js";
 import { encodeProjectKey } from "../../src/project-key.js";
 import type { ProvisionalCandidate } from "../../src/provisional-store.js";
 import type { QuarantineStore } from "../../src/quarantine.js";
-import type { ReviewItem, ReviewListing, ReviewStore } from "../../src/review-store.js";
+import { type ReviewItem, type ReviewListing, ReviewStore } from "../../src/review-store.js";
 import type { SnapshotService } from "../../src/snapshot.js";
 
 const PROJECT_KEY = "project-a";
@@ -97,6 +98,7 @@ function setup(
     pending: [],
     history: [],
     invalid: [],
+    conflicts: [],
   };
   const config = {
     dataDir:
@@ -272,6 +274,7 @@ describe("PendingReviewService", () => {
         pending: [reviewOne, bundleOne, secretBundle],
         history: [reviewTwo],
         invalid: [],
+        conflicts: [],
       },
       quarantineRecords: 3,
     });
@@ -487,6 +490,7 @@ describe("PendingReviewService", () => {
         pending: [makeReviewItem("review-1")],
         history: [],
         invalid: [],
+        conflicts: [],
       },
     });
     await env.module.refresh(ctx());
@@ -520,6 +524,7 @@ describe("PendingReviewService", () => {
           }),
         ],
         invalid: [],
+        conflicts: [],
       },
     });
     const encoded = encodeProjectKey(PROJECT_KEY);
@@ -566,6 +571,7 @@ describe("PendingReviewService", () => {
         pending: [makeReviewItem("canonical-1")],
         history: [],
         invalid: [],
+        conflicts: [],
       },
     });
     await env.module.refresh(ctx());
@@ -573,5 +579,148 @@ describe("PendingReviewService", () => {
       ok: false,
       message: "Review item canonical-1 has no active pending write to apply; nothing was changed.",
     });
+  });
+});
+
+describe("PendingReviewService sync conflicts", () => {
+  it("shows a conflict row, counts it in the summary and resolves it from the panel", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-conflict-"));
+    const dataDir = join(root, "data");
+    const reviewStore = new ReviewStore(dataDir);
+    const historyDir = reviewStore.historyDir(PROJECT_KEY);
+    await mkdir(historyDir, { recursive: true });
+    const copyName = "rev-1.sync-conflict-20261224-004145-ABCD123.json";
+    await writeFile(
+      join(historyDir, "rev-1.json"),
+      `${JSON.stringify(
+        makeReviewItem("rev-1", {
+          status: "applied",
+          updatedAt: "2026-12-23T12:23:00.000Z",
+          decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(historyDir, copyName),
+      `${JSON.stringify(
+        makeReviewItem("rev-1", {
+          status: "rejected",
+          updatedAt: "2026-12-23T12:25:00.000Z",
+          decision: { outcome: "rejected", at: "2026-12-23T12:25:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const config = {
+      dataDir,
+      projectKey: PROJECT_KEY,
+      projectAliases: [],
+    } as unknown as DualMemConfig;
+    const module = new PendingReviewService({
+      pendingWrites: new PendingWrites(),
+      reviewStore,
+      domainStores: {} as DomainStores,
+      snapshots: { refresh: async () => undefined } as unknown as SnapshotService,
+      getConfig: () => config,
+      userConfigPath: join(root, "user-config.json"),
+      executeProvisionalCandidate: async () => ({
+        content: [{ type: "text", text: "shared executed" }],
+        details: { ok: true },
+      }),
+    });
+    try {
+      await module.refresh(ctx());
+      expect(module.meta()?.loadError).toBeUndefined();
+      const items = module.listItems();
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ id: "rev-1", state: "conflict" });
+      expect(items[0]?.stateDetail).toContain(copyName);
+      expect(module.summary()).toMatchObject({ total: 1, shared: 1 });
+
+      const resolved = await module.confirm("rev-1");
+      expect(resolved).toEqual({
+        ok: true,
+        message:
+          "Resolved sync conflict rev-1: kept the canonical version and removed the other side.",
+      });
+      expect(await readdir(historyDir)).toEqual(["rev-1.json"]);
+      await module.refresh(ctx());
+      expect(module.listItems().filter((item) => item.state === "conflict")).toEqual([]);
+      expect(module.meta()?.loadError).toBeUndefined();
+      expect(module.summary().total).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the conflict copy when the user rejects the conflict row", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-pending-conflict-copy-"));
+    const dataDir = join(root, "data");
+    const reviewStore = new ReviewStore(dataDir);
+    const pendingDir = reviewStore.pendingDir(PROJECT_KEY);
+    await mkdir(pendingDir, { recursive: true });
+    const copyName = "rev-1.sync-conflict-20261224-004145-ABCD123.json";
+    await writeFile(
+      join(pendingDir, "rev-1.json"),
+      `${JSON.stringify(
+        makeReviewItem("rev-1", {
+          status: "applied",
+          updatedAt: "2026-12-23T12:23:00.000Z",
+          decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(pendingDir, copyName),
+      `${JSON.stringify(
+        makeReviewItem("rev-1", {
+          status: "rejected",
+          updatedAt: "2026-12-23T12:25:00.000Z",
+          decision: { outcome: "rejected", at: "2026-12-23T12:25:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    const config = {
+      dataDir,
+      projectKey: PROJECT_KEY,
+      projectAliases: [],
+    } as unknown as DualMemConfig;
+    const module = new PendingReviewService({
+      pendingWrites: new PendingWrites(),
+      reviewStore,
+      domainStores: {} as DomainStores,
+      snapshots: { refresh: async () => undefined } as unknown as SnapshotService,
+      getConfig: () => config,
+      userConfigPath: join(root, "user-config.json"),
+      executeProvisionalCandidate: async () => ({
+        content: [{ type: "text", text: "shared executed" }],
+        details: { ok: true },
+      }),
+    });
+    try {
+      await module.refresh(ctx());
+      expect(module.meta()?.loadError).toBeUndefined();
+      expect(module.listItems()[0]).toMatchObject({ id: "rev-1", state: "conflict" });
+      const resolved = await module.reject("rev-1");
+      expect(resolved.ok).toBe(true);
+      expect(await readdir(pendingDir)).toEqual([]);
+      const kept = JSON.parse(
+        await readFile(join(reviewStore.historyDir(PROJECT_KEY), "rev-1.json"), "utf8"),
+      ) as ReviewItem;
+      expect(kept.status).toBe("rejected");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

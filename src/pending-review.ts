@@ -53,7 +53,13 @@ import {
 } from "./pending-reconcile.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { QuarantineStore } from "./quarantine.js";
-import type { RejectionInput, ReviewEvidence, ReviewItem, ReviewStore } from "./review-store.js";
+import type {
+  RejectionInput,
+  ReviewConflict,
+  ReviewEvidence,
+  ReviewItem,
+  ReviewStore,
+} from "./review-store.js";
 import type { SnapshotService } from "./snapshot.js";
 import type { UsageStore } from "./usage.js";
 
@@ -425,6 +431,7 @@ export class PendingReviewService implements PendingReview {
   private projectKey: string | undefined;
   private listingItems: readonly PendingQueueItem[] = [];
   private reviewItems: ReviewItem[] = [];
+  private conflicts: readonly ReviewConflict[] = [];
   private listingLoaded = false;
   private metaCache: PendingMeta | undefined;
   private summaryCache: PendingSummary = { total: 0, shared: 0, local: 0 };
@@ -555,16 +562,19 @@ export class PendingReviewService implements PendingReview {
     if (projectKey === undefined) {
       this.listingItems = [];
       this.reviewItems = [];
+      this.conflicts = [];
       this.listingLoaded = false;
       this.metaCache = undefined;
       return;
     }
     const config = this.deps.getConfig();
     let reviewItems: ReviewItem[] = [];
+    let conflicts: readonly ReviewConflict[] = [];
     let reviewError: string | undefined;
     try {
       const listing = await this.deps.reviewStore.listDetailed(projectKey);
       reviewItems = [...listing.pending, ...listing.history];
+      conflicts = listing.conflicts;
       if (listing.invalid.length > 0) {
         reviewError = `Unreadable review item file(s): ${listing.invalid
           .map((entry) => entry.path)
@@ -572,6 +582,7 @@ export class PendingReviewService implements PendingReview {
       }
     } catch (error) {
       reviewItems = [];
+      conflicts = [];
       reviewError = errorMessage(error);
     }
     let read: PendingQueueRead;
@@ -593,6 +604,7 @@ export class PendingReviewService implements PendingReview {
     }
     this.listingItems = read.items;
     this.reviewItems = reviewItems;
+    this.conflicts = conflicts;
     this.listingLoaded = true;
     this.metaCache = meta;
   }
@@ -633,6 +645,9 @@ export class PendingReviewService implements PendingReview {
     const cachedBundle =
       cachedBundleItem === undefined ? undefined : pendingBundleEntryFromQueue(cachedBundleItem);
     await this.reconcile(ctx);
+    if (this.conflicts.some((conflict) => conflict.id === id)) {
+      return this.resolveConflictItem(id, action);
+    }
     const active = this.deps.pendingWrites.list().find((item) => item.id === id);
     if (known !== undefined && active === undefined) {
       if (known.origin === "shared") {
@@ -686,6 +701,31 @@ export class PendingReviewService implements PendingReview {
         : this.rejectPendingWrite(ctx, id, active, rejection);
     }
     return { ok: false, message: `Unknown pending write: ${id}.` };
+  }
+
+  /**
+   * Resolve one Syncthing conflict from the panel: confirm keeps the canonical
+   * record, reject keeps the newest conflict copy. The chosen side is written
+   * back to the canonical name and every copy of the group is deleted.
+   */
+  private async resolveConflictItem(
+    id: string,
+    action: "confirm" | "reject",
+  ): Promise<PendingActionResult> {
+    const projectKey = this.projectKey;
+    if (projectKey === undefined) {
+      return { ok: false, message: "Pending review is unavailable." };
+    }
+    const side = action === "confirm" ? "canonical" : "copy";
+    return this.runUnderReviewLock(id, "Review item", async () => {
+      const resolved = await this.deps.reviewStore.resolveConflict(projectKey, id, side);
+      if (!resolved.ok) return { ok: false, message: resolved.message };
+      const kept = side === "canonical" ? "canonical version" : "conflict copy";
+      return {
+        ok: true,
+        message: `Resolved sync conflict ${id}: kept the ${kept} and removed the other side.`,
+      };
+    });
   }
 
   private async runUnderReviewLock(

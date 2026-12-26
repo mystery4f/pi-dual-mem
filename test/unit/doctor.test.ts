@@ -202,6 +202,7 @@ describe("runDoctor", () => {
           pending: [],
           history: [],
           invalid: [{ path: brokenReview, reason: "Invalid JSON" }],
+          conflicts: [],
         }),
       } as unknown as ReviewStore,
     });
@@ -259,7 +260,7 @@ describe("runDoctor", () => {
         historyDir: () => join(dataDir, "reviews", encodeProjectKey(projectKey), "history"),
         journalDir: () => join(dataDir, "transactions", encodeProjectKey(projectKey)),
         listJournalPaths: async () => [],
-        listDetailed: async () => ({ pending: [], history: [], invalid: [] }),
+        listDetailed: async () => ({ pending: [], history: [], invalid: [], conflicts: [] }),
       } as unknown as ReviewStore,
     });
     const sidecars = report.findings.find((finding) => finding.check === "sidecars");
@@ -288,6 +289,67 @@ describe("runDoctor", () => {
 
     const after = await snapshotData(dataDir);
     expect(after).toEqual(before);
+  });
+
+  it("lists unresolved Syncthing conflicts without writing", async () => {
+    const { dataDir, options, reviewStore, projectKey } = await setup();
+    const historyDir = reviewStore.historyDir(projectKey);
+    const reviewItem = (status: string, outcome: string, updatedAt: string) =>
+      JSON.stringify(
+        {
+          schema: 2,
+          id: "rev-1",
+          projectKey,
+          kind: "bundle",
+          revision: `${updatedAt}:${status}`,
+          signature: "sig-1",
+          title: "Add rule",
+          summary: "Add rule",
+          source: { kind: "dream" },
+          createdAt: "2026-12-23T12:00:00.000Z",
+          updatedAt,
+          operations: [],
+          status,
+          decision: { outcome, at: updatedAt, by: "user" },
+        },
+        null,
+        2,
+      );
+    await write(
+      join(historyDir, "rev-1.json"),
+      reviewItem("applied", "confirmed", "2026-12-23T12:23:00.000Z"),
+    );
+    await write(
+      join(historyDir, "rev-1.sync-conflict-20261224-004145-ABCD123.json"),
+      reviewItem("rejected", "rejected", "2026-12-23T12:25:00.000Z"),
+    );
+    const entryText = "---\nname: fact\ntype: gotcha\n---\nbody\n";
+    await write(join(dataDir, "global", "entries", "fact.md"), entryText);
+    await write(
+      join(dataDir, "global", "entries", "fact.sync-conflict-20261224-004145-ABCD123.md"),
+      entryText.replace("body", "other body"),
+    );
+    const before = await snapshotData(dataDir);
+
+    const report = await runDoctor(options);
+
+    expect(await snapshotData(dataDir)).toEqual(before);
+    const reviews = report.findings.filter((finding) => finding.check === "reviews");
+    expect(reviews).toContainEqual({
+      check: "reviews",
+      status: "WARN",
+      message: "1 unresolved Syncthing conflict(s)",
+      path: join(historyDir, "rev-1.json"),
+      next: "/dual-mem conflicts",
+    });
+    const entries = report.findings.filter((finding) => finding.check === "entries");
+    expect(entries).toContainEqual({
+      check: "entries",
+      status: "WARN",
+      message: "global: 1 unresolved Syncthing conflict(s); entry bodies are never merged",
+      path: join(dataDir, "global", "entries"),
+      next: "/dual-mem conflicts",
+    });
   });
 
   it("bounds the number of findings per check", async () => {

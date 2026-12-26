@@ -7,6 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
+import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
@@ -25,9 +26,15 @@ import {
 } from "./entry-file.js";
 import { errorCode } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
-import { isSyncConflictName } from "./host-file.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
 import { entryMatchesSubstring } from "./search.js";
+import {
+  type ConflictRecordCodec,
+  type ConflictVerdict,
+  isConflictCopyName,
+  mergeConflictCopies,
+  scanConflictCopies,
+} from "./store/sync-conflict.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
 
 export interface EntryStoreOptions {
@@ -39,10 +46,21 @@ export interface EntryStoreOptions {
   readonly indexLimit?: number;
 }
 
+/** Unresolved Syncthing conflict for one entry file: the bodies never auto-merge. */
+export interface EntryConflict {
+  /** Canonical entry file path. */
+  readonly file: string;
+  /** Conflict copy paths that stay untouched next to it. */
+  readonly copies: readonly string[];
+  readonly reason: string;
+}
+
 export interface EntryReadState {
   /** Entries in injection order: category order, then creation time, then name. */
   readonly entries: EntryRecord[];
   readonly invalid: InvalidEntryFile[];
+  /** Unresolved Syncthing conflicts derived from disk on every read. */
+  readonly conflicts: readonly EntryConflict[];
   /** Total characters the derived index would inject. */
   readonly indexUsage: number;
   readonly path: string;
@@ -139,6 +157,81 @@ export function validateEntryUpsertInput(
 ): MemoryResult<void> {
   return validateNormalizedEntryUpsert(normalizeEntryFields(input), input.type, limits);
 }
+/** Content hash of an entry: name, type, description and body, never timestamps. */
+function entryContentHash(entry: EntryRecord): string {
+  return createHash("sha256")
+    .update([entry.name, entry.type, entry.description ?? "", entry.body].join("\u0000"))
+    .digest("hex");
+}
+
+/**
+ * Compare one Syncthing conflict copy with the canonical entry: identical
+ * content deletes the copy, any body difference stays an explicit conflict.
+ * Markdown bodies are never auto-merged.
+ */
+export function compareEntries(
+  canonical: EntryRecord | undefined,
+  copy: EntryRecord,
+  _copyName: string,
+): ConflictVerdict<EntryRecord> {
+  if (canonical === undefined) return { kind: "merged", record: copy };
+  if (entryContentHash(canonical) === entryContentHash(copy)) return { kind: "identical" };
+  return { kind: "conflict", reason: "entry content differs" };
+}
+
+const entryConflictCodec: ConflictRecordCodec<EntryRecord> = {
+  parse: (text) => {
+    const parsed = parseEntryFile(text, "");
+    return "entry" in parsed ? parsed.entry : undefined;
+  },
+  compare: compareEntries,
+  serialize: (entry) => serializeEntryFile(entry),
+};
+
+async function readEntryFile(path: string): Promise<EntryRecord | undefined> {
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    if (errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+  const parsed = parseEntryFile(raw, path);
+  return "entry" in parsed ? parsed.entry : undefined;
+}
+
+/** Read-only scan of entry conflict copies: identical copies are not conflicts. */
+async function scanEntryConflicts(
+  dir: string,
+  invalid: InvalidEntryFile[],
+): Promise<EntryConflict[]> {
+  const groups = await scanConflictCopies(dir, ".md");
+  const conflicts: EntryConflict[] = [];
+  for (const group of groups) {
+    const canonical = await readEntryFile(group.originalPath);
+    const copies: string[] = [];
+    let reason: string | undefined;
+    for (const copy of group.copies) {
+      const parsed = parseEntryFile(await readFile(copy.path, "utf8").catch(() => ""), copy.path);
+      if ("invalid" in parsed) {
+        invalid.push(parsed.invalid);
+        continue;
+      }
+      const verdict = compareEntries(canonical, parsed.entry, copy.name);
+      if (verdict.kind !== "conflict") continue;
+      reason ??= verdict.reason;
+      copies.push(copy.path);
+    }
+    if (copies.length === 0) continue;
+    conflicts.push({
+      file: group.originalPath,
+      copies,
+      reason: reason ?? "entry content differs",
+    });
+  }
+  return conflicts;
+}
+
 export class EntryStore {
   readonly dir: string;
   readonly bodyLimit: number;
@@ -153,11 +246,12 @@ export class EntryStore {
   }
 
   async read(): Promise<EntryReadState> {
-    const { entries, invalid } = await this.readAll();
+    const { entries, invalid, conflicts } = await this.readAll();
     const sorted = sortEntryRecords(entries);
     return {
       entries: sorted,
       invalid,
+      conflicts,
       indexUsage: renderEntryIndexBlock(sorted, this.descriptionLimit).length,
       path: this.dir,
     };
@@ -188,6 +282,7 @@ export class EntryStore {
   async deleteExactUnlocked(name: string): Promise<MemoryResult<EntryDeleteOutcome>> {
     const targetName = name.trim();
     if (targetName === "") return failure("E_INVALID", "The entry name must not be empty.");
+    await this.mergeConflictCopiesLocked();
     const { entries } = await this.readAll();
     const matches = entries.filter((candidate) => candidate.name === targetName);
     if (matches.length === 0) {
@@ -237,6 +332,7 @@ export class EntryStore {
     input: EntryUpsertInput,
     skipIndexLimitCheck = false,
   ): Promise<MemoryResult<EntryUpsertOutcome>> {
+    await this.mergeConflictCopiesLocked();
     const { entries } = await this.readAll();
     const planned = planEntryUpsert(input, entries, this);
     if (!planned.ok) return planned;
@@ -290,6 +386,7 @@ export class EntryStore {
   private async deleteLocked(query: string): Promise<MemoryResult<EntryDeleteOutcome>> {
     const needle = query.trim();
     if (needle === "") return failure("E_INVALID", "The query must not be empty.");
+    await this.mergeConflictCopiesLocked();
     const { entries } = await this.readAll();
     const exact = entries.filter((candidate) => candidate.name === needle);
     const matches =
@@ -326,15 +423,21 @@ export class EntryStore {
     return { ok: true, value: { deleted: target, indexUsage: state.indexUsage } };
   }
 
+  /** Delete conflict copies whose entry content matches the canonical file. */
+  private async mergeConflictCopiesLocked(): Promise<void> {
+    await mergeConflictCopies(this.dir, ".md", entryConflictCodec).catch(() => undefined);
+  }
+
   private async readAll(): Promise<{
     entries: (EntryRecord & { file: string })[];
     invalid: InvalidEntryFile[];
+    conflicts: EntryConflict[];
   }> {
     let names: string[];
     try {
       names = await readdir(this.dir);
     } catch (error) {
-      if (errorCode(error) === "ENOENT") return { entries: [], invalid: [] };
+      if (errorCode(error) === "ENOENT") return { entries: [], invalid: [], conflicts: [] };
       throw new MemoryUnavailableError(this.dir, error);
     }
     const entries: (EntryRecord & { file: string })[] = [];
@@ -343,7 +446,7 @@ export class EntryStore {
       (candidate) =>
         candidate.endsWith(".md") &&
         !candidate.endsWith(".md.bak") &&
-        !isSyncConflictName(candidate),
+        !isConflictCopyName(candidate),
     )) {
       const file = join(this.dir, name);
       let raw: string;
@@ -359,7 +462,8 @@ export class EntryStore {
       }
       entries.push({ ...parsed.entry, file });
     }
-    return { entries, invalid };
+    const conflicts = await scanEntryConflicts(this.dir, invalid);
+    return { entries, invalid, conflicts };
   }
 
   /** `slug.md`, or `slug-2.md`, `-3.md`, ... when the slug is already taken. */
@@ -391,12 +495,14 @@ export class EntryStoreDryRun {
   private entries: (EntryRecord & { readonly file?: string })[];
   private readonly initialUsage: number;
   private readonly invalid: readonly InvalidEntryFile[];
+  private readonly conflicts: readonly EntryConflict[];
 
   private constructor(store: EntryStore, state: EntryReadState) {
     this.store = store;
     this.entries = [...state.entries];
     this.initialUsage = state.indexUsage;
     this.invalid = state.invalid;
+    this.conflicts = state.conflicts;
   }
 
   static async begin(store: EntryStore): Promise<EntryStoreDryRun> {
@@ -422,6 +528,7 @@ export class EntryStoreDryRun {
     return {
       entries,
       invalid: [...this.invalid],
+      conflicts: [...this.conflicts],
       indexUsage: renderEntryIndexBlock(entries, this.store.descriptionLimit).length,
       path: this.dir,
     };
