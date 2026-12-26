@@ -358,7 +358,7 @@ describe("ReviewStore", () => {
     expect(second.invalid).toEqual([]);
   });
 
-  it("ignores Syncthing conflict copies in canonical pending and history directories", async () => {
+  it("merges identical Syncthing conflict copies and restores a copy with no canonical file", async () => {
     const dataDir = await makeDataDir();
     const store = new ReviewStore(dataDir);
     const saved = await store.savePending(PROJECT_KEY, makeItem());
@@ -385,8 +385,17 @@ describe("ReviewStore", () => {
 
     const listing = await store.listDetailed(PROJECT_KEY);
     expect(listing.invalid).toEqual([]);
-    expect(listing.pending.map((item) => item.id)).toEqual([]);
+    expect(listing.conflicts).toEqual([]);
+    expect(listing.pending.map((item) => item.id)).toEqual(["rev-2"]);
     expect(listing.history.map((item) => item.id)).toEqual(["rev-1"]);
+    expect((await readdir(historyDir)).filter((name) => name.includes(".sync-conflict-"))).toEqual(
+      [],
+    );
+    expect(
+      (await readdir(store.pendingDir(PROJECT_KEY))).filter((name) =>
+        name.includes(".sync-conflict-"),
+      ),
+    ).toEqual([]);
   });
   it("times out waiting for a held review lock without removing the holder", async () => {
     const dataDir = await makeDataDir();
@@ -1005,5 +1014,285 @@ describe("ReviewStore", () => {
     const queue = await new PendingQueue({ dataDir, readLegacySources: false }).read(PROJECT_KEY);
     expect(queue.items).toEqual([]);
     expect(queue.summary.invalidFiles).toBe(0);
+  });
+});
+
+describe("ReviewStore sync conflict merge", () => {
+  const copyName = "rev-1.sync-conflict-20261224-004145-ABCD123.json";
+
+  async function seedDecided(
+    store: ReviewStore,
+    canonical: Partial<ReviewItem>,
+    copy: Partial<ReviewItem>,
+  ): Promise<{ canonicalPath: string; copyPath: string }> {
+    const historyDir = store.historyDir(PROJECT_KEY);
+    await mkdir(historyDir, { recursive: true });
+    const canonicalPath = join(historyDir, "rev-1.json");
+    const copyPath = join(historyDir, copyName);
+    await writeFile(canonicalPath, `${JSON.stringify(makeItem(canonical), null, 2)}\n`, "utf8");
+    await writeFile(copyPath, `${JSON.stringify(makeItem(copy), null, 2)}\n`, "utf8");
+    return { canonicalPath, copyPath };
+  }
+
+  it("merges same-outcome records into one canonical record and removes the copy", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const { canonicalPath, copyPath } = await seedDecided(
+      store,
+      {
+        status: "refused",
+        updatedAt: "2026-12-23T12:20:00.000Z",
+        decision: {
+          outcome: "refused",
+          code: "unsafe",
+          at: "2026-12-23T12:20:00.000Z",
+          by: "policy",
+        },
+      },
+      {
+        status: "rejected",
+        updatedAt: "2026-12-23T12:23:00.000Z",
+        decision: {
+          outcome: "rejected",
+          code: "duplicate",
+          at: "2026-12-23T12:23:00.000Z",
+          by: "user",
+        },
+      },
+    );
+
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.invalid).toEqual([]);
+    expect(listing.conflicts).toEqual([]);
+    expect(listing.history.map((item) => item.id)).toEqual(["rev-1"]);
+    expect(await readdir(store.historyDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    expect(await readFile(copyPath, "utf8").catch(() => undefined)).toBeUndefined();
+    const merged = JSON.parse(await readFile(canonicalPath, "utf8")) as ReviewItem;
+    expect(merged.status).toBe("rejected");
+    expect(merged.updatedAt).toBe("2026-12-23T12:23:00.000Z");
+    expect(merged.decision).toMatchObject({
+      outcome: "rejected",
+      code: "duplicate",
+      by: "user",
+      note: `merged ${copyName}`,
+    });
+  });
+
+  it("merges identical decided records and removes the copy without touching the canonical file", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const decided: Partial<ReviewItem> = {
+      status: "applied",
+      updatedAt: "2026-12-23T12:23:00.000Z",
+      decision: {
+        outcome: "confirmed",
+        at: "2026-12-23T12:23:00.000Z",
+        by: "user",
+      },
+    };
+    const { canonicalPath } = await seedDecided(store, decided, decided);
+    const before = await readFile(canonicalPath, "utf8");
+
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.conflicts).toEqual([]);
+    expect(listing.invalid).toEqual([]);
+    expect(await readdir(store.historyDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    expect(await readFile(canonicalPath, "utf8")).toBe(before);
+  });
+
+  it("keeps diverging outcomes untouched as a conflict state", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const { canonicalPath, copyPath } = await seedDecided(
+      store,
+      {
+        status: "applied",
+        updatedAt: "2026-12-23T12:23:00.000Z",
+        decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+      },
+      {
+        status: "rejected",
+        updatedAt: "2026-12-23T12:25:00.000Z",
+        decision: { outcome: "rejected", at: "2026-12-23T12:25:00.000Z", by: "user" },
+      },
+    );
+    const canonicalBefore = await readFile(canonicalPath, "utf8");
+    const copyBefore = await readFile(copyPath, "utf8");
+
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.invalid).toEqual([]);
+    expect(listing.conflicts).toHaveLength(1);
+    expect(listing.conflicts[0]).toMatchObject({
+      id: "rev-1",
+      directory: "history",
+      canonicalPath,
+      reason: "outcome diverged: confirmed vs declined",
+    });
+    expect(listing.conflicts[0]?.copies.map((copy) => copy.name)).toEqual([copyName]);
+    expect(await readFile(canonicalPath, "utf8")).toBe(canonicalBefore);
+    expect(await readFile(copyPath, "utf8")).toBe(copyBefore);
+  });
+
+  it("treats pending copies with different proposals as a conflict", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const pendingDir = store.pendingDir(PROJECT_KEY);
+    await mkdir(pendingDir, { recursive: true });
+    await writeFile(
+      join(pendingDir, "rev-1.json"),
+      `${JSON.stringify(makeItem({ signature: "sig-a" }), null, 2)}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(pendingDir, copyName),
+      `${JSON.stringify(makeItem({ signature: "sig-b" }), null, 2)}\n`,
+      "utf8",
+    );
+
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.invalid).toEqual([]);
+    expect(listing.conflicts[0]?.reason).toBe("proposal content differs");
+    expect((await readdir(pendingDir)).sort()).toEqual(["rev-1.json", copyName]);
+  });
+
+  it("derives conflicts without writing on a read-only listing", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const { copyPath } = await seedDecided(
+      store,
+      {
+        status: "applied",
+        updatedAt: "2026-12-23T12:23:00.000Z",
+        decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+      },
+      {
+        status: "rejected",
+        updatedAt: "2026-12-23T12:25:00.000Z",
+        decision: { outcome: "rejected", at: "2026-12-23T12:25:00.000Z", by: "user" },
+      },
+    );
+    const readOnly = await store.listDetailed(PROJECT_KEY, { readOnly: true });
+    expect(readOnly.conflicts).toHaveLength(1);
+    expect(readOnly.invalid).toEqual([]);
+    expect(await readFile(copyPath, "utf8")).toContain('"rejected"');
+
+    const mergeable = await makeDataDir();
+    const mergeableStore = new ReviewStore(mergeable);
+    const decided: Partial<ReviewItem> = {
+      status: "applied",
+      updatedAt: "2026-12-23T12:23:00.000Z",
+      decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+    };
+    const seeded = await mergeableStore.historyDir(PROJECT_KEY);
+    await mkdir(seeded, { recursive: true });
+    await writeFile(
+      join(seeded, "rev-1.json"),
+      `${JSON.stringify(makeItem(decided), null, 2)}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(seeded, copyName),
+      `${JSON.stringify(makeItem(decided), null, 2)}\n`,
+      "utf8",
+    );
+    const readOnlyMergeable = await mergeableStore.listDetailed(PROJECT_KEY, { readOnly: true });
+    expect(readOnlyMergeable.conflicts).toEqual([]);
+    expect(await readdir(seeded)).toHaveLength(2);
+  });
+
+  it("surfaces a failed merge through the invalid listing and leaves both files untouched", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const historyDir = store.historyDir(PROJECT_KEY);
+    await mkdir(historyDir, { recursive: true });
+    const canonical = `${JSON.stringify(makeItem({ status: "applied" }), null, 2)}\n`;
+    await writeFile(join(historyDir, "rev-1.json"), canonical, "utf8");
+    const copyPath = join(historyDir, copyName);
+    await writeFile(copyPath, "{bad json", "utf8");
+
+    const listing = await store.listDetailed(PROJECT_KEY);
+    expect(listing.invalid).toEqual([{ path: copyPath, reason: "Invalid JSON" }]);
+    expect(listing.conflicts).toEqual([]);
+    expect(await readFile(join(historyDir, "rev-1.json"), "utf8")).toBe(canonical);
+    expect(await readFile(copyPath, "utf8")).toBe("{bad json");
+  });
+
+  it("resolves a conflict by keeping either the canonical record or the newest copy", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const canonical: Partial<ReviewItem> = {
+      status: "applied",
+      updatedAt: "2026-12-23T12:23:00.000Z",
+      decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+    };
+    const copy: Partial<ReviewItem> = {
+      status: "rejected",
+      updatedAt: "2026-12-23T12:25:00.000Z",
+      decision: { outcome: "rejected", at: "2026-12-23T12:25:00.000Z", by: "user" },
+    };
+    const { canonicalPath } = await seedDecided(store, canonical, copy);
+    await store.listDetailed(PROJECT_KEY);
+
+    const keptCopy = await store.resolveConflict(PROJECT_KEY, "rev-1", "copy");
+    expect(keptCopy.ok).toBe(true);
+    if (keptCopy.ok) expect(keptCopy.value.status).toBe("rejected");
+    expect(await readdir(store.historyDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    const afterCopy = JSON.parse(await readFile(canonicalPath, "utf8")) as ReviewItem;
+    expect(afterCopy.status).toBe("rejected");
+
+    const secondDir = await makeDataDir();
+    const secondStore = new ReviewStore(secondDir);
+    const seeded = await seedDecided(secondStore, canonical, copy);
+    await secondStore.listDetailed(PROJECT_KEY);
+    const keptCanonical = await secondStore.resolveConflict(PROJECT_KEY, "rev-1", "canonical");
+    expect(keptCanonical.ok).toBe(true);
+    if (keptCanonical.ok) expect(keptCanonical.value.status).toBe("applied");
+    expect(await readdir(secondStore.historyDir(PROJECT_KEY))).toEqual(["rev-1.json"]);
+    const afterCanonical = JSON.parse(await readFile(seeded.canonicalPath, "utf8")) as ReviewItem;
+    expect(afterCanonical.status).toBe("applied");
+
+    const missing = await secondStore.resolveConflict(PROJECT_KEY, "rev-1", "copy");
+    expect(missing.ok).toBe(false);
+  });
+
+  it("shows a conflict as its own pending queue row counted in the status summary", async () => {
+    const dataDir = await makeDataDir();
+    const store = new ReviewStore(dataDir);
+    const historyDir = store.historyDir(PROJECT_KEY);
+    await mkdir(historyDir, { recursive: true });
+    await writeFile(
+      join(historyDir, "rev-1.json"),
+      `${JSON.stringify(
+        makeItem({
+          status: "applied",
+          updatedAt: "2026-12-23T12:23:00.000Z",
+          decision: { outcome: "confirmed", at: "2026-12-23T12:23:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+    await writeFile(
+      join(historyDir, copyName),
+      `${JSON.stringify(
+        makeItem({
+          status: "rejected",
+          updatedAt: "2026-12-23T12:25:00.000Z",
+          decision: { outcome: "rejected", at: "2026-12-23T12:25:00.000Z", by: "user" },
+        }),
+        null,
+        2,
+      )}\n`,
+      "utf8",
+    );
+
+    const queue = await new PendingQueue({ dataDir, readLegacySources: false }).read(PROJECT_KEY);
+    expect(queue.summary.invalidFiles).toBe(0);
+    expect(queue.summary.shared).toBe(1);
+    expect(queue.summary.total).toBe(1);
+    expect(queue.items).toHaveLength(1);
+    expect(queue.items[0]).toMatchObject({ id: "rev-1", status: "conflict", state: "conflict" });
+    expect(queue.items[0]?.detail).toContain(copyName);
   });
 });

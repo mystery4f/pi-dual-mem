@@ -477,3 +477,65 @@ describe("EntryStore content safety", () => {
     expect(state.entries[0]?.body).toBe("Use List<T>, 2>&1 and <https://example.com>.");
   });
 });
+
+describe("EntryStore sync conflict copies", () => {
+  const copyName = "fact.sync-conflict-20261224-004145-ABCD123.md";
+
+  async function seedCanonical(body: string): Promise<string> {
+    const added = await store.upsert({ name: "fact", type: "gotcha", body });
+    if (!added.ok) throw new Error("expected ok");
+    return added.value.file;
+  }
+
+  it("deletes an identical conflict copy on the next write", async () => {
+    const file = await seedCanonical("same body");
+    const copyPath = join(dir, copyName);
+    await writeFile(copyPath, await readFile(file, "utf8"), "utf8");
+
+    const before = await store.read();
+    expect(before.conflicts).toEqual([]);
+    expect(before.entries).toHaveLength(1);
+
+    const updated = await store.upsert({ name: "other", type: "gotcha", body: "another body" });
+    expect(updated.ok).toBe(true);
+    expect((await readdir(dir)).filter((name) => name.includes(".sync-conflict-"))).toEqual([]);
+    expect((await store.read()).conflicts).toEqual([]);
+  });
+
+  it("keeps a diverging copy untouched and reports it as a conflict", async () => {
+    const file = await seedCanonical("canonical body");
+    const copyPath = join(dir, copyName);
+    const copyText = (await readFile(file, "utf8")).replace("canonical body", "copy body");
+    await writeFile(copyPath, copyText, "utf8");
+    const canonicalBefore = await readFile(file, "utf8");
+
+    const state = await store.read();
+    expect(state.entries.map((entry) => entry.body)).toEqual(["canonical body"]);
+    expect(state.conflicts).toHaveLength(1);
+    expect(state.conflicts[0]).toMatchObject({
+      file,
+      copies: [copyPath],
+      reason: "entry content differs",
+    });
+
+    const updated = await store.upsert({ name: "other", type: "gotcha", body: "another body" });
+    expect(updated.ok).toBe(true);
+    expect(await readFile(file, "utf8")).toBe(canonicalBefore);
+    expect(await readFile(copyPath, "utf8")).toBe(copyText);
+    expect((await store.read()).conflicts).toHaveLength(1);
+  });
+
+  it("does not treat a copy with only different timestamps as a conflict", async () => {
+    const file = await seedCanonical("same body");
+    const copyPath = join(dir, copyName);
+    const copyText = (await readFile(file, "utf8")).replace(
+      /modified: .*/,
+      "modified: 2026-12-24T00:41:45.000Z",
+    );
+    await writeFile(copyPath, copyText, "utf8");
+    expect((await store.read()).conflicts).toEqual([]);
+    const updated = await store.upsert({ name: "other", type: "gotcha", body: "another body" });
+    expect(updated.ok).toBe(true);
+    expect((await readdir(dir)).filter((name) => name.includes(".sync-conflict-"))).toEqual([]);
+  });
+});

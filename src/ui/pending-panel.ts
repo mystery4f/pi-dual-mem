@@ -246,6 +246,7 @@ interface PendingHintState {
   readonly rejectFlow: RejectFlow | undefined;
   readonly selected: Card | undefined;
   readonly selectedReadOnly: boolean;
+  readonly selectedConflict: boolean;
   readonly filterQuery: string;
   readonly filterInput: boolean;
   readonly contentWidth: number;
@@ -254,11 +255,30 @@ interface PendingHintState {
 }
 
 function buildPendingHintText(state: PendingHintState): string {
-  const { viewMode, selected, selectedReadOnly, filterQuery, filterInput, safeWidth, paint } =
-    state;
+  const {
+    viewMode,
+    selected,
+    selectedReadOnly,
+    selectedConflict,
+    filterQuery,
+    filterInput,
+    safeWidth,
+    paint,
+  } = state;
   const short = safeWidth < 60;
   const sep = paint("borderMuted", " │ ");
   const muted = (text: string): string => paint("muted", text);
+  if (selectedConflict) {
+    const conflictActions = muted("current: y keep canonical · r keep copy");
+    if (viewMode === "detail") {
+      return short
+        ? muted("jk scroll · y keep canonical · r keep copy · Esc back")
+        : `${muted("↑↓/jk scroll · PgUp/PgDn page")}${sep}${conflictActions}${sep}${muted("Esc back · q close")}`;
+    }
+    return short
+      ? muted("Enter detail · y keep canonical · r keep copy · Esc close")
+      : `${muted("↑↓/jk move · Enter detail")}${sep}${conflictActions}${sep}${muted("Space mark · c/x batch · q close")}`;
+  }
   if (viewMode === "detail") {
     if (selected === undefined) return muted("Esc back · q close");
     if (short) {
@@ -307,9 +327,10 @@ function buildPendingHintLines(state: PendingHintState): string[] {
   ) {
     const sep = paint("borderMuted", " │ ");
     const muted = (value: string): string => paint("muted", value);
-    const line1 = [muted("↑↓/jk move · Enter detail"), muted("current: y confirm · r reject")].join(
-      sep,
-    );
+    const actionHint = state.selectedConflict
+      ? "current: y keep canonical · r keep copy"
+      : "current: y confirm · r reject";
+    const line1 = [muted("↑↓/jk move · Enter detail"), muted(actionHint)].join(sep);
     const line2 = [
       muted("marked: Space mark · c/x batch"),
       muted(filterQuery !== "" ? "/ filter · Esc clear filter" : "/ filter · Esc close"),
@@ -929,11 +950,14 @@ export class PendingPanel implements Component {
       selectedCard !== undefined &&
       this.blockedAction(selectedCard, "confirm") !== undefined &&
       this.blockedAction(selectedCard, "reject") !== undefined;
+    const selectedConflict =
+      selectedCard !== undefined && this.displayCard(selectedCard).state === "conflict";
     return buildPendingHintLines({
       viewMode: this.state.viewMode,
       rejectFlow: this.state.rejectFlow,
       selected: selectedCard,
       selectedReadOnly,
+      selectedConflict,
       filterQuery: this.state.filterQuery,
       filterInput: this.state.filterInput,
       contentWidth: style.contentWidth,
@@ -1262,7 +1286,7 @@ export class PendingPanel implements Component {
 
   private startRejectFlow(card: Card): void {
     const fromDetail = this.state.viewMode === "detail";
-    if (!this.rejectReasonFlow) {
+    if (!this.rejectReasonFlow || this.displayCard(card).state === "conflict") {
       void this.runCard(card, "reject", undefined, fromDetail);
       return;
     }

@@ -306,7 +306,7 @@ describe("pending bundle helpers", () => {
       projectKey: "project-a",
       reviewStore: {
         dataRoot: () => root,
-        listDetailed: async () => ({ pending: [], history: [], invalid: [] }),
+        listDetailed: async () => ({ pending: [], history: [], invalid: [], conflicts: [] }),
       } as unknown as import("../../src/review-store.js").ReviewStore,
     });
     expect(listing.entries.map((entry) => [entry.id, entry.state])).toEqual([

@@ -12,6 +12,7 @@
 import { access, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
+  type BundleConflict,
   type BundleInvalidFile,
   listLegacyActiveBundles,
   type ProposalBundle,
@@ -31,6 +32,7 @@ import {
 } from "./quarantine.js";
 import {
   isReviewItem,
+  type ReviewConflict,
   type ReviewDecision,
   type ReviewEvidence,
   type ReviewItem,
@@ -43,7 +45,9 @@ import {
   reviewItemTitle,
   reviewOperationDomain,
   reviewOperationTarget,
+  scanReviewConflicts,
 } from "./review-store.js";
+import { isConflictCopyName } from "./store/sync-conflict.js";
 
 /** Disk-backed source labels preserved by every public projection. */
 export type PendingQueueDiskOrigin = "canonical" | "legacy-bundle" | "legacy-provisional";
@@ -54,8 +58,11 @@ export type PendingQueueOrigin = PendingQueueDiskOrigin | "pending-write";
 /** What a pending item would act on: a whole bundle or a single entry. */
 export type PendingQueueKind = ReviewItemKind;
 
-/** A canonical review status plus the invalid marker for unreadable bundle files. */
-export type PendingQueueStatus = ReviewStatus | "invalid";
+/**
+ * A canonical review status plus the invalid marker for unreadable bundle files
+ * and the conflict marker for an unresolved Syncthing conflict.
+ */
+export type PendingQueueStatus = ReviewStatus | "invalid" | "conflict";
 
 /** The panel's visible state for a pending item. */
 export type PendingBundleState =
@@ -359,6 +366,7 @@ function reviewStatusState(item: ReviewItem): PendingBundleState {
 }
 
 function reviewStateFromQueueFields(item: PendingQueueItem): PendingBundleState {
+  if (item.status === "conflict") return "conflict";
   if (item.status === "pending") {
     if (item.quarantine !== undefined || item.risks?.includes("quarantine") === true) {
       return "quarantine";
@@ -520,6 +528,33 @@ function itemFromInvalidBundle(invalid: BundleInvalidFile): PendingQueueItem {
   };
 }
 
+/** Project one unresolved legacy active bundle conflict as its own queue row. */
+function itemFromBundleConflict(conflict: BundleConflict, sourceOrder: number): PendingQueueItem {
+  const detail = `legacy bundle: ${conflict.reason} · copies ${conflict.copies.join(", ")}`;
+  return {
+    id: conflict.id,
+    signature: "",
+    kind: "bundle",
+    origin: "legacy-bundle",
+    sourceOrder,
+    title: `(conflict) ${conflict.id}`,
+    description: conflict.reason,
+    status: "conflict",
+    createdAt: "",
+    updatedAt: "",
+    revision: `conflict:${conflict.copies.join(",")}`,
+    operations: [],
+    source: { kind: "dream" },
+    detail,
+    state: "conflict",
+    displayTitle: `(conflict) ${conflict.id}`,
+    displaySummary: conflict.reason,
+    domains: [],
+    sourceLabel: "bundle",
+    risks: [],
+  };
+}
+
 function isPendingLegacyCandidate(candidate: ProvisionalCandidate, projectKey: string): boolean {
   return (
     candidate.projectKey === projectKey && candidate.status === "pending" && isSafeId(candidate.id)
@@ -610,10 +645,60 @@ function itemFromInvalidCanonicalFile(fileName: string, reason: string): Pending
 async function readHistoryItemIds(dir: string): Promise<ReadonlySet<string>> {
   try {
     const names = await readdir(dir);
-    return new Set(names.filter((name) => name.endsWith(".json")).map((name) => name.slice(0, -5)));
+    return new Set(
+      names
+        .filter((name) => name.endsWith(".json") && !isConflictCopyName(name))
+        .map((name) => name.slice(0, -5)),
+    );
   } catch {
     return new Set();
   }
+}
+
+/**
+ * Project one unresolved Syncthing conflict as its own queue row: the id stays
+ * visible with state `conflict`, never silently picked, and counts as pending
+ * work in the status bar.
+ */
+function itemFromReviewConflict(conflict: ReviewConflict, sourceOrder: number): PendingQueueItem {
+  const representative = conflict.canonical ?? conflict.copies[0]?.item;
+  if (representative === undefined) {
+    const fileName = `${conflict.id}.json`;
+    return itemFromInvalidCanonicalFile(fileName, conflict.reason);
+  }
+  const base = pendingQueueItemFromReview(representative, {
+    origin: "canonical",
+    sourceOrder,
+  });
+  const detail = `${conflict.directory}: ${conflict.reason} · copies ${conflict.copies
+    .map((copy) => copy.name)
+    .join(", ")}`;
+  return {
+    ...base,
+    status: "conflict",
+    state: "conflict",
+    detail,
+    revision: `conflict:${conflict.copies.map((copy) => copy.name).join(",")}`,
+    sourceLabel: reviewSourceLabel(representative.source.kind, representative.kind, "conflict"),
+  };
+}
+
+async function readCanonicalConflicts(
+  root: string,
+  startOrder: number,
+): Promise<PendingQueueItem[]> {
+  const items: PendingQueueItem[] = [];
+  let order = startOrder;
+  for (const directory of ["pending", "history"] as const) {
+    const scan = await scanReviewConflicts(join(root, directory), directory).catch(() => ({
+      conflicts: [] as ReviewConflict[],
+    }));
+    for (const conflict of scan.conflicts) {
+      items.push(itemFromReviewConflict(conflict, order));
+      order += 1;
+    }
+  }
+  return items;
 }
 
 async function readCanonicalPending(
@@ -624,7 +709,9 @@ async function readCanonicalPending(
 ): Promise<CanonicalRead> {
   let names: string[];
   try {
-    names = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort();
+    names = (await readdir(dir))
+      .filter((name) => name.endsWith(".json") && !isConflictCopyName(name))
+      .sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       return { items: [], invalidFiles: 0, skippedFiles: 0 };
@@ -707,7 +794,9 @@ function dedupe(items: readonly PendingQueueItem[]): PendingQueueItem[] {
     const existingIndex = byId.get(item.id);
     if (existingIndex !== undefined) {
       const existing = deduped[existingIndex];
-      if (existing !== undefined && existing.origin === "canonical") {
+      if (existing !== undefined && existing.status !== "conflict" && item.status === "conflict") {
+        deduped[existingIndex] = item;
+      } else if (existing !== undefined && existing.origin === "canonical") {
         deduped[existingIndex] = mergeBundleOverlay(existing, item);
       }
       continue;
@@ -730,7 +819,8 @@ function countPending(
   };
   for (const item of items) {
     if (item.origin === "pending-write") continue;
-    if (item.status !== "pending" || item.unreadable === true) continue;
+    if (item.status !== "pending" && item.status !== "conflict") continue;
+    if (item.unreadable === true) continue;
     byOrigin[item.origin] += 1;
   }
   return byOrigin;
@@ -755,15 +845,23 @@ function buildReadItems(
     return items;
   }
   const canonicalById = new Map<string, PendingQueueItem>();
+  const conflictById = new Map<string, PendingQueueItem>();
   const bundleById = new Map<string, PendingQueueItem>();
   for (const item of diskItems) {
-    if (item.origin === "canonical") canonicalById.set(item.id, item);
+    if (item.origin === "canonical" && item.status === "conflict") conflictById.set(item.id, item);
+    else if (item.origin === "canonical") canonicalById.set(item.id, item);
     else if (item.origin === "legacy-bundle") bundleById.set(item.id, item);
   }
   const items: PendingQueueItem[] = [];
   const seen = new Set<string>();
   const writesById = new Map(writes.map((write) => [write.id, write]));
   for (const reviewItem of reviewItems) {
+    const conflicted = conflictById.get(reviewItem.id);
+    if (conflicted !== undefined) {
+      items.push(conflicted);
+      seen.add(conflicted.id);
+      continue;
+    }
     const matchingWrite =
       reviewItem.status === "pending" ? writesById.get(reviewItem.id) : undefined;
     if (matchingWrite !== undefined) {
@@ -833,7 +931,7 @@ async function readCanonicalRefusedCount(dir: string, projectKey: string): Promi
   }
   let refused = 0;
   for (const name of names) {
-    if (!name.endsWith(".json")) continue;
+    if (!name.endsWith(".json") || isConflictCopyName(name)) continue;
     try {
       const parsed: unknown = JSON.parse(await readFile(join(dir, name), "utf8"));
       if (
@@ -908,6 +1006,9 @@ export class PendingQueue {
       invalidFiles += canonical.invalidFiles;
       skippedFiles += canonical.skippedFiles;
       order += canonical.items.length;
+      const conflicts = await readCanonicalConflicts(root, order);
+      valid.push(...conflicts);
+      order += conflicts.length;
     }
 
     const readLegacy = this.dataDir !== undefined && this.readLegacySources && !migrated;
@@ -919,6 +1020,10 @@ export class PendingQueue {
           const pending = bundle.status === "pending";
           valid.push(itemFromBundle(bundle, order));
           if (pending) order += 1;
+        }
+        for (const conflict of listing.conflicts) {
+          valid.push(itemFromBundleConflict(conflict, order));
+          order += 1;
         }
         for (const entry of listing.invalid) invalid.push(itemFromInvalidBundle(entry));
       } catch (error) {
