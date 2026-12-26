@@ -239,6 +239,7 @@ describe("nightly dream config", () => {
       model: null,
       nightly: { enabled: false, at: "03:00" },
       sessionEnd: { enabled: false },
+      dailyCallLimit: 10,
       candidateSummaryWindow: 120,
     });
   });
@@ -269,6 +270,17 @@ describe("nightly dream config", () => {
     expect(badTime.warnings.some((warning) => warning.includes("dream.nightly"))).toBe(true);
   });
 
+  it("defaults the daily call limit and reads a configured positive integer", () => {
+    expect(resolveConfig({}).dream?.dailyCallLimit).toBe(10);
+    expect(resolveConfig({ dream: { dailyCallLimit: 3 } }).dream?.dailyCallLimit).toBe(3);
+    for (const bad of [0, -1, 1.5, "10"]) {
+      const invalid = resolveConfig({ dream: { dailyCallLimit: bad } });
+      expect(invalid.dream?.dailyCallLimit).toBe(10);
+      expect(invalid.warnings.some((warning) => warning.includes("dream.dailyCallLimit"))).toBe(
+        true,
+      );
+    }
+  });
   it("defaults the candidate summary window and reads a configured positive integer", () => {
     expect(resolveConfig({}).dream?.candidateSummaryWindow).toBe(120);
     expect(

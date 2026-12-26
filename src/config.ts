@@ -19,6 +19,7 @@ import {
   DEFAULT_CURATE_MAX_PENDING,
   DEFAULT_DEBUG_ENABLED,
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_DREAM_DAILY_CALL_LIMIT,
   DEFAULT_DREAM_NIGHTLY_AT,
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
@@ -51,6 +52,7 @@ export {
   DEFAULT_CURATE_MAX_PENDING,
   DEFAULT_DEBUG_ENABLED,
   DEFAULT_DESCRIPTION_CHAR_LIMIT,
+  DEFAULT_DREAM_DAILY_CALL_LIMIT,
   DEFAULT_DREAM_NIGHTLY_AT,
   DEFAULT_ENTRY_BODY_CHAR_LIMIT,
   DEFAULT_INDEX_CHAR_LIMIT,
@@ -116,6 +118,7 @@ export interface DreamConfig {
   readonly model: DreamModelConfig | null;
   readonly nightly: DreamNightlyConfig;
   readonly sessionEnd: DreamSessionEndConfig;
+  readonly dailyCallLimit: number;
   readonly candidateSummaryWindow: number;
 }
 export interface SemanticProviderConfig {
@@ -529,12 +532,17 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
   const dream = resolveConfigGroup(
     values,
     "dream",
-    ["model", "nightly", "sessionEnd", "candidateSummaryWindow"],
+    ["model", "nightly", "sessionEnd", "dailyCallLimit", "candidateSummaryWindow"],
     warnings,
   );
   const model = resolveDreamModel(dream, warnings);
   let nightly = resolveDreamNightly(dream, warnings);
   let sessionEnd = resolveDreamSessionEnd(dream, warnings);
+  const dailyCallLimit = resolvePositiveLimit(
+    dream.dailyCallLimit,
+    "dream.dailyCallLimit",
+    warnings,
+  );
   const candidateSummaryWindow = resolvePositiveLimit(
     dream.candidateSummaryWindow,
     "dream.candidateSummaryWindow",
@@ -554,7 +562,7 @@ function resolveDreamConfig(values: Record<string, unknown>, warnings: string[])
       sessionEnd = { ...sessionEnd, enabled: false };
     }
   }
-  return { model, nightly, sessionEnd, candidateSummaryWindow };
+  return { model, nightly, sessionEnd, dailyCallLimit, candidateSummaryWindow };
 }
 
 function resolveDreamSessionEnd(
