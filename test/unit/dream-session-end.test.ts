@@ -31,6 +31,9 @@ const markerOf = (activityKey: string, observedAtMs: number): DreamProjectActivi
 import {
   applySessionEndOutcome,
   computeSessionEndActivityKey,
+  DREAM_SESSION_END_MAX_IDLE_POLL_MS,
+  DREAM_SESSION_END_POLL_MS,
+  nextSessionEndIdleDelayMs,
   planSessionEndTick,
   SessionEndDreamScheduler,
   SessionEndDreamStateStore,
@@ -245,6 +248,65 @@ describe("session-end tick planning and scheduler", () => {
     await scheduler.prepare(ctx);
     await scheduler.tick();
     expect(await rerunStore.take("p")).toBeUndefined();
+    scheduler.stop();
+    await scheduler.drain();
+  });
+});
+describe("session-end idle poll backoff", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("starts at one second and caps at sixty seconds", () => {
+    expect(DREAM_SESSION_END_POLL_MS).toBe(1_000);
+    expect(DREAM_SESSION_END_MAX_IDLE_POLL_MS).toBe(60_000);
+    let delay = DREAM_SESSION_END_POLL_MS;
+    const seen: number[] = [delay];
+    for (let index = 0; index < 8; index += 1) {
+      delay = nextSessionEndIdleDelayMs(DREAM_SESSION_END_POLL_MS, delay);
+      seen.push(delay);
+    }
+    expect(seen).toEqual([1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000, 60_000]);
+  });
+
+  it("keeps one idle timer at the cap instead of a busy timer while idle", async () => {
+    vi.useFakeTimers();
+    const state = { version: 2 as const, projectKey: "p", lastActivityKey: "a" };
+    const store = {
+      load: async () => state,
+      save: async () => state,
+      update: async () => state,
+    } as unknown as SessionEndDreamStateStore;
+    const activityStore = {
+      load: async () => undefined,
+    } as unknown as DreamProjectActivityStore;
+    const rerunStore = {
+      enqueue: async () => ({ version: 1, projectKey: "p" }),
+      load: async () => undefined,
+    } as unknown as DreamRerunRequestStore;
+    let projects = 0;
+    const scheduler = new SessionEndDreamScheduler({
+      store,
+      activityStore,
+      rerunStore,
+      getConfig: () => enabledConfig("/tmp/data"),
+      getProject: async () => {
+        projects += 1;
+        return { projectKey: "p", root: "/tmp/data" };
+      },
+      analyze: async () => ({ activityKey: "a" }),
+    });
+    await scheduler.prepare(ctx);
+    const afterPrepare = projects;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(projects).toBe(afterPrepare + 1);
+    for (const gap of [2_000, 4_000, 8_000, 16_000, 32_000, 60_000, 60_000]) {
+      const before = projects;
+      await vi.advanceTimersByTimeAsync(gap - 1);
+      expect(projects).toBe(before);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(projects).toBe(before + 1);
+    }
     scheduler.stop();
     await scheduler.drain();
   });

@@ -21,9 +21,16 @@ import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
 
 export const DREAM_SESSION_END_DEBOUNCE_MS = 30_000;
 export const DREAM_SESSION_END_MIN_INTERVAL_MS = 10 * 60_000;
-export const DREAM_SESSION_END_POLL_MS = 100;
+export const DREAM_SESSION_END_POLL_MS = 1_000;
 /** Upper bound for idle polling, matching the shared-state backoff cap. */
-const DREAM_SESSION_END_MAX_IDLE_POLL_MS = 60_000;
+export const DREAM_SESSION_END_MAX_IDLE_POLL_MS = 60_000;
+
+/** Next idle poll delay: double from the base up to the 60-second cap. */
+export function nextSessionEndIdleDelayMs(baseMs: number, currentMs: number): number {
+  const base = Math.max(1, baseMs);
+  const current = Math.max(base, currentMs);
+  return Math.min(Math.max(base, DREAM_SESSION_END_MAX_IDLE_POLL_MS), current * 2);
+}
 
 export interface SessionEndDreamState {
   readonly version: 2;
@@ -265,10 +272,7 @@ export class SessionEndDreamScheduler {
   private growPollBackoff(): void {
     const base = this.pollMs();
     const current = this.currentPollMs ?? base;
-    this.currentPollMs = Math.min(
-      Math.max(base, DREAM_SESSION_END_MAX_IDLE_POLL_MS),
-      Math.max(base, current * 2),
-    );
+    this.currentPollMs = nextSessionEndIdleDelayMs(base, current);
   }
 
   private idleDelayMs(): number {
