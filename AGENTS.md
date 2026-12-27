@@ -2,6 +2,8 @@
 
 A pi extension for dual-layer long-term memory: a global store shared across projects and a project-scoped store isolated to the current workspace.
 
+- Internal document index, development commands and repository layout: [`docs/agent-entry.md`](docs/agent-entry.md).
+
 ## Language
 
 - Write every string a reader can see in English: code, comments, tool names and descriptions, tool results, tool card labels and status text, command output, notifications, error messages, skill files, scripts, issues, PRs and release notes. A reader is not assumed to know Chinese.

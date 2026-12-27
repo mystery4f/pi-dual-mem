@@ -40,7 +40,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 
 ## 功能概览
 
-- **profile 库**：一份基于证据的画像文档，用用户语言、从助手的视角写用户。属于人的事实第一次出现就收录；点名工具、命令、路径的操作规则绝不进 profile（ADR-0068、ADR-0070、ADR-0074）。
+- **profile 库**：一份基于证据的画像文档，用用户语言、从助手的视角写用户。属于人的事实第一次出现就收录；点名工具、命令、路径的操作规则绝不进 profile。
 - **全局库与领域库**：一个全局库，加每个项目自动激活的自身域，以及显式或自动激活的共享域。内置域 `pi-plugin`、`git`、`java`、`typescript` 随插件发布；同名用户定义会覆盖内置定义。
 - **只注入索引**：注入提示词的只有条目名、描述、分类和使用信息，profile 画像文档除外（完整注入）。新写入的条目在下次会话、压缩上下文或 `/dual-mem refresh` 后被模型看到。
 - **写入安全**：每个库可配 `writePolicy`（`auto`、`confirm`、`off`），支持待确认提案、交互式复核面板、变更日志、撤销和配置备份。
@@ -70,7 +70,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 | `dream-run [请求...]`、`dream-say`、`dream-retry`、`dream-reset`、`dream-view` | 运行与查看 dream 轮次。 |
 | `feedback [n]`、`quarantine [list\|show\|delete] [id]` | 工作模式反馈账本与隔离候选。 |
 
-完整的命令与工具参考见 [`docs/usage.zh-CN.md`](docs/usage.zh-CN.md)。`dual_mem_*` 工具契约见 [`docs/tools-v1.md`](docs/tools-v1.md)；命令、工具和 `dream_*` 触及的每个文件见 [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md)。
+完整的命令与工具参考见 [`docs/usage.zh-CN.md`](docs/usage.zh-CN.md)。
 
 ## 配置
 
@@ -91,65 +91,6 @@ pi install git:github.com/mystery4f/pi-dual-mem
 | 项目身份 | `project.key`、`project.aliases` | 未设时由 git remote 推导 |
 
 非法值不会让插件崩溃：启动时逐键警告并回退到默认值。
-
-## 文档索引
-
-| 文档 | 语言 | 内容 |
-| --- | --- | --- |
-| [`docs/usage.zh-CN.md`](docs/usage.zh-CN.md) / [`docs/usage.md`](docs/usage.md) | 中文 / English | 用户指南：安装、日常流程、命令与工具参考、配置、排查。 |
-| [`CHANGELOG.md`](CHANGELOG.md) | English | 变更历史。 |
-| [`docs/scope-v3.md`](docs/scope-v3.md) | 中文 | 当前 v3 范围：领域记忆、存储规则、验收线与交付切片。 |
-| [`docs/tools-v1.md`](docs/tools-v1.md) | 中文 | `dual_mem_*` 工具契约、写入行为、卡片和条目格式。 |
-| [`docs/persistence-architecture.zh-CN.md`](docs/persistence-architecture.zh-CN.md) | 中文 | 插件读取或写入的每个文件和目录；英文版 [`docs/persistence-architecture.md`](docs/persistence-architecture.md)。 |
-| [`GLOSSARY.md`](GLOSSARY.md) | 中文 | 设计文档使用的领域术语。 |
-| [`docs/adr/`](docs/adr/) | English | 架构决策记录，ADR-0001 至 ADR-0115。 |
-| [`docs/plan-multi-repo-projects.md`](docs/plan-multi-repo-projects.md) | 中文 | 多 remote 与多仓库项目的项目身份（ADR-0021）。 |
-| [`docs/eval-curation.md`](docs/eval-curation.md) | 中文 | 确定性整理评估、holdout 和回放夹具。 |
-| [`docs/eval-replay.zh-CN.md`](docs/eval-replay.zh-CN.md) | 中文 | 记忆回放评估、冻结快照、任务夹具和报告隔离。 |
-| [`docs/semantic-search.md`](docs/semantic-search.md) | English | 可选语义检索的 provider、排序和隐私说明。 |
-| [`docs/eval-semantic.md`](docs/eval-semantic.md) | English | 语义检索 holdout 评估及局限。 |
-| [`docs/review-v1.md`](docs/review-v1.md) | 中文 | v1 设计评审。 |
-| [`docs/review-response.md`](docs/review-response.md) | 中文 | v1 评审处理清单。 |
-| [`docs/agents/`](docs/agents/) | English | 领域文档、GitHub issue tracker 和 triage 标签的仓库约定。 |
-| [`docs/scope-v1.md`](docs/scope-v1.md)、[`docs/scope-v1.1.md`](docs/scope-v1.1.md)、[`docs/scope-v1.2.md`](docs/scope-v1.2.md)、[`docs/scope-v2.md`](docs/scope-v2.md) | 中文 | 历史范围文档；当前行为以 v3 为准。 |
-
-## 开发
-
-```bash
-npm install
-npm run check          # TypeScript
-npm run lint           # Biome
-npm run check:english  # 源码/技能/脚本的英文检查
-npm run check:docs     # 文档链接检查
-npm run check:commands # 已移除命令的残留引用检查
-npm test               # 单元与集成测试
-npm run verify         # pre-commit hook 和 CI 使用的完整门禁
-```
-
-可选探针和评估：
-
-```bash
-npm run probe:load
-npm run probe:wire
-npm run probe:scan
-npm run eval:curation
-npm run eval:semantic
-npm run eval:replay
-npm run eval:injection
-```
-
-## 仓库结构
-
-| 路径 | 用途 |
-| --- | --- |
-| `src/` | 扩展入口、工具、命令、存储、整理和 dream 管线。 |
-| `skills/` | 随包发布的 Pi 技能。 |
-| `scripts/` | 探针、评估、迁移和仓库检查脚本。 |
-| `docs/` | 范围、契约、使用指南、ADR、评估、评审和交接文档。 |
-| `eval/` | 确定性评估夹具和回放数据。 |
-| `test/` | 单元与集成测试。 |
-| `pi-dual-mem.schema.json` | 用户配置和项目配置的 JSON Schema。 |
-| `CHANGELOG.md` | 变更历史。 |
 
 ## 许可
 
