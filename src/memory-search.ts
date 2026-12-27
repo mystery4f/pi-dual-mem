@@ -13,6 +13,7 @@ import type { DualMemConfig } from "./config.js";
 import { defaultDescription } from "./entry-file.js";
 import { EntryStore } from "./entry-store.js";
 import { errorText } from "./errors.js";
+import { type IndexedEntry, openLocalIndex } from "./local-index.js";
 import { encodeProjectKey } from "./project-key.js";
 import {
   buildSearchIdf,
@@ -22,7 +23,6 @@ import {
   type SearchMatchField,
   searchTerms,
 } from "./search.js";
-
 /** Fixed number of hits shown by `/dual-mem search` before truncation. */
 export const SEARCH_RESULT_LIMIT = 5;
 
@@ -157,6 +157,12 @@ export async function searchMemories(options: MemorySearchOptions): Promise<Memo
   const errors: string[] = [];
   const candidates: CandidateHit[] = [];
 
+  const indexedEntries: {
+    library: string;
+    libraryIndex: number;
+    order: number;
+    prepared: PreparedEntry;
+  }[] = [];
   for (const [libraryIndex, target] of targets.entries()) {
     const store = new EntryStore({
       dir: target.dir,
@@ -189,6 +195,14 @@ export async function searchMemories(options: MemorySearchOptions): Promise<Memo
       continue;
     }
     const idf = buildSearchIdf(prepared, terms);
+    for (const item of prepared) {
+      indexedEntries.push({
+        library: target.location,
+        libraryIndex,
+        order: item.order,
+        prepared: item,
+      });
+    }
     let matched = 0;
     for (const item of prepared) {
       const result = matchSearchFields(item.fields, item.entry.body, terms, idf);
@@ -209,6 +223,43 @@ export async function searchMemories(options: MemorySearchOptions): Promise<Memo
       });
     }
     libraries.push({ location: target.location, entries: entryCount, matched });
+  }
+
+  const localIndex = openLocalIndex(options.config.dataDir);
+  if (localIndex !== undefined) {
+    try {
+      const inputs: IndexedEntry[] = indexedEntries.map(({ library, prepared }) => ({
+        id: `${library}:${prepared.entry.name}`,
+        library,
+        domain: library === "profile" || library === "global" || library === "self" ? "" : library,
+        scope: library === "profile" ? "profile" : library === "global" ? "global" : "domain",
+        name: prepared.entry.name,
+        description: prepared.description,
+        body: prepared.entry.body,
+        path: `${library}/${prepared.entry.name}`,
+        updatedAt: prepared.order,
+      }));
+      localIndex.sync(inputs);
+      const indexedHits = localIndex.search(
+        query,
+        { libraries: targets.map((target) => target.location) },
+        Number.MAX_SAFE_INTEGER,
+      );
+      if (indexedHits.length > 0) {
+        const hitIds = new Set(indexedHits.map((hit) => hit.id));
+        const filtered = candidates.filter((candidate) =>
+          hitIds.has(`${candidate.hit.library}:${candidate.hit.name}`),
+        );
+        if (filtered.length > 0) {
+          candidates.length = 0;
+          candidates.push(...filtered);
+        }
+      }
+    } catch {
+      // Index failures fall back to the in-memory lexical search below.
+    } finally {
+      localIndex.close();
+    }
   }
 
   candidates.sort((left, right) => {
