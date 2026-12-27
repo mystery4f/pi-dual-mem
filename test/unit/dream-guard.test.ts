@@ -105,18 +105,18 @@ describe("dream model-call guard", () => {
     const result = await env.run({ executor: counter.executor });
     expect(counter.calls()).toBe(0);
     expect(result.ok).toBe(true);
-    expect(result.skipReason).toContain("no-new-input");
+    expect(result.skipReason).toContain("empty");
     const records = await readDreamRunRecords(env.dataDir);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ outcome: "skipped", modelCalls: 0 });
-    expect(records[0]?.reason).toContain("no-new-input");
+    expect(records[0]?.reason).toContain("empty");
     const reports = (await readdir(join(env.dataDir, "dreams"))).filter((name) =>
       name.endsWith(".md"),
     );
     expect(reports).toHaveLength(1);
     const report = await readFile(join(env.dataDir, "dreams", reports[0] ?? ""), "utf8");
     expect(report).toContain("- Outcome: skipped");
-    expect(report).toContain("no-new-input");
+    expect(report).toContain("empty");
   });
 
   it("consumes the same window only once and skips a repeat run with no new input", async () => {
@@ -132,7 +132,7 @@ describe("dream model-call guard", () => {
     const secondResult = await env.run({ executor: second.executor });
     expect(second.calls()).toBe(0);
     expect(secondResult.ok).toBe(true);
-    expect(secondResult.skipReason).toContain("no-new-input");
+    expect(secondResult.skipReason).toContain("empty");
     expect(secondResult.consumed).toBe(0);
     const archived = await env.captureStore.readHistory(PROJECT_KEY);
     expect(archived.records.filter((record) => record.id === "rec-1")).toHaveLength(1);
@@ -194,5 +194,13 @@ describe("dream model-call guard", () => {
     expect(records.find((record) => record.outcome === "skipped")?.reason).toContain(
       "daily-call-limit",
     );
+  });
+
+  it("calls the model for an explicit round request even with no records", async () => {
+    const env = await setup();
+    const counter = countingExecutor();
+    const result = await env.run({ executor: counter.executor, request: "write a note" });
+    expect(counter.calls()).toBe(1);
+    expect(result.ok).toBe(true);
   });
 });

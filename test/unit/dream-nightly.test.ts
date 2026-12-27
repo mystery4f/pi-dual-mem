@@ -100,6 +100,7 @@ describe("nightly planning", () => {
       unchanged: false,
       entryCount: 3,
       inputChars: 100,
+      captureCount: 0,
     });
     expect(plan.action).toBe("run");
     if (plan.action !== "run") return;
@@ -117,6 +118,7 @@ describe("nightly planning", () => {
         unchanged: false,
         entryCount: 0,
         inputChars: 0,
+        captureCount: 0,
       }),
     ).toMatchObject({ action: "skip", reason: "missed" });
     expect(
@@ -128,6 +130,7 @@ describe("nightly planning", () => {
         unchanged: false,
         entryCount: 0,
         inputChars: 0,
+        captureCount: 0,
       }),
     ).toMatchObject({ action: "skip", reason: "overlap" });
     expect(
@@ -139,6 +142,7 @@ describe("nightly planning", () => {
         unchanged: false,
         entryCount: 201,
         inputChars: 0,
+        captureCount: 0,
       }),
     ).toMatchObject({ action: "skip", reason: "budget" });
     expect(
@@ -154,8 +158,48 @@ describe("nightly planning", () => {
         unchanged: true,
         entryCount: 10,
         inputChars: 100,
+        captureCount: 0,
       }),
     ).toMatchObject({ action: "skip", reason: "unchanged" });
+  });
+
+  it("skips empty slots without calling the model, including retries", () => {
+    expect(
+      planNightlyTick({
+        state: dueState(),
+        at: "03:00",
+        now,
+        busy: false,
+        unchanged: false,
+        entryCount: 0,
+        inputChars: 0,
+        captureCount: 0,
+      }),
+    ).toMatchObject({ action: "skip", reason: "empty" });
+    expect(
+      planNightlyTick({
+        state: { ...dueState(), nextRunKind: "retry", failureCount: 1, lastError: "failed" },
+        at: "03:00",
+        now,
+        busy: false,
+        unchanged: false,
+        entryCount: 0,
+        inputChars: 0,
+        captureCount: 0,
+      }),
+    ).toMatchObject({ action: "skip", reason: "empty" });
+    expect(
+      planNightlyTick({
+        state: dueState(),
+        at: "03:00",
+        now,
+        busy: false,
+        unchanged: false,
+        entryCount: 0,
+        inputChars: 5,
+        captureCount: 1,
+      }),
+    ).toMatchObject({ action: "run" });
   });
 
   it("runs unchanged retry slots but skips busy or over-budget retries to the next nightly", () => {
@@ -176,6 +220,7 @@ describe("nightly planning", () => {
         unchanged: true,
         entryCount: 10,
         inputChars: 100,
+        captureCount: 0,
       }),
     ).toMatchObject({ action: "run", previousError: "provider failed" });
     const overlap = planNightlyTick({
@@ -186,6 +231,7 @@ describe("nightly planning", () => {
       unchanged: false,
       entryCount: 10,
       inputChars: 100,
+      captureCount: 0,
     });
     expect(overlap).toMatchObject({ action: "skip", reason: "overlap" });
     if (overlap.action === "skip") {
@@ -200,6 +246,7 @@ describe("nightly planning", () => {
       unchanged: false,
       entryCount: 201,
       inputChars: 100,
+      captureCount: 0,
     });
     expect(budget).toMatchObject({ action: "skip", reason: "budget" });
     if (budget.action === "skip") {
@@ -218,6 +265,7 @@ describe("nightly planning", () => {
         unchanged: false,
         entryCount: 0,
         inputChars: 0,
+        captureCount: 0,
       }),
     ).toEqual({ action: "none" });
   });
@@ -298,7 +346,12 @@ describe("dream input fingerprint", () => {
       ],
     );
     expect(reordered.fingerprint).toBe(left.fingerprint);
-    expect(left).toEqual({ fingerprint: expect.any(String), entryCount: 2, inputChars: 19 });
+    expect(left).toEqual({
+      fingerprint: expect.any(String),
+      entryCount: 2,
+      captureCount: 2,
+      inputChars: 19,
+    });
     const changed = analyzeDreamInputs(
       [
         {
@@ -329,7 +382,12 @@ describe("NightlyDreamScheduler", () => {
   function createScheduler(options: {
     readonly config: DualMemConfig;
     readonly canWriteState?: boolean;
-    readonly analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
+    readonly analyze?: () => {
+      fingerprint: string;
+      entryCount: number;
+      captureCount: number;
+      inputChars: number;
+    };
   }) {
     const rootPromise = mkdtemp(join(tmpdir(), "pi-dual-mem-nightly-scheduler-"));
     return rootPromise.then((root) => {
@@ -356,7 +414,12 @@ describe("NightlyDreamScheduler", () => {
     rerunStore: DreamRerunRequestStore;
     config: DualMemConfig;
     canWriteState?: boolean;
-    analyze?: () => { fingerprint: string; entryCount: number; inputChars: number };
+    analyze?: () => {
+      fingerprint: string;
+      entryCount: number;
+      captureCount: number;
+      inputChars: number;
+    };
     now: Date;
     pollMs?: number;
     getContext?: () => ExtensionContext | undefined;
@@ -369,7 +432,12 @@ describe("NightlyDreamScheduler", () => {
       getContext: input.getContext ?? (() => ctx),
       getProject: async () => ({ projectKey: "key", root: "/tmp/project" }),
       analyze: async () =>
-        input.analyze?.() ?? { fingerprint: "same", entryCount: 2, inputChars: 10 },
+        input.analyze?.() ?? {
+          fingerprint: "same",
+          entryCount: 2,
+          captureCount: 0,
+          inputChars: 10,
+        },
       now: () => input.now,
       canWriteState: () => input.canWriteState !== false,
       rerunStore: input.rerunStore,

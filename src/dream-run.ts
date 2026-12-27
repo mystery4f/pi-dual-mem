@@ -1168,6 +1168,21 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const runRecords = await readDreamRunRecords(config.dataDir);
   const modelCallsToday = countDailyModelCalls(runRecords, options.projectKey, nowDate);
   const dailyCallLimit = config.dream?.dailyCallLimit ?? DEFAULT_DREAM_DAILY_CALL_LIMIT;
+  const libraries = await readDreamLibraries(ctx, options);
+  throwIfDreamAborted(signal);
+  const libraryEntryCount = libraries.reduce((sum, library) => sum + library.entries.length, 0);
+  if (
+    libraryEntryCount === 0 &&
+    windowCaptureIds.length === 0 &&
+    candidateKeys.length === 0 &&
+    (roundRequest === undefined || roundRequest.trim() === "")
+  ) {
+    return skipGuardRun(session, {
+      reason: "empty",
+      detail: "no memory entries or pending captures to process",
+      snapshot,
+    });
+  }
   const guardDecision = shouldCallModel({
     windowCaptureIds,
     candidateSignatures: candidateKeys,
@@ -1193,8 +1208,6 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   );
   throwIfDreamAborted(signal);
   const quarantineState = await new QuarantineStore(config.dataDir).list();
-  const libraries = await readDreamLibraries(ctx, options);
-  throwIfDreamAborted(signal);
   const fingerprint = analyzeDreamInputs(
     libraries.map((library) => ({
       location: library.location,
