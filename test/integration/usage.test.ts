@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 import piDualMemExtension from "../../src/index.js";
+import { encodeProjectKey, resolveProjectIdentity } from "../../src/project-key.js";
 import { ProvenanceStore } from "../../src/provenance.js";
 import { type UsageEntry, UsageStore } from "../../src/usage.js";
 import { seedProjectConfig, seedUserConfig } from "../support/config.js";
@@ -56,11 +57,6 @@ function selfEntry(
     ([key]) => key.startsWith("domains/self/") && key.endsWith(`/entries/${name}`),
   );
   return match?.[1];
-}
-
-function selfDirName(absolutePath: string): string {
-  const posix = absolutePath.replaceAll("\\", "/").replace(/^\/+/, "");
-  return `local__${posix.replace(/\//g, "__").replace(/[^A-Za-z0-9._-]/g, "_")}`;
 }
 
 async function writeManualEntry(
@@ -271,7 +267,13 @@ describe("usage counters integration", () => {
     );
     await writeManualEntry(
       dataDir,
-      join(dataDir, "domains", "self", selfDirName(root), "entries"),
+      join(
+        dataDir,
+        "domains",
+        "self",
+        encodeProjectKey((await resolveProjectIdentity(root)).key),
+        "entries",
+      ),
       "beta",
       "beta",
       "preference",
