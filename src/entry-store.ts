@@ -11,7 +11,7 @@ import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
-import { findUnsafeContent } from "./content-safety.js";
+import { scanThreatFields } from "./content-safety.js";
 import {
   DEFAULT_DESCRIPTION_LIMIT,
   ENTRY_NAME_LIMIT,
@@ -667,6 +667,18 @@ export function planEntryUpsert<T extends EntryRecord>(
   const normalized = normalizeEntryFields(input);
   const valid = validateNormalizedEntryUpsert(normalized, input.type, limits);
   if (!valid.ok) return valid;
+  const threats = scanThreatFields([
+    { field: "name", text: normalized.name },
+    { field: "description", text: normalized.description },
+    { field: "body", text: normalized.body },
+  ]);
+  const firstThreat = threats[0];
+  if (firstThreat !== undefined) {
+    return failure(
+      "E_UNSAFE_CONTENT",
+      `Unsafe content [E_UNSAFE_CONTENT]: the entry ${firstThreat.field} matches the safety rule "${firstThreat.rule}" (${firstThreat.excerpt}); remove or rewrite it and retry.`,
+    );
+  }
   const { name, description, body } = normalized;
   const existing = findEntryByName(entries, name);
   const record: EntryRecord = {
@@ -751,16 +763,6 @@ function validateNormalizedEntryUpsert(
       "E_INVALID",
       `The description is ${description.length} characters; the limit is ${limits.descriptionLimit}.`,
     );
-  }
-  const unsafeFields: readonly (readonly [string, string | undefined])[] = [
-    ["name", name],
-    ["description", description],
-    ["body", body],
-  ];
-  for (const [field, text] of unsafeFields) {
-    if (text === undefined) continue;
-    const unsafe = findUnsafeContent(field, text);
-    if (unsafe !== undefined) return failure("E_INVALID", unsafe);
   }
   if (!isMemoryCategory(type)) {
     return failure("E_INVALID", `Unknown entry type "${type}".`);

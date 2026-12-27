@@ -10,6 +10,7 @@
 
 import { join, relative, resolve } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { scanThreatFields } from "./content-safety.js";
 import { SELF_DOMAIN_HEADING } from "./domain-heading.js";
 import type { DomainLayout } from "./domain-store.js";
 import type { DomainStores } from "./domain-stores.js";
@@ -250,6 +251,23 @@ function provenanceFiltered(
   );
 }
 
+function safetyFiltered(
+  entries: readonly EntryRecord[],
+  withheld: { count: number; rules: Set<string> },
+): EntryRecord[] {
+  return entries.filter((entry) => {
+    const findings = scanThreatFields([
+      { field: "name", text: entry.name },
+      { field: "description", text: entry.description },
+      { field: "body", text: entry.body },
+    ]);
+    if (findings.length === 0) return true;
+    withheld.count += 1;
+    for (const finding of findings) withheld.rules.add(finding.rule);
+    return false;
+  });
+}
+
 export async function collectSections(
   layout: DomainLayout,
   domainStores: DomainStores,
@@ -363,8 +381,23 @@ export async function collectSections(
   } catch (error) {
     warnings.push(`domains: ${warningText(error)}`);
   }
+  const safetyWithheld = { count: 0, rules: new Set<string>() };
+  profile = safetyFiltered(profile, safetyWithheld);
+  global = safetyFiltered(global, safetyWithheld);
+  self.splice(0, self.length, ...safetyFiltered(self, safetyWithheld));
+  for (const domain of shared) {
+    domain.entries.splice(
+      0,
+      domain.entries.length,
+      ...safetyFiltered(domain.entries, safetyWithheld),
+    );
+  }
   const readable = warnings.length === 0;
   if (retiredCount > 0) warnings.push(`${retiredCount} entries retired from injection`);
+  if (safetyWithheld.count > 0) {
+    const rules = [...safetyWithheld.rules].sort().join(", ");
+    warnings.push(`${safetyWithheld.count} entry(ies) withheld by safety scan: ${rules}`);
+  }
   const state: PendingSections = {
     readable,
     warnings,
