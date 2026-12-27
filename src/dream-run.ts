@@ -19,10 +19,12 @@ import {
   DEFAULT_CANDIDATE_SUMMARY_WINDOW,
   DEFAULT_CAPTURE_WINDOW,
   DEFAULT_CURATE_MAX_PENDING,
+  DEFAULT_DREAM_DAILY_CALL_LIMIT,
   type DualMemConfig,
 } from "./config.js";
 import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import { admitDreamProposals } from "./dream-admission.js";
+import { shouldCallModel } from "./dream-call-guard.js";
 import type { DreamCheckpoint, DreamCheckpointStore, DreamJournalStore } from "./dream-journal.js";
 import { analyzeDreamInputs } from "./dream-nightly.js";
 import {
@@ -36,10 +38,16 @@ import {
 import {
   buildDreamReportFile,
   buildDreamRunReport,
+  buildSkippedDreamReportFile,
   createDreamRunRecorder,
   type DreamRunReport,
   publishDreamReport,
 } from "./dream-run-recorder.js";
+import {
+  countDailyModelCalls,
+  readDreamRunRecords,
+  writeDreamRunRecord,
+} from "./dream-run-records.js";
 import type {
   DreamDeleteProposal,
   DreamExecutorResult,
@@ -191,6 +199,8 @@ export interface DreamRunOptions {
   readonly signal?: AbortSignal;
   /** Cross-project work-mode feedback ledger; defaults to `<dataDir>/feedback/work-mode.jsonl`. */
   readonly feedbackStore?: WorkModeFeedbackStore;
+  /** Clock used for report timestamps, run records and the daily call cap. */
+  readonly now?: () => Date;
 }
 
 export interface DreamCandidateOptions {
@@ -616,6 +626,11 @@ interface DreamFailureCounts {
   readonly skipped?: number;
 }
 
+interface DreamAttemptCursor {
+  readonly captureIds: readonly string[];
+  readonly candidateKeys: readonly string[];
+}
+
 interface DreamRunSession {
   readonly options: DreamRunOptions;
   readonly ctx: ExtensionContext;
@@ -633,6 +648,7 @@ interface DreamRunSession {
   checkpointStore: DreamCheckpointStore | undefined;
   checkpoint: DreamCheckpoint | undefined;
   snapshot: DreamSnapshot | undefined;
+  attempt: DreamAttemptCursor | undefined;
   recoveredArchive: boolean;
   readonly reportProgress: (progress: DreamProgress) => void;
   readonly assertWritable: () => Promise<void>;
@@ -668,6 +684,36 @@ function requirePrepared(session: DreamRunSession): {
   return { ...prepared, snapshot };
 }
 
+function candidateKeysFrom(
+  candidates: readonly ProvisionalCandidate[],
+  bundles: readonly ProposalBundle[],
+): string[] {
+  const keys = new Set<string>();
+  for (const candidate of candidates) {
+    if (candidate.status !== "pending") continue;
+    keys.add(`candidate:${candidateSignature(candidate)}`);
+  }
+  for (const bundle of bundles) {
+    if (bundle.status !== "pending") continue;
+    keys.add(`bundle:${bundle.id}`);
+  }
+  return [...keys].sort();
+}
+
+async function recordRunSafely(
+  session: DreamRunSession,
+  record: Parameters<typeof writeDreamRunRecord>[1],
+  warnings?: string[],
+): Promise<void> {
+  try {
+    await writeDreamRunRecord(session.config.dataDir, record);
+  } catch (error) {
+    const warning = `Dream run record could not be saved: ${errorMessage(error)}`;
+    warnings?.push(warning);
+    session.notify(`[pi-dual-mem] ${warning}`, "warning");
+  }
+}
+
 async function failRun(
   session: DreamRunSession,
   stage: DreamFailureStage,
@@ -675,8 +721,9 @@ async function failRun(
   counts: DreamFailureCounts = {},
   existingWarnings: string[] = [],
 ): Promise<DreamRunReport> {
-  const { recorder, checkpoint } = requireRecorder(session);
+  const { recorder, checkpointStore, checkpoint } = requireRecorder(session);
   const warnings = existingWarnings;
+  const at = (session.options.now?.() ?? new Date()).toISOString();
   warnings.push(message);
   const progress: DreamProgress =
     stage === "recovery"
@@ -711,8 +758,24 @@ async function failRun(
           quarantined: counts.quarantined ?? 0,
           skipped: counts.skipped ?? 0,
         };
+  if (stage !== "recovery" && session.attempt !== undefined) {
+    const nextCheckpoint: DreamCheckpoint = {
+      ...checkpoint,
+      version: 1,
+      projectKey: session.options.projectKey,
+      lastAttemptCaptureIds: session.attempt.captureIds,
+      lastAttemptCandidateKeys: session.attempt.candidateKeys,
+      updatedAt: at,
+    };
+    try {
+      await checkpointStore.save(session.options.projectKey, nextCheckpoint);
+      session.checkpoint = nextCheckpoint;
+    } catch (error) {
+      warnings.push(`Dream checkpoint could not be saved after failure: ${errorMessage(error)}`);
+    }
+  }
   const journalWarning = await recorder.writeJournal({
-    at: new Date().toISOString(),
+    at,
     outcome: "failed",
     model: session.options.modelLabel,
     rounds: checkpoint.rounds,
@@ -720,6 +783,20 @@ async function failRun(
     error: message,
   });
   if (journalWarning !== undefined) warnings.push(journalWarning);
+  await recordRunSafely(
+    session,
+    {
+      at,
+      projectKey: session.options.projectKey,
+      outcome: "failed",
+      modelCalls: stage === "recovery" ? 0 : 1,
+      ...(stage === "recovery" ? {} : { model: session.options.modelLabel }),
+      error: message,
+      ...(counts.queued === undefined ? {} : { candidatesProduced: counts.queued }),
+      ...(counts.scanned === undefined ? {} : { scanned: counts.scanned }),
+    },
+    warnings,
+  );
   if (stage === "recovery") {
     return buildDreamRunReport({ ok: false, warnings, error: message });
   }
@@ -746,6 +823,8 @@ async function failRun(
 async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunReport> {
   const { recorder, checkpoint, snapshot } = requirePrepared(session);
   const message = "Dream recovery archived pending captures; no new captures to scan.";
+  const at = (session.options.now?.() ?? new Date()).toISOString();
+  const warnings: string[] = [message];
   session.reportProgress({
     outcome: "completed",
     total: snapshot.total,
@@ -761,7 +840,7 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
   });
   session.notify(`[pi-dual-mem] ${message}`, "info");
   const journalWarning = await recorder.writeJournal({
-    at: new Date().toISOString(),
+    at,
     outcome: "completed",
     model: session.options.modelLabel,
     rounds: checkpoint.rounds,
@@ -773,6 +852,19 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
     quarantined: 0,
     skipped: 0,
   });
+  if (journalWarning !== undefined) warnings.push(journalWarning);
+  await recordRunSafely(
+    session,
+    {
+      at,
+      projectKey: session.options.projectKey,
+      outcome: "completed",
+      modelCalls: 0,
+      scanned: 0,
+      consumed: 0,
+    },
+    warnings,
+  );
   return buildDreamRunReport({
     ok: true,
     queued: 0,
@@ -786,7 +878,92 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
     consumed: 0,
     remaining: 0,
     unreadable: snapshot.unreadable,
-    warnings: journalWarning === undefined ? [message] : [message, journalWarning],
+    warnings,
+  });
+}
+
+interface GuardSkipInput {
+  readonly reason: string;
+  readonly detail: string;
+  readonly snapshot: DreamSnapshot;
+}
+
+async function skipGuardRun(
+  session: DreamRunSession,
+  input: GuardSkipInput,
+): Promise<DreamRunReport> {
+  const { recorder, checkpoint } = requireRecorder(session);
+  const { options, config, signal, notify } = session;
+  const timestamp = (options.now?.() ?? new Date()).toISOString();
+  const scanned = input.snapshot.records.length;
+  const warnings: string[] = [];
+  session.reportProgress({
+    outcome: "skipped",
+    total: input.snapshot.total,
+    scanned,
+    outsideWindow: input.snapshot.outsideWindow,
+  });
+  const reasonText = `${input.reason}: ${input.detail}`;
+  let reportPath: string | undefined;
+  try {
+    reportPath = await publishDreamReport({
+      dataDir: config.dataDir,
+      timestamp,
+      reportText: buildSkippedDreamReportFile({
+        timestamp,
+        modelLabel: options.modelLabel,
+        projectKey: options.projectKey,
+        reason: reasonText,
+      }),
+      ...(signal === undefined ? {} : { signal }),
+    });
+  } catch (error) {
+    if (isAbortError(error)) throw error;
+    const warning = `Dream skipped report could not be written: ${errorMessage(error)}`;
+    warnings.push(warning);
+    notify(`[pi-dual-mem] ${warning}`, "warning");
+  }
+  const journalWarning = await recorder.writeJournal({
+    at: timestamp,
+    outcome: "skipped",
+    rounds: checkpoint.rounds,
+    scanned,
+    outsideWindow: input.snapshot.outsideWindow,
+    skipReason: reasonText,
+  });
+  if (journalWarning !== undefined) warnings.push(journalWarning);
+  await recordRunSafely(
+    session,
+    {
+      at: timestamp,
+      projectKey: options.projectKey,
+      outcome: "skipped",
+      modelCalls: 0,
+      reason: reasonText,
+      scanned,
+      consumed: 0,
+      ...(reportPath === undefined ? {} : { reportPath }),
+    },
+    warnings,
+  );
+  notify(
+    `[pi-dual-mem] Dream report: ${reportPath ?? "(skipped)"} — skipped: ${reasonText}.`,
+    "info",
+  );
+  return buildDreamRunReport({
+    ok: true,
+    ...(reportPath === undefined ? {} : { reportPath }),
+    queued: 0,
+    quarantined: 0,
+    skipped: 0,
+    totalCaptures: input.snapshot.total,
+    scanned,
+    outsideWindow: input.snapshot.outsideWindow,
+    consumed: 0,
+    remaining: input.snapshot.total,
+    unreadable: input.snapshot.unreadable,
+    skipReason: reasonText,
+    warnings,
   });
 }
 
@@ -846,6 +1023,7 @@ async function prepareRun(options: DreamRunOptions): Promise<PreparedRun> {
     checkpointStore: options.checkpointStore,
     checkpoint: undefined,
     snapshot: undefined,
+    attempt: undefined,
     recoveredArchive: false,
     reportProgress: (progress) => {
       // Recorded for the read-only viewer; never blocks or fails the run.
@@ -974,6 +1152,37 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const reviewStore = session.reviewStore;
   const reportProgress = session.reportProgress;
   const assertWritable = session.assertWritable;
+  const nowDate = options.now?.() ?? new Date();
+  const activeCandidates = await reviewStore.listCandidates(options.projectKey);
+  const proposalBundles: readonly ProposalBundle[] = await reviewStore
+    .listProposalBundles(options.projectKey)
+    .catch(() => []);
+  const candidateKeys = candidateKeysFrom(activeCandidates, proposalBundles);
+  const windowCaptureIds = snapshot.records.map((record) => record.id);
+  const attemptedCaptureIds = checkpoint.lastAttemptCaptureIds ?? checkpoint.lastScannedIds;
+  const seenCandidateKeys =
+    checkpoint.lastAttemptCandidateKeys ??
+    (checkpoint.rounds > 0 || checkpoint.lastSuccessAt !== undefined ? candidateKeys : []);
+  const runRecords = await readDreamRunRecords(config.dataDir);
+  const modelCallsToday = countDailyModelCalls(runRecords, options.projectKey, nowDate);
+  const dailyCallLimit = config.dream?.dailyCallLimit ?? DEFAULT_DREAM_DAILY_CALL_LIMIT;
+  const guardDecision = shouldCallModel({
+    windowCaptureIds,
+    candidateSignatures: candidateKeys,
+    attemptedCaptureIds,
+    seenCandidateSignatures: seenCandidateKeys,
+    modelCallsToday,
+    dailyCallLimit,
+    ...(roundRequest === undefined ? {} : { request: roundRequest }),
+  });
+  if (!guardDecision.call) {
+    return skipGuardRun(session, {
+      reason: guardDecision.reason,
+      detail: guardDecision.detail,
+      snapshot,
+    });
+  }
+  session.attempt = { captureIds: windowCaptureIds, candidateKeys };
 
   const history = await captureStore.readHistory(options.projectKey, signal);
   throwIfDreamAborted(signal);
@@ -1015,7 +1224,6 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const activeDomains = resolveActiveDomains(config, options.sessionDomains);
   const definedDomains = Object.keys(config.domainDefinitions);
   const domainCatalog = await readDomainCatalog(config, activeDomains);
-  const activeCandidates = await reviewStore.listCandidates(options.projectKey);
   const candidateSummaries: readonly ProvisionalCandidate[] = [...activeCandidates]
     .sort(
       (left, right) =>
@@ -1023,9 +1231,6 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     )
     .slice(0, candidateSummaryWindow);
   const candidates = activeCandidates;
-  const proposalBundles: readonly ProposalBundle[] = await reviewStore
-    .listProposalBundles(options.projectKey)
-    .catch(() => []);
   let recentRejections: readonly RejectionFeedback[] = [];
   try {
     recentRejections = await reviewStore.recentRejections(options.projectKey);
@@ -1180,8 +1385,12 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const warnings = [...admission.warnings];
   const { queued, duplicates, refusedCollision, quarantined, skipped } = admission;
 
-  const timestamp = new Date().toISOString();
+  const timestamp = nowDate.toISOString();
   const scanIds = snapshot.records.map((record) => record.id);
+  const finalCandidateKeys = candidateKeysFrom(
+    await reviewStore.listCandidates(options.projectKey),
+    await reviewStore.listProposalBundles(options.projectKey).catch(() => []),
+  );
   const expectedConsumed = scanIds.length;
   const expectedRemaining = Math.max(0, snapshot.total - expectedConsumed);
   reportProgress({
@@ -1281,6 +1490,8 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     rounds: checkpoint.rounds + 1,
     lastSuccessAt: timestamp,
     lastScannedIds: scanIds,
+    lastAttemptCaptureIds: scanIds,
+    lastAttemptCandidateKeys: finalCandidateKeys,
     pendingArchive: [...new Set([...checkpoint.pendingArchive, ...scanIds])],
     updatedAt: timestamp,
   };
@@ -1293,11 +1504,14 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   checkpoint = {
     ...nextCheckpoint,
     pendingArchive: archived.failed,
-    updatedAt: new Date().toISOString(),
+    updatedAt: timestamp,
   };
   session.checkpoint = checkpoint;
   await assertWritable();
   await checkpointStore.save(options.projectKey, checkpoint);
+  const pendingBundles = (result.proposalBundles ?? []).filter(
+    (bundle) => bundle.status === "pending",
+  ).length;
   const message = formatDreamNotice({
     reportPath,
     scanned: snapshot.records.length,
@@ -1305,8 +1519,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     remaining,
     unreadable: snapshot.unreadable,
     queued,
-    pendingBundles: (result.proposalBundles ?? []).filter((bundle) => bundle.status === "pending")
-      .length,
+    pendingBundles,
     duplicates,
     refusedCollision,
     quarantined,
@@ -1328,6 +1541,21 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     report: result.report,
   });
   if (journalWarning !== undefined) warnings.push(journalWarning);
+  await recordRunSafely(
+    session,
+    {
+      at: timestamp,
+      projectKey: options.projectKey,
+      outcome: "completed",
+      modelCalls: 1,
+      model: options.modelLabel,
+      candidatesProduced: queued + pendingBundles,
+      scanned: snapshot.records.length,
+      consumed,
+      reportPath,
+    },
+    warnings,
+  );
   if (workModeComplaints.length > 0) {
     try {
       const feedbackStore = options.feedbackStore ?? new WorkModeFeedbackStore(config.dataDir);

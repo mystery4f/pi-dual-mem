@@ -83,6 +83,7 @@ describe("fillConfigDefaults", () => {
         model: null,
         nightly: { enabled: false, at: "03:00" },
         sessionEnd: { enabled: false },
+        dailyCallLimit: 10,
         candidateSummaryWindow: 120,
       },
       semantic: { provider: null },
@@ -104,12 +105,14 @@ describe("fillConfigDefaults", () => {
     if (!result.ok) return;
     expect(result.value.addedKeys).toContain("dream.nightly");
     expect(result.value.addedKeys).toContain("dream.sessionEnd");
+    expect(result.value.addedKeys).toContain("dream.dailyCallLimit");
     expect(result.value.addedKeys).toContain("dream.candidateSummaryWindow");
     const config = await readConfig();
     expect(config.dream).toEqual({
       model: { provider: "test", id: "m" },
       nightly: { enabled: false, at: "03:00" },
       sessionEnd: { enabled: false },
+      dailyCallLimit: 10,
       candidateSummaryWindow: 120,
     });
   });

@@ -8,6 +8,14 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { resolveCaptureProject } from "../capture-observation.js";
+import {
+  DREAM_STATS_DAYS,
+  dreamRunRecordsDir,
+  dreamStatsSince,
+  formatDreamStats,
+  readDreamRunRecords,
+  summarizeDreamRunRecords,
+} from "../dream-run-records.js";
 import { activeDreamSession } from "../dream-state.js";
 import {
   type DreamViewProjectData,
@@ -127,6 +135,32 @@ async function resolveProjectKeyForOptions(
     aliases: currentConfig?.projectAliases,
   }).catch(() => undefined);
   return resolved?.projectKey;
+}
+
+/** Read-only 7-day dream run summary: calls, failures, skips, candidates and models. */
+export async function showDreamStats(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+): Promise<void> {
+  const config = options.loadDoctorConfig?.(ctx.cwd) ?? options.ensureConfig?.();
+  if (config === undefined) {
+    ctx.ui.notify("Dream stats are unavailable; no data directory is configured.", "warning");
+    return;
+  }
+  const now = options.now?.() ?? new Date();
+  const records = await readDreamRunRecords(config.dataDir).catch(() => undefined);
+  if (records === undefined) {
+    ctx.ui.notify("Could not read dream run records.", "warning");
+    return;
+  }
+  const stats = summarizeDreamRunRecords(records, { since: dreamStatsSince(now) });
+  ctx.ui.notify(
+    formatDreamStats(stats, {
+      days: DREAM_STATS_DAYS,
+      recordsDir: dreamRunRecordsDir(config.dataDir),
+    }),
+    "info",
+  );
 }
 
 export async function showDreamView(

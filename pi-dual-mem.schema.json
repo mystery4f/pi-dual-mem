@@ -168,7 +168,7 @@
     },
     "dream": {
       "type": "object",
-      "description": "Dream cycle settings: model, schedules and candidate summary window; user settings only.",
+      "description": "Dream cycle settings: model, schedules, daily call limit and candidate summary window; user settings only.",
       "additionalProperties": false,
       "properties": {
         "model": {
@@ -211,6 +211,12 @@
             "enabled": { "type": "boolean", "default": false }
           },
           "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when project T0 conversation captures changed since the last attempt (tool records excluded), skips overlapping runs, and leaves candidates pending. User settings only."
+        },
+        "dailyCallLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 10,
+          "description": "Per-project daily model-call cap for dream runs; when the recorded model calls for the local day reach this limit the run is skipped with a report reason. User settings only; default 10."
         },
         "candidateSummaryWindow": {
           "type": "integer",

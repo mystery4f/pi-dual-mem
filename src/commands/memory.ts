@@ -25,6 +25,7 @@ import {
   handleDreamRetry,
   handleDreamRun,
   handleDreamSay,
+  showDreamStats,
   showDreamView,
 } from "./memory-dream.js";
 import { showFeedback } from "./memory-feedback.js";
@@ -155,6 +156,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       }
       if (action === "dream-view" && parts.length <= 1) {
         await showDreamView(ctx, options);
+        return;
+      }
+      if (action === "dream-stats" && parts.length <= 1) {
+        await showDreamStats(ctx, options);
         return;
       }
       if (action === "quarantine") {

@@ -59,6 +59,7 @@ describe("loadConfigDraft", () => {
       model: null,
       nightly: { enabled: false, at: "03:00" },
       sessionEnd: { enabled: false },
+      dailyCallLimit: 10,
       candidateSummaryWindow: 120,
     });
     expect(await exists(configPath)).toBe(false);

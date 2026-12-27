@@ -387,13 +387,14 @@ describe("capture and scan integration", () => {
     const pendingId = /dream-[0-9a-f]{8}/.exec(status.message)?.[0];
     expect(pendingId).toBeDefined();
 
+    await emitUser(fake, ctx, "A fresh neutral note for the second round");
     const secondStarted = await runCommand(fake, ctx, "dream-run");
     expect(secondStarted.message).toContain("Dream started");
     ctx.testUi.notifications.length = 0;
     const secondReport = await waitForDream(ctx);
     expect(secondReport.message).toContain("Dream report:");
     expect(prompts[1]).toContain("<run-header>");
-    expect(prompts[1]).toContain("Scan window boundary: 0 active T0 records in the scan window");
+    expect(prompts[1]).toContain("Scan window boundary: latest 1 active T0 records");
     expect(prompts[1]).toContain("outsideWindow=0");
     expect(prompts[1]).not.toContain("<memory-data>");
     expect(prompts[1]).not.toContain("We prefer pnpm everywhere");

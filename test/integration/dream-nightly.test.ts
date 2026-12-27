@@ -4,10 +4,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { CaptureStore } from "../../src/capture-store.js";
 import { initialNightlyState, NightlyScheduleStore } from "../../src/dream-nightly.js";
 import piDualMemExtension from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
@@ -54,6 +55,23 @@ describe("nightly dream integration", () => {
     });
     const ctx = createFakeContext({ cwd: root, sessionId: "nightly-session" });
     const store = new NightlyScheduleStore(dataDir);
+    const captureStore = new CaptureStore(dataDir);
+    await mkdir(captureStore.recordsDir(PROJECT_KEY), { recursive: true });
+    await writeFile(
+      join(captureStore.recordsDir(PROJECT_KEY), "seed-nightly.json"),
+      JSON.stringify({
+        v: 1,
+        id: "seed-nightly",
+        projectKey: PROJECT_KEY,
+        root,
+        cwd: root,
+        sessionId: "nightly-session",
+        createdAt: "2026-12-17T00:00:00.000Z",
+        kind: "user",
+        text: "nightly seed capture",
+      }),
+      "utf8",
+    );
     await store.save(PROJECT_KEY, {
       ...initialNightlyState(PROJECT_KEY, "03:00", new Date(2026, 11, 16, 3, 0, 0, 0)),
       nextRunAt: new Date(2026, 11, 17, 3, 0, 0, 0).toISOString(),

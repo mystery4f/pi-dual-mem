@@ -1,0 +1,198 @@
+/**
+ * Dream model-call guard integration through runDream: an empty or already
+ * attempted window makes zero model calls, a failed retry does not consume the
+ * same window twice, and the daily cap skips with a report reason.
+ */
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { afterEach, describe, expect, it } from "vitest";
+import { CaptureStore } from "../../src/capture-store.js";
+import { resolveConfig } from "../../src/config.js";
+import type { DomainStores } from "../../src/domain-stores.js";
+import { runDream } from "../../src/dream-run.js";
+import { readDreamRunRecords } from "../../src/dream-run-records.js";
+import { PendingWrites } from "../../src/pending.js";
+import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
+
+const roots: string[] = [];
+const PROJECT_KEY = "guard-project";
+const NOW = new Date(2026, 11, 20, 12, 0, 0);
+
+afterEach(async () => {
+  await Promise.all(roots.map((root) => rm(root, { recursive: true, force: true })));
+  roots.length = 0;
+});
+
+function recordText(id: string): string {
+  return JSON.stringify({
+    v: 1,
+    id,
+    projectKey: PROJECT_KEY,
+    root: "/tmp/guard-project",
+    cwd: "/tmp/guard-project",
+    sessionId: "session-1",
+    createdAt: "2026-12-20T00:00:00.000Z",
+    kind: "user",
+    text: `message ${id}`,
+  });
+}
+
+async function addActive(captureStore: CaptureStore, id: string): Promise<void> {
+  await mkdir(captureStore.recordsDir(PROJECT_KEY), { recursive: true });
+  await writeFile(join(captureStore.recordsDir(PROJECT_KEY), `${id}.json`), recordText(id), "utf8");
+}
+
+async function setup(options: { dailyCallLimit?: number } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-guard-"));
+  roots.push(root);
+  const dataDir = join(root, "data");
+  const captureStore = new CaptureStore(dataDir);
+  const checkpointStore = memoryDreamCheckpointStore();
+  const ctx = {
+    cwd: root,
+    sessionManager: { getSessionId: () => "session-1" },
+    ui: { notify: () => undefined },
+  } as unknown as ExtensionContext;
+  const domainStores = {
+    resolveAll: async () => [],
+    resolve: async () => ({ ok: false, message: "not used" }),
+  } as unknown as DomainStores;
+  const config = resolveConfig({
+    dataDir,
+    ...(options.dailyCallLimit === undefined
+      ? {}
+      : { dream: { dailyCallLimit: options.dailyCallLimit } }),
+  });
+  const run = (overrides: Partial<Parameters<typeof runDream>[0]> = {}) =>
+    runDream({
+      ctx,
+      config,
+      projectKey: PROJECT_KEY,
+      projectRoot: root,
+      domainStores,
+      captureStore,
+      checkpointStore,
+      pendingWrites: new PendingWrites(),
+      modelLabel: "test/model",
+      now: () => NOW,
+      ...overrides,
+    });
+  return { root, dataDir, captureStore, checkpointStore, run };
+}
+
+function countingExecutor(): {
+  calls: () => number;
+  executor: NonNullable<Parameters<typeof runDream>[0]["executor"]>;
+} {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    executor: {
+      async run() {
+        calls += 1;
+        return { report: "done", proposals: [] };
+      },
+    },
+  };
+}
+
+describe("dream model-call guard", () => {
+  it("makes zero model calls and records a skipped run for an idle empty window", async () => {
+    const env = await setup();
+    const counter = countingExecutor();
+    const result = await env.run({ executor: counter.executor });
+    expect(counter.calls()).toBe(0);
+    expect(result.ok).toBe(true);
+    expect(result.skipReason).toContain("no-new-input");
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({ outcome: "skipped", modelCalls: 0 });
+    expect(records[0]?.reason).toContain("no-new-input");
+    const reports = (await readdir(join(env.dataDir, "dreams"))).filter((name) =>
+      name.endsWith(".md"),
+    );
+    expect(reports).toHaveLength(1);
+    const report = await readFile(join(env.dataDir, "dreams", reports[0] ?? ""), "utf8");
+    expect(report).toContain("- Outcome: skipped");
+    expect(report).toContain("no-new-input");
+  });
+
+  it("consumes the same window only once and skips a repeat run with no new input", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const first = countingExecutor();
+    const firstResult = await env.run({ executor: first.executor });
+    expect(first.calls()).toBe(1);
+    expect(firstResult.ok).toBe(true);
+    expect(firstResult.consumed).toBe(1);
+
+    const second = countingExecutor();
+    const secondResult = await env.run({ executor: second.executor });
+    expect(second.calls()).toBe(0);
+    expect(secondResult.ok).toBe(true);
+    expect(secondResult.skipReason).toContain("no-new-input");
+    expect(secondResult.consumed).toBe(0);
+    const archived = await env.captureStore.readHistory(PROJECT_KEY);
+    expect(archived.records.filter((record) => record.id === "rec-1")).toHaveLength(1);
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(records.map((record) => record.outcome).sort()).toEqual(["completed", "skipped"]);
+  });
+
+  it("does not double-consume a failed window; new captures let a later run consume once", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const failedResult = await env.run({
+      executor: {
+        async run() {
+          throw new Error("provider 502");
+        },
+      },
+    });
+    expect(failedResult.ok).toBe(false);
+    expect(failedResult.error).toContain("provider 502");
+
+    const retry = countingExecutor();
+    const retryResult = await env.run({ executor: retry.executor });
+    expect(retry.calls()).toBe(0);
+    expect(retryResult.ok).toBe(true);
+    expect(retryResult.skipReason).toContain("no-new-input");
+    const stillActive = await env.captureStore.readActive(PROJECT_KEY);
+    expect(stillActive.records.some((record) => record.id === "rec-1")).toBe(true);
+
+    await addActive(env.captureStore, "rec-2");
+    const next = countingExecutor();
+    const nextResult = await env.run({ executor: next.executor });
+    expect(next.calls()).toBe(1);
+    expect(nextResult.ok).toBe(true);
+    expect(nextResult.consumed).toBe(2);
+    const history = await env.captureStore.readHistory(PROJECT_KEY);
+    expect(history.records.filter((record) => record.id === "rec-1")).toHaveLength(1);
+    expect(history.records.filter((record) => record.id === "rec-2")).toHaveLength(1);
+  });
+
+  it("skips over the daily call limit with the reason in the report and run record", async () => {
+    const env = await setup({ dailyCallLimit: 1 });
+    await addActive(env.captureStore, "rec-1");
+    const first = countingExecutor();
+    const firstResult = await env.run({ executor: first.executor });
+    expect(first.calls()).toBe(1);
+    expect(firstResult.ok).toBe(true);
+
+    await addActive(env.captureStore, "rec-2");
+    const second = countingExecutor();
+    const secondResult = await env.run({ executor: second.executor });
+    expect(second.calls()).toBe(0);
+    expect(secondResult.ok).toBe(true);
+    expect(secondResult.skipReason).toContain("daily-call-limit");
+    expect(secondResult.reportPath).toBeDefined();
+    const report = await readFile(secondResult.reportPath ?? "", "utf8");
+    expect(report).toContain("daily model call limit reached for this project (1/1)");
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(records.filter((record) => record.outcome === "skipped")).toHaveLength(1);
+    expect(records.find((record) => record.outcome === "skipped")?.reason).toContain(
+      "daily-call-limit",
+    );
+  });
+});

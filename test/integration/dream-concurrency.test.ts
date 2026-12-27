@@ -4,7 +4,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,6 +69,29 @@ async function setup() {
     ctx,
     config: resolveConfig({ dataDir }),
   };
+}
+
+async function addActiveCapture(
+  captureStore: CaptureStore,
+  root: string,
+  id: string,
+): Promise<void> {
+  await mkdir(captureStore.recordsDir(PROJECT_KEY), { recursive: true });
+  await writeFile(
+    join(captureStore.recordsDir(PROJECT_KEY), `${id}.json`),
+    JSON.stringify({
+      v: 1,
+      id,
+      projectKey: PROJECT_KEY,
+      root,
+      cwd: root,
+      sessionId: "dream-concurrency",
+      createdAt: "2026-12-19T00:00:00.000Z",
+      kind: "user",
+      text: `seed ${id}`,
+    }),
+    "utf8",
+  );
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -212,6 +235,7 @@ describe("dream concurrency", () => {
   it("skips a proposal confirmed while the capture scan is running", async () => {
     const { root, dataDir, reviewStore, pendingWrites, ctx, config } = await setup();
     const captureStore = new GatedScanCaptureStore(dataDir);
+    await addActiveCapture(captureStore, root, "gated-scan-capture");
     const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const dream = runDream({
       ctx,
@@ -251,6 +275,7 @@ describe("dream concurrency", () => {
   it("does not queue a candidate that became refused before the save completed", async () => {
     const { root, dataDir, captureStore, pendingWrites, ctx, config } = await setup();
     const reviewStore = new RefusingSaveReviewStore(dataDir);
+    await addActiveCapture(captureStore, root, "refusing-save-capture");
     const report = await runDream({
       ctx,
       config,
