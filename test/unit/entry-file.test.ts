@@ -71,12 +71,54 @@ describe("parseEntryFile", () => {
     if (!("entry" in parsed)) throw new Error("expected a valid entry");
     expect(parsed.entry.description).toBeUndefined();
   });
+
+  it("parses optional supersedes and validUntil fields", () => {
+    const parsed = parseEntryFile(
+      "---\nname: new fact\ndescription: replacement\nsupersedes: old fact\nvalidUntil: 2027-01-31\ntype: gotcha\ncreated: 2026-12-13T01:00:00.000Z\nmodified: 2026-12-14T02:00:00.000Z\n---\n\nbody\n",
+      "lifecycle.md",
+    );
+    if (!("entry" in parsed)) throw new Error("expected a valid entry");
+    expect(parsed.entry.supersedes).toBe("old fact");
+    expect(parsed.entry.validUntil).toBe("2027-01-31");
+  });
+
+  it("rejects a validUntil that is not a real YYYY-MM-DD UTC date", () => {
+    for (const bad of ["2027/01/31", "2027-1-1", "2027-02-30", "2027-01-31T00:00:00Z", ""]) {
+      const parsed = parseEntryFile(
+        `---\nname: x\ntype: gotcha\nvalidUntil: ${bad}\n---\n\nbody\n`,
+        "bad.md",
+      );
+      expect("invalid" in parsed).toBe(true);
+      if ("invalid" in parsed) {
+        expect(parsed.invalid.reason).toContain("validUntil");
+        expect(parsed.invalid.reason).toContain("YYYY-MM-DD");
+      }
+    }
+  });
 });
 
 describe("serializeEntryFile", () => {
   it("fills created and modified timestamps when absent", () => {
     const text = serializeEntryFile({ name: "x", type: "gotcha", body: "b" });
     expect(text).toMatch(/^---\nname: x\ntype: gotcha\ncreated: .+\nmodified: .+\n---\n\nb\n$/);
+  });
+
+  it("writes fields in fixed order and round-trips lifecycle fields", () => {
+    const entry = {
+      name: "new fact",
+      description: "replacement",
+      supersedes: "old fact",
+      validUntil: "2027-01-31",
+      type: "gotcha" as const,
+      createdAt: "2026-12-13T01:00:00.000Z",
+      modifiedAt: "2026-12-14T02:00:00.000Z",
+      body: "new body",
+    };
+    const text = serializeEntryFile(entry);
+    expect(text).toMatch(
+      /^---\nname: new fact\ndescription: replacement\nsupersedes: old fact\nvalidUntil: 2027-01-31\ntype: gotcha\ncreated: 2026-12-13T01:00:00.000Z\nmodified: 2026-12-14T02:00:00.000Z\n---\n\nnew body\n$/,
+    );
+    expect(parseEntryFile(text, "round.md")).toEqual({ entry });
   });
 });
 

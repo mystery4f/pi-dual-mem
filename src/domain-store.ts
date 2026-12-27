@@ -69,6 +69,11 @@ export class DomainLayout {
     this.options = options;
   }
 
+  /** Configured data directory; shared with the usage sidecar lookup. */
+  get dataDir(): string {
+    return this.options.dataDir;
+  }
+
   configure(options: DomainLayoutOptions): void {
     this.options = options;
     this.cache.clear();

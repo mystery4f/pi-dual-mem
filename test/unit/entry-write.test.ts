@@ -350,7 +350,7 @@ describe("deleteEntry", () => {
       deleted,
       indexUsage: 12_000,
       message:
-        "Deleted from global: use pnpm. Index usage 12,000 / 12,000 characters (100%, full; merge or delete entries first; /dual-mem audit lists candidates). This change takes effect in a new session or after compaction.",
+        "Deleted from global: use pnpm (moved to trash). Index usage 12,000 / 12,000 characters (100%, full; merge or delete entries first; /dual-mem audit lists candidates). This change takes effect in a new session or after compaction.",
     });
     expect(provenance.removed).toEqual([{ dir: store.dir, name: "use pnpm" }]);
     expect(log.calls).toEqual([
@@ -388,7 +388,7 @@ describe("deleteEntry", () => {
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.message).toBe(
-      "Deleted from domain pi-plugin: use pnpm. Index usage 10 / 12,000 characters (0%). This change takes effect in a new session or after compaction. The change log could not be written.",
+      "Deleted from domain pi-plugin: use pnpm (moved to trash). Index usage 10 / 12,000 characters (0%). This change takes effect in a new session or after compaction. The change log could not be written.",
     );
   });
 
