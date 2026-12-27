@@ -140,12 +140,6 @@ describe("/dual-mem status", () => {
   });
   it("shows snapshot budget hidden and over-limit counts", async () => {
     const { fake, ctx } = await setup({ limits: { injection: 20 } });
-    await upsertEntry(fake, ctx, "budget-1", {
-      scope: "global",
-      category: "preference",
-      name: "budget-global",
-      content: "global fact long enough to exceed the tiny injection budget",
-    });
     const event = createBeforeAgentStartEvent();
     await fake.emit("before_agent_start", event, ctx);
     const message = await runCommand(fake, ctx, "status");

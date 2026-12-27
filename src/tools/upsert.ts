@@ -10,12 +10,14 @@
 import type { ExtensionToolContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import type { ChangeLog } from "../changes.js";
-import type { WritePolicyConfig } from "../config.js";
+import type { DualMemConfig, WritePolicyConfig } from "../config.js";
 import { findDocumentedDuplicate } from "../documentation-duplicates.js";
+import type { DomainLayout } from "../domain-store.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
-import { PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
+import { type EntryRecord, PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
 import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
 import { describeLocation, upsertEntry } from "../entry-write.js";
+import { type PendingSections, previewInjection } from "../injection-budget.js";
 import { isProfileDocumentName, PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
 import { resolveLocation } from "../location.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
@@ -49,7 +51,9 @@ export interface UpsertToolOptions {
   readonly onChanged?: (ctx: ExtensionToolContext) => Promise<void>;
   readonly writePolicy?: WritePolicyConfig | (() => WritePolicyConfig);
   /** Resolve deferred settings before the first action. */
-  readonly ensureConfig?: () => void;
+  readonly ensureConfig?: () => DualMemConfig | undefined;
+  /** Domain layout used to project the injection budget before a write (ADR-0108). */
+  readonly layout?: DomainLayout;
   readonly pendingWrites?: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly provenance?: ProvenanceStore;
@@ -210,7 +214,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
       _onUpdate: unknown,
       ctx: ExtensionToolContext,
     ): Promise<UpsertResult> {
-      options.ensureConfig?.();
+      const activeConfig = options.ensureConfig?.();
       const location = resolveLocation(params);
       const resolved = await options.domainStores.resolve(ctx, location);
       if (!resolved.ok) {
@@ -298,6 +302,10 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
         );
       }
 
+      if (activeConfig) {
+        const overCap = await checkInjectionCap(options, location, params, ctx, activeConfig);
+        if (overCap !== undefined) return overCap;
+      }
       const perform = (source: "upsert" | "confirm"): Promise<UpsertResult> =>
         performUpsert(resolved.value.store, location, params, options, ctx, source);
       if (policy === "confirm") {
@@ -396,6 +404,84 @@ async function performUpsert(
       usage: outcome.indexUsage,
     },
   };
+}
+
+/**
+ * ADR-0108: a write that would push the injected sections over `limits.injection`
+ * is refused before the store changes; there is no override flag.
+ */
+async function checkInjectionCap(
+  options: UpsertToolOptions,
+  location: MemoryLocation,
+  params: UpsertParams,
+  ctx: ExtensionToolContext,
+  config: DualMemConfig,
+): Promise<UpsertResult | undefined> {
+  if (options.layout === undefined) return undefined;
+  const normalized = normalizeEntryFields({
+    name: params.name,
+    description: params.description,
+    body: params.content,
+  });
+  const stamp = new Date().toISOString();
+  const candidate: EntryRecord = {
+    name: normalized.name,
+    ...(normalized.description === undefined ? {} : { description: normalized.description }),
+    type: params.category as MemoryCategory,
+    createdAt: stamp,
+    modifiedAt: stamp,
+    body: normalized.body,
+  };
+  const put = (list: EntryRecord[]): void => {
+    const index = list.findIndex((item) => item.name === candidate.name);
+    if (index === -1) list.push(candidate);
+    else list[index] = candidate;
+  };
+  const preview = await previewInjection(options.layout, options.domainStores, ctx, {
+    dataDir: config.dataDir,
+    injectionCharLimit: config.injectionCharLimit,
+    descriptionCharLimit: config.descriptionCharLimit,
+    ...(options.provenance === undefined ? {} : { provenance: options.provenance }),
+    modify: (state: PendingSections) => {
+      if (location === "profile") {
+        state.profile.length = 0;
+        state.profile.push(candidate);
+      } else if (location === "global") put(state.global);
+      else if (location === "self") put(state.self);
+      else {
+        const shared = state.shared.find((domain) => domain.name === location);
+        if (shared !== undefined) put(shared.entries);
+      }
+    },
+  });
+  const report = preview.content.budget?.report;
+  if (report === undefined || report.totalChars <= report.capChars) return undefined;
+  const entries = [
+    ...preview.state.profile.map((entry) => ({ label: "profile", entry })),
+    ...preview.state.global.map((entry) => ({ label: "global", entry })),
+    ...preview.state.self.map((entry) => ({ label: "self", entry })),
+    ...preview.state.shared.flatMap((domain) =>
+      domain.entries.map((entry) => ({ label: `domain ${domain.name}`, entry })),
+    ),
+  ];
+  const heaviest = entries
+    .map(({ label, entry }) => ({
+      label,
+      name: entry.name,
+      chars: entry.body.length + (entry.description?.length ?? 0),
+    }))
+    .sort((a, b) => b.chars - a.chars)
+    .slice(0, 3)
+    .map(({ label, name, chars }) => `${label}: ${name} (${chars} chars)`)
+    .join(", ");
+  return failureResult(
+    location,
+    params.category,
+    `Memory refused [E_INJECTION_OVER_CAP]: injected sections would be ${report.totalChars} characters, over limits.injection ${report.capChars} by ${report.totalChars - report.capChars}. Heaviest entries: ${heaviest}. Delete or shorten entries, or raise limits.injection; the store was unchanged.`,
+    undefined,
+    params.name,
+    params.content,
+  );
 }
 
 function failureResult(

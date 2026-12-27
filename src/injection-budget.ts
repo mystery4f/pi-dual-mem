@@ -7,18 +7,29 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
+import { join, relative, resolve } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { SELF_DOMAIN_HEADING } from "./domain-heading.js";
 import type { DomainLayout } from "./domain-store.js";
 import type { DomainStores } from "./domain-stores.js";
-import { DEFAULT_DESCRIPTION_LIMIT, type EntryRecord, indexDetail } from "./entry-file.js";
+import {
+  DEFAULT_DESCRIPTION_LIMIT,
+  type EntryRecord,
+  indexDetail,
+  slugForName,
+} from "./entry-file.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 import {
   type DomainBlock,
+  estimateTokens,
+  type InjectionReport,
+  MEMORY_GUIDANCE,
   neutralizeInjectedText,
   renderDomainsSection,
   renderEntryIndexLines,
 } from "./injection.js";
+import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 import { effectiveProvenance, type ProvenanceStore } from "./provenance.js";
 import type { InjectionBudgetState, SnapshotContent } from "./snapshot.js";
 
@@ -102,7 +113,8 @@ export function applyInjectionBudgetWithKept(
           : sectionSize(list, dropped[index] ?? 0, descriptionLimit)),
       0,
     );
-  while (total() > limit) {
+  const contentLimit = Math.max(0, limit - MEMORY_GUIDANCE.length);
+  while (total() > contentLimit) {
     let index = kept.length - 1;
     while (index >= 3 && (kept[index]?.length ?? 0) === 0) index -= 1;
     if (index < 3) break;
@@ -123,7 +135,7 @@ export function applyInjectionBudgetWithKept(
     dropped[index] = (dropped[index] ?? 0) + 1;
   }
   const hidden = dropped.reduce((sum, count) => sum + count, 0);
-  const overLimitBy = Math.max(0, total() - limit);
+  const overLimitBy = Math.max(0, total() - contentLimit);
   const warnings = state.warnings ?? (state.readable ? [] : ["memory stores could not be read"]);
   const selfBlock: DomainBlock = {
     heading: SELF_DOMAIN_HEADING,
@@ -165,12 +177,30 @@ export function applyInjectionBudgetWithKept(
   );
   const profile = renderProfileSection(kept[0] ?? [], descriptionLimit, state.profileDocumentPath);
   const global = renderEntryIndexBlock(kept[1] ?? [], descriptionLimit);
+  const domainsKept = kept.slice(2).reduce((sum, list) => sum + list.length, 0);
+  const injectedTotal = MEMORY_GUIDANCE.length + profile.length + global.length + domains.length;
+  const report: InjectionReport = {
+    guidance: { chars: MEMORY_GUIDANCE.length, entries: 0, truncated: false, dropped: 0 },
+    profile: { chars: profile.length, entries: kept[0]?.length ?? 0, truncated: false, dropped: 0 },
+    global: { chars: global.length, entries: kept[1]?.length ?? 0, truncated: false, dropped: 0 },
+    domains: {
+      chars: domains.length,
+      entries: domainsKept,
+      truncated: hidden > 0,
+      dropped: hidden,
+    },
+    totalChars: injectedTotal,
+    capChars: limit,
+    overCapBy: Math.max(0, injectedTotal - limit),
+    estimatedTokens: estimateTokens(MEMORY_GUIDANCE + profile + global + domains),
+  };
   const budget: InjectionBudgetState = {
     limit,
     used: profile.length + global.length + domains.length,
     hidden,
     overLimitBy,
     unreadable: warnings,
+    report,
   };
   return { content: { profile, global, domains, budget }, kept };
 }
@@ -210,6 +240,7 @@ export async function collectSections(
   domainStores: DomainStores,
   ctx: ExtensionContext,
   provenance?: ProvenanceStore,
+  modify?: (state: PendingSections) => void,
 ): Promise<PendingSections> {
   const warnings: string[] = [];
   const provenanceState = provenance === undefined ? undefined : await provenance.read();
@@ -295,7 +326,7 @@ export async function collectSections(
   } catch (error) {
     warnings.push(`domains: ${warningText(error)}`);
   }
-  return {
+  const state: PendingSections = {
     readable: warnings.length === 0,
     warnings,
     profile,
@@ -306,4 +337,57 @@ export async function collectSections(
     selfPath,
     shared,
   };
+  modify?.(state);
+  return state;
+}
+
+/** Path of the profile persona document relative to the data directory (POSIX slashes). */
+export function profileDocumentRelativePath(
+  profilePath: string | undefined,
+  dataDir: string,
+): string | undefined {
+  if (profilePath === undefined) return undefined;
+  const rel = relative(
+    resolve(dataDir),
+    join(resolve(profilePath), `${slugForName(PROFILE_DOCUMENT_NAME)}.md`),
+  );
+  return rel.replace(/\\/g, "/");
+}
+
+export interface InjectionPreviewOptions {
+  readonly dataDir?: string;
+  readonly injectionCharLimit: number;
+  readonly descriptionCharLimit?: number;
+  readonly provenance?: ProvenanceStore;
+  readonly modify?: (state: PendingSections) => void;
+}
+
+export interface InjectionPreview {
+  readonly content: SnapshotContent;
+  readonly state: PendingSections;
+  readonly kept: readonly (readonly EntryRecord[])[];
+}
+
+/** Project an injection with an optional candidate store change (ADR-0108). */
+export async function previewInjection(
+  layout: DomainLayout,
+  domainStores: DomainStores,
+  ctx: ExtensionContext,
+  options: InjectionPreviewOptions,
+): Promise<InjectionPreview> {
+  const state = await collectSections(
+    layout,
+    domainStores,
+    ctx,
+    options.provenance,
+    options.modify,
+  );
+  const profileDocumentPath = profileDocumentRelativePath(state.profilePath, options.dataDir ?? "");
+  const withPath = profileDocumentPath === undefined ? state : { ...state, profileDocumentPath };
+  const budgeted = applyInjectionBudgetWithKept(
+    withPath,
+    options.injectionCharLimit,
+    options.descriptionCharLimit,
+  );
+  return { content: budgeted.content, state: withPath, kept: budgeted.kept };
 }

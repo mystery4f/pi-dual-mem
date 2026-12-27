@@ -35,21 +35,14 @@ function namesAndReasons(context: Parameters<typeof detectBuiltInDomains>[0]) {
 
 describe("built-in domains", () => {
   it("derives the guidance examples from the built-in domain list", () => {
-    const names = BUILT_IN_DOMAINS.map((domain) => domain.name).join(", ");
-    expect(MEMORY_GUIDANCE).toContain(
-      `use an existing shared domain such as ${names} when it is active in this project.`,
-    );
+    expect(MEMORY_GUIDANCE).toContain("use an active shared domain");
   });
   it("routes shared subject knowledge by subject, not by the learning repository", () => {
-    expect(MEMORY_GUIDANCE).toContain("Route by the fact's subject, never by the repository");
-    expect(MEMORY_GUIDANCE).toContain(
-      "an extension load or parse failure that stops pi from starting is pi-plugin knowledge even inside a plugin's own checkout",
-    );
-    expect(MEMORY_GUIDANCE).toContain("true in another repository");
-    expect(MEMORY_GUIDANCE).toContain("description in the Active domains index is only a hint");
-    expect(MEMORY_GUIDANCE).toContain(
-      "never write reusable knowledge into the project's AGENTS.md",
-    );
+    expect(MEMORY_GUIDANCE).toContain("Route by subject, not repo");
+    expect(MEMORY_GUIDANCE).toContain("Subject knowledge never goes to global");
+    expect(MEMORY_GUIDANCE).toContain("declared but inactive domain is rejected");
+    expect(MEMORY_GUIDANCE).toContain("ask before dual_mem_create_domain");
+    expect(MEMORY_GUIDANCE).toContain("never park in self or repo docs");
   });
   it("ships a name, detection and English description for every built-in domain", () => {
     expect(BUILT_IN_DOMAINS.map((domain) => domain.name)).toEqual([

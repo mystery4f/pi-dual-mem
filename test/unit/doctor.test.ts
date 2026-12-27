@@ -110,6 +110,28 @@ describe("runDoctor", () => {
     expect(text).toContain("0 WARN, 0 FAIL");
   });
 
+  it("checks the injection report: WARN at 80%, FAIL over cap", async () => {
+    const { options } = await setup();
+    const injectionReport = (chars: number) => ({
+      guidance: { chars: 1900, entries: 0, truncated: false, dropped: 0 },
+      profile: { chars: 0, entries: 0, truncated: false, dropped: 0 },
+      global: { chars: 0, entries: 0, truncated: false, dropped: 0 },
+      domains: { chars: Math.max(0, chars - 1900), entries: 1, truncated: false, dropped: 0 },
+      totalChars: chars,
+      capChars: 4000,
+      overCapBy: Math.max(0, chars - 4000),
+      estimatedTokens: Math.ceil(chars / 4),
+    });
+    const warn = await runDoctor({ ...options, injectionReport: injectionReport(3600) });
+    const warnFinding = warn.findings.find((finding) => finding.check === "injection");
+    expect(warnFinding?.status).toBe("WARN");
+    expect(warnFinding?.message).toContain("injection: 3600/4000");
+    const fail = await runDoctor({ ...options, injectionReport: injectionReport(4500) });
+    const failFinding = fail.findings.find((finding) => finding.check === "injection");
+    expect(failFinding?.status).toBe("FAIL");
+    expect(failFinding?.next).toContain("limits.injection");
+  });
+
   it("reports WARN findings with paths and next-step commands", async () => {
     const { dataDir, options, reviewStore, projectKey } = await setup({
       dream: { model: "bad" },

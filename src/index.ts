@@ -1,5 +1,5 @@
 import { stat } from "node:fs/promises";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -43,7 +43,11 @@ import { createDreamTriggers, createLeaderGate, type DreamTriggers } from "./dre
 import { loadDurableDreamJournal } from "./dream-view.js";
 import { type EntryRecord, slugForName } from "./entry-file.js";
 import { memorySections, renderSectionsForPrompt, sectionsMissingFrom } from "./injection.js";
-import { applyInjectionBudgetWithKept, collectSections } from "./injection-budget.js";
+import {
+  applyInjectionBudgetWithKept,
+  collectSections,
+  profileDocumentRelativePath,
+} from "./injection-budget.js";
 import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 import { PendingWrites } from "./pending.js";
@@ -296,15 +300,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     async (ctx: ExtensionContext) => {
       const activeConfig = ensureConfig();
       const collected = await collectSections(domainLayout, domainStores, ctx, provenance);
-      const profileDocumentPath =
-        collected.profilePath === undefined
-          ? undefined
-          : relative(
-              resolve(activeConfig.dataDir),
-              join(resolve(collected.profilePath), `${slugForName(PROFILE_DOCUMENT_NAME)}.md`),
-            )
-              .split("\\")
-              .join("/");
+      const profileDocumentPath = profileDocumentRelativePath(
+        collected.profilePath,
+        activeConfig.dataDir,
+      );
       const sections =
         profileDocumentPath === undefined ? collected : { ...collected, profileDocumentPath };
       const budgeted = applyInjectionBudgetWithKept(
@@ -440,6 +439,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       activeConfig.indexCharLimit,
       summary,
       capture,
+      snapshots.getCurrent()?.budget?.report,
     );
     currentStatus = status;
     renderPanel(ctx);
@@ -879,6 +879,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   pi.registerTool(
     createUpsertTool({
       domainStores,
+      layout: domainLayout,
       agentDir,
       provenance,
       onChanged: refreshStatus,
@@ -941,6 +942,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
 
   registerMemoryCommand(pi, {
     domainStores,
+    layout: domainLayout,
     usage,
     provenance,
     quarantine,

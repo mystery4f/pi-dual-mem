@@ -265,8 +265,10 @@ describe("dream instructions and run prompt", () => {
   it("admits profile facts eagerly and carries the same rule as the host guidance", () => {
     const instructions = buildDreamInstructions();
     expect(instructions).toContain(`the profile library holds ${PROFILE_LIBRARY_DESCRIPTION};`);
-    expect(MEMORY_GUIDANCE).toContain(`The profile library holds ${PROFILE_LIBRARY_DESCRIPTION}.`);
-    for (const prompt of [instructions, MEMORY_GUIDANCE]) {
+    expect(MEMORY_GUIDANCE).toContain(`Profile: single entry`);
+    expect(MEMORY_GUIDANCE).toContain("admission is eager for person facts");
+    expect(MEMORY_GUIDANCE).toContain("assistant's first-person perspective");
+    for (const prompt of [instructions]) {
       expect(prompt).toContain(PROFILE_ADMISSION_RULE);
       expect(prompt).toContain("is a profile candidate the first time it appears");
       expect(prompt).toContain("Do not wait for it to repeat");

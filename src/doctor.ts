@@ -22,6 +22,7 @@ import type { DreamManualRequestStore, DreamProjectStateStore } from "./dream-st
 import { loadDreamViewProject } from "./dream-view.js";
 import { errorText } from "./errors.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
+import { formatInjectionLine, type InjectionReport } from "./injection.js";
 import type { PendingWrites } from "./pending.js";
 import { readPendingSummary } from "./pending-review.js";
 import { encodeProjectKey } from "./project-key.js";
@@ -66,6 +67,7 @@ export interface DoctorOptions {
   readonly manualRequestStore?: DreamManualRequestStore;
   readonly scheduleStore?: NightlyScheduleStore;
   readonly sessionEndStore?: SessionEndDreamStateStore;
+  readonly injectionReport?: InjectionReport;
 }
 
 /** Maximum findings rendered per check before an "omitted" summary line. */
@@ -851,6 +853,24 @@ type AddFinding = (
   extra?: { readonly path?: string; readonly next?: string },
 ) => void;
 
+async function checkInjection(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const report = options.injectionReport;
+  if (report === undefined) return;
+  const message = formatInjectionLine(report);
+  const ratio = report.capChars > 0 ? report.totalChars / report.capChars : 0;
+  if (report.overCapBy > 0) {
+    add("injection", "FAIL", message, {
+      next: "delete or shorten entries, or raise limits.injection",
+    });
+  } else if (ratio >= 0.8) {
+    add("injection", "WARN", message, {
+      next: "injection is above 80% of limits.injection; delete entries before it truncates",
+    });
+  } else {
+    add("injection", "OK", message);
+  }
+}
+
 /** Run every read-only health check and return bounded findings. */
 export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   const findings: DoctorFinding[] = [];
@@ -875,6 +895,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   await checkDreamSchedule(options, add);
   await checkCheckpoint(options, add);
   await checkCapture(options, add);
+  await checkInjection(options, add);
 
   const byCheck = new Map<string, DoctorFinding[]>();
   for (const finding of findings) {
