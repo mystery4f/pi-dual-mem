@@ -363,8 +363,8 @@ describe("pending review bundle panel", () => {
       title: "Canonical rule",
       summary: "Canonical rule",
       source: { kind: "dream" },
-      createdAt: "2026-12-17T00:00:00.000Z",
-      updatedAt: "2026-12-17T00:00:00.000Z",
+      createdAt: "2099-12-17T00:00:00.000Z",
+      updatedAt: "2099-12-17T00:00:00.000Z",
       operations: [
         reviewOperationFromBundle({
           action: "upsert",
@@ -439,8 +439,8 @@ describe("pending review bundle panel", () => {
       title: "Rejected rule",
       summary: "Rejected rule",
       source: { kind: "dream" },
-      createdAt: "2026-12-17T00:00:00.000Z",
-      updatedAt: "2026-12-17T00:00:00.000Z",
+      createdAt: "2099-12-17T00:00:00.000Z",
+      updatedAt: "2099-12-17T00:00:00.000Z",
       operations: [
         reviewOperationFromBundle({
           action: "upsert",
@@ -587,8 +587,8 @@ describe("pending review bundle panel", () => {
         reason: "test",
         status: "pending",
         source: "dream",
-        createdAt: "2026-12-17T00:00:00.000Z",
-        updatedAt: "2026-12-17T00:00:00.000Z",
+        createdAt: "2099-12-17T00:00:00.000Z",
+        updatedAt: "2099-12-17T00:00:00.000Z",
       }),
       "utf8",
     );

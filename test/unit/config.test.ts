@@ -593,3 +593,16 @@ describe("defaultUserConfig", () => {
     expect(defaultUserConfig("/home/me/.pi/agent", "/home/me").debug).toEqual({ enabled: false });
   });
 });
+
+describe("pending lifecycle config", () => {
+  it("defaults pending.expireDays to 7 and falls back on invalid values", () => {
+    expect(resolveConfig({}).pending).toEqual({ expireDays: 7 });
+    expect(resolveConfig({ pending: { expireDays: 14 } }).pending).toEqual({ expireDays: 14 });
+    const invalid = resolveConfig({ pending: { expireDays: 0 } });
+    expect(invalid.pending).toEqual({ expireDays: 7 });
+    expect(invalid.warnings.some((warning) => warning.includes("pending.expireDays"))).toBe(true);
+    const notObject = resolveConfig({ pending: "weekly" });
+    expect(notObject.pending).toEqual({ expireDays: 7 });
+    expect(notObject.warnings.some((warning) => warning.includes('"pending"'))).toBe(true);
+  });
+});

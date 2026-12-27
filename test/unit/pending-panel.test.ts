@@ -162,6 +162,7 @@ function flush(): Promise<void> {
 type MakePanelOptions = Partial<Omit<PendingPanelOptions, "pendingReview">> & {
   confirm?: PendingReview["confirm"];
   reject?: PendingReview["reject"];
+  withdraw?: PendingReview["withdraw"];
   meta?: PendingMeta | undefined;
   summary?: PendingSummary | undefined;
   includeHistory?: boolean;
@@ -172,6 +173,7 @@ function makePanel(initial: readonly PendingReviewItem[], overrides: MakePanelOp
   const {
     confirm: confirmOverride,
     reject: rejectOverride,
+    withdraw: withdrawOverride,
     meta: metaOverride,
     summary: summaryOverride,
     ...panelOverrides
@@ -192,6 +194,13 @@ function makePanel(initial: readonly PendingReviewItem[], overrides: MakePanelOp
         return { ok: true, message: `Rejected pending write ${id}; nothing was written.` };
       }),
   );
+  const withdraw = vi.fn(
+    withdrawOverride ??
+      (async (id: string) => {
+        items = items.filter((entry) => entry.id !== id);
+        return { ok: true, message: `Withdrew pending write ${id}; nothing was written.` };
+      }),
+  );
   const pendingReview: PendingReview = {
     reconcile: async () => {},
     refresh: async () => {},
@@ -201,6 +210,7 @@ function makePanel(initial: readonly PendingReviewItem[], overrides: MakePanelOp
     summary: () => summaryOverride ?? { total: items.length, shared: 0, local: items.length },
     confirm,
     reject,
+    withdraw,
   };
   const panel = new PendingPanel({
     theme: fakeTheme,
@@ -211,7 +221,7 @@ function makePanel(initial: readonly PendingReviewItem[], overrides: MakePanelOp
     done,
     ...panelOverrides,
   });
-  return { panel, done, onChanged, confirm, reject };
+  return { panel, done, onChanged, confirm, reject, withdraw };
 }
 
 describe("PendingPanel", () => {
@@ -277,6 +287,41 @@ describe("PendingPanel", () => {
     expect(panel.selectedIds).toEqual([]);
     expect(panel.resultMessage).toContain("pending-1:");
     expect(done).not.toHaveBeenCalled();
+  });
+
+  it("withdraws marked items in one batch with w and keeps current and batch hints separate", async () => {
+    const { panel, withdraw, confirm, reject } = makePanel([
+      makeItem("pending-1"),
+      makeItem("pending-2"),
+      makeItem("pending-3"),
+    ]);
+    panel.handleInput(" ");
+    panel.handleInput("down");
+    panel.handleInput("down");
+    panel.handleInput(" ");
+    expect(panel.selectedIds).toEqual(["pending-1", "pending-3"]);
+    const text = panel.render(140).join("\n");
+    expect(text).toContain("current: y confirm · r reject");
+    expect(text).toContain("marked: Space mark · c/x/w batch");
+    expect(text).not.toContain("y confirm · c/x");
+
+    panel.handleInput("w");
+    await flush();
+    expect(withdraw).toHaveBeenCalledTimes(2);
+    expect(withdraw.mock.calls.map((call) => call[0])).toEqual(["pending-1", "pending-3"]);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(reject).not.toHaveBeenCalled();
+    expect(panel.selectedIds).toEqual([]);
+    expect(panel.items.map((item) => item.id)).toEqual(["pending-2"]);
+    expect(panel.resultMessage).toContain("pending-1:");
+  });
+
+  it("reports a missing selection when w is pressed without marks", async () => {
+    const { panel, withdraw } = makePanel([makeItem("pending-1")]);
+    panel.handleInput("w");
+    await flush();
+    expect(withdraw).not.toHaveBeenCalled();
+    expect(panel.resultMessage).toContain("No items marked");
   });
 
   it("rejects all marked items with x and reports a missing selection", async () => {

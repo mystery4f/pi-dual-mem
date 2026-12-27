@@ -37,8 +37,8 @@ function makeReviewItem(id: string, overrides: Partial<ReviewItem> = {}): Review
     title: `Title ${id}`,
     summary: `Summary ${id}`,
     source: { kind: "dream" },
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     operations: [
       reviewOperationFromBundle({
         action: "upsert",
@@ -111,7 +111,7 @@ describe("dual_mem_list_pending", () => {
     expect(text).toContain("pending reviews: total=1 matched=1 returned=1 limit=10 offset=0");
     expect(text).toContain("- rev-1 [canonical] Title rev-1 — Summary rev-1");
     expect(text).toContain("signature: sig-rev-1");
-    expect(text).toContain("created: 2026-12-17T00:00:00.000Z");
+    expect(text).toContain("created: 2099-12-17T00:00:00.000Z");
     expect(text).toContain("reason: bundle reason rev-1");
     expect(text).toContain("operations: 1");
     expect(text).toContain("#1 upsert global:rule-rev-1 [convention]");
@@ -132,8 +132,8 @@ describe("dual_mem_list_pending", () => {
       summary: "Legacy merge",
       status: "pending",
       source: "dream",
-      createdAt: "2026-12-17T00:00:00.000Z",
-      updatedAt: "2026-12-17T00:00:00.000Z",
+      createdAt: "2099-12-17T00:00:00.000Z",
+      updatedAt: "2099-12-17T00:00:00.000Z",
       operations: [
         {
           action: "upsert",

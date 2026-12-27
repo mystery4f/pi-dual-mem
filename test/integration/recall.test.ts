@@ -165,8 +165,8 @@ describe("recall hooks", () => {
         reason: "pending pnpm",
         status: "pending",
         source: "dream",
-        createdAt: "2026-12-17T00:00:00.000Z",
-        updatedAt: "2026-12-17T00:00:00.000Z",
+        createdAt: "2099-12-17T00:00:00.000Z",
+        updatedAt: "2099-12-17T00:00:00.000Z",
         operations: [
           {
             action: "upsert",
@@ -238,8 +238,8 @@ describe("recall hooks", () => {
         reason: "pending pnpm",
         status: "pending",
         source: "dream",
-        createdAt: "2026-12-17T00:00:00.000Z",
-        updatedAt: "2026-12-17T00:00:00.000Z",
+        createdAt: "2099-12-17T00:00:00.000Z",
+        updatedAt: "2099-12-17T00:00:00.000Z",
         operations: [
           {
             action: "upsert",

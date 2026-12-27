@@ -37,8 +37,8 @@ function makeBundle(id: string, overrides: Partial<ProposalBundle> = {}): Propos
     reason: "merge duplicates",
     status: "pending",
     source: "dream",
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     operations: [
       {
         action: "upsert",
@@ -187,7 +187,7 @@ describe("pending bundle helpers", () => {
       pendingDir,
       reviewItemFromBundle(
         makeBundle("bundle-secret", {
-          createdAt: "2026-12-17T00:00:01.000Z",
+          createdAt: "2099-12-17T00:00:01.000Z",
           operations: [
             {
               action: "upsert",

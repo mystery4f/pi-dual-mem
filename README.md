@@ -44,7 +44,7 @@ Every entry carries `name`, `type` (`preference`, `architecture`, `decision`, `c
 - **Global and domain libraries** — a global store plus one automatically active self domain per project and explicitly or automatically activated shared domains. Built-in domains (`pi-plugin`, `git`, `java`, `typescript`) ship with the plugin; a user definition of the same name replaces the built-in one.
 - **Index-only injection** — only entry names, descriptions, categories and usage metadata enter the prompt, except the complete profile persona document. Written entries reach the model at the next session, compaction, or `/dual-mem refresh`.
 - **Write safety** — a configurable `writePolicy` (`auto`, `confirm`, `off`) per library, pending-write proposals, an interactive review workbench, change log, undo and config backups.
-- **Pending review** — `/dual-mem pending` shows one card per transactional bundle (or one card per legacy single operation) and persists decisions with optional rejection reasons.
+- **Pending review** — `/dual-mem pending` shows one card per transactional bundle (or one card per legacy single operation) and persists decisions with optional rejection reasons; pending items older than `pending.expireDays` days (default 7) read as withdrawn by the system with no rejection feedback, and the status bar and panel title show the oldest pending age.
 - **Dream cycle (optional)** — a configured model investigates the project with read-only `dream_*` tools and stages pending-only proposal bundles; it never writes memory directly. Runs manually (`/dual-mem dream-run`) or on nightly / session-end schedules. Requires `dream.model`.
 - **Capture and optional retrieval** — opt-in T0 capture records conversation facts for the dream scan; optional semantic search delegates ranking to an external provider command; opt-in recall appends a bounded read-only block to each user prompt.
 - **Diagnostics** — `/dual-mem status`, `doctor`, `audit`, `search`, `captures`, `feedback`, `quarantine` and `log` are read-only apart from the explicit reset and clear commands.
@@ -83,6 +83,7 @@ Settings live in `<agentDir>/pi-dual-mem.json`; a project may set only `domains.
 | Write policy | `writePolicy.global`, `writePolicy.domain`, `writePolicy.profile` | `auto`, `auto`, `confirm` — `auto` writes, `confirm` returns a pending id, `off` refuses |
 | Domains | `domains.definitions`, `domains.detectors`, `domains.defaults`, `domains.active` | empty definitions/defaults; active lists which shared domains load |
 | Curation | `curate.heuristics`, `curate.maxPending` | `true`, `5` |
+| Pending | `pending.expireDays` | `7` — pending items past this age read as withdrawn by the system without rejection feedback |
 | Capture | `capture.assistant`, `capture.thinking`, `capture.window`, `capture.toolCalls.*` | all off, window `120` |
 | Dream | `dream.model`, `dream.nightly.*`, `dream.sessionEnd.*`, `dream.candidateSummaryWindow` | model `null`, schedules off, window `120` |
 | Retrieval | `semantic.provider`, `recall.auto.*` | provider `null`; recall off |

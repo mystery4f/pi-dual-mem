@@ -248,6 +248,7 @@ export function buildDetailLines(card: Card, display: CardDisplay, ctx: DetailCo
     const decision = card.decision;
     const parts = [`${decision.outcome} · by ${decision.by}`];
     if (decision.code !== undefined) parts.push(`code ${decision.code}`);
+    if (decision.reason !== undefined) parts.push(`reason ${decision.reason}`);
     parts.push(`at ${decision.at}`);
     pushLabeled("decision", parts.join(" · "));
     if (decision.note !== undefined) {

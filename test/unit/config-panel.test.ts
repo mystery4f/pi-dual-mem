@@ -139,6 +139,7 @@ describe("ConfigPanel", () => {
       "Curate & capture",
       "Heuristic curation",
       "Max pending writes",
+      "Pending expiry (days)",
       "Capture assistant text",
       "Capture thinking text",
       "Capture window (messages)",
@@ -218,15 +219,15 @@ describe("ConfigPanel", () => {
   it("keeps rendered height stable across group tabs and pads shorter tabs", () => {
     const { panel } = makeHarness();
     const baseline = panel.render(140).length;
-    expect(baseline).toBe(14);
+    expect(baseline).toBe(15);
     for (let tab = 0; tab < 9; tab += 1) {
       const lines = panel.render(140);
       expect(lines.length).toBe(baseline);
       if (tab === 5) {
         const body = lines.slice(2, -2);
-        expect(body).toHaveLength(10);
+        expect(body).toHaveLength(11);
         const blankRows = body.filter((line) => line.replace(/[│\s]/g, "") === "");
-        expect(blankRows).toHaveLength(7);
+        expect(blankRows).toHaveLength(8);
         expect(render(panel)).toContain("Semantic search provider");
       }
       panel.handleInput("\t");
@@ -237,7 +238,7 @@ describe("ConfigPanel", () => {
   it("scrolls the All tab within the fixed content height", () => {
     const { panel } = makeHarness();
     const baseline = panel.render(140).length;
-    expect(baseline).toBe(14);
+    expect(baseline).toBe(15);
     expect(render(panel)).toContain(CONFIG_PATH);
     for (let step = 0; step < 45; step += 1) panel.handleInput(DOWN);
     const after = panel.render(140);

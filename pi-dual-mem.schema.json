@@ -121,6 +121,19 @@
         }
       }
     },
+    "pending": {
+      "type": "object",
+      "description": "Pending review lifecycle settings; user settings only.",
+      "additionalProperties": false,
+      "properties": {
+        "expireDays": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 7,
+          "description": "Days a pending review item stays live before it is read as withdrawn by the system. Expiry is derived from createdAt, never written on read, and produces no rejection feedback; user settings only. Default 7."
+        }
+      }
+    },
     "capture": {
       "type": "object",
       "description": "Grouped T0 capture switches. User settings only; every switch defaults off and the window defaults to 120.",

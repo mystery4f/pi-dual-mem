@@ -14,6 +14,7 @@ import {
   type BundleTransactionOptions,
   confirmBundle,
   rejectBundle,
+  withdrawBundle,
 } from "./bundle-transaction.js";
 import { resolveCaptureProject } from "./capture-observation.js";
 import type { ChangeLog } from "./changes.js";
@@ -38,6 +39,7 @@ import {
   type PendingMeta,
   pendingBundleEntryFromQueue,
 } from "./pending-bundles.js";
+import { expireReviewItem } from "./pending-expiry.js";
 import {
   PendingQueue,
   type PendingQueueDiskOrigin,
@@ -169,6 +171,8 @@ export interface PendingReview {
   confirm(id: string): Promise<PendingActionResult>;
   /** Reject one item by id, passing an optional rejection code and note. */
   reject(id: string, rejection?: RejectionInput): Promise<PendingActionResult>;
+  /** Withdraw one item by id without recording a rejection or rejection feedback. */
+  withdraw?(id: string): Promise<PendingActionResult>;
 }
 
 export { RECALL_PENDING_DIR_CAP } from "./pending-queue.js";
@@ -242,7 +246,10 @@ function isRecallProposalItem(
 }
 
 function pendingQueueFor(config: DualMemConfig): PendingQueue {
-  return new PendingQueue({ dataDir: config.dataDir });
+  return new PendingQueue({
+    dataDir: config.dataDir,
+    ...(config.pending?.expireDays === undefined ? {} : { expireDays: config.pending.expireDays }),
+  });
 }
 
 async function collectPendingRead(
@@ -270,7 +277,14 @@ export async function readRecallPending(
 }
 
 function pendingSummaryFromRead(read: PendingQueueRead): PendingSummary {
-  return { total: read.summary.total, shared: read.summary.shared, local: read.summary.local };
+  return {
+    total: read.summary.total,
+    shared: read.summary.shared,
+    local: read.summary.local,
+    ...(read.summary.oldestPendingDays === undefined
+      ? {}
+      : { oldestDays: read.summary.oldestPendingDays }),
+  };
 }
 
 async function pendingSummaryFrom(
@@ -384,18 +398,22 @@ function pendingReviewItemFromQueueItem(item: PendingQueueItem): PendingReviewIt
 export function pendingReviewBlockedReason(
   item: PendingReviewItem,
   state: PendingBundleState,
-  action: "confirm" | "reject",
+  action: "confirm" | "reject" | "withdraw",
 ): string | undefined {
-  const verb = action === "confirm" ? "confirmed" : "rejected";
+  const verb =
+    action === "confirm" ? "confirmed" : action === "withdraw" ? "withdrawn" : "rejected";
   const label = item.shape === "bundle" ? "Bundle" : "Item";
   if (item.unreadable) {
     if (action === "confirm") {
       return `Bundle ${item.id} is invalid and cannot be confirmed; repair or remove the active bundle file.`;
     }
-    return `Bundle ${item.id} is invalid and cannot be rejected.`;
+    return `Bundle ${item.id} is invalid and cannot be ${verb}.`;
   }
-  if (state === "invalid" && (action === "confirm" || item.unreadable)) {
+  if (state === "invalid" && (action === "confirm" || action === "withdraw" || item.unreadable)) {
     return `${label} ${item.id} is invalid and cannot be ${verb}.`;
+  }
+  if (state === "conflict" && action === "withdraw") {
+    return `${label} ${item.id} has an unresolved sync conflict; choose the canonical or copy version first.`;
   }
   if (state === "refused") {
     return `${label} ${item.id} was already refused; there is nothing to ${action}.`;
@@ -411,6 +429,9 @@ export function pendingReviewBlockedReason(
   }
   if (state === "quarantine" && action === "confirm") {
     return `${label} ${item.id} is quarantined by the memory safety scan; reject it or review the source before confirming.`;
+  }
+  if (action === "withdraw" && item.kind !== "pending-write" && item.source !== "dream") {
+    return `${label} ${item.id} is not a dream proposal and cannot be withdrawn.`;
   }
   return undefined;
 }
@@ -469,6 +490,9 @@ export class PendingReviewService implements PendingReview {
   private queueFor(config: DualMemConfig): PendingQueue {
     return new PendingQueue({
       dataDir: config.dataDir,
+      ...(config.pending?.expireDays === undefined
+        ? {}
+        : { expireDays: config.pending.expireDays }),
       ...(this.deps.quarantine === undefined ? {} : { quarantine: this.deps.quarantine }),
     });
   }
@@ -557,6 +581,10 @@ export class PendingReviewService implements PendingReview {
     return this.runAction("reject", id, rejection);
   }
 
+  async withdraw(id: string): Promise<PendingActionResult> {
+    return this.runAction("withdraw", id);
+  }
+
   private async loadListing(): Promise<void> {
     const projectKey = this.projectKey;
     if (projectKey === undefined) {
@@ -573,7 +601,14 @@ export class PendingReviewService implements PendingReview {
     let reviewError: string | undefined;
     try {
       const listing = await this.deps.reviewStore.listDetailed(projectKey);
-      reviewItems = [...listing.pending, ...listing.history];
+      const expireDays = config.pending?.expireDays;
+      const nowMs = Date.now();
+      reviewItems = [...listing.pending, ...listing.history].map((item) =>
+        expireReviewItem(item, {
+          ...(expireDays === undefined ? {} : { expireDays }),
+          nowMs,
+        }),
+      );
       conflicts = listing.conflicts;
       if (listing.invalid.length > 0) {
         reviewError = `Unreadable review item file(s): ${listing.invalid
@@ -629,7 +664,7 @@ export class PendingReviewService implements PendingReview {
   }
 
   private async runAction(
-    action: "confirm" | "reject",
+    action: "confirm" | "reject" | "withdraw",
     id: string,
     rejection?: RejectionInput,
   ): Promise<PendingActionResult> {
@@ -646,6 +681,12 @@ export class PendingReviewService implements PendingReview {
       cachedBundleItem === undefined ? undefined : pendingBundleEntryFromQueue(cachedBundleItem);
     await this.reconcile(ctx);
     if (this.conflicts.some((conflict) => conflict.id === id)) {
+      if (action === "withdraw") {
+        return {
+          ok: false,
+          message: `Review item ${id} has an unresolved sync conflict; choose the canonical or copy version first.`,
+        };
+      }
       return this.resolveConflictItem(id, action);
     }
     const active = this.deps.pendingWrites.list().find((item) => item.id === id);
@@ -657,9 +698,9 @@ export class PendingReviewService implements PendingReview {
       return { ok: false, message: `Unknown pending write: ${id}.` };
     }
     if (known !== undefined && active !== undefined) {
-      return action === "confirm"
-        ? this.confirmPendingWrite(ctx, id, active)
-        : this.rejectPendingWrite(ctx, id, active, rejection);
+      if (action === "confirm") return this.confirmPendingWrite(ctx, id, active);
+      if (action === "reject") return this.rejectPendingWrite(ctx, id, active, rejection);
+      return this.withdrawPendingWrite(ctx, id, active);
     }
     const invalidItem = this.listingItems.find(
       (item) => item.id === id && item.unreadable === true,
@@ -674,9 +715,13 @@ export class PendingReviewService implements PendingReview {
       const blocked = pendingReviewBlockedReason(item, item.state, action);
       if (blocked !== undefined) return { ok: false, message: blocked };
       if (cachedReview.kind === "bundle") {
-        return action === "confirm"
-          ? this.confirmBundleItem({ id: cachedReview.id, state: item.state })
-          : this.rejectBundleItem({ id: cachedReview.id, state: item.state }, rejection);
+        if (action === "confirm") {
+          return this.confirmBundleItem({ id: cachedReview.id, state: item.state });
+        }
+        if (action === "reject") {
+          return this.rejectBundleItem({ id: cachedReview.id, state: item.state }, rejection);
+        }
+        return this.withdrawReviewItem(cachedReview);
       }
       if (action === "confirm") {
         if (active !== undefined) return this.confirmPendingWrite(ctx, id, active);
@@ -685,20 +730,21 @@ export class PendingReviewService implements PendingReview {
           message: `Review item ${id} has no active pending write to apply; nothing was changed.`,
         };
       }
-      return this.rejectReviewItem(cachedReview, rejection);
+      if (action === "reject") return this.rejectReviewItem(cachedReview, rejection);
+      return this.withdrawReviewItem(cachedReview);
     }
     if (cachedBundle !== undefined && cachedBundleItem !== undefined) {
       const item = pendingReviewItemFromQueueItem(cachedBundleItem);
       const blocked = pendingReviewBlockedReason(item, item.state, action);
       if (blocked !== undefined) return { ok: false, message: blocked };
-      return action === "confirm"
-        ? this.confirmBundleItem(cachedBundle)
-        : this.rejectBundleItem(cachedBundle, rejection);
+      if (action === "confirm") return this.confirmBundleItem(cachedBundle);
+      if (action === "reject") return this.rejectBundleItem(cachedBundle, rejection);
+      return this.withdrawLegacyBundle(cachedBundle.id);
     }
     if (active !== undefined) {
-      return action === "confirm"
-        ? this.confirmPendingWrite(ctx, id, active)
-        : this.rejectPendingWrite(ctx, id, active, rejection);
+      if (action === "confirm") return this.confirmPendingWrite(ctx, id, active);
+      if (action === "reject") return this.rejectPendingWrite(ctx, id, active, rejection);
+      return this.withdrawPendingWrite(ctx, id, active);
     }
     return { ok: false, message: `Unknown pending write: ${id}.` };
   }
@@ -927,6 +973,65 @@ export class PendingReviewService implements PendingReview {
       return { ok: false, message: result.message, state: bundleFailureState(result) };
     }
     return { ok: true, message: `Rejected bundle ${result.value.id}; nothing was written.` };
+  }
+
+  private async withdrawPendingWrite(
+    ctx: ExtensionContext,
+    id: string,
+    peeked: PendingWrite,
+  ): Promise<PendingActionResult> {
+    const queue = this.deps.pendingWrites;
+    const key = peeked.origin === "shared" ? this.projectKey : undefined;
+    const run = async (): Promise<PendingActionResult> => {
+      if (key !== undefined) {
+        const recorded = await this.deps.reviewStore.withdrawPending(key, id);
+        if (!recorded.ok) {
+          await this.reconcile(ctx).catch(() => undefined);
+          return { ok: false, message: recorded.message };
+        }
+      }
+      const pending = queue.reject(id);
+      if (pending === undefined) {
+        if (peeked.origin === "shared") {
+          await this.reconcile(ctx).catch(() => undefined);
+          await this.deps.onChanged?.(ctx).catch(() => undefined);
+          return { ok: false, message: new PendingWriteStaleError(id).message };
+        }
+        return { ok: false, message: `Unknown pending write: ${id}.` };
+      }
+      return { ok: true, message: `Withdrew pending write ${pending.id}; nothing was written.` };
+    };
+    if (key !== undefined) return this.runUnderReviewLock(id, "Pending write", run);
+    return run();
+  }
+
+  private async withdrawReviewItem(item: ReviewItem): Promise<PendingActionResult> {
+    const projectKey = this.projectKey;
+    if (projectKey === undefined) {
+      return { ok: false, message: "Review item actions are not configured." };
+    }
+    return this.runUnderReviewLock(item.id, "Review item", async () => {
+      const recorded = await this.deps.reviewStore.withdrawPending(projectKey, item.id);
+      if (!recorded.ok) return { ok: false, message: recorded.message };
+      const label = item.kind === "bundle" ? "bundle" : "review item";
+      return { ok: true, message: `Withdrew ${label} ${item.id}; nothing was written.` };
+    });
+  }
+
+  private async withdrawLegacyBundle(id: string): Promise<PendingActionResult> {
+    const txOptions = this.transactionOptions();
+    if (txOptions === undefined) {
+      return {
+        ok: false,
+        message:
+          "Proposal bundle review is unavailable; no review store or config path is configured.",
+      };
+    }
+    const result = await withdrawBundle(txOptions, id);
+    if (!result.ok) {
+      return { ok: false, message: result.message, state: bundleFailureState(result) };
+    }
+    return { ok: true, message: `Withdrew bundle ${result.value.id}; nothing was written.` };
   }
 
   private async rejectReviewItem(

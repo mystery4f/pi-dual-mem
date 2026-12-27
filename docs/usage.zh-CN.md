@@ -19,7 +19,7 @@ npm registry 上有这个包时，`pi install npm:pi-dual-mem` 等价。包带�
 /dual-mem doctor
 ```
 
-`status` 打印解析后的数据目录、配置文件路径、每个激活记忆库的条目数和字符占用，以及待审汇总。`doctor` 是只读健康检查，每个问题会附上建议的下一步命令。扩展自身的检查和测试命令见仓库 README。
+`status` 打印解析后的数据目录、配置文件路径、每个激活记忆库的条目数和字符占用，以及待审汇总（最老待审超过一天时附带最老天数）。`doctor` 是只读健康检查，每个问题会附上建议的下一步命令。扩展自身的检查和测试命令见仓库 README。
 
 配置或提示词文本的改动在下一个新会话生效；`/reload` 会重载扩展，但不会往当前会话补注入内容。
 
@@ -142,7 +142,7 @@ npm registry 上有这个包时，`pi install npm:pi-dual-mem` 等价。包带�
 /dual-mem pending
 ```
 
-每个事务 bundle 一张卡片（dream agent 把一组相关操作打包，比如删加写），旧版单条操作也各一张。决定会持久保存，带可选拒绝原因。子命令写错时直接跑 `/dual-mem` 会打印一行用法。
+每个事务 bundle 一张卡片（dream agent 把一组相关操作打包，比如删加写），旧版单条操作也各一张。决定会持久保存，带可选拒绝原因。待审项超过 `pending.expireDays` 天（默认 7）后按系统撤回读取，原因记为 `expired`；该转换只在读取时推导，不写盘、不改动已决定的历史，也不产生拒绝反馈。面板标题和状态栏显示最老待审天数。`y` 确认、`r` 拒绝当前卡片；`c` 批量确认、`x` 批量拒绝、`w` 批量撤回已标记卡片（撤回 dream 提案记录 `withdrawn`，不算拒绝）。子命令写错时直接跑 `/dual-mem` 会打印一行用法。
 
 agent 不能直接应用待审提案，只有用户在面板里的决定能落地。待审提案不是记忆，也永远不会被当成指令执行。
 
@@ -212,6 +212,7 @@ T0 capture 默认关闭，打开后记录对话内容，供 dream 后续扫描�
 | `domains.active` | `[]` | 该项目激活的域（项目配置）。 |
 | `curate.heuristics` | `true` | 写入前和 dream 时的确定性预检。 |
 | `curate.maxPending` | `5` | 规则整理保留的待审提案上限。 |
+| `pending.expireDays` | `7` | 待审项超过该天数后按系统撤回读取（不写盘、不产生拒绝反馈）。 |
 | `capture.*` | 全部 `false`，窗口 `120` | T0 capture 开关。 |
 | `dream.model` | `null` | dream 用的模型；不设则 dream 命令禁用。 |
 | `dream.nightly.enabled` | `false` | 夜间调度，默认 `03:00`，`budget` 限制每晚模型调用次数。 |

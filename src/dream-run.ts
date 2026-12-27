@@ -977,7 +977,9 @@ async function prepareRun(options: DreamRunOptions): Promise<PreparedRun> {
   const captureWindow = config.capture?.window ?? DEFAULT_CAPTURE_WINDOW;
   const candidateSummaryWindow =
     config.dream?.candidateSummaryWindow ?? DEFAULT_CANDIDATE_SUMMARY_WINDOW;
-  const reviewStore = options.reviewStore ?? new ReviewStore(config.dataDir);
+  const reviewStore =
+    options.reviewStore ??
+    new ReviewStore(config.dataDir, { expireDays: config.pending?.expireDays });
   let journalStore = options.journalStore;
   let sessionId = "unknown-session";
   try {

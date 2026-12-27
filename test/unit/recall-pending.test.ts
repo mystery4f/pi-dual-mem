@@ -52,8 +52,8 @@ function makeReviewItem(id: string, overrides: Partial<ReviewItem> = {}): Review
     title: "Add rule",
     summary: "Add rule summary",
     source: { kind: "dream" },
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     operations: [
       reviewOperationFromBundle({
         action: "upsert",
@@ -79,8 +79,8 @@ function makeBundle(id: string, overrides: Partial<ProposalBundle> = {}): Propos
     reason: "merge",
     status: "pending",
     source: "dream",
-    createdAt: "2026-12-17T00:00:00.000Z",
-    updatedAt: "2026-12-17T00:00:00.000Z",
+    createdAt: "2099-12-17T00:00:00.000Z",
+    updatedAt: "2099-12-17T00:00:00.000Z",
     operations: [
       {
         action: "upsert",
@@ -108,8 +108,8 @@ function legacyCandidate(id: string, overrides: Record<string, unknown> = {}) {
     content: "legacy body",
     status: "pending",
     source: "dream",
-    createdAt: "2026-12-16T00:00:00.000Z",
-    updatedAt: "2026-12-16T00:00:00.000Z",
+    createdAt: "2099-12-16T00:00:00.000Z",
+    updatedAt: "2099-12-16T00:00:00.000Z",
     ...overrides,
   };
 }

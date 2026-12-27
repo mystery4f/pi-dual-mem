@@ -44,7 +44,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 - **全局库与领域库**：一个全局库，加每个项目自动激活的自身域，以及显式或自动激活的共享域。内置域 `pi-plugin`、`git`、`java`、`typescript` 随插件发布；同名用户定义会覆盖内置定义。
 - **只注入索引**：注入提示词的只有条目名、描述、分类和使用信息，profile 画像文档除外（完整注入）。新写入的条目在下次会话、压缩上下文或 `/dual-mem refresh` 后被模型看到。
 - **写入安全**：每个库可配 `writePolicy`（`auto`、`confirm`、`off`），支持待确认提案、交互式复核面板、变更日志、撤销和配置备份。
-- **待审复核**：`/dual-mem pending` 每个事务 bundle 一张卡片（旧版单条操作也有一张卡片），带可选拒绝原因，结果持久保存。
+- **待审复核**：`/dual-mem pending` 每个事务 bundle 一张卡片（旧版单条操作也有一张卡片），带可选拒绝原因，结果持久保存；待审项超过 `pending.expireDays` 天（默认 7）后按系统撤回读取，不产生拒绝反馈，状态栏与面板标题显示最老待审天数。
 - **dream 周期（可选）**：配置的模型用只读 `dream_*` 工具调查项目，只暂存待确认的提案 bundle，从不直接写记忆。可手动 `/dual-mem dream-run`，也可开夜间或会话结束调度。需要配置 `dream.model`。
 - **capture 与可选检索**：可选的 T0 capture 记录对话内容供 dream 扫描；可选语义检索把排序交给外部命令；可选自动召回给每条用户提示追加一段有界只读摘要。
 - **诊断**：`/dual-mem status`、`doctor`、`audit`、`search`、`captures`、`feedback`、`quarantine`、`log` 都是只读的（明确的重置和清理命令除外）。
@@ -83,6 +83,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 | 写入策略 | `writePolicy.global`、`writePolicy.domain`、`writePolicy.profile` | `auto`、`auto`、`confirm` —— `auto` 直接写，`confirm` 进待审，`off` 拒绝写入 |
 | 领域 | `domains.definitions`、`domains.detectors`、`domains.defaults`、`domains.active` | 定义与默认列表为空；`active` 指定加载哪些共享域 |
 | 整理 | `curate.heuristics`、`curate.maxPending` | `true`、`5` |
+| 待审 | `pending.expireDays` | `7` —— 超过该天数的待审项按系统撤回读取，不产生拒绝反馈 |
 | Capture | `capture.assistant`、`capture.thinking`、`capture.window`、`capture.toolCalls.*` | 全部默认关闭，窗口 `120` |
 | Dream | `dream.model`、`dream.nightly.*`、`dream.sessionEnd.*`、`dream.candidateSummaryWindow` | 模型为 `null`，两个调度默认关闭，窗口 `120` |
 | 检索 | `semantic.provider`、`recall.auto.*` | provider 默认 `null`；自动召回默认关闭 |
