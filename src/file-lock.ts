@@ -294,7 +294,14 @@ export async function acquireOwnerLock(
     try {
       acquired = await tryCreateOwnerLock(lockPath, kind, payload, runMkdir);
     } catch (error) {
-      throw options.onAcquireError?.(error, lockPath) ?? error;
+      // On Windows an exclusive create can briefly fail with a sharing error
+      // while the previous holder is deleting the lock file: treat it as a
+      // lost race and retry within the wait budget instead of dropping the work.
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (kind !== "file" || !TRANSIENT_FS_RETRY_CODES.has(code)) {
+        throw options.onAcquireError?.(error, lockPath) ?? error;
+      }
+      acquired = false;
     }
     if (acquired) break;
     if (options.maxAttempts !== undefined && attempt >= options.maxAttempts) throw timeoutError();

@@ -137,9 +137,10 @@ describe("ProvenanceStore", () => {
   it("serializes concurrent record calls and reset drops removed entries", async () => {
     const { entriesDir, store } = await setup();
     const names = Array.from({ length: 6 }, (_, index) => `entry-${index}`);
-    await Promise.all(
+    const outcomes = await Promise.all(
       names.map((name) => store.record({ dir: entriesDir, name }, "manual", "upsert")),
     );
+    expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
     const state = await store.read();
     expect(state.ok).toBe(true);
     expect(Object.keys(state.records).sort()).toEqual(
