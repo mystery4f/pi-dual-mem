@@ -280,16 +280,25 @@ export async function collectSections(
   let retiredCount = 0;
   const dataDir = layout.dataDir;
   let usageEntries: Readonly<Record<string, UsageEntry>> = {};
+  let usageAvailable = true;
   try {
     usageEntries = (await new UsageStore(dataDir).read()).entries;
   } catch {
     usageEntries = {};
+    usageAvailable = false;
   }
+  // Provenance filter first: only entries that would actually be injected can be
+  // retired, so a non-injected old entry cannot inflate the retired count or pull
+  // a manual entry out through `supersedes`. When usage is unreadable, skip the
+  // stale rule (only expired/superseded still apply) to avoid mass false retirement.
   const filterRetired = (entries: EntryRecord[], entriesDir: string | undefined): EntryRecord[] => {
     if (entriesDir === undefined) return entries;
-    return entries.filter((entry) => {
+    const candidates = provenanceFiltered(entries, provenance, provenanceState, entriesDir);
+    return candidates.filter((entry) => {
       const key = usageKey(dataDir, entriesDir, entry.name);
-      if (retiredReason(entries, entry, usageEntries[key], now) === undefined) return true;
+      const reason = retiredReason(candidates, entry, usageEntries[key], now);
+      if (reason === undefined) return true;
+      if (reason === "stale" && !usageAvailable) return true;
       retiredCount += 1;
       return false;
     });
@@ -393,7 +402,10 @@ export async function collectSections(
     );
   }
   const readable = warnings.length === 0;
-  if (retiredCount > 0) warnings.push(`${retiredCount} entries retired from injection`);
+  if (retiredCount > 0)
+    warnings.push(
+      `${retiredCount} ${retiredCount === 1 ? "entry" : "entries"} retired from injection`,
+    );
   if (safetyWithheld.count > 0) {
     const rules = [...safetyWithheld.rules].sort().join(", ");
     warnings.push(`${safetyWithheld.count} entry(ies) withheld by safety scan: ${rules}`);

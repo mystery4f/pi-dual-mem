@@ -40,6 +40,23 @@ describe("EntryStore.upsert", () => {
     expect(state.entries[0]?.body ?? "").toContain("先 lint:check");
   });
 
+  it("preserves hand-written supersedes and validUntil across a replacement", async () => {
+    const added = await store.upsert({
+      name: "lifecycle fact",
+      type: "gotcha",
+      body: "first",
+      supersedes: "old fact",
+      validUntil: "2999-01-01",
+    });
+    expect(added.ok).toBe(true);
+    const replaced = await store.upsert({ name: "lifecycle fact", type: "gotcha", body: "second" });
+    expect(replaced.ok).toBe(true);
+    const [entry] = (await store.read()).entries;
+    expect(entry?.body).toBe("second");
+    expect(entry?.supersedes).toBe("old fact");
+    expect(entry?.validUntil).toBe("2999-01-01");
+  });
+
   it("keeps the previous entry file when an atomic replace fails", async () => {
     const added = await store.upsert({ name: "fact", type: "gotcha", body: "old body" });
     if (!added.ok) throw new Error("expected ok");

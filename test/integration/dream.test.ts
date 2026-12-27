@@ -588,7 +588,7 @@ describe("manual dream integration", () => {
     const report = files.find(
       (file) => file.includes(`${join("dreams", "")}`) && file.endsWith(".md"),
     );
-    expect(await readFile(report ?? "", "utf8")).toContain("tag-like fragment");
+    expect(await readFile(report ?? "", "utf8")).toContain("tag-fragment");
   });
 
   it("keeps a failed pending confirm in the queue for retry or rejection", async () => {

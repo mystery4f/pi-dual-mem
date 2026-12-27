@@ -23,3 +23,6 @@ Phase 3 of the product direction adds entry lifecycle states. Entries need to ex
 - Existing entries without `supersedes` / `validUntil` behave exactly as before until they pass the 180-day stale threshold.
 - Search and read still find retired entries; only injection skips them.
 - Restoring a trashed entry is manual via `/dual-mem trash restore`; nothing purges automatically.
+- Replacement upserts preserve an existing entry's `supersedes` / `validUntil` when the input omits them, so a routine content edit never silently clears lifecycle fields.
+- Restore holds the library lock and links the trashed file into `entries/` without overwriting (`EEXIST` becomes a conflict), closing the check-then-rename race.
+- Known limitation: a bundle transaction rollback restores `entries/` from its snapshot but does not clean up trash files created by deletes inside the failed bundle; those copies remain until the next purge.

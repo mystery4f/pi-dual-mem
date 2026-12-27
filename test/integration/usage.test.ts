@@ -238,6 +238,9 @@ describe("usage counters integration", () => {
     const status = await runCommand(fake, ctx, "status");
     expect(status).toContain("  counters: injections 1 · reads 1 · lists 2 · never read 1");
     expect(status).toContain("  counters: injections 0 · reads 1 · lists 0 · never read 0");
+    const lastUsedLines = status.split("\n").filter((line) => line.trim().startsWith("last used:"));
+    expect(lastUsedLines.length).toBeGreaterThanOrEqual(2);
+    expect(lastUsedLines.some((line) => !line.trim().endsWith("never"))).toBe(true);
     expect(status).toContain(`usage file: ${store.path}`);
     await runCommand(fake, ctx, "show");
     await runCommand(fake, ctx, "audit");

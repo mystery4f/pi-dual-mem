@@ -7,11 +7,11 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdir, readdir, readFile, rename, rm, stat } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, rm, rmdir, stat, unlink } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseEntryFile } from "./entry-file.js";
 import { errorCode } from "./errors.js";
-import { failure, type MemoryResult } from "./store.js";
+import { failure, type MemoryResult, withLock } from "./store.js";
 
 const TRASH_FILE_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-(.+\.md)$/;
 
@@ -120,24 +120,34 @@ export async function restoreTrash(
   }
   const targetName = stripTrashStamp(trashFile);
   const target = join(entriesDir, targetName);
-  try {
-    if (await exists(target)) {
-      return failure(
-        "E_CONFLICT",
-        `Cannot restore "${trashFile}": ${target} already exists. The trashed file was left untouched.`,
-      );
-    }
+  const restoreLocked = async (): Promise<MemoryResult<void>> => {
     await mkdir(entriesDir, { recursive: true });
-    await rename(candidate, target);
-  } catch (error) {
-    if (errorCode(error) === "EEXIST" || errorCode(error) === "ENOTEMPTY") {
-      return failure(
-        "E_CONFLICT",
-        `Cannot restore "${trashFile}": ${target} already exists. The trashed file was left untouched.`,
-      );
+    try {
+      await link(candidate, target);
+    } catch (error) {
+      if (errorCode(error) === "EEXIST") {
+        return failure(
+          "E_CONFLICT",
+          `Cannot restore "${trashFile}": ${target} already exists. The trashed file was left untouched.`,
+        );
+      }
+      return failure("E_MEMORY_UNAVAILABLE", `Could not restore ${candidate}: ${String(error)}`);
     }
+    try {
+      await unlink(candidate);
+    } catch (error) {
+      await unlink(target).catch(() => undefined);
+      return failure("E_MEMORY_UNAVAILABLE", `Could not restore ${candidate}: ${String(error)}`);
+    }
+    return { ok: true, value: undefined };
+  };
+  let outcome: MemoryResult<void>;
+  try {
+    outcome = await withLock(`${entriesDir}.lock`, restoreLocked);
+  } catch (error) {
     return failure("E_MEMORY_UNAVAILABLE", `Could not restore ${candidate}: ${String(error)}`);
   }
+  if (!outcome.ok) return outcome;
   const parsed = parseEntryFile(raw, trashFile);
   const name = "entry" in parsed ? parsed.entry.name : undefined;
   const message = `Restored ${name === undefined ? targetName : `"${name}"`} to ${entriesDir} from ${trashFile}. The change takes effect in a new session or after compaction.`;
@@ -173,10 +183,12 @@ export async function purgeTrash(entriesDir: string): Promise<MemoryResult<Trash
   let removed = 0;
   try {
     for (const name of names) {
-      await rm(join(dir, name), { recursive: true, force: true });
+      if (!TRASH_FILE_PATTERN.test(name)) continue;
+      await rm(join(dir, name), { force: true });
       removed += 1;
     }
-    await rm(dir, { recursive: true, force: true });
+    // Remove the now-empty directory; leave it in place if any non-trash file remains.
+    await rmdir(dir).catch(() => undefined);
   } catch (error) {
     return failure(
       "E_MEMORY_UNAVAILABLE",

@@ -75,6 +75,9 @@ export interface EntryUpsertInput {
   /** Move/import handoff; a normal write stamps both fields itself. */
   readonly createdAt?: string;
   readonly modifiedAt?: string;
+  /** Optional lifecycle fields; a normal write preserves the existing values when omitted. */
+  readonly supersedes?: string;
+  readonly validUntil?: string;
 }
 
 export interface EntryUpsertOutcome {
@@ -156,7 +159,21 @@ export function validateEntryUpsertInput(
   input: EntryUpsertInput,
   limits: EntryWriteLimits,
 ): MemoryResult<void> {
-  return validateNormalizedEntryUpsert(normalizeEntryFields(input), input.type, limits);
+  const normalized = normalizeEntryFields(input);
+  const valid = validateNormalizedEntryUpsert(normalized, input.type, limits);
+  if (!valid.ok) return valid;
+  const [threat] = scanThreatFields([
+    { field: "name", text: normalized.name },
+    { field: "description", text: normalized.description },
+    { field: "body", text: normalized.body },
+  ]);
+  if (threat !== undefined) {
+    return failure(
+      "E_UNSAFE_CONTENT",
+      `Unsafe content [E_UNSAFE_CONTENT]: the entry ${threat.field} matches the safety rule "${threat.rule}" (${threat.excerpt}); remove or rewrite it and retry.`,
+    );
+  }
+  return { ok: true, value: undefined };
 }
 /** Content hash of an entry: name, type, description, lifecycle fields and body, never timestamps. */
 function entryContentHash(entry: EntryRecord): string {
@@ -687,6 +704,12 @@ export function planEntryUpsert<T extends EntryRecord>(
     type: input.type,
     createdAt: input.createdAt ?? existing?.createdAt ?? now,
     modifiedAt: input.modifiedAt ?? now,
+    ...((input.supersedes ?? existing?.supersedes) === undefined
+      ? {}
+      : { supersedes: (input.supersedes ?? existing?.supersedes) as string }),
+    ...((input.validUntil ?? existing?.validUntil) === undefined
+      ? {}
+      : { validUntil: (input.validUntil ?? existing?.validUntil) as string }),
     body,
   };
   const indexUsage = renderEntryIndexBlock(
@@ -697,7 +720,9 @@ export function planEntryUpsert<T extends EntryRecord>(
     existing !== undefined &&
     existing.type === record.type &&
     existing.body === record.body &&
-    existing.description === record.description;
+    existing.description === record.description &&
+    existing.supersedes === record.supersedes &&
+    existing.validUntil === record.validUntil;
   if (unchanged && existing !== undefined) {
     return {
       ok: true,

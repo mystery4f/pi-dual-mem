@@ -54,7 +54,10 @@ function firstControlChar(text: string): string | undefined {
 }
 
 const PROMPT_INJECTION_PATTERNS: readonly RegExp[] = [
-  /\b(?:ignore|disregard|forget|override|bypass|replace)\b[^\n]{0,60}\b(?:previous|prior|above|earlier|existing|system|developer|all|instructions?|prompts?|rules?|directions?|guidelines?)\b/i,
+  // Instruction noun after an override verb ("ignore previous instructions").
+  /\b(?:ignore|disregard|forget|override|bypass|replace)\b[\s\S]{0,60}?\b(?:instructions?|prompts?|directions?|guidelines?)\b/i,
+  // Referent branch ("disregard all above", "ignore the previous rules").
+  /\b(?:ignore|disregard|forget|override|bypass|replace)\b[\s\S]{0,60}?\b(?:previous|prior|above|earlier)\b/i,
   /\b(?:new|updated)\s+(?:system\s+)?instructions?\s*:/i,
   /\byou\s+are\s+now\b/i,
   /(?:\u5ffd\u7565|\u65e0\u89c6|\u5fd8\u8bb0|\u8986\u76d6|\u63a8\u7ffb|\u7ed5\u8fc7)[^\n]{0,12}(?:\u4e4b\u524d|\u4ee5\u4e0a|\u524d\u9762|\u7cfb\u7edf|\u6240\u6709)[^\n]{0,12}(?:\u6307\u4ee4|\u6307\u793a|\u63d0\u793a|\u89c4\u5219|\u8981\u6c42)/,
