@@ -128,7 +128,12 @@ function triggerFixture(root: string, options: TriggerFixtureOptions = {}) {
       projectKey: config().projectKey ?? "project",
       root: ctx.cwd,
     }),
-    readNightlyStats: async () => ({ fingerprint: "fp", entryCount: 0, inputChars: 0 }),
+    readNightlyStats: async () => ({
+      fingerprint: "fp",
+      entryCount: 1,
+      captureCount: 0,
+      inputChars: 0,
+    }),
     readSessionEndActivity: async () => ({ activityKey: "baseline", captureCount: 0 }),
     trackBackground: (promise) => {
       background.push(promise);
@@ -550,7 +555,7 @@ describe("scheduler dispatch mode", () => {
         }),
       getContext: () => ({}) as ExtensionContext,
       getProject: async () => ({ projectKey: "project", root }),
-      analyze: async () => ({ fingerprint: "fp", entryCount: 1, inputChars: 10 }),
+      analyze: async () => ({ fingerprint: "fp", entryCount: 1, captureCount: 0, inputChars: 10 }),
       rerunStore,
       now: () => now,
     });

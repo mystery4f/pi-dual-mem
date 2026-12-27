@@ -29,7 +29,7 @@ export const DREAM_NIGHTLY_BACKOFF_MAX_MS = 24 * 60 * 60_000;
 export const DREAM_NIGHTLY_MAX_ENTRIES = 200;
 export const DREAM_NIGHTLY_MAX_INPUT_CHARS = 24_000;
 
-export type NightlySkipReason = "missed" | "overlap" | "unchanged" | "budget";
+export type NightlySkipReason = "missed" | "overlap" | "unchanged" | "budget" | "empty";
 
 export interface NightlySkipRecord {
   readonly at: string;
@@ -95,6 +95,7 @@ export interface DreamInputStats {
   readonly fingerprint: string;
   readonly entryCount: number;
   readonly inputChars: number;
+  readonly captureCount: number;
 }
 
 export function parseNightlyTime(value: string): { hours: number; minutes: number } | undefined {
@@ -176,6 +177,7 @@ export interface NightlyPlanInput {
   readonly unchanged: boolean;
   readonly entryCount: number;
   readonly inputChars: number;
+  readonly captureCount: number;
 }
 
 export type NightlyPlan =
@@ -230,6 +232,14 @@ export function planNightlyTick(input: NightlyPlanInput): NightlyPlan {
       state: skipState(input.state, input.at, input.now, "budget", budget),
       reason: "budget",
       detail: budget,
+    };
+  }
+  if (input.entryCount === 0 && input.captureCount === 0) {
+    return {
+      action: "skip",
+      state: skipState(input.state, input.at, input.now, "empty"),
+      reason: "empty",
+      detail: "no memory entries or pending captures to process",
     };
   }
   if (
@@ -348,7 +358,7 @@ export function analyzeDreamInputs(
         capture.tool.target.length;
     }
   }
-  return { fingerprint, entryCount, inputChars };
+  return { fingerprint, entryCount, captureCount: normalizedCaptures.length, inputChars };
 }
 
 export class NightlyScheduleStore {
@@ -482,6 +492,7 @@ export class NightlyDreamScheduler {
         busy: false,
         unchanged,
         entryCount: stats.entryCount,
+        captureCount: stats.captureCount,
         inputChars: stats.inputChars,
       });
       if (plan.action === "none") return;
