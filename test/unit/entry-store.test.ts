@@ -427,8 +427,9 @@ describe("EntryStore content safety", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.code).toBe("E_INVALID");
-      expect(result.message).toContain("invisible Unicode format character");
+      expect(result.code).toBe("E_UNSAFE_CONTENT");
+      expect(result.message).toContain("invisible-char");
+      expect(result.message).toContain("body");
       expect(result.message).toContain("U+200B");
     }
     expect((await store.read()).entries).toHaveLength(0);
@@ -456,8 +457,8 @@ describe("EntryStore content safety", () => {
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.code).toBe("E_INVALID");
-        expect(result.message).toContain("tag-like fragment");
+        expect(result.code).toBe("E_UNSAFE_CONTENT");
+        expect(result.message).toContain("tag-fragment");
       }
     }
     expect((await store.read()).entries).toHaveLength(0);
@@ -468,13 +469,13 @@ describe("EntryStore content safety", () => {
       name: "List<T> and 2>&1",
       description: "see List<T> and 2>&1",
       type: "gotcha",
-      body: "Use List<T>, 2>&1 and <https://example.com>.",
+      body: "Use List<T> and 2>&1.",
     });
     expect(result.ok).toBe(true);
     const state = await store.read();
     expect(state.entries[0]?.name).toBe("List<T> and 2>&1");
     expect(state.entries[0]?.description).toBe("see List<T> and 2>&1");
-    expect(state.entries[0]?.body).toBe("Use List<T>, 2>&1 and <https://example.com>.");
+    expect(state.entries[0]?.body).toBe("Use List<T> and 2>&1.");
   });
 });
 

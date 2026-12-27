@@ -413,7 +413,7 @@ describe("domains section injection", () => {
     );
   });
 
-  it("neutralizes closing tags in index lines but keeps code-like text", async () => {
+  it("withholds hand-written entries with closing tags and keeps a visible warning", async () => {
     const { fake, root } = await setup();
     await writeEntry(
       join(root, "data", "domains", "self", selfDirName(root), "entries"),
@@ -429,13 +429,12 @@ describe("domains section injection", () => {
       createFakeContext({ cwd: root, sessionId: "session-j" }),
     );
     const domains = event.systemPromptOptions.sections["dual-mem-domains"] ?? "";
-    expect(domains).toContain("&lt;/dual-mem-domains&gt;");
-    expect(domains).toContain("List<T>");
-    expect(domains).toContain("2>&1");
+    expect(domains).toContain("withheld by safety scan: tag-fragment");
+    expect(domains).not.toContain("tag attack");
     expect(domains).not.toContain("</dual-mem-domains>");
   });
 
-  it("neutralizes tags and format chars in both content sections from legacy files", async () => {
+  it("withholds hand-written entries with tags and format chars from legacy files", async () => {
     const { fake, root } = await setup();
     const dataDir = join(root, "data");
     await writeEntry(
@@ -481,13 +480,9 @@ describe("domains section injection", () => {
       expect(global).not.toContain(invisible);
       expect(domains).not.toContain(invisible);
     }
-    expect(global).toContain("&lt;/dual-mem-domains&gt;");
-    expect(global).toContain("List<T>");
-    expect(global).toContain("2>&1");
-    expect(domains).toContain("&lt;/dual-mem-guidance&gt;");
-    expect(domains).toContain("&lt;other-section&gt;");
-    expect(domains).toContain("List<T>");
-    expect(domains).toContain("2>&1");
+    expect(domains).toContain("2 entry(ies) withheld by safety scan:");
+    expect(global).not.toContain("global </dual-mem-domains>");
+    expect(domains).not.toContain("tags </dual-mem-global>");
   });
 
   it("keeps global and domains sections separate", async () => {
