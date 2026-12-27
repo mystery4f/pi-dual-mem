@@ -6,7 +6,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Theme } from "@earendil-works/pi-coding-agent";
@@ -699,6 +699,48 @@ describe("dual_mem_list_memories", () => {
       createFakeContext({ cwd: root }),
     );
     expect(textOf(lexicalAndSemantic)).toContain("match name,description,body,semantic");
+  });
+
+  it("caches entry embeddings so the next query embeds only the query text", async () => {
+    const logDir = await mkdtemp(join(tmpdir(), "pi-embed-log-"));
+    roots.push(logDir);
+    const logPath = join(logDir, "calls.jsonl");
+    const script = `const fs=require('node:fs');let input='';process.stdin.on('data',d=>input+=d).on('end',()=>{const {texts}=JSON.parse(input);fs.appendFileSync(${JSON.stringify(logPath)},JSON.stringify(texts)+'\\n');process.stdout.write(JSON.stringify(texts.map(()=>[1,0])));});`;
+    const { root, dataDir, fake } = await setup({
+      ...defaultSettings("local"),
+      semantic: { provider: { command: process.execPath, args: ["-e", script] } },
+    });
+    await seedEntry(dataDir, "global", {
+      name: "cat-care",
+      type: "preference",
+      description: "cat care notes",
+      created: "2026-01-02T03:04:00.000Z",
+      modified: "2026-01-02T03:04:00.000Z",
+      body: "Keep the cat indoors.",
+    });
+    const tool = fake.tools.get("dual_mem_list_memories");
+    const ctx = createFakeContext({ cwd: root });
+    await tool?.execute(
+      "list-semantic-cache-1",
+      { scope: "global", query: "feline" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    await tool?.execute(
+      "list-semantic-cache-2",
+      { scope: "global", query: "feline" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const lines = (await readFile(logPath, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toHaveLength(2);
+    expect(lines[1]).toEqual(["feline"]);
   });
 
   it("falls back to lexical results with a warning when the provider fails", async () => {

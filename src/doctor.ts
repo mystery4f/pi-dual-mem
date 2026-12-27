@@ -23,6 +23,7 @@ import { loadDreamViewProject } from "./dream-view.js";
 import { errorText } from "./errors.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import { formatInjectionLine, type InjectionReport } from "./injection.js";
+import { localIndexStatus } from "./local-index.js";
 import type { PendingWrites } from "./pending.js";
 import { readPendingSummary } from "./pending-review.js";
 import { encodeProjectKey } from "./project-key.js";
@@ -853,6 +854,44 @@ type AddFinding = (
   extra?: { readonly path?: string; readonly next?: string },
 ) => void;
 
+function formatBuiltAt(value: string): string {
+  const time = Number(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : value;
+}
+
+async function checkLocalIndex(options: DoctorOptions, add: AddFinding): Promise<void> {
+  const status = localIndexStatus(options.config.dataDir);
+  const path = status.path;
+  if (!status.available) {
+    add(
+      "index",
+      "WARN",
+      `local index unavailable, search uses in-memory lexical fallback: ${status.reason ?? "unknown reason"}`,
+      {
+        ...(path === undefined ? {} : { path }),
+        next: "see the reason above; the next search rebuilds the index when SQLite FTS5 is available",
+      },
+    );
+    return;
+  }
+  if (status.reason === "not built yet") {
+    add(
+      "index",
+      "OK",
+      "local index not in use yet: built on the first search",
+      path === undefined ? undefined : { path },
+    );
+    return;
+  }
+  const builtAt = status.builtAt === undefined ? "unknown" : formatBuiltAt(status.builtAt);
+  add(
+    "index",
+    "OK",
+    `local index in use: ${status.entries ?? 0} entries, built ${builtAt}`,
+    path === undefined ? undefined : { path },
+  );
+}
+
 async function checkInjection(options: DoctorOptions, add: AddFinding): Promise<void> {
   const report = options.injectionReport;
   if (report === undefined) return;
@@ -896,6 +935,7 @@ export async function runDoctor(options: DoctorOptions): Promise<DoctorReport> {
   await checkCheckpoint(options, add);
   await checkCapture(options, add);
   await checkInjection(options, add);
+  await checkLocalIndex(options, add);
 
   const byCheck = new Map<string, DoctorFinding[]>();
   for (const finding of findings) {

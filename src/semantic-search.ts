@@ -7,6 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import type { SemanticProviderConfig } from "./config.js";
 
 export const SEMANTIC_TIMEOUT_MS = 30_000;
@@ -143,4 +144,14 @@ export function entrySemanticText(entry: {
   readonly body: string;
 }): string {
   return [entry.name, entry.description ?? "", entry.body].join("\n");
+}
+
+export function semanticProviderSignature(config: SemanticProviderConfig): string {
+  return createHash("sha256")
+    .update(JSON.stringify([config.command, config.args ?? []]))
+    .digest("hex");
+}
+
+export function semanticTextHash(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
 }

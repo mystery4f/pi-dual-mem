@@ -22,6 +22,7 @@ import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { defaultDescription, type EntryRecord } from "../entry-file.js";
 import type { EntryStore } from "../entry-store.js";
 import { formatDate } from "../format-date.js";
+import { openLocalIndex } from "../local-index.js";
 import { MEMORY_CATEGORIES, type MemoryCategory } from "../memory.js";
 import {
   effectiveProvenance,
@@ -43,6 +44,8 @@ import {
   entrySemanticText,
   SEMANTIC_MIN_SIMILARITY,
   type SemanticSearchProvider,
+  semanticProviderSignature,
+  semanticTextHash,
   validateSemanticVectors,
 } from "../semantic-search.js";
 import { MemoryCard } from "../ui/memory-card.js";
@@ -362,20 +365,48 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
       ) {
         const allPrepared = loaded.flatMap((item) => item.prepared);
         if (allPrepared.length > 0) {
+          let localIndex: ReturnType<typeof openLocalIndex>;
+          try {
+            localIndex = dataDir === "" ? undefined : openLocalIndex(dataDir);
+          } catch {
+            localIndex = undefined;
+          }
+          const providerSig = semanticProviderSignature(semanticProviderConfig);
+          const entryTexts = allPrepared.map((item) => entrySemanticText(item.entry));
+          const entryHashes = entryTexts.map(semanticTextHash);
+          const vectors = new Map<string, readonly number[]>(
+            localIndex?.readEmbeddings(providerSig, entryHashes) ?? [],
+          );
+          const missingIndexes = allPrepared
+            .map((_item, index) => index)
+            .filter((index) => !vectors.has(entryHashes[index] ?? ""));
           try {
             const createProvider = options.createSemanticProvider ?? createCommandSemanticProvider;
             const provider = createProvider(semanticProviderConfig);
-            const texts = [
-              params.query,
-              ...allPrepared.map((item) => entrySemanticText(item.entry)),
-            ];
-            const vectors = validateSemanticVectors(await provider.embed(texts), texts.length);
-            const queryVector = vectors[0];
+            const texts = [params.query, ...missingIndexes.map((index) => entryTexts[index] ?? "")];
+            const embedded = validateSemanticVectors(await provider.embed(texts), texts.length);
+            const queryVector = embedded[0];
             if (queryVector === undefined) {
               throw new Error("semantic provider returned no query vector");
             }
+            const fresh: Array<{ contentHash: string; vector: readonly number[] }> = [];
+            for (const [position, entryIndex] of missingIndexes.entries()) {
+              const vector = embedded[position + 1];
+              if (vector === undefined) continue;
+              const contentHash = entryHashes[entryIndex];
+              if (contentHash === undefined) continue;
+              vectors.set(contentHash, vector);
+              fresh.push({ contentHash, vector });
+            }
+            if (fresh.length > 0 && localIndex !== undefined) {
+              try {
+                localIndex.writeEmbeddings(providerSig, fresh);
+              } catch {
+                // Cache write failure does not break search.
+              }
+            }
             for (const [index, prepared] of allPrepared.entries()) {
-              const entryVector = vectors[index + 1];
+              const entryVector = vectors.get(entryHashes[index] ?? "");
               if (entryVector === undefined) continue;
               const similarity = cosineSimilarity(queryVector, entryVector);
               if (similarity >= SEMANTIC_MIN_SIMILARITY) {
@@ -384,6 +415,12 @@ export function createListMemoriesTool(options: ListMemoriesOptions): ToolDefini
             }
           } catch (error) {
             semanticWarning = `Semantic search unavailable: ${error instanceof Error ? error.message : String(error)}; falling back to lexical search.`;
+          } finally {
+            try {
+              localIndex?.close();
+            } catch {
+              // Ignore.
+            }
           }
         }
       }

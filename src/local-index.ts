@@ -17,7 +17,9 @@ import { createRequire } from "node:module";
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 
-const SCHEMA_VERSION = "1";
+import { errorText } from "./errors.js";
+
+const SCHEMA_VERSION = "2";
 
 export interface IndexedEntry {
   readonly id: string;
@@ -47,6 +49,7 @@ export interface IndexStatus {
   readonly available: boolean;
   readonly path?: string;
   readonly entries?: number;
+  readonly builtAt?: string;
   readonly reason?: string;
 }
 
@@ -57,6 +60,11 @@ export interface SearchIndex {
     limit: number,
   ): readonly SearchHit[];
   sync(entries: readonly IndexedEntry[]): SyncReport;
+  readEmbeddings(providerSig: string, hashes: readonly string[]): Map<string, readonly number[]>;
+  writeEmbeddings(
+    providerSig: string,
+    items: readonly { contentHash: string; vector: readonly number[] }[],
+  ): void;
   status(): IndexStatus;
   close(): void;
 }
@@ -124,7 +132,8 @@ function createSchema(db: import("node:sqlite").DatabaseSync): void {
     );
     CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(
       name, description, body,
-      content='entries', content_rowid='rowid'
+      content='entries', content_rowid='rowid',
+      tokenize='trigram'
     );
     CREATE TRIGGER IF NOT EXISTS entries_ai AFTER INSERT ON entries BEGIN
       INSERT INTO entries_fts(rowid, name, description, body)
@@ -140,11 +149,22 @@ function createSchema(db: import("node:sqlite").DatabaseSync): void {
       INSERT INTO entries_fts(rowid, name, description, body)
       VALUES (new.rowid, new.name, new.description, new.body);
     END;
+    CREATE TABLE IF NOT EXISTS embeddings(
+      content_hash TEXT NOT NULL,
+      provider_sig TEXT NOT NULL,
+      vector TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY(content_hash, provider_sig)
+    );
   `);
 }
 
 function escapeFtsTerm(term: string): string {
   return `"${term.replace(/"/g, '""')}"`;
+}
+
+function escapeLike(term: string): string {
+  return term.replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
 /** Open (and validate) the local index. Returns undefined when SQLite/FTS5 is unavailable. */
@@ -235,26 +255,53 @@ export function openLocalIndex(dataDir: string): SearchIndex | undefined {
   const database = db;
   return {
     search(query, filter, limit) {
+      const boundedLimit = Math.max(1, Math.floor(limit));
       const terms = query
         .toLowerCase()
         .split(/[\s,.;:!?()[\]{}"'`]+/u)
         .map((term) => term.trim())
         .filter((term) => term.length > 0);
       if (terms.length === 0) return [];
-      const match = terms.map(escapeFtsTerm).join(" OR ");
       const libraries = filter.libraries;
-      const params: (string | number)[] = [match];
-      let sql = `SELECT entries.id AS id, bm25(entries_fts) AS rank
-        FROM entries_fts JOIN entries ON entries.rowid = entries_fts.rowid
-        WHERE entries_fts MATCH ?`;
-      if (libraries !== undefined && libraries.length > 0) {
-        sql += ` AND entries.library IN (${libraries.map(() => "?").join(",")})`;
-        params.push(...libraries);
+      const longTerms = terms.filter((term) => Array.from(term).length >= 3);
+      const shortTerms = terms.filter((term) => Array.from(term).length < 3);
+      const hits = new Map<string, number>();
+      if (longTerms.length > 0) {
+        const match = longTerms.map(escapeFtsTerm).join(" OR ");
+        const params: (string | number)[] = [match];
+        let sql = `SELECT entries.id AS id, bm25(entries_fts) AS rank
+          FROM entries_fts JOIN entries ON entries.rowid = entries_fts.rowid
+          WHERE entries_fts MATCH ?`;
+        if (libraries !== undefined && libraries.length > 0) {
+          sql += ` AND entries.library IN (${libraries.map(() => "?").join(",")})`;
+          params.push(...libraries);
+        }
+        sql += " ORDER BY rank LIMIT ?";
+        params.push(boundedLimit);
+        const rows = database.prepare(sql).all(...params) as { id: string; rank: number }[];
+        for (const row of rows) hits.set(row.id, -row.rank);
       }
-      sql += " ORDER BY rank LIMIT ?";
-      params.push(Math.max(1, Math.floor(limit)));
-      const rows = database.prepare(sql).all(...params) as { id: string; rank: number }[];
-      return rows.map((row) => ({ id: row.id, score: -row.rank }));
+      if (shortTerms.length > 0) {
+        const params: (string | number)[] = [];
+        const clauses = shortTerms.map((term) => {
+          const pattern = `%${escapeLike(term)}%`;
+          params.push(pattern, pattern, pattern);
+          return "(lower(entries.name) LIKE ? ESCAPE '\\' OR lower(entries.description) LIKE ? ESCAPE '\\' OR lower(entries.body) LIKE ? ESCAPE '\\')";
+        });
+        let sql = `SELECT entries.id AS id FROM entries WHERE (${clauses.join(" OR ")})`;
+        if (libraries !== undefined && libraries.length > 0) {
+          sql += ` AND entries.library IN (${libraries.map(() => "?").join(",")})`;
+          params.push(...libraries);
+        }
+        sql += " LIMIT ?";
+        params.push(boundedLimit);
+        const rows = database.prepare(sql).all(...params) as { id: string }[];
+        for (const row of rows) if (!hits.has(row.id)) hits.set(row.id, 0);
+      }
+      return [...hits.entries()]
+        .sort((left, right) => right[1] - left[1])
+        .slice(0, boundedLimit)
+        .map(([id, score]) => ({ id, score }));
     },
     sync(entries) {
       let added = 0;
@@ -313,16 +360,145 @@ export function openLocalIndex(dataDir: string): SearchIndex | undefined {
         .run(String(Date.now()));
       return { added, updated, removed, unchanged };
     },
+    readEmbeddings(providerSig, hashes) {
+      const result = new Map<string, readonly number[]>();
+      if (hashes.length === 0) return result;
+      const statement = database.prepare(
+        "SELECT vector FROM embeddings WHERE provider_sig = ? AND content_hash = ?",
+      );
+      for (const hash of new Set(hashes)) {
+        const row = statement.get(providerSig, hash) as { vector?: string } | undefined;
+        if (row?.vector === undefined) continue;
+        try {
+          const parsed: unknown = JSON.parse(row.vector);
+          if (
+            !Array.isArray(parsed) ||
+            parsed.length === 0 ||
+            parsed.some((value) => typeof value !== "number" || !Number.isFinite(value))
+          ) {
+            continue;
+          }
+          result.set(hash, parsed as number[]);
+        } catch {
+          // A corrupt cached vector is ignored and re-embedded.
+        }
+      }
+      return result;
+    },
+    writeEmbeddings(providerSig, items) {
+      if (items.length === 0) return;
+      const statement = database.prepare(
+        "INSERT OR REPLACE INTO embeddings(content_hash, provider_sig, vector, updated_at) VALUES(?, ?, ?, ?)",
+      );
+      const now = Date.now();
+      for (const item of items) {
+        statement.run(item.contentHash, providerSig, JSON.stringify(item.vector), now);
+      }
+    },
     status() {
       const count = database.prepare("SELECT COUNT(*) AS count FROM entries").get() as {
         count: number;
       };
-      return { available: true, path, entries: Number(count.count) };
+      const built = database.prepare("SELECT value FROM meta WHERE key='built_at'").get() as
+        | { value?: string }
+        | undefined;
+      return {
+        available: true,
+        path,
+        entries: Number(count.count),
+        ...(built?.value === undefined ? {} : { builtAt: built.value }),
+      };
     },
     close() {
       database.close();
     },
   };
+}
+
+function ftsRuntimeError(
+  DatabaseSync: typeof import("node:sqlite").DatabaseSync,
+): string | undefined {
+  let db: import("node:sqlite").DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(":memory:");
+    db.exec("CREATE VIRTUAL TABLE probe USING fts5(x, tokenize='trigram')");
+    return undefined;
+  } catch (error) {
+    return errorText(error);
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore.
+    }
+  }
+}
+
+/** Read-only probe for doctor: availability, entry count, build time and fallback reason. */
+export function localIndexStatus(dataDir: string): IndexStatus {
+  const path = localIndexPath(dataDir);
+  const sourceRoot = (() => {
+    try {
+      return realpathSync(dataDir);
+    } catch {
+      return dataDir;
+    }
+  })();
+  let DatabaseSync: typeof import("node:sqlite").DatabaseSync;
+  try {
+    ({ DatabaseSync } = requireNodeSqlite());
+  } catch (error) {
+    return { available: false, path, reason: `node:sqlite unavailable: ${errorText(error)}` };
+  }
+  const runtimeError = ftsRuntimeError(DatabaseSync);
+  if (runtimeError !== undefined) {
+    return { available: false, path, reason: `SQLite FTS5 trigram unavailable: ${runtimeError}` };
+  }
+  if (!existsSync(path)) {
+    return { available: true, path, entries: 0, reason: "not built yet" };
+  }
+  let db: import("node:sqlite").DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path);
+    const version = db.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as
+      | { value?: string }
+      | undefined;
+    if (version?.value !== SCHEMA_VERSION) {
+      return {
+        available: false,
+        path,
+        reason: `index schema ${version?.value ?? "missing"} differs from ${SCHEMA_VERSION}; rebuilt on next search`,
+      };
+    }
+    const root = db.prepare("SELECT value FROM meta WHERE key='source_root'").get() as
+      | { value?: string }
+      | undefined;
+    if (root?.value !== sourceRoot) {
+      return {
+        available: false,
+        path,
+        reason: "index source root differs; rebuilt on next search",
+      };
+    }
+    const built = db.prepare("SELECT value FROM meta WHERE key='built_at'").get() as
+      | { value?: string }
+      | undefined;
+    const count = db.prepare("SELECT COUNT(*) AS count FROM entries").get() as { count: number };
+    return {
+      available: true,
+      path,
+      entries: Number(count.count),
+      ...(built?.value === undefined ? {} : { builtAt: built.value }),
+    };
+  } catch (error) {
+    return { available: false, path, reason: `index unreadable: ${errorText(error)}` };
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      // Ignore.
+    }
+  }
 }
 
 function requireNodeSqlite(): typeof import("node:sqlite") {
