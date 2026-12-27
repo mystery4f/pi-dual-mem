@@ -43,6 +43,8 @@ export interface UpsertToolDetails {
   readonly candidates?: string[];
   readonly pendingId?: string;
   readonly usage?: number;
+  /** Memory failure code (e.g. E_UNSAFE_CONTENT) when ok is false. */
+  readonly code?: string;
 }
 
 export interface UpsertToolOptions {
@@ -388,6 +390,7 @@ async function performUpsert(
       outcome.candidates,
       params.name,
       params.content,
+      outcome.code,
     );
   }
   return {
@@ -491,6 +494,7 @@ function failureResult(
   candidates: readonly string[] | undefined,
   name: string | undefined,
   content: string | undefined,
+  code?: string,
 ): UpsertResult {
   const body =
     candidates && candidates.length > 0
@@ -506,6 +510,7 @@ function failureResult(
       message,
       content,
       candidates: candidates ? [...candidates] : undefined,
+      ...(code === undefined ? {} : { code }),
     },
     isError: true,
   };

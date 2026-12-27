@@ -10,6 +10,7 @@
 
 import { join, relative, resolve } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { scanThreatFields } from "./content-safety.js";
 import { SELF_DOMAIN_HEADING } from "./domain-heading.js";
 import type { DomainLayout } from "./domain-store.js";
 import type { DomainStores } from "./domain-stores.js";
@@ -19,6 +20,7 @@ import {
   indexDetail,
   slugForName,
 } from "./entry-file.js";
+import { retiredReason } from "./entry-lifecycle.js";
 import { renderEntryIndexBlock } from "./entry-store.js";
 import {
   type DomainBlock,
@@ -32,6 +34,7 @@ import {
 import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 import { effectiveProvenance, type ProvenanceStore } from "./provenance.js";
 import type { InjectionBudgetState, SnapshotContent } from "./snapshot.js";
+import { type UsageEntry, UsageStore, usageKey } from "./usage.js";
 
 export interface PendingSections {
   readonly readable: boolean;
@@ -165,7 +168,11 @@ export function applyInjectionBudgetWithKept(
     })),
   });
   const notices = [
-    ...warnings.map((warning) => `> WARNING: memory store unavailable: ${warning}`),
+    ...warnings.map((warning) =>
+      isStoreWarning(warning)
+        ? `> WARNING: memory store unavailable: ${warning}`
+        : `> WARNING: ${warning}`,
+    ),
     ...(overLimitBy > 0
       ? [
           `> WARNING: memory injection exceeds the budget by ${overLimitBy} characters; profile, global and self entries are never dropped`,
@@ -217,6 +224,15 @@ function warningText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** Store-resolution warnings use a library prefix; other entries are notices. */
+function isStoreWarning(warning: string): boolean {
+  return (
+    warning === "memory stores could not be read" ||
+    /^(?:profile|global|self|domains): /.test(warning) ||
+    /^domain .+: /.test(warning)
+  );
+}
+
 function provenanceFiltered(
   entries: readonly EntryRecord[],
   provenance: ProvenanceStore | undefined,
@@ -235,14 +251,58 @@ function provenanceFiltered(
   );
 }
 
+function safetyFiltered(
+  entries: readonly EntryRecord[],
+  withheld: { count: number; rules: Set<string> },
+): EntryRecord[] {
+  return entries.filter((entry) => {
+    const findings = scanThreatFields([
+      { field: "name", text: entry.name },
+      { field: "description", text: entry.description },
+      { field: "body", text: entry.body },
+    ]);
+    if (findings.length === 0) return true;
+    withheld.count += 1;
+    for (const finding of findings) withheld.rules.add(finding.rule);
+    return false;
+  });
+}
+
 export async function collectSections(
   layout: DomainLayout,
   domainStores: DomainStores,
   ctx: ExtensionContext,
   provenance?: ProvenanceStore,
   modify?: (state: PendingSections) => void,
+  now: Date = new Date(),
 ): Promise<PendingSections> {
   const warnings: string[] = [];
+  let retiredCount = 0;
+  const dataDir = layout.dataDir;
+  let usageEntries: Readonly<Record<string, UsageEntry>> = {};
+  let usageAvailable = true;
+  try {
+    usageEntries = (await new UsageStore(dataDir).read()).entries;
+  } catch {
+    usageEntries = {};
+    usageAvailable = false;
+  }
+  // Provenance filter first: only entries that would actually be injected can be
+  // retired, so a non-injected old entry cannot inflate the retired count or pull
+  // a manual entry out through `supersedes`. When usage is unreadable, skip the
+  // stale rule (only expired/superseded still apply) to avoid mass false retirement.
+  const filterRetired = (entries: EntryRecord[], entriesDir: string | undefined): EntryRecord[] => {
+    if (entriesDir === undefined) return entries;
+    const candidates = provenanceFiltered(entries, provenance, provenanceState, entriesDir);
+    return candidates.filter((entry) => {
+      const key = usageKey(dataDir, entriesDir, entry.name);
+      const reason = retiredReason(candidates, entry, usageEntries[key], now);
+      if (reason === undefined) return true;
+      if (reason === "stale" && !usageAvailable) return true;
+      retiredCount += 1;
+      return false;
+    });
+  };
   const provenanceState = provenance === undefined ? undefined : await provenance.read();
   let global: EntryRecord[] = [];
   let profile: EntryRecord[] = [];
@@ -254,8 +314,9 @@ export async function collectSections(
     } else {
       profilePath = resolved.value.store.dir;
       try {
+        const entries = (await resolved.value.store.read()).entries;
         profile = provenanceFiltered(
-          (await resolved.value.store.read()).entries,
+          filterRetired(entries, profilePath),
           provenance,
           provenanceState,
           profilePath,
@@ -275,8 +336,9 @@ export async function collectSections(
     } else {
       globalPath = resolved.value.store.dir;
       try {
+        const entries = (await resolved.value.store.read()).entries;
         global = provenanceFiltered(
-          (await resolved.value.store.read()).entries,
+          filterRetired(entries, globalPath),
           provenance,
           provenanceState,
           globalPath,
@@ -295,9 +357,10 @@ export async function collectSections(
     const resolved = await layout.resolve(ctx.cwd);
     selfPath = resolved.self.dir;
     try {
+      const entries = (await resolved.self.read()).entries;
       self.push(
         ...provenanceFiltered(
-          (await resolved.self.read()).entries,
+          filterRetired(entries, resolved.self.dir),
           provenance,
           provenanceState,
           resolved.self.dir,
@@ -308,12 +371,13 @@ export async function collectSections(
     }
     for (const item of resolved.shared) {
       try {
+        const entries = (await item.store.read()).entries;
         shared.push({
           name: item.name,
           description: layout.definedDomain(item.name)?.description,
           path: item.store.dir,
           entries: provenanceFiltered(
-            (await item.store.read()).entries,
+            filterRetired(entries, item.store.dir),
             provenance,
             provenanceState,
             item.store.dir,
@@ -326,8 +390,28 @@ export async function collectSections(
   } catch (error) {
     warnings.push(`domains: ${warningText(error)}`);
   }
+  const safetyWithheld = { count: 0, rules: new Set<string>() };
+  profile = safetyFiltered(profile, safetyWithheld);
+  global = safetyFiltered(global, safetyWithheld);
+  self.splice(0, self.length, ...safetyFiltered(self, safetyWithheld));
+  for (const domain of shared) {
+    domain.entries.splice(
+      0,
+      domain.entries.length,
+      ...safetyFiltered(domain.entries, safetyWithheld),
+    );
+  }
+  const readable = warnings.length === 0;
+  if (retiredCount > 0)
+    warnings.push(
+      `${retiredCount} ${retiredCount === 1 ? "entry" : "entries"} retired from injection`,
+    );
+  if (safetyWithheld.count > 0) {
+    const rules = [...safetyWithheld.rules].sort().join(", ");
+    warnings.push(`${safetyWithheld.count} entry(ies) withheld by safety scan: ${rules}`);
+  }
   const state: PendingSections = {
-    readable: warnings.length === 0,
+    readable,
     warnings,
     profile,
     ...(profilePath === undefined ? {} : { profilePath }),

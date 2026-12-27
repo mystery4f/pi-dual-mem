@@ -160,6 +160,7 @@ export async function showStatus(
     let reads = 0;
     let lists = 0;
     let neverRead = 0;
+    let latestLastUsed: string | undefined;
     for (const key of keys) {
       const counters = usageEntries[key];
       const entryInjections = counters?.injections ?? 0;
@@ -169,10 +170,18 @@ export async function showStatus(
       reads += entryReads;
       lists += entryLists;
       if (entryReads === 0 && entryLists === 0) neverRead += 1;
+      const lastUsedAt = counters?.lastUsedAt;
+      if (
+        lastUsedAt !== undefined &&
+        (latestLastUsed === undefined || lastUsedAt > latestLastUsed)
+      ) {
+        latestLastUsed = lastUsedAt;
+      }
     }
     lines.push(
       `  counters: injections ${injections} · reads ${reads} · lists ${lists} · never read ${neverRead}`,
     );
+    lines.push(`  last used: ${latestLastUsed ?? "never"}`);
     const indexText = renderEntryIndexBlock(report.entries, descriptionLimit);
     const capacity = indexCapacity(report.indexUsage, indexLimit);
     const overBy = Math.max(0, report.indexUsage - indexLimit);

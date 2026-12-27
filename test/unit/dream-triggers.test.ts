@@ -88,6 +88,7 @@ function triggerFixture(root: string, options: TriggerFixtureOptions = {}) {
   const activityStore = new DreamProjectActivityStore(dataDir);
   const rerunStore = new DreamRerunRequestStore(dataDir);
   const starts: DreamLockedInput[] = [];
+  const background: Promise<unknown>[] = [];
   const runtime = {
     isRunning: () => false,
     startLocked: (ctx: ExtensionContext, input: DreamLockedInput) => {
@@ -130,7 +131,7 @@ function triggerFixture(root: string, options: TriggerFixtureOptions = {}) {
     readNightlyStats: async () => ({ fingerprint: "fp", entryCount: 0, inputChars: 0 }),
     readSessionEndActivity: async () => ({ activityKey: "baseline", captureCount: 0 }),
     trackBackground: (promise) => {
-      void promise;
+      background.push(promise);
     },
     ...(options.now === undefined ? {} : { now: options.now }),
     coordinatorRetryMs: options.coordinatorRetryMs ?? 10,
@@ -149,6 +150,12 @@ function triggerFixture(root: string, options: TriggerFixtureOptions = {}) {
     sessionEndStore,
     activityStore,
     rerunStore,
+    awaitBackground: async () => {
+      while (background.length > 0) {
+        const pending = background.splice(0);
+        await Promise.allSettled(pending);
+      }
+    },
   };
 }
 
@@ -331,9 +338,12 @@ describe("trigger lifecycle regressions", () => {
     const root = await makeRoot();
     const fixture = triggerFixture(root);
     const ctx = triggerCtx(root);
+    // Drain the coordinator's first dispatch before queueing, so startManualDream's
+    // claim is the one that merges these fields (no scheduled-poll race).
     const coordinator = await fixture.triggers.ensureCoordinator(ctx, "project");
     expect(await coordinator.start()).toBe(true);
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await fixture.awaitBackground();
+    expect(coordinator.isLeader()).toBe(true);
     await fixture.manualRequestStore.merge({
       projectKey: "project",
       sessionId: "queued-session",
@@ -345,6 +355,7 @@ describe("trigger lifecycle regressions", () => {
       previousError: "new error",
       request: "new request",
     });
+    await fixture.awaitBackground();
     expect(fixture.starts).toHaveLength(1);
     expect(fixture.starts[0]).toMatchObject({
       previousError: "new error",

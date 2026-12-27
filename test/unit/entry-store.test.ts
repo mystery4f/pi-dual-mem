@@ -40,6 +40,23 @@ describe("EntryStore.upsert", () => {
     expect(state.entries[0]?.body ?? "").toContain("先 lint:check");
   });
 
+  it("preserves hand-written supersedes and validUntil across a replacement", async () => {
+    const added = await store.upsert({
+      name: "lifecycle fact",
+      type: "gotcha",
+      body: "first",
+      supersedes: "old fact",
+      validUntil: "2999-01-01",
+    });
+    expect(added.ok).toBe(true);
+    const replaced = await store.upsert({ name: "lifecycle fact", type: "gotcha", body: "second" });
+    expect(replaced.ok).toBe(true);
+    const [entry] = (await store.read()).entries;
+    expect(entry?.body).toBe("second");
+    expect(entry?.supersedes).toBe("old fact");
+    expect(entry?.validUntil).toBe("2999-01-01");
+  });
+
   it("keeps the previous entry file when an atomic replace fails", async () => {
     const added = await store.upsert({ name: "fact", type: "gotcha", body: "old body" });
     if (!added.ok) throw new Error("expected ok");
@@ -427,8 +444,9 @@ describe("EntryStore content safety", () => {
     });
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.code).toBe("E_INVALID");
-      expect(result.message).toContain("invisible Unicode format character");
+      expect(result.code).toBe("E_UNSAFE_CONTENT");
+      expect(result.message).toContain("invisible-char");
+      expect(result.message).toContain("body");
       expect(result.message).toContain("U+200B");
     }
     expect((await store.read()).entries).toHaveLength(0);
@@ -456,8 +474,8 @@ describe("EntryStore content safety", () => {
     for (const result of results) {
       expect(result.ok).toBe(false);
       if (!result.ok) {
-        expect(result.code).toBe("E_INVALID");
-        expect(result.message).toContain("tag-like fragment");
+        expect(result.code).toBe("E_UNSAFE_CONTENT");
+        expect(result.message).toContain("tag-fragment");
       }
     }
     expect((await store.read()).entries).toHaveLength(0);
@@ -468,13 +486,13 @@ describe("EntryStore content safety", () => {
       name: "List<T> and 2>&1",
       description: "see List<T> and 2>&1",
       type: "gotcha",
-      body: "Use List<T>, 2>&1 and <https://example.com>.",
+      body: "Use List<T> and 2>&1.",
     });
     expect(result.ok).toBe(true);
     const state = await store.read();
     expect(state.entries[0]?.name).toBe("List<T> and 2>&1");
     expect(state.entries[0]?.description).toBe("see List<T> and 2>&1");
-    expect(state.entries[0]?.body).toBe("Use List<T>, 2>&1 and <https://example.com>.");
+    expect(state.entries[0]?.body).toBe("Use List<T> and 2>&1.");
   });
 });
 

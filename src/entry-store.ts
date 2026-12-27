@@ -8,10 +8,10 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
-import { findUnsafeContent } from "./content-safety.js";
+import { scanThreatFields } from "./content-safety.js";
 import {
   DEFAULT_DESCRIPTION_LIMIT,
   ENTRY_NAME_LIMIT,
@@ -36,6 +36,7 @@ import {
   scanConflictCopies,
 } from "./store/sync-conflict.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
+import { moveEntryToTrash } from "./trash.js";
 
 export interface EntryStoreOptions {
   /** Absolute path of the `entries/` directory. */
@@ -74,6 +75,9 @@ export interface EntryUpsertInput {
   /** Move/import handoff; a normal write stamps both fields itself. */
   readonly createdAt?: string;
   readonly modifiedAt?: string;
+  /** Optional lifecycle fields; a normal write preserves the existing values when omitted. */
+  readonly supersedes?: string;
+  readonly validUntil?: string;
 }
 
 export interface EntryUpsertOutcome {
@@ -155,12 +159,35 @@ export function validateEntryUpsertInput(
   input: EntryUpsertInput,
   limits: EntryWriteLimits,
 ): MemoryResult<void> {
-  return validateNormalizedEntryUpsert(normalizeEntryFields(input), input.type, limits);
+  const normalized = normalizeEntryFields(input);
+  const valid = validateNormalizedEntryUpsert(normalized, input.type, limits);
+  if (!valid.ok) return valid;
+  const [threat] = scanThreatFields([
+    { field: "name", text: normalized.name },
+    { field: "description", text: normalized.description },
+    { field: "body", text: normalized.body },
+  ]);
+  if (threat !== undefined) {
+    return failure(
+      "E_UNSAFE_CONTENT",
+      `Unsafe content [E_UNSAFE_CONTENT]: the entry ${threat.field} matches the safety rule "${threat.rule}" (${threat.excerpt}); remove or rewrite it and retry.`,
+    );
+  }
+  return { ok: true, value: undefined };
 }
-/** Content hash of an entry: name, type, description and body, never timestamps. */
+/** Content hash of an entry: name, type, description, lifecycle fields and body, never timestamps. */
 function entryContentHash(entry: EntryRecord): string {
   return createHash("sha256")
-    .update([entry.name, entry.type, entry.description ?? "", entry.body].join("\u0000"))
+    .update(
+      [
+        entry.name,
+        entry.type,
+        entry.description ?? "",
+        entry.supersedes ?? "",
+        entry.validUntil ?? "",
+        entry.body,
+      ].join("\u0000"),
+    )
     .digest("hex");
 }
 
@@ -300,7 +327,7 @@ export class EntryStore {
     const target = matches[0];
     if (target === undefined) return failure("E_INVALID", "No entry matches the query.");
     try {
-      await rm(target.file, { force: true });
+      await moveEntryToTrash(this.dir, target.file);
     } catch (error) {
       throw new MemoryUnavailableError(target.file, error);
     }
@@ -415,7 +442,7 @@ export class EntryStore {
     const target = matches[0];
     if (!target) return failure("E_INVALID", "No entry matches the query.");
     try {
-      await rm(target.file, { force: true });
+      await moveEntryToTrash(this.dir, target.file);
     } catch (error) {
       throw new MemoryUnavailableError(target.file, error);
     }
@@ -657,6 +684,18 @@ export function planEntryUpsert<T extends EntryRecord>(
   const normalized = normalizeEntryFields(input);
   const valid = validateNormalizedEntryUpsert(normalized, input.type, limits);
   if (!valid.ok) return valid;
+  const threats = scanThreatFields([
+    { field: "name", text: normalized.name },
+    { field: "description", text: normalized.description },
+    { field: "body", text: normalized.body },
+  ]);
+  const firstThreat = threats[0];
+  if (firstThreat !== undefined) {
+    return failure(
+      "E_UNSAFE_CONTENT",
+      `Unsafe content [E_UNSAFE_CONTENT]: the entry ${firstThreat.field} matches the safety rule "${firstThreat.rule}" (${firstThreat.excerpt}); remove or rewrite it and retry.`,
+    );
+  }
   const { name, description, body } = normalized;
   const existing = findEntryByName(entries, name);
   const record: EntryRecord = {
@@ -665,6 +704,12 @@ export function planEntryUpsert<T extends EntryRecord>(
     type: input.type,
     createdAt: input.createdAt ?? existing?.createdAt ?? now,
     modifiedAt: input.modifiedAt ?? now,
+    ...((input.supersedes ?? existing?.supersedes) === undefined
+      ? {}
+      : { supersedes: (input.supersedes ?? existing?.supersedes) as string }),
+    ...((input.validUntil ?? existing?.validUntil) === undefined
+      ? {}
+      : { validUntil: (input.validUntil ?? existing?.validUntil) as string }),
     body,
   };
   const indexUsage = renderEntryIndexBlock(
@@ -675,7 +720,9 @@ export function planEntryUpsert<T extends EntryRecord>(
     existing !== undefined &&
     existing.type === record.type &&
     existing.body === record.body &&
-    existing.description === record.description;
+    existing.description === record.description &&
+    existing.supersedes === record.supersedes &&
+    existing.validUntil === record.validUntil;
   if (unchanged && existing !== undefined) {
     return {
       ok: true,
@@ -741,16 +788,6 @@ function validateNormalizedEntryUpsert(
       "E_INVALID",
       `The description is ${description.length} characters; the limit is ${limits.descriptionLimit}.`,
     );
-  }
-  const unsafeFields: readonly (readonly [string, string | undefined])[] = [
-    ["name", name],
-    ["description", description],
-    ["body", body],
-  ];
-  for (const [field, text] of unsafeFields) {
-    if (text === undefined) continue;
-    const unsafe = findUnsafeContent(field, text);
-    if (unsafe !== undefined) return failure("E_INVALID", unsafe);
   }
   if (!isMemoryCategory(type)) {
     return failure("E_INVALID", `Unknown entry type "${type}".`);

@@ -161,7 +161,7 @@ export async function deleteEntry(
     await options.provenance?.remove({ dir: store.dir, name: deleted.name });
     const logNote = await appendDeleteChange(options, store, location, deleted);
     await options.usage?.deleteEntry(store.dir, deleted.name);
-    const message = `Deleted from ${describeLocation(location)}: ${deleted.name}. Index usage ${formatIndexCapacity(result.value.indexUsage, store.indexLimit)}. This change takes effect in a new session or after compaction.${logNote}`;
+    const message = `Deleted from ${describeLocation(location)}: ${deleted.name} (moved to trash). Index usage ${formatIndexCapacity(result.value.indexUsage, store.indexLimit)}. This change takes effect in a new session or after compaction.${logNote}`;
     await notifyChanged(options.onChanged);
     return {
       ok: true,

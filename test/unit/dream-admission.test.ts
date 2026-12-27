@@ -449,7 +449,7 @@ describe("dream proposal admission", () => {
       skipped: 1,
     });
     expect(outcome.warnings).toEqual([
-      "candidate 1 skipped: The entry name contains a tag-like fragment (<dataDir>); remove or escape its angle brackets, or move code examples to repository docs.",
+      "candidate 1 skipped: Unsafe content [tag-fragment] in name (<dataDir>)",
     ]);
     expect(outcome.notes[0]).toBe(outcome.warnings[0]);
     expect(outcome.notes[1]).toBe(
@@ -469,9 +469,9 @@ describe("dream proposal admission", () => {
     const outcome = await admitDreamProposals(h.input);
     expect(outcome.skipped).toBe(2);
     expect(outcome.warnings[0]).toContain(
-      "The entry description contains an invisible Unicode format character (U+200B)",
+      "Unsafe content [invisible-char] in description (U+200B)",
     );
-    expect(outcome.warnings[1]).toContain("The entry content contains a tag-like fragment (<tag>)");
+    expect(outcome.warnings[1]).toContain("Unsafe content [tag-fragment] in content (<tag>)");
   });
 
   it("quarantine wins over unsafe content and unsafe content wins over pending duplicates", async () => {

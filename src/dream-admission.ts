@@ -7,7 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { findUnsafeContent } from "./content-safety.js";
+import { scanThreatFields } from "./content-safety.js";
 import type { MemoryLocation } from "./domain-stores.js";
 import type { DreamProposal } from "./dream-validation.js";
 import { normalizeEntryNameKey } from "./entry-name.js";
@@ -258,10 +258,15 @@ export async function admitDreamProposals(
       continue;
     }
     if (proposal.action === "upsert") {
+      const [threat] = scanThreatFields([
+        { field: "name", text: proposal.name },
+        { field: "description", text: proposal.description },
+        { field: "content", text: proposal.content },
+      ]);
       const unsafe =
-        findUnsafeContent("name", proposal.name) ??
-        findUnsafeContent("description", proposal.description) ??
-        findUnsafeContent("content", proposal.content);
+        threat === undefined
+          ? undefined
+          : `Unsafe content [${threat.rule}] in ${threat.field} (${threat.excerpt})`;
       if (unsafe !== undefined) {
         skipped += 1;
         const message = `${label} skipped: ${unsafe}`;

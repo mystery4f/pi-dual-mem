@@ -39,6 +39,7 @@ import type { MemoryCommandOptions } from "./memory-options.js";
 import { showPendingPanel } from "./memory-pending.js";
 import { handleQuarantine } from "./memory-quarantine.js";
 import { audit, refreshSnapshot, resetUsageCounters, showStatus } from "./memory-status.js";
+import { handleTrash } from "./memory-trash.js";
 
 export type { MemoryCommandOptions } from "./memory-options.js";
 
@@ -164,6 +165,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       }
       if (action === "quarantine") {
         await handleQuarantine(ctx, options, parts.slice(1));
+        return;
+      }
+      if (action === "trash") {
+        await handleTrash(ctx, options, parts.slice(1));
         return;
       }
       ctx.ui.notify(COMMAND_USAGE, "info");

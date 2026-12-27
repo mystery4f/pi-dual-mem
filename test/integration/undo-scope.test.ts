@@ -54,12 +54,13 @@ async function runCommand(
   return ctx.testUi.notifications.at(-1)?.message ?? "";
 }
 
-/** Every entry body under `dir`, recursively; missing directories read as empty. */
+/** Every active entry body under `dir`, recursively; trash directories and missing directories read as empty. */
 async function entryBodies(dir: string): Promise<string[]> {
   const bodies: string[] = [];
   for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
+      if (entry.name === "trash") continue;
       bodies.push(...(await entryBodies(full)));
       continue;
     }
