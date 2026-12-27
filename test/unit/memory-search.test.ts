@@ -358,4 +358,15 @@ describe("memory search", () => {
     expect(empty.ok).toBe(false);
     expect(empty.hits).toHaveLength(0);
   });
+  it("finds Chinese entries by a two-character word", async () => {
+    const { dataDir, config } = await setup();
+    await seedEntry(dataDir, "global", {
+      name: "同步冲突处理",
+      slug: "sync-conflict",
+      description: "解决同步冲突时不要自动覆盖",
+      body: "合并前先看冲突内容",
+    });
+    const result = await search(config, "同步");
+    expect(result.hits.map((hit) => hit.name)).toContain("同步冲突处理");
+  });
 });

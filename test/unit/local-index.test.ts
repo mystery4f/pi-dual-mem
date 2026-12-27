@@ -14,6 +14,7 @@ import {
   type IndexedEntry,
   listLocalIndexFiles,
   localIndexPath,
+  localIndexStatus,
   openLocalIndex,
   type SearchIndex,
 } from "../../src/local-index.js";
@@ -68,6 +69,7 @@ describe("local index", () => {
     expect(report.added).toBe(2);
     const hits = index.search("alpha", {}, 10);
     expect(hits.map((hit) => hit.id)).toContain("alpha");
+    expect(index.status().builtAt).toBeDefined();
     index.close();
     expect(existsSync(path)).toBe(true);
     expect(listLocalIndexFiles().length).toBeGreaterThan(0);
@@ -115,5 +117,53 @@ describe("local index", () => {
     second.sync([entry("alpha")]);
     expect(second.search("alpha", {}, 5).length).toBe(1);
     second.close();
+  });
+
+  it("searches Chinese terms shorter than three characters", async () => {
+    const dataDir = await setup();
+    const index = open(dataDir);
+    index.sync([
+      entry("chinese", {
+        name: "同步策略",
+        description: "解决同步冲突时不要自动覆盖",
+        body: "中文内容",
+      }),
+    ]);
+    expect(index.search("同步", {}, 5).map((hit) => hit.id)).toContain("chinese");
+    expect(index.search("同步冲", {}, 5).map((hit) => hit.id)).toContain("chinese");
+    expect(index.search("不存在", {}, 5)).toHaveLength(0);
+    index.close();
+  });
+
+  it("caches embeddings per provider signature and content hash", async () => {
+    const dataDir = await setup();
+    const index = open(dataDir);
+    index.writeEmbeddings("provider-a", [{ contentHash: "h1", vector: [0.5, 0.25] }]);
+    const cached = index.readEmbeddings("provider-a", ["h1", "missing"]);
+    expect(cached.get("h1")).toEqual([0.5, 0.25]);
+    expect(cached.has("missing")).toBe(false);
+    expect(index.readEmbeddings("provider-b", ["h1"]).size).toBe(0);
+    index.close();
+    const reopened = open(dataDir);
+    expect(reopened.readEmbeddings("provider-a", ["h1"]).get("h1")).toEqual([0.5, 0.25]);
+    reopened.close();
+  });
+
+  it("reports status without creating an index", async () => {
+    const dataDir = await setup();
+    const before = localIndexStatus(dataDir);
+    expect(before.available).toBe(true);
+    expect(before.reason).toBe("not built yet");
+    expect(existsSync(localIndexPath(dataDir))).toBe(false);
+    const index = open(dataDir);
+    index.sync([entry("alpha")]);
+    const status = index.status();
+    expect(status.entries).toBe(1);
+    expect(status.builtAt).toBeDefined();
+    index.close();
+    const after = localIndexStatus(dataDir);
+    expect(after.available).toBe(true);
+    expect(after.entries).toBe(1);
+    expect(after.builtAt).toBe(status.builtAt);
   });
 });
