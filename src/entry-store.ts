@@ -8,7 +8,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { DEFAULT_INDEX_CHAR_LIMIT } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
@@ -36,6 +36,7 @@ import {
   scanConflictCopies,
 } from "./store/sync-conflict.js";
 import { failure, type MemoryResult, MemoryUnavailableError, withLock } from "./store.js";
+import { moveEntryToTrash } from "./trash.js";
 
 export interface EntryStoreOptions {
   /** Absolute path of the `entries/` directory. */
@@ -157,10 +158,19 @@ export function validateEntryUpsertInput(
 ): MemoryResult<void> {
   return validateNormalizedEntryUpsert(normalizeEntryFields(input), input.type, limits);
 }
-/** Content hash of an entry: name, type, description and body, never timestamps. */
+/** Content hash of an entry: name, type, description, lifecycle fields and body, never timestamps. */
 function entryContentHash(entry: EntryRecord): string {
   return createHash("sha256")
-    .update([entry.name, entry.type, entry.description ?? "", entry.body].join("\u0000"))
+    .update(
+      [
+        entry.name,
+        entry.type,
+        entry.description ?? "",
+        entry.supersedes ?? "",
+        entry.validUntil ?? "",
+        entry.body,
+      ].join("\u0000"),
+    )
     .digest("hex");
 }
 
@@ -300,7 +310,7 @@ export class EntryStore {
     const target = matches[0];
     if (target === undefined) return failure("E_INVALID", "No entry matches the query.");
     try {
-      await rm(target.file, { force: true });
+      await moveEntryToTrash(this.dir, target.file);
     } catch (error) {
       throw new MemoryUnavailableError(target.file, error);
     }
@@ -415,7 +425,7 @@ export class EntryStore {
     const target = matches[0];
     if (!target) return failure("E_INVALID", "No entry matches the query.");
     try {
-      await rm(target.file, { force: true });
+      await moveEntryToTrash(this.dir, target.file);
     } catch (error) {
       throw new MemoryUnavailableError(target.file, error);
     }

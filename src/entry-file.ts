@@ -27,6 +27,10 @@ export const SLUG_BYTE_LIMIT = 80;
 export interface EntryFrontmatter {
   readonly name: string;
   readonly description?: string;
+  /** Name of the same-library entry this entry replaces. */
+  readonly supersedes?: string;
+  /** UTC date (`YYYY-MM-DD`) after which this entry retires from injection. */
+  readonly validUntil?: string;
   readonly type: MemoryCategory;
   readonly createdAt?: string;
   readonly modifiedAt?: string;
@@ -42,7 +46,30 @@ export interface InvalidEntryFile {
   readonly reason: string;
 }
 
-const KNOWN_KEYS = ["name", "description", "type", "created", "modified"] as const;
+const KNOWN_KEYS = [
+  "name",
+  "description",
+  "supersedes",
+  "validUntil",
+  "type",
+  "created",
+  "modified",
+] as const;
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** True only for a real calendar date in strict `YYYY-MM-DD` form. */
+function isValidUtcDate(value: string): boolean {
+  const match = ISO_DATE.exec(value);
+  if (match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
 
 /**
  * Parse one entry file's text. Never throws: a hand-edited file that does not
@@ -91,6 +118,16 @@ export function parseEntryFile(
     };
   }
 
+  const validUntil = fields.get("validUntil");
+  if (validUntil !== undefined && !isValidUtcDate(validUntil)) {
+    return {
+      invalid: {
+        file,
+        reason: `invalid validUntil "${validUntil}" (expected a YYYY-MM-DD UTC date)`,
+      },
+    };
+  }
+
   const body = lines
     .slice(close + 1)
     .join("\n")
@@ -98,10 +135,13 @@ export function parseEntryFile(
     .replace(/\n+$/, "");
   const createdAt = fields.get("created") || undefined;
   const modifiedAt = fields.get("modified") || undefined;
+  const supersedes = fields.get("supersedes") || undefined;
   return {
     entry: {
       name,
       description: fields.get("description") || undefined,
+      ...(supersedes === undefined ? {} : { supersedes }),
+      ...(validUntil === undefined ? {} : { validUntil }),
       type,
       createdAt,
       modifiedAt,
@@ -115,6 +155,10 @@ export function serializeEntryFile(entry: EntryRecord): string {
   const lines = ["---", `name: ${foldToSingleLine(entry.name)}`];
   if (entry.description !== undefined)
     lines.push(`description: ${foldToSingleLine(entry.description)}`);
+  if (entry.supersedes !== undefined)
+    lines.push(`supersedes: ${foldToSingleLine(entry.supersedes)}`);
+  if (entry.validUntil !== undefined)
+    lines.push(`validUntil: ${foldToSingleLine(entry.validUntil)}`);
   lines.push(`type: ${entry.type}`);
   lines.push(`created: ${entry.createdAt ?? new Date().toISOString()}`);
   lines.push(`modified: ${entry.modifiedAt ?? new Date().toISOString()}`);

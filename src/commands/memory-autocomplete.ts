@@ -39,6 +39,20 @@ export function completeMemoryArgs(
         description: "Also clear archived capture records",
       },
     ]);
+  if (head[0] === "trash" && head.length === 1)
+    return pick([
+      { value: "list", label: "list", description: "List trashed entries across libraries" },
+      {
+        value: "restore",
+        label: "restore",
+        description: "Restore one trashed entry by name or trash file",
+      },
+      {
+        value: "purge",
+        label: "purge",
+        description: "Permanently delete every trashed entry after confirmation",
+      },
+    ]);
   return null;
 }
 
@@ -143,6 +157,11 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     value: "quarantine",
     label: "quarantine",
     description: "Review quarantined candidates: list | show <id> | delete <id>",
+  },
+  {
+    value: "trash",
+    label: "trash",
+    description: "Inspect deleted entries: list | restore <name> | purge",
   },
   {
     value: "feedback",
