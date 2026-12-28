@@ -212,6 +212,8 @@ describe("global memory injection", () => {
     expect(guidance.length).toBeLessThanOrEqual(2000);
     expect(guidance).not.toContain("replaces");
     expect(guidance).toContain("using the same name and library");
+    expect(guidance).toContain("update stale or wrong entries");
+    expect(guidance).toContain("report every memory update to the user");
     expect(guidance).toContain('add its name to the "domains" array');
     expect(guidance).toContain("declared but inactive domain is rejected");
     expect(guidance).toContain("memory-detail or notes layer");
