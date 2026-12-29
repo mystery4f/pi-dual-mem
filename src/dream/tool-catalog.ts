@@ -44,7 +44,7 @@ const INVESTIGATION_TOOLS = [
     key: "listDomains",
     name: "dream_list_domains",
     description:
-      "List defined shared domains: description, active/default/built-in/detected state, entry count, index usage.",
+      "List shared domains: description, active/default/built-in/detected state, entries, index usage.",
     parameters: Type.Object({}, STRICT),
     invoke: (toolbox, run) => toolbox.investigation.listDomains(run),
   },
@@ -52,7 +52,7 @@ const INVESTIGATION_TOOLS = [
     key: "projectContext",
     name: "dream_project_context",
     description:
-      "Show project key/root, active/defined domains, character limits, scan-window boundary, deterministic findings, capture totals, last checkpoint and last outcome.",
+      "Show project key/root, active/defined domains, limits, scan window, findings, capture totals, checkpoint and last outcome.",
     parameters: Type.Object({}, STRICT),
     invoke: (toolbox, run) => toolbox.investigation.projectContext(run),
   },
@@ -60,7 +60,7 @@ const INVESTIGATION_TOOLS = [
     key: "searchMemories",
     name: "dream_search_memories",
     description:
-      "Search memory libraries by scope, domain, category, provenance, usage, since/before modified time and query, paginated. Returns metadata lines, not bodies.",
+      "Search memory libraries by scope, domain, category, provenance, usage, since/before and query; paginated metadata lines, not bodies.",
     parameters: Type.Object(
       {
         scope: Type.Optional(SEARCH_SCOPE),
@@ -82,7 +82,7 @@ const INVESTIGATION_TOOLS = [
     key: "readMemory",
     name: "dream_read_memory",
     description:
-      "Read one memory entry by exact name and location (profile, global, self or active shared domain): body and metadata.",
+      "Read one memory entry by name and location (profile, global, self, active shared domain): body and metadata.",
     parameters: Type.Object(
       {
         location: Type.String(),
@@ -96,7 +96,7 @@ const INVESTIGATION_TOOLS = [
     key: "searchCaptures",
     name: "dream_search_captures",
     description:
-      "Search T0 captures by query, kind, sessionId, toolName, path, since/before and status, paginated. scope=window (default, frozen scan window) or history (all captures). Short previews only.",
+      "Search T0 captures by query, kind, sessionId, toolName, path, since/before and status; paginated. scope=window (default, frozen scan window) or history. Short previews only.",
     parameters: Type.Object(
       {
         scope: Type.Optional(CAPTURE_SCOPE),
@@ -131,7 +131,7 @@ const INVESTIGATION_TOOLS = [
     key: "listCandidates",
     name: "dream_list_candidates",
     description:
-      "List provisional candidates, persisted bundles, recent user rejections and policy refusals (signature, target, code, note) and quarantine records; status filter, pagination.",
+      "List provisional candidates, persisted bundles, user rejections, policy refusals (signature, target, code, note) and quarantine; status filter, pagination.",
     parameters: Type.Object(
       {
         status: Type.Optional(CANDIDATE_STATUS),
@@ -146,7 +146,7 @@ const INVESTIGATION_TOOLS = [
     key: "findDuplicates",
     name: "dream_find_duplicates",
     description:
-      "Find deterministic duplicate/near-duplicate memory clusters by normalized name and CJK-bigram overlap (Jaccard or containment, threshold 0.5).",
+      "Find duplicate/near-duplicate memory clusters by normalized name and CJK-bigram overlap (Jaccard or containment, threshold 0.5).",
     parameters: Type.Object(
       {
         scope: Type.Optional(SEARCH_SCOPE),
@@ -162,7 +162,7 @@ const INVESTIGATION_TOOLS = [
     key: "memoryStats",
     name: "dream_memory_stats",
     description:
-      "Report per-library entry counts, index usage, injection/read/list totals, never-used and stale entries, domain coverage.",
+      "Report per-library entries, index usage, injection/read/list totals, never-used/stale entries, domain coverage.",
     parameters: Type.Object({}, STRICT),
     invoke: (toolbox, run) => toolbox.investigation.memoryStats(run),
   },
@@ -170,7 +170,7 @@ const INVESTIGATION_TOOLS = [
     key: "searchDocs",
     name: "dream_search_docs",
     description:
-      "Search project README*.md, AGENTS.md, docs/**/*.md (incl. ADRs) and user instruction files by keyword; paginated line hits. Not the LLM wiki vault.",
+      "Search project README*.md, AGENTS.md, docs/**/*.md (incl. ADRs) and user instruction files; paginated line hits. Not the LLM wiki vault.",
     parameters: Type.Object(
       {
         query: Type.String(),
@@ -185,7 +185,7 @@ const INVESTIGATION_TOOLS = [
     key: "readDoc",
     name: "dream_read_doc",
     description:
-      "Read a project README*.md, AGENTS.md or docs/**/*.md file, or a user instruction file from dream_search_docs; line numbers, offset/limit. Not the LLM wiki vault.",
+      "Read a project README*.md, AGENTS.md or docs/**/*.md file, or a user instruction file from dream_search_docs; line numbers, offset/limit. Not the LLM wiki.",
     parameters: Type.Object(
       {
         path: Type.String(),
@@ -200,7 +200,7 @@ const INVESTIGATION_TOOLS = [
     key: "readGuide",
     name: "dream_read_guide",
     description:
-      'Read an on-demand dream guide on a topic: "profile-document" (profile persona document format, admission rule and write policy) or "work-mode-feedback" (workModeComplaints rules). Omit topic to list the available topics.',
+      'Read an on-demand dream guide: "profile-document" (persona format, admission, write policy) or "work-mode-feedback" (workModeComplaints). Omit topic to list; unknown topics return available topics.',
     parameters: Type.Object(
       {
         topic: Type.Optional(Type.String()),
@@ -216,7 +216,7 @@ const PROPOSAL_TOOLS = [
     key: "proposeUpsert",
     name: "dream_propose_upsert",
     description:
-      "Stage an upsert proposal (create or rewrite at the same scope/domain/name) in a transactional bundle.",
+      "Stage an upsert proposal (create or rewrite same scope/domain/name) in a transactional bundle.",
     parameters: Type.Object(
       {
         scope: MEMORY_SCOPE,
@@ -237,7 +237,7 @@ const PROPOSAL_TOOLS = [
     key: "proposeDelete",
     name: "dream_propose_delete",
     description:
-      "Stage a delete proposal in a transactional bundle, e.g. for a duplicate or obsolete entry.",
+      "Stage a delete proposal in a transactional bundle, e.g. duplicate or obsolete entry.",
     parameters: Type.Object(
       {
         scope: MEMORY_SCOPE,
@@ -255,7 +255,7 @@ const PROPOSAL_TOOLS = [
     key: "proposeMerge",
     name: "dream_propose_merge",
     description:
-      "Stage a merge as one pending bundle: upsert at scope/domain/name and delete the entries in remove.",
+      "Stage a pending merge bundle: upsert scope/domain/name and delete entries in remove.",
     parameters: Type.Object(
       {
         scope: MEMORY_SCOPE,
@@ -277,7 +277,7 @@ const PROPOSAL_TOOLS = [
     key: "proposeMove",
     name: "dream_propose_move",
     description:
-      "Stage a move as one pending bundle: delete the source plus upsert at the target; omitted target fields default to source.",
+      "Stage a move as one pending bundle: delete source and upsert at target; omitted target fields default to source.",
     parameters: Type.Object(
       {
         fromScope: MEMORY_SCOPE,
@@ -300,7 +300,7 @@ const PROPOSAL_TOOLS = [
     key: "proposeCreateDomain",
     name: "dream_propose_create_domain",
     description:
-      "Stage a pending proposal to create a shared domain, activated for this project on confirmation. Group entries for the new domain in the same bundle.",
+      "Stage a pending proposal to create a shared domain, activated here on confirmation; put its entries in the same bundle.",
     parameters: Type.Object(
       {
         name: Type.String(),
@@ -316,7 +316,7 @@ const PROPOSAL_TOOLS = [
   {
     key: "proposeUpdateDomain",
     name: "dream_propose_update_domain",
-    description: "Stage a pending proposal to update an existing shared domain description.",
+    description: "Stage a pending proposal to update a shared domain description.",
     parameters: Type.Object(
       {
         name: Type.String(),
@@ -333,7 +333,7 @@ const PROPOSAL_TOOLS = [
     key: "withdrawProposal",
     name: "dream_withdraw_proposal",
     description:
-      "Withdraw a whole dream-owned proposal by staged bundle name or pending bundle id (ids = several). Optional reason is the decision note.",
+      "Withdraw a whole dream proposal by staged bundle name or pending bundle id (ids = several). Optional reason is the decision note.",
     parameters: Type.Object(
       {
         bundle: Type.Optional(Type.String()),
@@ -349,7 +349,7 @@ const PROPOSAL_TOOLS = [
     key: "dropOperation",
     name: "dream_drop_proposal_operation",
     description:
-      "Drop one operation from a staged bundle by bundle name and 1-based index; persisted bundles untouched.",
+      "Drop one operation from a staged bundle by name and 1-based index; persisted bundles untouched.",
     parameters: Type.Object(
       {
         bundle: Type.String(),
@@ -363,7 +363,7 @@ const PROPOSAL_TOOLS = [
     key: "validateProposal",
     name: "dream_validate_proposal",
     description:
-      "Dry-run validate one staged bundle by name, or all when omitted: reports normalized execution order and refusal errors, including bundle conflicts. Applies nothing; unsafe text may record quarantine evidence.",
+      "Dry-run validate one staged bundle by name, or all when omitted: normalized execution order and refusal errors including conflicts. Applies nothing; unsafe text may record quarantine.",
     parameters: Type.Object(
       {
         bundle: Type.Optional(Type.String()),
@@ -376,7 +376,7 @@ const PROPOSAL_TOOLS = [
     key: "finishDream",
     name: "dream_finish_dream",
     description:
-      "Finish the run: persist every staged bundle as pending, record the final markdown report (<=8000 chars) and optional workModeComplaints, and return bundle ids.",
+      "Finish the run: persist staged bundles as pending, record the markdown report (<=8000 chars) and optional workModeComplaints, return bundle ids.",
     parameters: Type.Object(
       {
         report: Type.String(),
