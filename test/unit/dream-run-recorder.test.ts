@@ -202,6 +202,36 @@ describe("dream report file rendering", () => {
     expect(complaintsIndex).toBeLessThan(candidatesIndex);
   });
 
+  it("omits whole-library findings from a light report file", () => {
+    const text = buildDreamReportFile({
+      timestamp: "2026-12-24T01:02:03.456Z",
+      modelLabel: "test/model",
+      projectKey: PROJECT_KEY,
+      mode: "light",
+      t0Summary: "t0",
+      candidateSummary: "candidates",
+      pendingSummary: { total: 0, shared: 0, local: 0 },
+      maxPending: 10,
+      libraries: [library()],
+      findings: {
+        duplicates: ['duplicate name "pnpm" in self: pnpm'],
+        nearDuplicates: ["similar entries (similarity 0.91): self: a; self: b"],
+        neverUsed: ["self: unused (injections=0, reads=0, lists=0)"],
+        stale: ["self: stale (lastUsedAt=2026-10-01T00:00:00.000Z)"],
+        overBudget: ["global: index 3600/4000 characters (90%)"],
+      },
+      report: "Only light findings.",
+      notes: [],
+    });
+    expect(text).toContain("- Mode: light");
+    expect(text).toContain("## Deterministic findings");
+    expect(text).toContain("- similar: similar entries (similarity 0.91): self: a; self: b");
+    expect(text).not.toContain("- duplicate:");
+    expect(text).not.toContain("- never used:");
+    expect(text).not.toContain("- stale:");
+    expect(text).not.toContain("- index near or over budget:");
+  });
+
   it("renders empty findings and notes placeholders and omits complaints when absent", () => {
     const text = buildDreamReportFile({
       timestamp: "2026-12-24T01:02:03.456Z",

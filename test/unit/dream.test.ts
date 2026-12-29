@@ -504,6 +504,23 @@ describe("dream instructions and run prompt", () => {
     expect(prompt).not.toContain("Deterministic findings:");
   });
 
+  it("omits the deterministic findings heading when a light run has no near duplicates", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        mode: "light",
+        findings: {
+          duplicates: ['duplicate name "pnpm" in global: PNPM, self: pnpm'],
+          nearDuplicates: [],
+          neverUsed: ["self: unused (injections=0, reads=0, lists=0)"],
+          stale: ["self: stale (lastUsedAt=2026-10-01T00:00:00.000Z)"],
+          overBudget: ["global: index 3600/4000 characters (90%)"],
+        },
+      }),
+    );
+    expect(prompt).toContain("Mode: light");
+    expect(prompt).not.toContain("Deterministic findings:");
+  });
+
   it("limits the light run header to scan-window captures and near duplicates", () => {
     const prompt = buildDreamPrompt(
       promptInput({
