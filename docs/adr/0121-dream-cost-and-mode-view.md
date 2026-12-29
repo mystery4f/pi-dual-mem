@@ -35,3 +35,4 @@ Dream run records stored only a top-level `modelCalls` count (1 when the executo
 - `dream-stats` keeps total executor starts and adds per-mode averages computed from measured cost records; skipped and legacy records are excluded from cost denominators.
 - `dream-view` opens the latest active mode, pins `full` or `light` on request, and keeps partial transcript data when a document scan or fetch fails.
 - Tests covering these decisions: `test/unit/dream-durable-execution.test.ts`, `test/unit/dream-run-records.test.ts`, `test/unit/dream-stats-command.test.ts`, `test/unit/dream-view.test.ts`, `test/unit/dream-view-command.test.ts`.
+- Real full-vs-light cost measurements and caveats are recorded in [docs/dream-cost-measurement.md](../dream-cost-measurement.md).
