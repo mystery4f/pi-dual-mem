@@ -78,10 +78,8 @@
 - 影响：花钱跑重复的、无信息量的轮次，报告里还互相打架。
 - 验收：同一 capture 窗口一个周期只消费一次；失败重试不重复消费已处理窗口；有单测覆盖。
 
-**P1-5 dream 报告结尾文案与事务 bundle 设计矛盾。**
-- 现象：`src/dream-run-recorder.ts:120` 写死「Merges are not atomic across entries: a merged upsert and its delete candidates confirm separately.」，并被 `test/unit/dream-run-recorder.test.ts:194` 钉住；但 ADR-0083 已改为关联操作按事务组整体确认。
-- 影响：用户读到会以为合并会半途生效，实际是原子的。文案骗人。
-- 验收：改写/删除这句并同步测试；加一条断言「报告文案与当前确认模型一致」。
+**P1-5（已解决）dream 报告结尾文案与事务 bundle 设计矛盾。**
+- 核对结论：当前代码 `src/dream-run-recorder.ts:149` 的结论文案已是「Operations in one proposal bundle are confirmed or rejected together, including a merge's upsert and deletes.」，`test/unit/dream-run-recorder.test.ts:194` 也断言同一句，与 ADR-0083 的事务组确认一致；旧的「Merges are not atomic…」文案已不存在，无需代码改动。
 
 **P1-6 Windows 质量门没绿（#94）。**
 - 现象：两个单测在 Windows 上因路径大小写 / realpath 断言失败；说明跨平台只在本机「碰巧绿」。
