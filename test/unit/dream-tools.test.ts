@@ -508,7 +508,60 @@ describe("dream investigation tools", () => {
 
     const missing = await runTool(DREAM_TOOL_NAMES.searchDocs, {}, input({ projectRoot: root }));
     expect(missing.isError).toBe(true);
-    expect(textOf(missing)).toContain("dream_search_docs requires a non-empty query.");
+    expect(textOf(missing)).toContain(
+      "dream_search_docs requires a non-empty query or at least one non-empty queries entry.",
+    );
+  });
+
+  it("deduplicates repeated search queries and lets queries win over query", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-docs-dedupe-"));
+    roots.push(root);
+    await mkdir(join(root, "docs"), { recursive: true });
+    await writeFile(join(root, "AGENTS.md"), "# Agents\nuse pnpm\n", "utf8");
+    await writeFile(join(root, "docs", "adr-1.md"), "# ADR\npnpm decision\n", "utf8");
+    const current = input({ projectRoot: root });
+
+    const docsSingle = await runTool(DREAM_TOOL_NAMES.searchDocs, { query: "pnpm" }, current);
+    const docsDuplicates = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { queries: ["pnpm", " pnpm ", "PNPM"] },
+      current,
+    );
+    expect(textOf(docsDuplicates)).toBe(textOf(docsSingle));
+    const docsBoth = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { query: "ADR", queries: ["pnpm"] },
+      current,
+    );
+    expect(textOf(docsBoth)).toBe(textOf(docsSingle));
+
+    const memSingle = await runTool(DREAM_TOOL_NAMES.searchMemories, { query: "pnpm" }, current);
+    const memDuplicates = await runTool(
+      DREAM_TOOL_NAMES.searchMemories,
+      { queries: ["pnpm", "PNPM"] },
+      current,
+    );
+    expect(textOf(memDuplicates)).toBe(textOf(memSingle));
+    const memBatch = await runTool(
+      DREAM_TOOL_NAMES.searchMemories,
+      { queries: ["pnpm", "pnpm", "widget"] },
+      current,
+    );
+    expect(textOf(memBatch)).toContain('query "pnpm":');
+    expect(textOf(memBatch)).toContain('query "widget":');
+    expect(textOf(memBatch)).not.toContain('query "PNPM":');
+    const memBoth = await runTool(
+      DREAM_TOOL_NAMES.searchMemories,
+      { query: "widget", queries: ["pnpm"] },
+      current,
+    );
+    expect(textOf(memBoth)).toBe(textOf(memSingle));
+    const memFallback = await runTool(
+      DREAM_TOOL_NAMES.searchMemories,
+      { query: "pnpm", queries: ["", "   "] },
+      current,
+    );
+    expect(textOf(memFallback)).toBe(textOf(memSingle));
   });
 
   it("searches, reads and proposes profile entries", async () => {

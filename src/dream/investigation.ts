@@ -68,7 +68,16 @@ function requestedQueries(query: unknown, queries: unknown): string[] {
     : typeof query === "string"
       ? [query.trim()]
       : [];
-  return requested.filter((item) => item !== "");
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const item of requested) {
+    if (item === "") continue;
+    const key = item.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(item);
+  }
+  return unique;
 }
 
 export function parseDateArg(
@@ -732,7 +741,10 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
       const input = this.input;
       const queries = requestedQueries(args.query, args.queries);
       if (queries.length === 0)
-        return textResult("dream_search_docs requires a non-empty query.", true);
+        return textResult(
+          "dream_search_docs requires a non-empty query or at least one non-empty queries entry.",
+          true,
+        );
       const limit = clampLimit(args.limit, DOC_DEFAULT_LIMIT, DOC_MAX_LIMIT);
       const offset = clampOffset(args.offset);
       const sources = await collectCachedDocumentationSources(
