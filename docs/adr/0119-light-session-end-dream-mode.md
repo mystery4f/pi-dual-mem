@@ -9,15 +9,15 @@ Dream runs have been full-library curation passes: they inspect recent captures 
 ### Modes and routing
 
 - `DreamRunMode` is `"full" | "light"`, validated strictly by `parseDreamRunMode`. Legacy records without `mode` are treated as `"full"`.
-- Session-end triggers enqueue rerun requests with `mode: "light"`; nightly triggers enqueue with `mode: "full"`. A coalesced rerun request becomes full whenever nightly joins it, otherwise keeps its preferred mode (manual override wins, session-end defaults to light).
-- Manual requests, trigger dispatch plans, run options, durable runtime open options, run records, checkpoints, journals and markdown reports carry the mode. `/dual-mem dream-run` runs full; `/dual-mem dream-session-end [focus]` runs light; `/dual-mem dream-retry` reuses the last failed run's recorded mode (legacy journals without a mode retry as full).
+- Session-end triggers enqueue rerun requests with `mode: "light"`; nightly triggers enqueue with `mode: "full"`. A coalesced rerun request becomes full whenever nightly joins it; otherwise dispatch uses explicit manual mode, then the stored rerun request's mode, then `"full"` (legacy records without mode).
+- Manual requests, trigger dispatch plans, run options, durable runtime open options, run records, checkpoints, journals and markdown reports carry the mode. `/dual-mem dream-run` runs full; `/dual-mem dream-session-end [focus]` runs light; `/dual-mem dream-retry` scans both mode journals and retries the newest retryable failed run with its recorded mode (legacy journals without a mode retry as full).
 - The prompt run header includes `Mode: <mode>`. The journal handoff note includes `Mode: <mode>.` when the run mode is known (from options or the journal); legacy journals without a mode omit it, and the degradation ladder drops the mode note first under a tight handoff budget.
 
 ### Light mode scope and budgets
 
 - Light mode is incremental intake only: read new captures in the scan window, search memories and docs for duplicates, propose new entries, directly rewrite entries contradicted by the new captures, and propose profile deltas from user messages.
 - Light mode must not run whole-library curation: no duplicate, never-used, stale or over-budget sweep; no merges, moves, deletes, domain definition changes, history scans or pending cleanup.
-- The light tool catalog omits `dream_find_duplicates`, `dream_memory_stats`, `dream_propose_delete`, `dream_propose_merge`, `dream_propose_move`, `dream_propose_create_domain` and `dream_propose_update_domain`. Both full and light catalogs stay within the 8,000-character description-plus-schema budget.
+- The light tool catalog omits `dream_find_duplicates`, `dream_memory_stats`, `dream_propose_delete`, `dream_propose_merge`, `dream_propose_move`, `dream_propose_create_domain`, `dream_propose_update_domain` and `dream_withdraw_proposal`. In light mode, `dream_search_captures` exposes only `scope: "window"` in its schema and its handler rejects `scope: "history"`; staged-only `dream_drop_proposal_operation` remains available. Both full and light catalogs stay within the 8,000-character description-plus-schema budget.
 - `buildLightDreamInstructions()` keeps the data-boundary rule, incremental scope, placement rules, profile guide on demand, no-curation list and the hard finish reminder within the 12,000-character instruction budget.
 - The light durable tool loop caps at 8 tool turns (`DREAM_LIGHT_MAX_TOOL_TURNS`), inside the requested 6–10 range; full keeps 32.
 
@@ -26,7 +26,7 @@ Dream runs have been full-library curation passes: they inspect recent captures 
 - Storage keys are `projectKey` for full and `projectKey::light` for light (`dreamModeStorageKey`). Durable dream conversations, journals and checkpoints are namespaced by that key, so light and full runs never share a conversation or checkpoint fingerprint.
 - `countDailyModelCalls(records, projectKey, now, mode)` counts only records of that mode, treating legacy records as full. Each mode therefore has its own daily model-call budget.
 - Journal reading without an explicit mode checks both per-mode journals and picks the most recently updated one; reading with a mode targets that mode.
-- `/dual-mem dream-reset` resets both mode conversations and reports success when either runtime supports reset.
+- `/dual-mem dream-reset` resets both mode conversations, continues with the other mode if one reset fails, and reports success when either runtime supports reset.
 
 ## Rejected options
 

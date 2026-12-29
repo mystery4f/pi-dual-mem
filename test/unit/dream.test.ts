@@ -309,6 +309,15 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("scope=window only");
     expect(instructions).not.toContain("dream_withdraw_proposal");
   });
+
+  it("keeps light profile guide free of delete proposals", () => {
+    const full = buildDreamGuide("profile-document");
+    expect(full).toContain("dream_propose_delete");
+    const light = buildDreamGuide("profile-document", { mode: "light" });
+    expect(light).toContain("scope=window");
+    expect(light).toContain("leave those entries untouched");
+    expect(light).not.toContain("dream_propose_delete");
+  });
   it("keeps the hard dream_finish_dream reminder in the slimmed instructions", () => {
     const instructions = buildDreamInstructions();
     expect(instructions).toContain(

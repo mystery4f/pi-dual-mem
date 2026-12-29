@@ -377,6 +377,7 @@ describe("dream investigation tools", () => {
     const guide = await runLight(DREAM_TOOL_NAMES.readGuide, { topic: "profile-document" });
     expect(textOf(guide)).toContain("scope=window");
     expect(textOf(guide)).not.toContain("scope=history");
+    expect(textOf(guide)).not.toContain("dream_propose_delete");
   });
   it("refuses every tool outside an active dream run", async () => {
     for (const name of [...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]) {

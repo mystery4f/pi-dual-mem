@@ -38,6 +38,10 @@ export function buildDreamGuide(topic: DreamGuideTopic, limits: DreamGuideLimits
     limits.mode === "light"
       ? "- Mine evidence with dream_search_captures scope=window filtered to kind: user records for current-session statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person."
       : "- Mine evidence with dream_search_captures scope=history filtered to kind: user records for past user statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person.";
+  const otherProfileEntries =
+    limits.mode === "light"
+      ? "- When the profile library holds entries other than the document, leave those entries untouched or fold their durable facts into the document rewrite without proposing deletes; delete proposals are unavailable in light mode."
+      : "- When the profile library holds entries other than the document, fold their durable facts into the document rewrite and stage dream_propose_delete for them in the same bundle (still all scope profile, so the bundle follows the same profile write policy), so the library holds one entry over time.";
   switch (topic) {
     case "profile-document":
       return [
@@ -51,7 +55,7 @@ export function buildDreamGuide(topic: DreamGuideTopic, limits: DreamGuideLimits
         "- Strictly evidence-based: admit only traits, preferences and behaviour patterns with explicit evidence from profile entries, user statements in captures (kind: user records) or observable behaviour. When evidence is missing, mark the area as insufficient evidence / to be added (rendered in the document's language) with the inference basis or an example; never invent.",
         evidenceScope,
         `- On every dream run that finds new evidence about the person, rewrite the whole document with dream_propose_upsert scope "profile" using the exact name "${PROFILE_DOCUMENT_NAME}" (update by name; never create a second profile entry). A bundle whose operations are all scope profile with this single document upsert follows writePolicy.profile: under auto it is applied directly when you call dream_finish_dream (not staged for review), and under confirm it stays pending until the user confirms it. Compress the prose to stay within the body limit; never overflow it.`,
-        "- When the profile library holds entries other than the document, fold their durable facts into the document rewrite and stage dream_propose_delete for them in the same bundle (still all scope profile, so the bundle follows the same profile write policy), so the library holds one entry over time.",
+        otherProfileEntries,
       ].join("\n");
     case "work-mode-feedback":
       return [
