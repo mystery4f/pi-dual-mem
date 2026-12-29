@@ -57,4 +57,15 @@ describe("stale command check", () => {
     expect(violations).toHaveLength(1);
     expect(violations[0]).toContain(join("docs", "scope-v10.md"));
   });
+
+  it("flags removed dream-run citations while allowing the runtime module path", () => {
+    const root = fixture({
+      "skills/hint.md": "Run `/dual-mem dream-run` to start a dream.",
+      "src/consumer.ts": 'import { runDream } from "./dream-run.js";',
+    });
+    const violations = findViolations(scopedFiles(root));
+    expect(violations).toHaveLength(1);
+    expect(violations[0]).toContain(join("skills", "hint.md"));
+    expect(violations[0]).toContain("dream-run");
+  });
 });

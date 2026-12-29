@@ -418,9 +418,9 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存在项目 pi
 
 ### 夜间调度：`<dataDir>/dreams/schedule/<encoded-key>.json`
 
-`src/dream-nightly.ts` 的 `NightlyDreamScheduler` 使用会话内 timer，不安装系统任务。文件保存 `version: 1`、`projectKey`、`nextRunAt`、`nextRunKind`（`nightly` 或 `retry`）、可选的 `lastAttemptAt` / `lastSuccessAt` / `lastError` / `lastFingerprint` / `lastReportPath`、`failureCount`，以及最多 20 条 `skipped` 记录（`missed`、`overlap`、`budget`、`unchanged`）。写入使用临时文件+重命名。
+`src/dream-nightly.ts` 的 `NightlyDreamScheduler` 使用会话内 timer，不安装系统任务。文件保存 `version: 1`、`projectKey`、`nextRunAt`、`nextRunKind`（`nightly` 或 `retry`）、可选的 `lastAttemptAt` / `lastSuccessAt` / `lastError` / `lastFingerprint` / `lastReportPath`、可选的 `missedCatchUp`（`scheduledFor`、`recordedAt`）、`failureCount`，以及最多 20 条 `skipped` 记录（`missed`、`overlap`、`budget`、`unchanged`）。写入使用临时文件+重命名。
 
-文件缺失或损坏时，下一次 `session_start` 会在下一个本地 `dream.nightly.at` 创建新调度；它不是记忆来源，只负责触发。删除它会丢失退避/重试和跳过历史，不影响条目或报告；timer 在 `session_shutdown` 停止，错过的槽记录为跳过，不会补跑。被跳过的重试槽记录跳过原因并回到下一个夜间槽；取消运行视为状态无操作。
+文件缺失或损坏时，下一次 `session_start` 会在下一个本地 `dream.nightly.at` 创建新调度；它不是记忆来源，只负责触发。删除它会丢失退避/重试和跳过历史，不影响条目或报告；timer 在 `session_shutdown` 停止。超过 `DREAM_NIGHTLY_MISSED_GRACE_MS`（5 分钟）才错过的夜间槽会记录一条 `missed` 跳过记录和 `missedCatchUp` 标记，`nextRunAt` 在标记待处理期间停在错过的槽；下一次调度 tick 或会话启动时会尝试补跑一次，活会话迟到察觉该槽时会在同一 tick 持久化标记并加入补跑请求。标记先于入队保存，待处理期间重复 tick 不会重复入队，补跑仍需通过正常的预算、空内容和未变化新鲜度检查（锁重叠时恢复待处理请求并重试，标记保持待处理直到运行结束）。成功、失败或跳过检查都会清除标记并推进 `nextRunAt` 到下一个夜间槽（失败则推进到退避重试槽）；被跳过的重试槽记录跳过原因并回到下一个夜间槽；取消运行视为状态无操作。
 
 ### 会话结束触发：`<dataDir>/dreams/session-end/<encoded-key>.json`
 

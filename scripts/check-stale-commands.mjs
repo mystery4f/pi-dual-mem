@@ -141,7 +141,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const files = scopedFiles(root);
   const violations = findViolations(files);
   if (violations.length > 0) {
-    console.error("Active files cite removed confirm/reject shell subcommands:");
+    console.error("Active files cite removed commands:");
     for (const violation of violations) console.error(`  ${violation}`);
     process.exit(1);
   }
