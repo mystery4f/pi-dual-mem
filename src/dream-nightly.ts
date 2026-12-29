@@ -1,8 +1,8 @@
 /**
  * Nightly dream trigger: configuration helpers, persisted schedule state and a
  * coordinator-owned timer. A missed window beyond the grace period is recorded
- * as `missed` and queued once for catch-up on the next session start; without a
- * live session no daemon exists.
+ * as `missed` and queued once for catch-up on the next scheduling tick (including
+ * session start); without a live session no daemon exists.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
