@@ -464,6 +464,7 @@ export class SessionEndDreamScheduler {
             projectKey: project.projectKey,
             sessionId: sessionIdOf(ctx),
             reason: "session-end",
+            mode: "light",
             ...(this.options.now === undefined ? {} : { now: this.options.now }),
           });
           this.lastEnqueuedActivityKey = marker.activityKey;

@@ -50,7 +50,7 @@ export interface MemoryCommandOptions {
   /** Run one manual dream cycle; undefined disables the subcommand. */
   readonly dream?: (
     ctx: ExtensionCommandContext,
-    runOptions?: { readonly request?: string },
+    runOptions?: { readonly request?: string; readonly mode?: "full" | "light" },
   ) => Promise<void>;
   /** Steer a live dream run; "steered" admitted, "idle" the run ended, undefined no live run here. */
   readonly dreamSay?: (

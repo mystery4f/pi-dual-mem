@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import { renameWithRetry, withFileLock } from "./file-lock.js";
 import { hostScopedName, listHostScopedFiles } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
@@ -48,6 +49,7 @@ export interface DreamRerunRequest {
   readonly sessionId: string;
   readonly reasons: readonly DreamRerunReason[];
   readonly scheduledFor?: string;
+  readonly mode?: DreamRunMode;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -179,6 +181,8 @@ function parseRerunRequest(value: unknown, projectKey: string): DreamRerunReques
   );
   if (reasons.length !== value.reasons.length) return undefined;
   if (value.scheduledFor !== undefined && typeof value.scheduledFor !== "string") return undefined;
+  const mode = parseDreamRunMode(value.mode);
+  if (value.mode !== undefined && mode === undefined) return undefined;
   return {
     version: DREAM_RERUN_REQUEST_VERSION,
     projectKey,
@@ -187,7 +191,16 @@ function parseRerunRequest(value: unknown, projectKey: string): DreamRerunReques
     sessionId: value.sessionId,
     reasons: [...new Set(reasons)],
     ...(value.scheduledFor === undefined ? {} : { scheduledFor: value.scheduledFor }),
+    ...(mode === undefined ? {} : { mode }),
   };
+}
+
+function mergedRerunMode(
+  reasons: readonly DreamRerunReason[],
+  preferred?: DreamRunMode,
+): DreamRunMode | undefined {
+  if (reasons.includes("nightly")) return "full";
+  return preferred ?? (reasons.includes("session-end") ? "light" : undefined);
 }
 
 export interface EnqueueRerunOptions {
@@ -195,6 +208,7 @@ export interface EnqueueRerunOptions {
   readonly sessionId: string;
   readonly reason: DreamRerunReason;
   readonly scheduledFor?: string;
+  readonly mode?: DreamRunMode;
   readonly now?: () => Date;
 }
 
@@ -233,6 +247,9 @@ export class DreamRerunRequestStore {
           requestedAt: current?.requestedAt ?? (options.now ?? (() => new Date()))().toISOString(),
           sessionId: current?.sessionId ?? options.sessionId,
           reasons: [...reasons].sort(),
+          ...(mergedRerunMode([...reasons], options.mode ?? current?.mode) === undefined
+            ? {}
+            : { mode: mergedRerunMode([...reasons], options.mode ?? current?.mode) }),
           ...(current?.scheduledFor !== undefined
             ? { scheduledFor: current.scheduledFor }
             : options.scheduledFor === undefined
@@ -258,6 +275,17 @@ export class DreamRerunRequestStore {
               : current.requestedAt,
           sessionId: request.sessionId,
           reasons: [...new Set([...request.reasons, ...current.reasons])].sort(),
+          ...(mergedRerunMode(
+            [...new Set([...request.reasons, ...current.reasons])],
+            request.mode ?? current.mode,
+          ) === undefined
+            ? {}
+            : {
+                mode: mergedRerunMode(
+                  [...new Set([...request.reasons, ...current.reasons])],
+                  request.mode ?? current.mode,
+                ),
+              }),
           ...(request.scheduledFor !== undefined
             ? { scheduledFor: request.scheduledFor }
             : current.scheduledFor === undefined

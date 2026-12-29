@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import type { DreamProgress, DreamProgressCounts, DreamProgressStage } from "./dream-run.js";
 import { renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey, projectPath } from "./project-key.js";
@@ -375,6 +376,7 @@ export interface DreamManualRequest {
   readonly domains?: readonly string[];
   readonly previousError?: string;
   readonly request?: string;
+  readonly mode?: DreamRunMode;
 }
 
 function parseManualRequestValue(
@@ -400,6 +402,8 @@ function parseManualRequestValue(
   if (parsed.previousError !== undefined && previousError === undefined) return undefined;
   const request = typeof parsed.request === "string" ? parsed.request : undefined;
   if (parsed.request !== undefined && request === undefined) return undefined;
+  const mode = parseDreamRunMode(parsed.mode);
+  if (parsed.mode !== undefined && mode === undefined) return undefined;
   return {
     version: DREAM_MANUAL_REQUEST_VERSION,
     projectKey,
@@ -409,6 +413,7 @@ function parseManualRequestValue(
     ...(domains === undefined ? {} : { domains }),
     ...(previousError === undefined ? {} : { previousError }),
     ...(request === undefined ? {} : { request }),
+    ...(mode === undefined ? {} : { mode }),
   };
 }
 
@@ -446,6 +451,7 @@ export function mergeManualRequest(
   const domains = mergeDomains(loser.domains, winner.domains);
   const previousError = winner.previousError ?? loser.previousError;
   const request = winner.request ?? loser.request;
+  const mode = winner.mode ?? loser.mode;
   return {
     version: DREAM_MANUAL_REQUEST_VERSION,
     projectKey: current.projectKey,
@@ -455,6 +461,7 @@ export function mergeManualRequest(
     ...(domains === undefined ? {} : { domains }),
     ...(previousError === undefined ? {} : { previousError }),
     ...(request === undefined ? {} : { request }),
+    ...(mode === undefined ? {} : { mode }),
   };
 }
 
@@ -488,6 +495,7 @@ export class DreamManualRequestStore {
     readonly domains?: readonly string[];
     readonly previousError?: string;
     readonly request?: string;
+    readonly mode?: DreamRunMode;
     readonly now?: () => Date;
   }): Promise<boolean> {
     const path = this.pathFor(options.projectKey);
@@ -501,6 +509,7 @@ export class DreamManualRequestStore {
       ...(options.domains === undefined ? {} : { domains: options.domains }),
       ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
       ...(options.request === undefined ? {} : { request: options.request }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
     };
     const payload = `${JSON.stringify(request, null, 2)}\n`;
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -547,6 +556,7 @@ export class DreamManualRequestStore {
     readonly domains?: readonly string[];
     readonly previousError?: string;
     readonly request?: string;
+    readonly mode?: DreamRunMode;
     readonly now?: () => Date;
   }): Promise<void> {
     const incoming: DreamManualRequest = {
@@ -558,6 +568,7 @@ export class DreamManualRequestStore {
       ...(options.domains === undefined ? {} : { domains: options.domains }),
       ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
       ...(options.request === undefined ? {} : { request: options.request }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
     };
     const path = this.pathFor(options.projectKey);
     await updateSidecar(
@@ -574,6 +585,7 @@ export class DreamManualRequestStore {
     readonly domains?: readonly string[];
     readonly previousError?: string;
     readonly request?: string;
+    readonly mode?: DreamRunMode;
     readonly now?: () => Date;
   }): Promise<DreamManualRequest> {
     const incoming: DreamManualRequest = {
@@ -585,6 +597,7 @@ export class DreamManualRequestStore {
       ...(options.domains === undefined ? {} : { domains: options.domains }),
       ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
       ...(options.request === undefined ? {} : { request: options.request }),
+      ...(options.mode === undefined ? {} : { mode: options.mode }),
     };
     const path = this.pathFor(options.projectKey);
     return updateSidecar(

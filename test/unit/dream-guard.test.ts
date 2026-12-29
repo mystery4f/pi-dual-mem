@@ -11,8 +11,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
+import { buildDreamPrompt } from "../../src/dream-prompt.js";
 import { runDream } from "../../src/dream-run.js";
 import { readDreamRunRecords } from "../../src/dream-run-records.js";
+import type { DreamRunInput } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
 import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
 
@@ -202,5 +204,38 @@ describe("dream model-call guard", () => {
     const result = await env.run({ executor: counter.executor, request: "write a note" });
     expect(counter.calls()).toBe(1);
     expect(result.ok).toBe(true);
+  });
+  it("keeps light mode, its report, checkpoint and daily budget separate from full", async () => {
+    const env = await setup({ dailyCallLimit: 1 });
+    await addActive(env.captureStore, "rec-full");
+    const seenModes: string[] = [];
+    const promptFor = (expectedMode: string) => ({
+      async run(input: DreamRunInput) {
+        seenModes.push(input.mode ?? "missing");
+        expect(input.mode).toBe(expectedMode);
+        expect(buildDreamPrompt(input)).toContain(`Mode: ${expectedMode}`);
+        return { report: "done", proposals: [] };
+      },
+    });
+    const full = await env.run({ executor: promptFor("full") });
+    expect(full.ok).toBe(true);
+    expect(full.reportPath).toBeDefined();
+    expect(await readFile(full.reportPath ?? "", "utf8")).toContain("- Mode: full");
+
+    await addActive(env.captureStore, "rec-light");
+    const light = await env.run({ mode: "light", executor: promptFor("light") });
+    expect(light.ok).toBe(true);
+    expect(light.reportPath).toBeDefined();
+    expect(await readFile(light.reportPath ?? "", "utf8")).toContain("- Mode: light");
+    expect(seenModes).toEqual(["full", "light"]);
+
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(records.map((record) => record.mode).sort()).toEqual(["full", "light"]);
+    const fullCheckpoint = await env.checkpointStore.load(PROJECT_KEY, "full");
+    const lightCheckpoint = await env.checkpointStore.load(PROJECT_KEY, "light");
+    expect(fullCheckpoint.lastScannedIds).toContain("rec-full");
+    expect(fullCheckpoint.lastScannedIds).not.toContain("rec-light");
+    expect(lightCheckpoint.lastScannedIds).toContain("rec-light");
+    expect(lightCheckpoint.mode).toBe("light");
   });
 });

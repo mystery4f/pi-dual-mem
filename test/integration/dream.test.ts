@@ -1112,9 +1112,9 @@ describe("manual dream integration", () => {
     const reset = await runCommand(fake, ctx, "dream-reset");
     expect(reset.message).toContain("Dream conversation reset for this project.");
     expect(reset.type).toBe("info");
-    expect(resets).toBe(1);
-    expect(opened).toBe(1);
-    expect(closed).toBe(1);
+    expect(resets).toBe(2);
+    expect(opened).toBe(2);
+    expect(closed).toBe(2);
   });
 
   it("resets when another session holds the coordinator lease but no dream runs", async () => {
@@ -1139,7 +1139,7 @@ describe("manual dream integration", () => {
       const reset = await runCommand(fake, ctx, "dream-reset");
       expect(reset.message).toContain("Dream conversation reset for this project.");
       expect(reset.type).toBe("info");
-      expect(resets).toBe(1);
+      expect(resets).toBe(2);
       expect((await store.load(projectKey))?.sessionId).toBe("other-session");
     } finally {
       await held.handle.release();
@@ -1186,6 +1186,6 @@ describe("manual dream integration", () => {
       "No dream conversation exists for this project yet; nothing to reset.",
     );
     expect(reset.type).toBe("info");
-    expect(resets).toBe(1);
+    expect(resets).toBe(2);
   });
 });

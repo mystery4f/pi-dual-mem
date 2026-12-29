@@ -25,6 +25,7 @@ import {
   handleDreamRetry,
   handleDreamRun,
   handleDreamSay,
+  handleDreamSessionEnd,
   showDreamStats,
   showDreamView,
 } from "./memory-dream.js";
@@ -141,6 +142,10 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
       }
       if (action === "dream-run") {
         await handleDreamRun(ctx, options, parts.slice(1));
+        return;
+      }
+      if (action === "dream-session-end") {
+        await handleDreamSessionEnd(ctx, options, parts.slice(1));
         return;
       }
       if (action === "dream-retry" && parts.length <= 1) {

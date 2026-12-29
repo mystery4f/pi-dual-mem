@@ -336,6 +336,7 @@ describe("/dual-mem dream-view", () => {
     expect(values).toContain("dream-view");
     expect(command.getArgumentCompletions("dream-")?.map((item) => item.value)).toEqual([
       "dream-run",
+      "dream-session-end",
       "dream-say",
       "dream-retry",
       "dream-reset",

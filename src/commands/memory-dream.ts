@@ -100,7 +100,28 @@ export async function handleDreamRun(
     ctx.ui.notify(requestError, "warning");
     return;
   }
-  await options.dream(ctx, request === "" ? undefined : { request });
+  await options.dream(ctx, { ...(request === "" ? {} : { request }), mode: "full" });
+}
+
+export async function handleDreamSessionEnd(
+  ctx: ExtensionCommandContext,
+  options: MemoryCommandOptions,
+  requestParts: readonly string[],
+): Promise<void> {
+  if (options.dream === undefined) {
+    ctx.ui.notify("Dream is not configured.", "warning");
+    return;
+  }
+  const request = joinRequestText(requestParts);
+  const requestError = dreamRoundRequestError(request);
+  if (requestError !== undefined) {
+    ctx.ui.notify(requestError, "warning");
+    return;
+  }
+  await options.dream(ctx, {
+    ...(request === "" ? {} : { request }),
+    mode: "light",
+  });
 }
 
 export async function handleDreamRetry(

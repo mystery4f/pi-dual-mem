@@ -17,7 +17,10 @@ import type {
 } from "../../src/bundle-store.js";
 import type { CaptureRecord } from "../../src/capture-store.js";
 import { compactOperationRow } from "../../src/dream/investigation.js";
-import { DREAM_TOOL_DEFINITIONS } from "../../src/dream/tool-catalog.js";
+import {
+  DREAM_LIGHT_TOOL_NAMES_LIST,
+  DREAM_TOOL_DEFINITIONS,
+} from "../../src/dream/tool-catalog.js";
 import {
   computeDreamToolResultBudget,
   DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
@@ -332,6 +335,19 @@ describe("dream investigation tools", () => {
     expect(total).toBeLessThanOrEqual(8_000);
   });
 
+  it("drops full-only curation tools from the light catalog and keeps it within 8,000 characters", () => {
+    const { tools: list } = createDreamToolExtension({}, { mode: "light" });
+    expect(list.map((tool) => tool.name)).toEqual([...DREAM_LIGHT_TOOL_NAMES_LIST]);
+    expect(list.map((tool) => tool.name)).not.toContain("dream_propose_delete");
+    expect(list.map((tool) => tool.name)).not.toContain("dream_find_duplicates");
+    expect(list.map((tool) => tool.name)).not.toContain("dream_memory_stats");
+    expect(list.map((tool) => tool.name)).toContain("dream_propose_upsert");
+    const total = list.reduce(
+      (sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length,
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(8_000);
+  });
   it("refuses every tool outside an active dream run", async () => {
     for (const name of [...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]) {
       const result = await runTool(name, {});

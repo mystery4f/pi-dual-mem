@@ -680,6 +680,40 @@ describe("pi-durable dream adapter", () => {
     expect(JSON.stringify(fake.calls[0]?.context.messages)).toContain("project");
   });
 
+  it("runs light mode in its own conversation with light instructions, tools and checkpoint", async () => {
+    const directory = await tempDir();
+    const fake = fakeModels(() => validReply);
+    const options = {
+      directory,
+      projectKey: "project",
+      model: { provider: "fake", id: "m" },
+      models: fake.models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+    };
+    const full = await openDurableDreamRuntime(options);
+    const light = await openDurableDreamRuntime({ ...options, mode: "light" });
+    try {
+      await full.executor.run(input);
+      await light.executor.run({ ...input, mode: "light" });
+      await full.checkpointStore.save("project", checkpoint);
+      await light.checkpointStore.save("project", { ...checkpoint, rounds: 9 });
+      expect((await full.checkpointStore.load("project")).rounds).toBe(2);
+      expect((await light.checkpointStore.load("project")).rounds).toBe(9);
+    } finally {
+      await light.close();
+      await full.close();
+    }
+    expect(fake.calls).toHaveLength(2);
+    expect(fake.calls[0]?.options.sessionId).toBeTruthy();
+    expect(fake.calls[1]?.options.sessionId).toBeTruthy();
+    expect(fake.calls[1]?.options.sessionId).not.toBe(fake.calls[0]?.options.sessionId);
+    const fullContext = JSON.stringify(fake.calls[0]?.context);
+    const lightContext = JSON.stringify(fake.calls[1]?.context);
+    expect(fullContext).toContain("dream_propose_delete");
+    expect(lightContext).not.toContain("dream_propose_delete");
+    expect(lightContext).toContain("light session-end mode");
+    expect(lightContext).toContain("Mode: light");
+  });
   it("mirrors dream progress into the runtime document the dream-view panel reads", async () => {
     const dataDir = await tempDir();
     const directory = join(dreamDurableRoot(dataDir), "github.com__org__project");

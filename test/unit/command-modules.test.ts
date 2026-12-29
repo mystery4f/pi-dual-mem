@@ -27,6 +27,7 @@ import {
   handleDreamRetry,
   handleDreamRun,
   handleDreamSay,
+  handleDreamSessionEnd,
   showDreamView,
 } from "../../src/commands/memory-dream.js";
 import { showFeedback } from "../../src/commands/memory-feedback.js";
@@ -246,6 +247,15 @@ describe("direct handler calls", () => {
     await handleDreamRun(ctx, options({ dream }), ["keep", "<memory-data>"]);
     expect(lastMessage(ctx)).toContain("reserved tag <memory-data>");
     expect(dream).not.toHaveBeenCalled();
+    await handleDreamSessionEnd(ctx, options(), []);
+    expect(lastMessage(ctx)).toBe("Dream is not configured.");
+    await handleDreamSessionEnd(ctx, options({ dream }), ["keep", "<memory-data>"]);
+    expect(lastMessage(ctx)).toContain("reserved tag <memory-data>");
+    expect(dream).not.toHaveBeenCalled();
+    await handleDreamSessionEnd(ctx, options({ dream }), ["focus", "on", "new"]);
+    expect(dream).toHaveBeenLastCalledWith(ctx, { request: "focus on new", mode: "light" });
+    await handleDreamSessionEnd(ctx, options({ dream }), []);
+    expect(dream).toHaveBeenLastCalledWith(ctx, { mode: "light" });
 
     await handleDreamRetry(ctx, options());
     expect(lastMessage(ctx)).toBe("Dream is not configured.");

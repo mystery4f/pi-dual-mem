@@ -36,7 +36,12 @@ import {
   normalizeCheckpoint,
   normalizeDreamJournal,
 } from "./dream-journal.js";
-import { buildDreamInstructions } from "./dream-prompt.js";
+import {
+  DREAM_LIGHT_MAX_TOOL_TURNS,
+  type DreamRunMode,
+  dreamModeStorageKey,
+} from "./dream-mode.js";
+import { buildDreamInstructions, buildLightDreamInstructions } from "./dream-prompt.js";
 import {
   type DreamExecutor,
   type DreamProgress,
@@ -91,6 +96,8 @@ export interface DurableDreamRuntimeOptions {
   readonly models: DurableModels;
   readonly cacheRetention?: "short" | "long" | "none";
   readonly contextWindow?: number;
+  /** Dream mode for this runtime; defaults to full. */
+  readonly mode?: DreamRunMode;
   readonly loader?: DurableModuleLoader;
   /** Installs the read-only dream tools and their per-run state; every dream run uses tools. */
   readonly dreamTools: {
@@ -310,8 +317,10 @@ export async function openDurableDreamRuntime(
   const chord = await loadModule<ChordContextModule>(loader, CHORD_CONTEXT_MODULE);
   const context = chord.BACKGROUND_CONTEXT;
   const dreamRegistry = durable.createRegistry();
-  const dreamTools = options.dreamTools.createExtension(options.dreamTools.state);
-  const instructions = buildDreamInstructions();
+  const mode = options.mode ?? "full";
+  const storageKey = dreamModeStorageKey(options.projectKey, mode);
+  const dreamTools = options.dreamTools.createExtension(options.dreamTools.state, { mode });
+  const instructions = mode === "light" ? buildLightDreamInstructions() : buildDreamInstructions();
   dreamRegistry.install(dreamTools.extension);
   let storage: Awaited<ReturnType<JsonlModule["openNodeJsonlStorage"]>> | undefined;
   try {
@@ -371,12 +380,14 @@ export async function openDurableDreamRuntime(
       modelTools: [...dreamTools.tools],
       instructions,
       compaction: { enabled: true },
-      maxTurns: options.maxToolTurns ?? DREAM_MAX_TOOL_TURNS,
+      maxTurns:
+        options.maxToolTurns ??
+        (mode === "light" ? DREAM_LIGHT_MAX_TOOL_TURNS : DREAM_MAX_TOOL_TURNS),
     };
 
     const prepareConversation = async (handoff: string | undefined): Promise<Conversation> => {
       const document = await readDoc();
-      const existingId = document.projects[options.projectKey];
+      const existingId = document.projects[storageKey];
       let conversation: Conversation | undefined;
       if (typeof existingId === "number") {
         conversation = await harness.conversation(existingId as ConversationId, context);
@@ -392,9 +403,9 @@ export async function openDurableDreamRuntime(
         const conversationId = conversation.id;
         await enqueueCommit(async (tx) => {
           const current = await tx.doc(docToken);
-          current.projects[options.projectKey] = Number(conversationId);
+          current.projects[storageKey] = Number(conversationId);
         });
-        if (docCache !== undefined) docCache.projects[options.projectKey] = Number(conversationId);
+        if (docCache !== undefined) docCache.projects[storageKey] = Number(conversationId);
         if (handoff !== undefined) {
           await conversation.configure(agentConfig, context);
           await conversation.reset(handoff, context);
@@ -412,7 +423,7 @@ export async function openDurableDreamRuntime(
     };
     const resetConversation = async (): Promise<boolean> => {
       const document = await readDoc();
-      const existingId = document.projects[options.projectKey];
+      const existingId = document.projects[storageKey];
       if (typeof existingId !== "number") return false;
       const conversation = await harness.conversation(existingId as ConversationId, context);
       if (conversation === undefined) return false;
@@ -425,24 +436,37 @@ export async function openDurableDreamRuntime(
 
     let liveSteer: ((text: string) => Promise<void>) | undefined;
     const checkpointStore: DreamCheckpointStore = {
-      load: async (projectKey: string): Promise<DreamCheckpoint> => {
+      load: async (projectKey: string, storeMode?: DreamRunMode): Promise<DreamCheckpoint> => {
+        const key =
+          storeMode === undefined ? storageKey : dreamModeStorageKey(projectKey, storeMode);
         const document = await readDoc();
-        return readCheckpoint(document.checkpoints[projectKey], projectKey);
+        return readCheckpoint(document.checkpoints[key], projectKey);
       },
-      save: async (projectKey: string, checkpoint: DreamCheckpoint): Promise<void> => {
+      save: async (
+        projectKey: string,
+        checkpoint: DreamCheckpoint,
+        storeMode?: DreamRunMode,
+      ): Promise<void> => {
+        const key =
+          storeMode === undefined ? storageKey : dreamModeStorageKey(projectKey, storeMode);
         const serialized = JSON.stringify(checkpoint);
         await enqueueCommit(async (tx) => {
           const document = await tx.doc(docToken);
-          document.checkpoints[projectKey] = serialized;
+          document.checkpoints[key] = serialized;
         });
-        if (docCache !== undefined) docCache.checkpoints[projectKey] = serialized;
+        if (docCache !== undefined) docCache.checkpoints[key] = serialized;
       },
     };
 
     const journalStore: DreamJournalStore = {
-      load: async (projectKey: string): Promise<DreamJournalEntry | undefined> => {
+      load: async (
+        projectKey: string,
+        storeMode?: DreamRunMode,
+      ): Promise<DreamJournalEntry | undefined> => {
+        const key =
+          storeMode === undefined ? storageKey : dreamModeStorageKey(projectKey, storeMode);
         const document = await readDoc();
-        const raw = document.journal?.[projectKey];
+        const raw = document.journal?.[key];
         if (raw === undefined) return undefined;
         try {
           return normalizeDreamJournal(JSON.parse(raw), projectKey);
@@ -450,17 +474,23 @@ export async function openDurableDreamRuntime(
           return undefined;
         }
       },
-      save: async (projectKey: string, journal: DreamJournalEntry): Promise<void> => {
+      save: async (
+        projectKey: string,
+        journal: DreamJournalEntry,
+        storeMode?: DreamRunMode,
+      ): Promise<void> => {
+        const key =
+          storeMode === undefined ? storageKey : dreamModeStorageKey(projectKey, storeMode);
         const serialized = JSON.stringify(journal);
         await enqueueCommit(async (tx) => {
           const document = await tx.doc(docToken);
           document.journal = {
             ...(document.journal ?? {}),
-            [projectKey]: serialized,
+            [key]: serialized,
           };
         });
         if (docCache !== undefined) {
-          docCache.journal = { ...(docCache.journal ?? {}), [projectKey]: serialized };
+          docCache.journal = { ...(docCache.journal ?? {}), [key]: serialized };
         }
       },
     };
@@ -546,7 +576,8 @@ export async function openDurableDreamRuntime(
             ...(options.contextWindow === undefined
               ? {}
               : { contextWindow: options.contextWindow }),
-            loadJournal: (projectKey) => journalStore.load(projectKey),
+            loadJournal: (projectKey) => journalStore.load(projectKey, mode),
+            mode,
             beginDreamToolRun: (runInput, toolResultBudgetChars) =>
               beginDreamToolRun(options.dreamTools.state, runInput, toolResultBudgetChars),
             getFinishedDreamResult: (runInput) =>

@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import { atomicWrite } from "./file-lock.js";
 
 export const DREAM_RUN_RECORD_VERSION = 1 as const;
@@ -35,6 +36,7 @@ export interface DreamRunRecord {
   readonly scanned?: number;
   readonly consumed?: number;
   readonly reportPath?: string;
+  readonly mode?: DreamRunMode;
 }
 
 export interface DreamRunStats {
@@ -86,6 +88,7 @@ function parseRecord(value: unknown): DreamRunRecord | undefined {
   const scanned = optionalNumber("scanned");
   const consumed = optionalNumber("consumed");
   const reportPath = optionalString("reportPath");
+  const mode = parseDreamRunMode(value.mode);
   return {
     version: DREAM_RUN_RECORD_VERSION,
     at: value.at,
@@ -99,6 +102,7 @@ function parseRecord(value: unknown): DreamRunRecord | undefined {
     ...(scanned === undefined ? {} : { scanned }),
     ...(consumed === undefined ? {} : { consumed }),
     ...(reportPath === undefined ? {} : { reportPath }),
+    ...(mode === undefined ? {} : { mode }),
   };
 }
 
@@ -158,11 +162,13 @@ export function countDailyModelCalls(
   records: readonly DreamRunRecord[],
   projectKey: string,
   now: Date,
+  mode: DreamRunMode = "full",
 ): number {
   const today = localDayKey(now);
   let calls = 0;
   for (const record of records) {
     if (record.projectKey !== projectKey) continue;
+    if ((record.mode ?? "full") !== mode) continue;
     const at = Date.parse(record.at);
     if (!Number.isFinite(at)) continue;
     if (localDayKey(new Date(at)) !== today) continue;

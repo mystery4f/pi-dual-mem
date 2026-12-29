@@ -13,6 +13,7 @@ import { type DreamModelConfig, type DualMemConfig, userConfigPath } from "./con
 import type { DomainStores } from "./domain-stores.js";
 import type { DreamToolState } from "./dream/tool-state.js";
 import { createDurableDreamModels, openDurableDreamRuntime } from "./dream-durable.js";
+import type { DreamRunMode } from "./dream-mode.js";
 import { createBundleDreamProposalService } from "./dream-proposals.js";
 import { type DreamProgress, type DreamRunRuntime, runDream } from "./dream-run.js";
 import type { DreamProjectOutcome, DreamProjectStateStore } from "./dream-state.js";
@@ -47,6 +48,7 @@ export interface DreamLockedInput {
   readonly request?: string;
   readonly extraNotes?: readonly string[];
   readonly onProgress?: (progress: DreamProgress) => void;
+  readonly mode?: DreamRunMode;
 }
 
 export interface DreamRuntimeDeps {
@@ -82,6 +84,7 @@ export interface DreamRuntime {
       readonly config: DualMemConfig;
       readonly projectKey: string;
       readonly model: DreamModelConfig;
+      readonly mode?: DreamRunMode;
     },
   ): Promise<DreamRunRuntime>;
   runScheduled(
@@ -116,6 +119,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
       readonly config: DualMemConfig;
       readonly projectKey: string;
       readonly model: DreamModelConfig;
+      readonly mode?: DreamRunMode;
     },
   ): Promise<DreamRunRuntime> => {
     const dreamToolState: DreamToolState = {
@@ -145,6 +149,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         projectKey: input.projectKey,
         model: input.model,
         models: createDurableDreamModels(ctx.modelRegistry),
+        mode: input.mode ?? "full",
         ...(contextWindow === undefined ? {} : { contextWindow }),
         dreamTools: { state: dreamToolState, createExtension: createDreamToolExtension },
       });
@@ -207,6 +212,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         quarantine: deps.quarantine,
         usage: deps.usage,
         modelLabel: `${model.provider}/${model.id}`,
+        mode: input.mode ?? "full",
         now: deps.now,
         ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
         ...(input.request === undefined ? {} : { request: input.request }),
@@ -223,6 +229,7 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
             config: input.config,
             projectKey: input.projectKey,
             model,
+            mode: input.mode ?? "full",
           });
         },
         assertOwnership: async () => {

@@ -112,6 +112,11 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Run one manual dream cycle [request...]: report and pending candidates",
   },
   {
+    value: "dream-session-end",
+    label: "dream-session-end",
+    description: "Run one light session-end dream cycle [focus...]; incremental intake only",
+  },
+  {
     value: "dream-say",
     label: "dream-say",
     description:

@@ -97,6 +97,7 @@ export interface ExtensionOptions {
   readonly loadDreamJournal?: (
     dataDir: string,
     projectKey: string,
+    mode?: import("./dream-mode.js").DreamRunMode,
   ) => Promise<DreamJournalEntry | undefined>;
   /** Override the wall clock for nightly scheduler tests. */
   readonly now?: () => Date;
@@ -927,7 +928,10 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     ensureConfig,
     userConfigPath: userConfigPath(agentDir),
     resolveCaptureProject,
-    loadJournal: options.loadDreamJournal ?? loadDurableDreamJournal,
+    loadJournal:
+      options.loadDreamJournal ??
+      ((dataDir, projectKey, mode) =>
+        loadDurableDreamJournal(dataDir, projectKey, mode === undefined ? {} : { mode })),
     projectStateStore,
     runtime,
     triggers: {

@@ -456,7 +456,11 @@ describe("NightlyDreamScheduler", () => {
     await store.save("key", due);
     await scheduler.tick();
     const request = await rerunStore.load("key");
-    expect(request).toMatchObject({ reasons: ["nightly"], scheduledFor: due.nextRunAt });
+    expect(request).toMatchObject({
+      reasons: ["nightly"],
+      scheduledFor: due.nextRunAt,
+      mode: "full",
+    });
     const state = await store.load("key");
     expect(state).toMatchObject({ failureCount: 0, nextRunAt: due.nextRunAt, skipped: [] });
     expect(state?.lastSuccessAt).toBeUndefined();

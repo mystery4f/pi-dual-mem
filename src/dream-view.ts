@@ -13,6 +13,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type DreamJournalEntry, normalizeDreamJournal } from "./dream-journal.js";
+import { type DreamRunMode, dreamModeStorageKey } from "./dream-mode.js";
 import type { DreamProgressBase } from "./dream-run.js";
 import { DreamProjectStateStore } from "./dream-state.js";
 import {
@@ -471,6 +472,7 @@ export async function loadDreamViewProject(
 
 export interface DreamJournalLoadOptions {
   readonly loader?: DreamViewModuleLoader;
+  readonly mode?: DreamRunMode;
 }
 
 /** Read the latest dream journal for a project from the durable runtime document. */
@@ -505,17 +507,30 @@ export async function loadDurableDreamJournal(
         context,
       ),
     );
+    let best: DreamJournalEntry | undefined;
+    let bestAt = "";
     for (const record of records) {
       if (record.kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
       const stored = await storage.document(record.id, "current", context);
       const value = stored?.value;
       if (!isRecord(value) || !isRecord(value.journal)) continue;
-      const raw = value.journal[projectKey];
-      if (raw === undefined) continue;
-      const journal = normalizeDreamJournal(raw, projectKey);
-      if (journal !== undefined) return journal;
+      const keys =
+        options.mode === undefined
+          ? [projectKey, dreamModeStorageKey(projectKey, "light")]
+          : [dreamModeStorageKey(projectKey, options.mode)];
+      for (const key of keys) {
+        const raw = value.journal[key];
+        if (raw === undefined) continue;
+        const journal = normalizeDreamJournal(raw, projectKey);
+        if (journal === undefined) continue;
+        const at = journal.lastRun?.at ?? journal.updatedAt;
+        if (best === undefined || at > bestAt) {
+          best = journal;
+          bestAt = at;
+        }
+      }
     }
-    return undefined;
+    return best;
   } catch {
     return undefined;
   } finally {

@@ -18,6 +18,7 @@ import {
   normalizeDreamJournal,
   truncateJournalText,
 } from "./dream-journal.js";
+import type { DreamRunMode } from "./dream-mode.js";
 import {
   type DreamDeterministicFindings,
   type DreamLibrarySnapshot,
@@ -50,6 +51,7 @@ export interface DreamRunReport {
   readonly skipReason?: string;
   readonly fingerprint?: string;
   readonly workModeComplaints?: readonly string[];
+  readonly mode?: DreamRunMode;
 }
 
 /** Build every run result through one shape so failure and success paths cannot drift. */
@@ -79,6 +81,7 @@ export interface DreamReportFileInput {
   readonly report: string;
   readonly notes: readonly string[];
   readonly workModeComplaints?: readonly string[];
+  readonly mode?: DreamRunMode;
 }
 
 export interface DreamSkippedReportFileInput {
@@ -86,6 +89,7 @@ export interface DreamSkippedReportFileInput {
   readonly modelLabel: string;
   readonly projectKey: string;
   readonly reason: string;
+  readonly mode?: DreamRunMode;
 }
 
 /** Render the small report written when the deterministic guard skips a model call. */
@@ -97,6 +101,7 @@ export function buildSkippedDreamReportFile(input: DreamSkippedReportFileInput):
     "- Outcome: skipped",
     `- Reason: ${input.reason}`,
     `- Model: ${input.modelLabel}`,
+    `- Mode: ${input.mode ?? "full"}`,
     `- Project: ${input.projectKey}`,
     "",
   ].join("\n");
@@ -108,6 +113,7 @@ export function buildDreamReportFile(input: DreamReportFileInput): string {
   lines.push("");
   lines.push(`- Generated: ${input.timestamp}`);
   lines.push(`- Model: ${input.modelLabel}`);
+  lines.push(`- Mode: ${input.mode ?? "full"}`);
   lines.push(`- Project: ${input.projectKey}`);
   lines.push(`- t0: ${input.t0Summary}`);
   lines.push(`- candidates: ${input.candidateSummary}`);
@@ -179,6 +185,7 @@ export interface DreamRunRecorderOptions {
   readonly notify: (message: string, type: "info" | "warning") => void;
   readonly journalStore?: DreamJournalStore;
   readonly request?: string;
+  readonly mode?: DreamRunMode;
 }
 
 export interface DreamCompletedJournalInput {
@@ -213,9 +220,10 @@ export async function createDreamRunRecorder(
   options: DreamRunRecorderOptions,
 ): Promise<DreamRunRecorder> {
   const { projectKey, modelLabel, notify, journalStore, request } = options;
+  const mode = options.mode ?? "full";
   const loadNormalized = async (): Promise<DreamJournalEntry | undefined> => {
     if (journalStore === undefined) return undefined;
-    const existing = await journalStore.load(projectKey).catch(() => undefined);
+    const existing = await journalStore.load(projectKey, mode).catch(() => undefined);
     return existing === undefined ? undefined : normalizeDreamJournal(existing, projectKey);
   };
 
@@ -234,7 +242,7 @@ export async function createDreamRunRecorder(
       const normalizedExisting = await loadNormalized();
       const entry = normalizeDreamJournal(mutate(normalizedExisting), projectKey);
       if (entry === undefined) throw new Error("journal entry is invalid");
-      await journalStore.save(projectKey, entry);
+      await journalStore.save(projectKey, entry, mode);
       return undefined;
     } catch (error) {
       const warning = `Dream journal could not be saved: ${errorMessage(error)}`;
@@ -250,6 +258,7 @@ export async function createDreamRunRecorder(
     const placedSteers = runSteers.filter((steer) => steer.placed).map((steer) => steer.text);
     const unplacedSteers = runSteers.filter((steer) => !steer.placed).map((steer) => steer.text);
     const recordedRun: DreamJournalRun = {
+      mode,
       ...run,
       ...(roundRequest === undefined ? {} : { request: roundRequest }),
       ...(run.steers === undefined && placedSteers.length > 0 ? { steers: placedSteers } : {}),
@@ -289,6 +298,7 @@ export async function createDreamRunRecorder(
         refusedCollision: input.refusedCollision,
         quarantined: input.quarantined,
         skipped: input.skipped,
+        mode,
       },
       {
         at: input.at,

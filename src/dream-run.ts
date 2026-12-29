@@ -26,6 +26,7 @@ import type { DomainStores, MemoryLocation } from "./domain-stores.js";
 import { admitDreamProposals } from "./dream-admission.js";
 import { shouldCallModel } from "./dream-call-guard.js";
 import type { DreamCheckpoint, DreamCheckpointStore, DreamJournalStore } from "./dream-journal.js";
+import type { DreamRunMode } from "./dream-mode.js";
 import { analyzeDreamInputs } from "./dream-nightly.js";
 import {
   computeDeterministicFindings,
@@ -201,6 +202,8 @@ export interface DreamRunOptions {
   readonly feedbackStore?: WorkModeFeedbackStore;
   /** Clock used for report timestamps, run records and the daily call cap. */
   readonly now?: () => Date;
+  /** Dream mode for this run; defaults to full. */
+  readonly mode?: DreamRunMode;
 }
 
 export interface DreamCandidateOptions {
@@ -633,6 +636,7 @@ interface DreamAttemptCursor {
 
 interface DreamRunSession {
   readonly options: DreamRunOptions;
+  readonly mode: DreamRunMode;
   readonly ctx: ExtensionContext;
   readonly config: DualMemConfig;
   readonly signal: AbortSignal | undefined;
@@ -765,10 +769,11 @@ async function failRun(
       projectKey: session.options.projectKey,
       lastAttemptCaptureIds: session.attempt.captureIds,
       lastAttemptCandidateKeys: session.attempt.candidateKeys,
+      mode: session.mode,
       updatedAt: at,
     };
     try {
-      await checkpointStore.save(session.options.projectKey, nextCheckpoint);
+      await checkpointStore.save(session.options.projectKey, nextCheckpoint, session.mode);
       session.checkpoint = nextCheckpoint;
     } catch (error) {
       warnings.push(`Dream checkpoint could not be saved after failure: ${errorMessage(error)}`);
@@ -788,6 +793,7 @@ async function failRun(
     {
       at,
       projectKey: session.options.projectKey,
+      mode: session.mode,
       outcome: "failed",
       modelCalls: stage === "recovery" ? 0 : 1,
       ...(stage === "recovery" ? {} : { model: session.options.modelLabel }),
@@ -798,9 +804,10 @@ async function failRun(
     warnings,
   );
   if (stage === "recovery") {
-    return buildDreamRunReport({ ok: false, warnings, error: message });
+    return buildDreamRunReport({ ok: false, warnings, error: message, mode: session.mode });
   }
   return buildDreamRunReport({
+    mode: session.mode,
     ok: false,
     ...(stage === "report"
       ? {
@@ -858,6 +865,7 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
     {
       at,
       projectKey: session.options.projectKey,
+      mode: session.mode,
       outcome: "completed",
       modelCalls: 0,
       scanned: 0,
@@ -866,6 +874,7 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
     warnings,
   );
   return buildDreamRunReport({
+    mode: session.mode,
     ok: true,
     queued: 0,
     duplicates: 0,
@@ -912,6 +921,7 @@ async function skipGuardRun(
       reportText: buildSkippedDreamReportFile({
         timestamp,
         modelLabel: options.modelLabel,
+        mode: session.mode,
         projectKey: options.projectKey,
         reason: reasonText,
       }),
@@ -937,6 +947,7 @@ async function skipGuardRun(
     {
       at: timestamp,
       projectKey: options.projectKey,
+      mode: session.mode,
       outcome: "skipped",
       modelCalls: 0,
       reason: reasonText,
@@ -951,6 +962,7 @@ async function skipGuardRun(
     "info",
   );
   return buildDreamRunReport({
+    mode: session.mode,
     ok: true,
     ...(reportPath === undefined ? {} : { reportPath }),
     queued: 0,
@@ -1011,6 +1023,7 @@ async function prepareRun(options: DreamRunOptions): Promise<PreparedRun> {
   const session: DreamRunSession = {
     options,
     ctx,
+    mode: options.mode ?? "full",
     config,
     signal,
     notify,
@@ -1069,6 +1082,7 @@ async function prepareRun(options: DreamRunOptions): Promise<PreparedRun> {
     const recorder = await createDreamRunRecorder({
       projectKey: options.projectKey,
       modelLabel: options.modelLabel,
+      mode: session.mode,
       notify,
       ...(journalStore === undefined ? {} : { journalStore }),
       ...(options.request === undefined ? {} : { request: options.request }),
@@ -1081,7 +1095,7 @@ async function prepareRun(options: DreamRunOptions): Promise<PreparedRun> {
       );
     }
     session.reportProgress({ outcome: "running", stage: "scanning" });
-    let checkpoint = await checkpointStore.load(options.projectKey);
+    let checkpoint = await checkpointStore.load(options.projectKey, session.mode);
     session.checkpoint = checkpoint;
     let recoveredArchive = false;
     if (checkpoint.pendingArchive.length > 0) {
@@ -1098,7 +1112,7 @@ async function prepareRun(options: DreamRunOptions): Promise<PreparedRun> {
       };
       session.checkpoint = checkpoint;
       await session.assertWritable();
-      await checkpointStore.save(options.projectKey, checkpoint);
+      await checkpointStore.save(options.projectKey, checkpoint, session.mode);
       if (flushed.failed.length > 0) {
         const warning = `Dream recovery could not archive ${flushed.failed.length} pending record(s); next run will retry.`;
         return {
@@ -1166,7 +1180,12 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     checkpoint.lastAttemptCandidateKeys ??
     (checkpoint.rounds > 0 || checkpoint.lastSuccessAt !== undefined ? candidateKeys : []);
   const runRecords = await readDreamRunRecords(config.dataDir);
-  const modelCallsToday = countDailyModelCalls(runRecords, options.projectKey, nowDate);
+  const modelCallsToday = countDailyModelCalls(
+    runRecords,
+    options.projectKey,
+    nowDate,
+    session.mode,
+  );
   const dailyCallLimit = config.dream?.dailyCallLimit ?? DEFAULT_DREAM_DAILY_CALL_LIMIT;
   const libraries = await readDreamLibraries(ctx, options);
   throwIfDreamAborted(signal);
@@ -1254,6 +1273,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   }
   const windowIds = new Set(snapshot.records.map((record) => record.id));
   const input: DreamRunInput = {
+    mode: session.mode,
     projectKey: options.projectKey,
     projectRoot: options.projectRoot,
     ...(options.agentDir === undefined ? {} : { agentDir: options.agentDir }),
@@ -1457,6 +1477,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const reportText = buildDreamReportFile({
     timestamp,
     modelLabel: options.modelLabel,
+    mode: session.mode,
     projectKey: options.projectKey,
     t0Summary,
     candidateSummary,
@@ -1499,6 +1520,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     );
   }
   const nextCheckpoint: DreamCheckpoint = {
+    mode: session.mode,
     ...checkpoint,
     version: 1,
     projectKey: options.projectKey,
@@ -1511,7 +1533,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     updatedAt: timestamp,
   };
   await assertWritable();
-  await checkpointStore.save(options.projectKey, nextCheckpoint);
+  await checkpointStore.save(options.projectKey, nextCheckpoint, session.mode);
   await assertWritable();
   const archived = await captureStore.archive(options.projectKey, scanIds, signal);
   const consumed = archived.moved.length;
@@ -1523,7 +1545,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   };
   session.checkpoint = checkpoint;
   await assertWritable();
-  await checkpointStore.save(options.projectKey, checkpoint);
+  await checkpointStore.save(options.projectKey, checkpoint, session.mode);
   const pendingBundles = (result.proposalBundles ?? []).filter(
     (bundle) => bundle.status === "pending",
   ).length;
@@ -1561,6 +1583,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     {
       at: timestamp,
       projectKey: options.projectKey,
+      mode: session.mode,
       outcome: "completed",
       modelCalls: 1,
       model: options.modelLabel,
@@ -1604,6 +1627,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   });
   notify(message, quarantined > 0 ? "warning" : "info");
   return buildDreamRunReport({
+    mode: session.mode,
     ok: true,
     reportPath,
     queued,
@@ -1629,6 +1653,7 @@ function finalizeRun(session: DreamRunSession, error: unknown): DreamRunReport {
   session.reportProgress({ outcome: "skipped", error: warning });
   session.notify(`[pi-dual-mem] ${warning}`, "info");
   return buildDreamRunReport({
+    mode: session.mode,
     ok: false,
     cancelled: true,
     warnings: [warning],

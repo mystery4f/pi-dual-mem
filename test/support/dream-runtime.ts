@@ -15,6 +15,7 @@ import {
   normalizeCheckpoint,
   normalizeDreamJournal,
 } from "../../src/dream-journal.js";
+import { type DreamRunMode, dreamModeStorageKey } from "../../src/dream-mode.js";
 import { buildDreamPrompt } from "../../src/dream-prompt.js";
 import { type DreamExecutor, throwIfDreamAborted } from "../../src/dream-run.js";
 import {
@@ -60,33 +61,40 @@ export function scriptedDreamExecutor(complete: DreamComplete): DreamExecutor {
     },
   };
 }
-
 export function memoryDreamCheckpointStore(): DreamCheckpointStore {
   const checkpoints = new Map<string, DreamCheckpoint>();
+  const keyOf = (projectKey: string, mode?: DreamRunMode) =>
+    mode === undefined ? projectKey : dreamModeStorageKey(projectKey, mode);
   return {
-    async load(projectKey: string): Promise<DreamCheckpoint> {
-      const stored = checkpoints.get(projectKey);
+    async load(projectKey: string, mode?: DreamRunMode): Promise<DreamCheckpoint> {
+      const stored = checkpoints.get(keyOf(projectKey, mode));
       return stored === undefined
         ? normalizeCheckpoint(undefined, projectKey)
         : normalizeCheckpoint(structuredClone(stored), projectKey);
     },
-    async save(projectKey: string, checkpoint: DreamCheckpoint): Promise<void> {
-      checkpoints.set(projectKey, structuredClone(checkpoint));
+    async save(
+      projectKey: string,
+      checkpoint: DreamCheckpoint,
+      mode?: DreamRunMode,
+    ): Promise<void> {
+      checkpoints.set(keyOf(projectKey, mode), structuredClone(checkpoint));
     },
   };
 }
 
 export function memoryDreamJournalStore(): DreamJournalStore {
   const journals = new Map<string, DreamJournalEntry>();
+  const keyOf = (projectKey: string, mode?: DreamRunMode) =>
+    mode === undefined ? projectKey : dreamModeStorageKey(projectKey, mode);
   return {
-    async load(projectKey: string): Promise<DreamJournalEntry | undefined> {
-      const stored = journals.get(projectKey);
+    async load(projectKey: string, mode?: DreamRunMode): Promise<DreamJournalEntry | undefined> {
+      const stored = journals.get(keyOf(projectKey, mode));
       return stored === undefined
         ? undefined
         : normalizeDreamJournal(structuredClone(stored), projectKey);
     },
-    async save(projectKey: string, journal: DreamJournalEntry): Promise<void> {
-      journals.set(projectKey, structuredClone(journal));
+    async save(projectKey: string, journal: DreamJournalEntry, mode?: DreamRunMode): Promise<void> {
+      journals.set(keyOf(projectKey, mode), structuredClone(journal));
     },
   };
 }

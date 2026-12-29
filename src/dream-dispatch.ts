@@ -7,6 +7,7 @@
  */
 import type { DualMemConfig } from "./config.js";
 import type { DreamProjectActivity, DreamRerunRequest } from "./dream-activity.js";
+import type { DreamRunMode } from "./dream-mode.js";
 import type { NightlyScheduleState } from "./dream-nightly.js";
 import {
   DREAM_SESSION_END_DEBOUNCE_MS,
@@ -46,6 +47,7 @@ export interface PendingTriggerPlan {
   readonly retryAfter?: number;
   readonly discardRerun?: boolean;
   readonly previousError?: string;
+  readonly mode: DreamRunMode;
 }
 
 const NO_CLAIMS: PendingTriggerClaims = { manual: false, rerun: false };
@@ -60,6 +62,7 @@ export function planPendingTrigger(input: PendingTriggerInput): PendingTriggerPl
       claims: NO_CLAIMS,
       sessionEndEligible: false,
       nightlyEligible: false,
+      mode: "full",
     };
   }
 
@@ -111,6 +114,10 @@ export function planPendingTrigger(input: PendingTriggerInput): PendingTriggerPl
   if (manualRequested) reasons.push("manual");
   if (sessionEndReason) reasons.push("session-end");
   if (nightlyReason) reasons.push("nightly");
+  const manualMode = input.manual === undefined ? undefined : (input.manual.mode ?? "full");
+  const mode: DreamRunMode = nightlyReason
+    ? "full"
+    : (manualMode ?? (sessionEndReason ? "light" : "full"));
 
   const waitingForSessionEnd =
     sessionEndChanged && rerunReasons.has("session-end") && !sessionEndReason;
@@ -126,6 +133,7 @@ export function planPendingTrigger(input: PendingTriggerInput): PendingTriggerPl
       claims: NO_CLAIMS,
       sessionEndEligible: false,
       nightlyEligible,
+      mode,
       ...(retryAfter > 0 ? { retryAfter } : {}),
     };
   }
@@ -137,6 +145,7 @@ export function planPendingTrigger(input: PendingTriggerInput): PendingTriggerPl
       claims: NO_CLAIMS,
       sessionEndEligible,
       nightlyEligible,
+      mode,
       ...(retryAfter > 0 ? { retryAfter } : {}),
       ...(input.rerun === undefined ? {} : { discardRerun: true }),
     };
@@ -156,6 +165,7 @@ export function planPendingTrigger(input: PendingTriggerInput): PendingTriggerPl
     },
     sessionEndEligible,
     nightlyEligible,
+    mode,
     ...(previousError === undefined ? {} : { previousError }),
   };
 }

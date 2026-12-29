@@ -6,11 +6,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { Extension, ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
-import { DREAM_TOOL_DEFINITIONS } from "./dream/tool-catalog.js";
+import { DREAM_LIGHT_TOOL_DEFINITIONS, DREAM_TOOL_DEFINITIONS } from "./dream/tool-catalog.js";
 import type { DreamToolRunState, DreamToolState } from "./dream/tool-state.js";
 import { resolveDreamToolInvocation } from "./dream/tool-state.js";
 import { textResult } from "./dream/tool-support.js";
 import { DreamToolbox } from "./dream/toolbox.js";
+import type { DreamRunMode } from "./dream-mode.js";
 
 const UNAVAILABLE_DREAM_TOOL_MESSAGE = "Dream tools are unavailable outside an active dream run.";
 
@@ -37,11 +38,16 @@ function withInput(
 }
 
 /** Build the dream tool extension (read-only investigation and pending-only proposal tools). */
-export function createDreamToolExtension(state: DreamToolState): {
+export function createDreamToolExtension(
+  state: DreamToolState,
+  options: { readonly mode?: DreamRunMode } = {},
+): {
   extension: Extension;
   tools: ToolRegistration[];
 } {
-  const tools: ToolRegistration[] = DREAM_TOOL_DEFINITIONS.map((descriptor) => ({
+  const definitions =
+    options.mode === "light" ? DREAM_LIGHT_TOOL_DEFINITIONS : DREAM_TOOL_DEFINITIONS;
+  const tools: ToolRegistration[] = definitions.map((descriptor) => ({
     name: descriptor.name,
     description: descriptor.description,
     parameters: descriptor.parameters,

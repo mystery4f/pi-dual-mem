@@ -349,6 +349,7 @@ describe("dream journal recorder", () => {
       lastRun: {
         at: "2026-12-24T01:00:00.000Z",
         outcome: "completed",
+        mode: "full",
         model: "test/model",
         rounds: 2,
         scanned: 3,

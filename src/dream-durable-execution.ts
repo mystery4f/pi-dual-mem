@@ -112,6 +112,7 @@ export interface DreamExecutionHooks {
   readonly projectKey: string;
   readonly instructions: string;
   readonly contextWindow?: number;
+  readonly mode?: import("./dream-mode.js").DreamRunMode;
   readonly loadJournal: (projectKey: string) => Promise<DreamJournalEntry | undefined>;
   readonly beginDreamToolRun: (input: DreamRunInput, toolResultBudgetChars: number) => void;
   readonly getFinishedDreamResult: (input: DreamRunInput) => DreamFinishedRunResult | undefined;
@@ -290,6 +291,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   const journal = await hooks.loadJournal(hooks.projectKey).catch(() => undefined);
   const handoff = buildDreamHandoff(journal, {
     checkpoint: input.checkpoint,
+    ...((input.mode ?? hooks.mode) === undefined ? {} : { mode: input.mode ?? hooks.mode }),
     maxChars: dreamHandoffBudget(promptChars, contextWindow),
   });
   hooks.beginDreamToolRun(input, computeDreamToolResultBudget(contextWindow, promptChars));

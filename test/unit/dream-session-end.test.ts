@@ -224,6 +224,7 @@ describe("session-end tick planning and scheduler", () => {
     await scheduler.tick();
     const req = await rerunStore.take("p");
     expect(req?.reasons).toEqual(["session-end"]);
+    expect(req?.mode).toBe("light");
     scheduler.stop();
     await scheduler.drain();
   });

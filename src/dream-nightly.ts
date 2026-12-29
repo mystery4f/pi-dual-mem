@@ -512,6 +512,7 @@ export class NightlyDreamScheduler {
           projectKey: project.projectKey,
           sessionId: sessionIdOf(ctx),
           reason: "nightly",
+          mode: "full",
           scheduledFor: plan.scheduledFor,
           ...(this.options.now === undefined ? {} : { now: this.options.now }),
         });

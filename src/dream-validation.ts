@@ -11,6 +11,7 @@ import type { ProposalBundle } from "./bundle-store.js";
 import type { CaptureRecord } from "./capture-store.js";
 import { isValidDomainName } from "./domain-name.js";
 import { DREAM_CONTEXT_OUTPUT_RESERVE_TOKENS, type DreamCheckpoint } from "./dream-journal.js";
+import type { DreamRunMode } from "./dream-mode.js";
 import {
   DREAM_MAX_REASON_CHARS,
   DREAM_MAX_REPORT_CHARS,
@@ -66,6 +67,7 @@ export interface DreamRunInput {
   /** Pi agent directory whose user instruction files are searchable docs. */
   readonly agentDir?: string;
   readonly request?: string;
+  readonly mode?: DreamRunMode;
   readonly history: readonly CaptureRecord[];
   readonly window: readonly CaptureRecord[];
   readonly windowIds: ReadonlySet<string>;

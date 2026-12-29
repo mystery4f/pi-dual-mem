@@ -40,6 +40,7 @@ interface OpenInput {
   readonly config: DualMemConfig;
   readonly projectKey: string;
   readonly model: DreamModelConfig;
+  readonly mode?: "full" | "light";
 }
 
 function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>> = {}) {
@@ -80,7 +81,11 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
   const startManualDream = vi.fn(
     async (
       _ctx: DreamControlContext,
-      _runOptions?: { readonly previousError?: string; readonly request?: string },
+      _runOptions?: {
+        readonly previousError?: string;
+        readonly request?: string;
+        readonly mode?: "full" | "light";
+      },
     ): Promise<void> => undefined,
   );
   const releaseDreamLock = vi.fn(async (): Promise<void> => undefined);
@@ -147,6 +152,14 @@ describe("dream control actions", () => {
     });
   });
 
+  it("forwards the light session-end mode to the trigger starter", async () => {
+    const { actions, ctx, mocks } = createHarness();
+    await actions.dream(ctx, { request: "focus", mode: "light" });
+    expect(mocks.startManualDream).toHaveBeenLastCalledWith(ctx, {
+      request: "focus",
+      mode: "light",
+    });
+  });
   describe("dreamSay (live steer)", () => {
     it("resolves the project from config keys and returns the runtime steer outcome", async () => {
       const { actions, ctx, mocks } = createHarness();
@@ -250,6 +263,17 @@ describe("dream control actions", () => {
       expect(mocks.startManualDream).toHaveBeenCalledTimes(3);
       expect(notifications).toEqual([]);
     });
+    it("retries the last failed run with its original mode", async () => {
+      const { actions, ctx, mocks } = createHarness();
+      mocks.loadJournal.mockResolvedValueOnce({
+        lastRun: { outcome: "failed", error: "timeout", mode: "light" },
+      });
+      await actions.dreamRetry(ctx);
+      expect(mocks.startManualDream).toHaveBeenLastCalledWith(ctx, {
+        previousError: "timeout",
+        mode: "light",
+      });
+    });
   });
 
   describe("dreamReset", () => {
@@ -310,13 +334,20 @@ describe("dream control actions", () => {
       expect(mocks.acquireDreamLock).toHaveBeenCalledWith("project-key", "session-1");
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(mocks.loadState).toHaveBeenCalledWith("project-key");
-      expect(mocks.open).toHaveBeenCalledWith(ctx, {
+      expect(mocks.open).toHaveBeenNthCalledWith(1, ctx, {
         config: DREAM_CONFIG,
         projectKey: "project-key",
         model: { provider: "test", id: "dream-1" },
+        mode: "full",
       });
-      expect(mocks.resetConversation).toHaveBeenCalledTimes(1);
-      expect(mocks.close).toHaveBeenCalledTimes(1);
+      expect(mocks.open).toHaveBeenNthCalledWith(2, ctx, {
+        config: DREAM_CONFIG,
+        projectKey: "project-key",
+        model: { provider: "test", id: "dream-1" },
+        mode: "light",
+      });
+      expect(mocks.resetConversation).toHaveBeenCalledTimes(2);
+      expect(mocks.close).toHaveBeenCalledTimes(2);
       expect(notifications).toEqual([
         {
           message:
@@ -411,7 +442,7 @@ describe("dream control actions", () => {
         active: { sessionId: "other-session", heartbeatAt: "2026-12-24T11:58:59.999Z" },
       });
       await actions.dreamReset(ctx);
-      expect(mocks.open).toHaveBeenCalledTimes(1);
+      expect(mocks.open).toHaveBeenCalledTimes(2);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications.at(-1)).toEqual({
         message:
@@ -426,8 +457,8 @@ describe("dream control actions", () => {
         active: { sessionId: "session-1", heartbeatAt: "2026-12-24T11:59:30.000Z" },
       });
       await actions.dreamReset(ctx);
-      expect(mocks.open).toHaveBeenCalledTimes(1);
-      expect(mocks.resetConversation).toHaveBeenCalledTimes(1);
+      expect(mocks.open).toHaveBeenCalledTimes(2);
+      expect(mocks.resetConversation).toHaveBeenCalledTimes(2);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
     });
 
@@ -437,7 +468,7 @@ describe("dream control actions", () => {
         active: { sessionId: "", heartbeatAt: "2026-12-24T11:59:30.000Z" },
       });
       await actions.dreamReset(ctx);
-      expect(mocks.open).toHaveBeenCalledTimes(1);
+      expect(mocks.open).toHaveBeenCalledTimes(2);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
     });
 
@@ -445,15 +476,15 @@ describe("dream control actions", () => {
       const { actions, ctx, mocks } = createHarness();
       mocks.loadState.mockRejectedValueOnce(new Error("state unreadable"));
       await actions.dreamReset(ctx);
-      expect(mocks.open).toHaveBeenCalledTimes(1);
+      expect(mocks.open).toHaveBeenCalledTimes(2);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
     });
 
     it("reports when there is no conversation to reset", async () => {
       const { actions, ctx, notifications, mocks } = createHarness();
-      mocks.resetConversation.mockResolvedValueOnce(false);
+      mocks.resetConversation.mockResolvedValue(false);
       await actions.dreamReset(ctx);
-      expect(mocks.close).toHaveBeenCalledTimes(1);
+      expect(mocks.close).toHaveBeenCalledTimes(2);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications).toEqual([
         {
@@ -467,9 +498,9 @@ describe("dream control actions", () => {
     it("warns when the runtime cannot reset conversations and still closes it", async () => {
       const closeOnly = createHarness();
       const runtimeClose = vi.fn(async (): Promise<void> => undefined);
-      closeOnly.mocks.open.mockResolvedValueOnce({ close: runtimeClose });
+      closeOnly.mocks.open.mockResolvedValue({ close: runtimeClose });
       await closeOnly.actions.dreamReset(closeOnly.ctx);
-      expect(runtimeClose).toHaveBeenCalledTimes(1);
+      expect(runtimeClose).toHaveBeenCalledTimes(2);
       expect(closeOnly.mocks.resetConversation).not.toHaveBeenCalled();
       expect(closeOnly.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(closeOnly.notifications).toEqual([
@@ -480,7 +511,7 @@ describe("dream control actions", () => {
       ]);
 
       const missing = createHarness();
-      missing.mocks.open.mockResolvedValueOnce(undefined);
+      missing.mocks.open.mockResolvedValue(undefined);
       await missing.actions.dreamReset(missing.ctx);
       expect(missing.mocks.resetConversation).not.toHaveBeenCalled();
       expect(missing.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);

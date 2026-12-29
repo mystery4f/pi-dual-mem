@@ -22,6 +22,7 @@ import {
   type DreamCoordinatorStore,
 } from "./dream-coordinator.js";
 import { planPendingTrigger } from "./dream-dispatch.js";
+import type { DreamRunMode } from "./dream-mode.js";
 import {
   applyNightlyOutcome,
   type DreamInputStats,
@@ -125,6 +126,7 @@ export interface DreamTriggerDeps {
 export interface ManualDreamRunOptions {
   readonly previousError?: string;
   readonly request?: string;
+  readonly mode?: DreamRunMode;
 }
 
 export interface DreamTriggers {
@@ -467,6 +469,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       ...(manualRequest?.domains === undefined ? {} : { sessionDomains: manualRequest.domains }),
       ...(previousError === undefined ? {} : { previousError }),
       ...(manualRequest?.request === undefined ? {} : { request: manualRequest.request }),
+      mode: plan.mode,
     });
     if (!started.started) {
       await restoreTriggerClaims(manualRequest, rerunRequest);
@@ -575,6 +578,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     const sessionId = ctx.sessionManager.getSessionId();
     const previousError = runOptions.previousError;
     const request = runOptions.request;
+    const requestedMode = runOptions.mode;
     if (!activeCoordinator.isLeader()) {
       const queued = await deps.manualRequestStore
         .enqueue({
@@ -583,6 +587,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
           domains: domainSnapshot,
           ...(previousError === undefined ? {} : { previousError }),
           ...(request === undefined ? {} : { request }),
+          ...(requestedMode === undefined ? {} : { mode: requestedMode }),
         })
         .catch(() => false);
       const state = await deps.projectStateStore
@@ -615,6 +620,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
           domains: domainSnapshot,
           ...(previousError === undefined ? {} : { previousError }),
           ...(request === undefined ? {} : { request }),
+          ...(requestedMode === undefined ? {} : { mode: requestedMode }),
         })
         .catch(() => false);
       ctx.ui.notify(
@@ -631,6 +637,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     const mergedDomains = [...new Set([...(queuedManual?.domains ?? []), ...domainSnapshot])];
     const effectivePreviousError = previousError ?? queuedManual?.previousError;
     const effectiveRequest = request ?? queuedManual?.request;
+    const effectiveMode = requestedMode ?? queuedManual?.mode ?? "full";
     const started = deps.runtime.startLocked(ctx, {
       projectKey: captureProject.projectKey,
       projectRoot: captureProject.root,
@@ -638,6 +645,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       sessionDomains: mergedDomains,
       ...(effectivePreviousError === undefined ? {} : { previousError: effectivePreviousError }),
       ...(effectiveRequest === undefined ? {} : { request: effectiveRequest }),
+      mode: effectiveMode,
     });
     let claimedManual: DreamManualRequest | undefined;
     if (started.started) {
@@ -655,6 +663,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
             ? {}
             : { previousError: effectivePreviousError }),
           ...(effectiveRequest === undefined ? {} : { request: effectiveRequest }),
+          mode: effectiveMode,
         })
         .catch(() => undefined);
       ctx.ui.notify(

@@ -417,3 +417,22 @@ export const DREAM_TOOL_DEFINITIONS: readonly DreamToolDescriptor[] = [
   ...INVESTIGATION_TOOLS,
   ...PROPOSAL_TOOLS,
 ];
+
+const LIGHT_EXCLUDED_TOOL_KEYS: ReadonlySet<string> = new Set([
+  "findDuplicates",
+  "memoryStats",
+  "proposeDelete",
+  "proposeMerge",
+  "proposeMove",
+  "proposeCreateDomain",
+  "proposeUpdateDomain",
+]);
+
+/** Dream tool descriptors available in light session-end mode: incremental intake only. */
+export const DREAM_LIGHT_TOOL_DEFINITIONS: readonly DreamToolDescriptor[] =
+  DREAM_TOOL_DEFINITIONS.filter((descriptor) => !LIGHT_EXCLUDED_TOOL_KEYS.has(descriptor.key));
+
+/** Tool names available in light session-end mode. */
+export const DREAM_LIGHT_TOOL_NAMES_LIST: readonly string[] = DREAM_LIGHT_TOOL_DEFINITIONS.map(
+  (descriptor) => descriptor.name,
+);
