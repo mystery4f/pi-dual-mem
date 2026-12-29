@@ -7,6 +7,8 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Tool, ToolCall } from "@earendil-works/pi-ai";
+import { validateToolArguments } from "@earendil-works/pi-ai/utils/validation";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
   BundleOperation,
@@ -15,6 +17,7 @@ import type {
 } from "../../src/bundle-store.js";
 import type { CaptureRecord } from "../../src/capture-store.js";
 import { compactOperationRow } from "../../src/dream/investigation.js";
+import { DREAM_TOOL_DEFINITIONS } from "../../src/dream/tool-catalog.js";
 import {
   computeDreamToolResultBudget,
   DEFAULT_DREAM_TOOL_RESULT_BUDGET_CHARS,
@@ -737,6 +740,31 @@ describe("dream investigation tools", () => {
     const unknown = await runTool(DREAM_TOOL_NAMES.readGuide, { topic: "nope" }, input());
     expect(unknown.isError).toBe(true);
     expect(textOf(unknown)).toContain('unknown dream guide topic "nope"');
+  });
+
+  it("accepts an unknown guide topic in the tool schema so the handler returns available topics", async () => {
+    const descriptor = DREAM_TOOL_DEFINITIONS.find(
+      (entry) => entry.name === DREAM_TOOL_NAMES.readGuide,
+    );
+    if (descriptor === undefined) throw new Error("dream_read_guide descriptor missing");
+    const tool = {
+      name: descriptor.name,
+      description: descriptor.description,
+      parameters: descriptor.parameters,
+    } as Tool;
+    const call: ToolCall = {
+      type: "toolCall",
+      id: "call-1",
+      name: descriptor.name,
+      arguments: { topic: "nope" },
+    };
+    const validated = validateToolArguments(tool, call);
+    expect(validated).toEqual({ topic: "nope" });
+    const unknown = await runTool(DREAM_TOOL_NAMES.readGuide, validated, input());
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toContain('unknown dream guide topic "nope"');
+    expect(textOf(unknown)).toContain("profile-document");
+    expect(textOf(unknown)).toContain("work-mode-feedback");
   });
 
   it("reports the last dream outcome in project context and refuses inactive domain reads", async () => {

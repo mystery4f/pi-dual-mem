@@ -203,9 +203,7 @@ const INVESTIGATION_TOOLS = [
       'Read an on-demand dream guide on a topic: "profile-document" (profile persona document format, admission rule and write policy) or "work-mode-feedback" (workModeComplaints rules). Omit topic to list the available topics.',
     parameters: Type.Object(
       {
-        topic: Type.Optional(
-          Type.Union([Type.Literal("profile-document"), Type.Literal("work-mode-feedback")]),
-        ),
+        topic: Type.Optional(Type.String()),
       },
       STRICT,
     ),

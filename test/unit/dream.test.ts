@@ -266,6 +266,9 @@ describe("dream instructions and run prompt", () => {
     const guide = buildDreamGuide("profile-document");
     expect(instructions).toContain(`propose profile for ${PROFILE_LIBRARY_DESCRIPTION}`);
     expect(instructions).toContain("Call dream_read_guide");
+    expect(instructions).toContain(PROFILE_ADMISSION_RULE);
+    expect(instructions).toContain("is a profile candidate the first time it appears");
+    expect(instructions).toContain("Do not wait for it to repeat");
     expect(MEMORY_GUIDANCE).toContain(`Profile: single entry`);
     expect(MEMORY_GUIDANCE).toContain("admission is eager for person facts");
     expect(MEMORY_GUIDANCE).toContain("assistant's first-person perspective");
@@ -280,6 +283,10 @@ describe("dream instructions and run prompt", () => {
       expect(prompt).not.toContain("distillation");
       expect(prompt).not.toContain("durable facts about the person");
     }
+  });
+
+  it("keeps always-on dream instructions within the 12,000-character budget", () => {
+    expect(buildDreamInstructions().length).toBeLessThanOrEqual(12_000);
   });
 
   it("serves the profile persona document rule block through the guide", () => {
