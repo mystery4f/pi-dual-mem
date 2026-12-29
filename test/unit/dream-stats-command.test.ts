@@ -85,7 +85,7 @@ describe("/dual-mem dream-stats", () => {
     const message = ctx.testUi.notifications.at(-1)?.message ?? "";
     expect(message).toContain("Dream stats (last 7 days)");
     expect(message).toContain("- runs: 3");
-    expect(message).toContain("- model calls: 2");
+    expect(message).toContain("- executor starts: 2");
     expect(message).toContain("- failures: 1");
     expect(message).toContain("- skipped: 1");
     expect(message).toContain("- candidates produced: 2");

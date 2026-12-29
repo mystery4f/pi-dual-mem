@@ -343,8 +343,8 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   const prompt = buildDreamPrompt(input);
   const contextWindow = hooks.contextWindow ?? input.contextWindow;
   const promptChars = hooks.instructions.length + prompt.length;
-  assertDreamPromptFitsContext(prompt, contextWindow, hooks.instructions.length);
   addPromptCost(cost, hooks.instructions, prompt);
+  assertDreamPromptFitsContext(prompt, contextWindow, hooks.instructions.length);
   const journal = await hooks.loadJournal(hooks.projectKey).catch(() => undefined);
   const handoff = buildDreamHandoff(journal, {
     checkpoint: input.checkpoint,
@@ -357,13 +357,18 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   const admittedSteers: AdmittedSteer<SubmissionHandle>[] = [];
   let steerChain: Promise<void> = Promise.resolve();
   let steers: readonly DreamSteerOutcome[] = [];
+  let attemptConversation: ConversationHandle | undefined;
+  let attemptEntryMarker: number | undefined;
+  let entriesCounted = false;
   try {
     const conversation = await port.conversation(handoff);
+    attemptConversation = conversation;
     if (attempt > 1) {
       await port.reset(conversation, handoff);
     }
     throwIfDreamAborted(signal);
     const entryMarker = await snapshotEntryMarker(port, conversation);
+    attemptEntryMarker = entryMarker;
     const liveSteer = (text: string): Promise<void> => {
       const task = steerChain.then(async () => {
         const submission = await port.submit(conversation, {
@@ -388,6 +393,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
       settled.status === "done" ? settled.answer : undefined,
     );
     await addEntryCounts(port, conversation, entryMarker, cost);
+    entriesCounted = true;
     throwIfDreamAborted(signal);
     const finished = () => hooks.getFinishedDreamResult(input);
     if (settled.status !== "done" && finished() === undefined) {
@@ -399,6 +405,10 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
     }
   } catch (error) {
     hooks.onSteer?.(undefined);
+    if (attemptConversation !== undefined && attemptEntryMarker !== undefined && !entriesCounted) {
+      await addEntryCounts(port, attemptConversation, attemptEntryMarker, cost);
+      entriesCounted = true;
+    }
     if (signal?.aborted) throw abortError();
     if (error instanceof Error && error.name === "AbortError") throw error;
     if (error instanceof DreamExecutorError) throw error;

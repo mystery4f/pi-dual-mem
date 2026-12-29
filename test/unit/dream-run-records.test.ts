@@ -191,7 +191,7 @@ describe("dream run records", () => {
     });
     const text = formatDreamStats(stats, { days: 7, recordsDir: dreamRunRecordsDir(dataDir) });
     expect(text).toContain("- runs: 3");
-    expect(text).toContain("- model calls: 2");
+    expect(text).toContain("- executor starts: 2");
     expect(text).toContain("- failures: 1");
     expect(text).toContain("- skipped: 1");
     expect(text).toContain("- candidates produced: 2");

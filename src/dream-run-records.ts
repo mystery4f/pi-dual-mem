@@ -19,8 +19,10 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 export type DreamRunRecordOutcome = "completed" | "failed" | "skipped";
 
 /**
- * Measured work for one run attempt. `modelCalls` counts assistant answers and
- * `toolCalls` counts tool results in the run's own conversation entries; the
+ * Measured work accumulated for one run across its attempts. `modelCalls`
+ * sums assistant answers and `toolCalls` sums tool results read from the run's
+ * own conversation entries after each attempt starts; `promptChars` and
+ * `estimatedTokens` keep the largest prompt size seen across attempts. The
  * top-level record `modelCalls` keeps its daily-cap meaning (executor starts).
  * `estimatedTokens` applies the injection estimator to instructions plus prompt,
  * so it is a deterministic approximation, not a provider-reported token count.
@@ -297,7 +299,7 @@ export function formatDreamStats(stats: DreamRunStats, options: DreamStatsWindow
   const lines = [
     `Dream stats (last ${days} days)`,
     `- runs: ${stats.runs}`,
-    `- model calls: ${stats.modelCalls}`,
+    `- executor starts: ${stats.modelCalls}`,
     `- failures: ${stats.failures}`,
     `- skipped: ${stats.skipped}`,
     `- candidates produced: ${stats.candidatesProduced}`,

@@ -429,17 +429,22 @@ export async function loadDreamViewProject(
           context,
         ),
       );
-      for (const record of documentRecords) {
-        if (record.kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
+    } catch (error) {
+      scanError = error;
+    }
+    for (const record of documentRecords) {
+      if (record.kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
+      try {
         const stored = await storage.document(record.id, "current", context);
         runtimeDocs.push({
           id: String(record.id),
           kind: record.kind,
           value: stored?.value,
         });
+      } catch (error) {
+        if (scanError === undefined) scanError = error;
+        break;
       }
-    } catch (error) {
-      scanError = error;
     }
 
     const projectModes = new Map<number, DreamRunMode>();
@@ -473,60 +478,58 @@ export async function loadDreamViewProject(
     }
 
     const scanned: ScannedConversation[] = [];
-    if (scanError === undefined) {
-      try {
-        const conversations = await collectPages((cursor) =>
-          storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
+    try {
+      const conversations = await collectPages((cursor) =>
+        storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
+      );
+      for (const conversation of conversations) {
+        const id = numberValue(conversation.id);
+        if (id === undefined) continue;
+        const rawEntries = await collectPages((cursor) =>
+          storage.scanEntries(
+            { conversationId: id, order: "ascending" },
+            PAGE_LIMIT,
+            cursor,
+            context,
+          ),
         );
-        for (const conversation of conversations) {
-          const id = numberValue(conversation.id);
-          if (id === undefined) continue;
-          const rawEntries = await collectPages((cursor) =>
-            storage.scanEntries(
-              { conversationId: id, order: "ascending" },
-              PAGE_LIMIT,
-              cursor,
-              context,
-            ),
-          );
-          const entries: DreamViewEntry[] = [];
-          let latestTimestamp: number | undefined;
-          let latestId: number | undefined;
-          for (const rawEntry of rawEntries) {
-            let entry: DreamViewEntry;
-            try {
-              entry = toDreamViewEntry(rawEntry);
-            } catch (error) {
-              entry = {
-                id: rawEntry.id === undefined ? "?" : String(rawEntry.id),
-                kind: typeof rawEntry.kind === "string" ? rawEntry.kind : "unknown",
-                text: `Unreadable entry: ${errorText(error)}`,
-                messages: [],
-              };
-            }
-            entries.push(entry);
-            if (
-              typeof entry.timestamp === "number" &&
-              Number.isFinite(entry.timestamp) &&
-              (latestTimestamp === undefined || entry.timestamp > latestTimestamp)
-            )
-              latestTimestamp = entry.timestamp;
-            const entryId = numberValue(rawEntry.id);
-            if (entryId !== undefined && (latestId === undefined || entryId > latestId))
-              latestId = entryId;
+        const entries: DreamViewEntry[] = [];
+        let latestTimestamp: number | undefined;
+        let latestId: number | undefined;
+        for (const rawEntry of rawEntries) {
+          let entry: DreamViewEntry;
+          try {
+            entry = toDreamViewEntry(rawEntry);
+          } catch (error) {
+            entry = {
+              id: rawEntry.id === undefined ? "?" : String(rawEntry.id),
+              kind: typeof rawEntry.kind === "string" ? rawEntry.kind : "unknown",
+              text: `Unreadable entry: ${errorText(error)}`,
+              messages: [],
+            };
           }
-          scanned.push({
-            id,
-            summary: { id: String(id), entryCount: rawEntries.length },
-            entries,
-            ...(latestTimestamp === undefined ? {} : { latestTimestamp }),
-            ...(latestId === undefined ? {} : { latestId }),
-            mode: projectModes.get(id) ?? "full",
-          });
+          entries.push(entry);
+          if (
+            typeof entry.timestamp === "number" &&
+            Number.isFinite(entry.timestamp) &&
+            (latestTimestamp === undefined || entry.timestamp > latestTimestamp)
+          )
+            latestTimestamp = entry.timestamp;
+          const entryId = numberValue(rawEntry.id);
+          if (entryId !== undefined && (latestId === undefined || entryId > latestId))
+            latestId = entryId;
         }
-      } catch (error) {
-        scanError = error;
+        scanned.push({
+          id,
+          summary: { id: String(id), entryCount: rawEntries.length },
+          entries,
+          ...(latestTimestamp === undefined ? {} : { latestTimestamp }),
+          ...(latestId === undefined ? {} : { latestId }),
+          mode: projectModes.get(id) ?? "full",
+        });
       }
+    } catch (error) {
+      if (scanError === undefined) scanError = error;
     }
 
     const resolveMode = (): DreamRunMode => {
@@ -569,6 +572,17 @@ export async function loadDreamViewProject(
     }
     options.onPartial?.(toProjectData(builder));
 
+    for (const record of documentRecords) {
+      const id = record.id === undefined ? "?" : String(record.id);
+      const kind = typeof record.kind === "string" ? record.kind : "unknown";
+      builder.documents.push({ id, kind });
+    }
+    for (const label of runtimeLabels) builder.projectKeys.add(label);
+    for (const parsed of parsedCheckpoints) {
+      if (parsed.mode === selectedMode) builder.checkpoints.push(parsed.checkpoint);
+    }
+    if (runtimeProgress !== undefined && builder.progress === undefined)
+      builder.progress = runtimeProgress;
     if (scanError !== undefined) {
       if (
         sharedProgress !== undefined &&
@@ -591,18 +605,6 @@ export async function loadDreamViewProject(
           : { partial: toProjectData(builder) }),
       };
     }
-
-    for (const record of documentRecords) {
-      const id = record.id === undefined ? "?" : String(record.id);
-      const kind = typeof record.kind === "string" ? record.kind : "unknown";
-      builder.documents.push({ id, kind });
-    }
-    for (const label of runtimeLabels) builder.projectKeys.add(label);
-    for (const parsed of parsedCheckpoints) {
-      if (parsed.mode === selectedMode) builder.checkpoints.push(parsed.checkpoint);
-    }
-    if (runtimeProgress !== undefined && builder.progress === undefined)
-      builder.progress = runtimeProgress;
     for (let index = 0; index < runtimeDocs.length; index += 1) {
       options.onPartial?.(toProjectData(builder));
     }

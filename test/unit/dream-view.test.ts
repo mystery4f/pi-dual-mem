@@ -440,6 +440,74 @@ describe("dream viewer accessors", () => {
     expect(result.partial?.conversations).toEqual([{ id: "1", entryCount: 1 }]);
     expect(result.partial?.entries[0]?.kind).toBe("pi.user");
   });
+
+  it("still reads conversations when the document scan fails", async () => {
+    const loader = async (specifier: string) => {
+      if (specifier === JSONL_MODULE) {
+        return {
+          openNodeJsonlStorage: async () => ({
+            scanConversations: async () => ({ items: [{ id: 1 }] }),
+            scanEntries: async () => ({
+              items: [
+                {
+                  id: 1,
+                  conversationId: 1,
+                  kind: "pi.user",
+                  model: [{ role: "user", content: "kept transcript" }],
+                },
+              ],
+            }),
+            scanDocuments: async () => {
+              throw new Error("corrupt documents");
+            },
+            document: async () => undefined,
+            close: async () => undefined,
+          }),
+        };
+      }
+      if (specifier === CHORD_MODULE) return { BACKGROUND_CONTEXT: { name: "background" } };
+      throw new Error("unexpected module");
+    };
+    const result = await loadDreamViewProject("/tmp/project", { loader });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("corrupt documents");
+    expect(result.partial?.conversations).toEqual([{ id: "1", entryCount: 1 }]);
+    expect(result.partial?.entries.map((entry) => entry.text)).toEqual(["kept transcript"]);
+  });
+
+  it("keeps document summaries and conversations when reading a runtime document fails", async () => {
+    const loader = async (specifier: string) => {
+      if (specifier === JSONL_MODULE) {
+        return {
+          openNodeJsonlStorage: async () => ({
+            scanConversations: async () => ({ items: [{ id: 1 }] }),
+            scanEntries: async () => ({
+              items: [{ id: 1, conversationId: 1, kind: "pi.user" }],
+            }),
+            scanDocuments: async () => ({
+              items: [runtimeDocument, { id: "doc-2", kind: "other" }],
+            }),
+            document: async () => {
+              throw new Error("corrupt document");
+            },
+            close: async () => undefined,
+          }),
+        };
+      }
+      if (specifier === CHORD_MODULE) return { BACKGROUND_CONTEXT: { name: "background" } };
+      throw new Error("unexpected module");
+    };
+    const result = await loadDreamViewProject("/tmp/project", { loader });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.message).toContain("corrupt document");
+    expect(result.partial?.conversations).toEqual([{ id: "1", entryCount: 1 }]);
+    expect(result.partial?.documents).toEqual([
+      { id: "doc-1", kind: "pi-dual-mem.dream-runtime" },
+      { id: "doc-2", kind: "other" },
+    ]);
+  });
   it("lists shared-state-only projects and loads them without a durable package", async () => {
     const dataDir = await tempDir();
     const projectKey = "github.com/org/a";

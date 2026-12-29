@@ -8,7 +8,7 @@ import {
   runDreamTurn,
 } from "../../src/dream-durable-execution.js";
 import type { DreamCheckpoint } from "../../src/dream-journal.js";
-import { buildDreamRoundRequestBlock } from "../../src/dream-prompt.js";
+import { buildDreamPrompt, buildDreamRoundRequestBlock } from "../../src/dream-prompt.js";
 import type { DreamProgress } from "../../src/dream-run.js";
 import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
 import { estimateTokens } from "../../src/injection.js";
@@ -527,5 +527,98 @@ describe("durable dream turn execution", () => {
     ).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(DreamExecutorError);
     expect((error as DreamExecutorError).cost).toMatchObject({ modelCalls: 2, toolCalls: 4 });
+  });
+
+  it("keeps entry counts when a failed model wait appended entries", async () => {
+    const port = new FakeConversationPort({
+      wait: async () => {
+        throw new Error("wait crashed");
+      },
+      latestEntryId: async () => 20,
+      countEntriesAfter: async () => ({ modelCalls: 1, toolCalls: 2 }),
+    });
+    const error = await runDreamTurn(input, port, baseHooks([], { retryDelaysMs: [] })).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).stage).toBe("provider");
+    expect((error as DreamExecutorError).cost).toMatchObject({ modelCalls: 1, toolCalls: 2 });
+  });
+
+  it("keeps entry counts when a timed-out attempt appended entries", async () => {
+    const waitStarted = deferred<FakeSubmission>();
+    const port = new FakeConversationPort({
+      wait: (submission) => {
+        waitStarted.resolve(submission);
+        return new Promise<DreamSettledSubmission>(() => {});
+      },
+      latestEntryId: async () => 7,
+      countEntriesAfter: async () => ({ modelCalls: 2, toolCalls: 1 }),
+    });
+    const resultPromise = runDreamTurn(input, port, baseHooks([], { timeoutMs: 20 })).catch(
+      (caught: unknown) => caught,
+    );
+    await waitStarted.promise;
+    const error = await resultPromise;
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).stage).toBe("timeout");
+    expect((error as DreamExecutorError).cost).toMatchObject({ modelCalls: 2, toolCalls: 1 });
+  });
+
+  it("aggregates model and tool counts across retry attempts", async () => {
+    const markers: number[] = [];
+    let markerCalls = 0;
+    let waitCalls = 0;
+    let finishedCalls = 0;
+    const port = new FakeConversationPort({
+      wait: async (submission) => {
+        waitCalls += 1;
+        if (waitCalls === 1) return { status: "unanswered", reason: "error" };
+        return { status: "done", answer: submission.id };
+      },
+      latestEntryId: async () => {
+        markerCalls += 1;
+        return markerCalls === 1 ? 10 : 20;
+      },
+      countEntriesAfter: async (_conversation, afterEntryId) => {
+        markers.push(afterEntryId);
+        return afterEntryId === 10
+          ? { modelCalls: 2, toolCalls: 1 }
+          : { modelCalls: 3, toolCalls: 2 };
+      },
+    });
+    const result = await runDreamTurn(
+      input,
+      port,
+      baseHooks([], {
+        retryDelaysMs: [0],
+        getFinishedDreamResult: () => {
+          finishedCalls += 1;
+          return finishedCalls === 1 ? undefined : { report: "done", proposalBundles: [] };
+        },
+      }),
+    );
+    expect(markers).toEqual([10, 20]);
+    expect(port.resets).toHaveLength(1);
+    expect(result.cost).toMatchObject({ modelCalls: 5, toolCalls: 3 });
+  });
+
+  it("records prompt cost before rejecting an oversized context window", async () => {
+    const port = new FakeConversationPort({
+      wait: async (submission) => ({ status: "done", answer: submission.id }),
+    });
+    const prompt = buildDreamPrompt(input);
+    const error = await runDreamTurn(input, port, baseHooks([], { contextWindow: 1 })).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).stage).toBe("context");
+    expect(port.handoffs).toEqual([]);
+    expect((error as DreamExecutorError).cost).toEqual({
+      modelCalls: 0,
+      toolCalls: 0,
+      promptChars: "dream instructions".length + prompt.length,
+      estimatedTokens: estimateTokens(`dream instructions${prompt}`),
+    });
   });
 });
