@@ -33,6 +33,7 @@ import {
 import type { DreamRunInput } from "../dream-validation.js";
 import type { ProvisionalCandidate } from "../provisional-store.js";
 import { REJECTION_CODE_DESCRIPTIONS } from "../review-store.js";
+import { buildDreamGuide, DREAM_GUIDE_TOPICS, isDreamGuideTopic } from "./guides.js";
 import type { DreamToolRunState } from "./tool-state.js";
 import { DreamToolboxGroup, textResult } from "./tool-support.js";
 
@@ -811,6 +812,22 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
       return textResult(
         `document: ${actualPath} (lines ${offset}-${offset + slice.length - 1} of ${allLines.length})\n${text}`,
       );
+    });
+  }
+  readGuide(state: DreamToolRunState, args: Record<string, unknown>): Promise<ToolExecutionResult> {
+    return this.execute(state, args, {}, async () => {
+      const topic = typeof args.topic === "string" ? args.topic.trim() : "";
+      if (topic === "") {
+        return textResult(`available dream guides: ${DREAM_GUIDE_TOPICS.join(", ")}`);
+      }
+      if (!isDreamGuideTopic(topic)) {
+        return textResult(
+          `unknown dream guide topic "${topic}"; available topics: ${DREAM_GUIDE_TOPICS.join(", ")}`,
+          true,
+        );
+      }
+      const limits = domainDefaults(this.input);
+      return textResult(buildDreamGuide(topic, { bodyLimit: limits.body }));
     });
   }
 }

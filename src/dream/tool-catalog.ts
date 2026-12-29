@@ -196,6 +196,21 @@ const INVESTIGATION_TOOLS = [
     ),
     invoke: (toolbox, run, args) => toolbox.investigation.readDoc(run, args),
   },
+  {
+    key: "readGuide",
+    name: "dream_read_guide",
+    description:
+      'Read an on-demand dream guide on a topic: "profile-document" (profile persona document format, admission rule and write policy) or "work-mode-feedback" (workModeComplaints rules). Omit topic to list the available topics.',
+    parameters: Type.Object(
+      {
+        topic: Type.Optional(
+          Type.Union([Type.Literal("profile-document"), Type.Literal("work-mode-feedback")]),
+        ),
+      },
+      STRICT,
+    ),
+    invoke: (toolbox, run, args) => toolbox.investigation.readGuide(run, args),
+  },
 ] as const satisfies readonly DreamToolDescriptor[];
 
 const PROPOSAL_TOOLS = [

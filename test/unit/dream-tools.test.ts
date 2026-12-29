@@ -315,7 +315,7 @@ describe("dream investigation tools", () => {
     expect(extension.name).toBe("pi-dual-mem-dream");
     const names = list.map((tool) => tool.name);
     expect(names).toEqual([...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]);
-    expect(names).toHaveLength(21);
+    expect(names).toHaveLength(22);
     expect(new Set(names).size).toBe(names.length);
   });
 
@@ -712,6 +712,33 @@ describe("dream investigation tools", () => {
     expect(outside.isError).toBe(true);
     expect(textOf(outside)).toContain("Refused path");
   });
+  it("lists dream guides and returns guide topics on demand", async () => {
+    const listed = await runTool(DREAM_TOOL_NAMES.readGuide, {}, input());
+    expect(listed.isError).toBeUndefined();
+    expect(textOf(listed)).toContain("profile-document");
+    expect(textOf(listed)).toContain("work-mode-feedback");
+
+    const profile = await runTool(
+      DREAM_TOOL_NAMES.readGuide,
+      { topic: "profile-document" },
+      input(),
+    );
+    expect(profile.isError).toBeUndefined();
+    expect(textOf(profile)).toContain("# Profile document guide");
+
+    const feedback = await runTool(
+      DREAM_TOOL_NAMES.readGuide,
+      { topic: "work-mode-feedback" },
+      input(),
+    );
+    expect(feedback.isError).toBeUndefined();
+    expect(textOf(feedback)).toContain("# Work-mode feedback guide");
+
+    const unknown = await runTool(DREAM_TOOL_NAMES.readGuide, { topic: "nope" }, input());
+    expect(unknown.isError).toBe(true);
+    expect(textOf(unknown)).toContain('unknown dream guide topic "nope"');
+  });
+
   it("reports the last dream outcome in project context and refuses inactive domain reads", async () => {
     const context = await runTool(
       DREAM_TOOL_NAMES.projectContext,

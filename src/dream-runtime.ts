@@ -146,8 +146,6 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         model: input.model,
         models: createDurableDreamModels(ctx.modelRegistry),
         ...(contextWindow === undefined ? {} : { contextWindow }),
-        descriptionLimit: input.config.descriptionCharLimit,
-        bodyLimit: input.config.entryBodyCharLimit,
         dreamTools: { state: dreamToolState, createExtension: createDreamToolExtension },
       });
     } catch (error) {

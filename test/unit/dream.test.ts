@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { CaptureRecord } from "../../src/capture-store.js";
+import { buildDreamGuide } from "../../src/dream/guides.js";
 import {
   buildDreamInstructions,
   buildDreamPrompt,
@@ -201,18 +202,16 @@ describe("dream instructions and run prompt", () => {
     expect(prompt).not.toContain(instructions);
   });
 
-  it("clamps configured character limits to the defaults in the instructions", () => {
-    const high = buildDreamInstructions({ descriptionLimit: 321, bodyLimit: 5432 });
-    expect(high).toContain("description non-empty and <=200 characters");
-    expect(high).toContain("content non-empty and <=4000 characters");
-    expect(high).toContain("profile document body is <=2000 characters");
+  it("clamps the profile guide body limit to defaults and the profile document budget", () => {
+    const profile = buildDreamGuide("profile-document");
+    expect(profile).toContain("body <= 2000 characters");
 
-    const lowered = buildDreamInstructions({ descriptionLimit: 120, bodyLimit: 1500 });
-    expect(lowered).toContain("description non-empty and <=120 characters");
-    expect(lowered).toContain("content non-empty and <=1500 characters");
-    expect(lowered).toContain("profile document body is <=1500 characters");
+    const lowered = buildDreamGuide("profile-document", { bodyLimit: 1500 });
+    expect(lowered).toContain("body <= 1500 characters");
+
+    const high = buildDreamGuide("profile-document", { bodyLimit: 5432 });
+    expect(high).toContain("body <= 2000 characters");
   });
-
   it("states the round-request rule for mid-run steers", () => {
     const instructions = buildDreamInstructions();
     expect(instructions).toContain(
@@ -262,13 +261,15 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain("workModeComplaints");
   });
 
-  it("admits profile facts eagerly and carries the same rule as the host guidance", () => {
+  it("admits profile facts eagerly and carries the same rule in the guide and host guidance", () => {
     const instructions = buildDreamInstructions();
-    expect(instructions).toContain(`the profile library holds ${PROFILE_LIBRARY_DESCRIPTION};`);
+    const guide = buildDreamGuide("profile-document");
+    expect(instructions).toContain(`propose profile for ${PROFILE_LIBRARY_DESCRIPTION}`);
+    expect(instructions).toContain("Call dream_read_guide");
     expect(MEMORY_GUIDANCE).toContain(`Profile: single entry`);
     expect(MEMORY_GUIDANCE).toContain("admission is eager for person facts");
     expect(MEMORY_GUIDANCE).toContain("assistant's first-person perspective");
-    for (const prompt of [instructions]) {
+    for (const prompt of [guide]) {
       expect(prompt).toContain(PROFILE_ADMISSION_RULE);
       expect(prompt).toContain("is a profile candidate the first time it appears");
       expect(prompt).toContain("Do not wait for it to repeat");
@@ -281,23 +282,22 @@ describe("dream instructions and run prompt", () => {
     }
   });
 
-  it("carries the profile persona document rule block", () => {
-    const instructions = buildDreamInstructions();
-    expect(instructions).toContain("## Profile document");
-    expect(instructions).toContain(`ONE persona document entry named "${PROFILE_DOCUMENT_NAME}"`);
-    for (const section of PROFILE_DOCUMENT_SECTIONS) expect(instructions).toContain(section);
-    expect(instructions).toContain("body <= 2000 characters");
-    expect(instructions).toContain("Strictly evidence-based");
-    expect(instructions).toContain("insufficient evidence / to be added");
-    expect(instructions).toContain(PROFILE_DOCUMENT_STYLE_RULE);
-    expect(instructions).toContain("kind: user");
-    expect(instructions).toContain("What happened in a session is still never a profile fact");
-    expect(instructions).toContain("never create a second profile entry");
-    expect(instructions).toContain("applied directly");
-    expect(instructions).toContain("fold their durable facts");
-    expect(instructions).toContain("dream_propose_delete");
+  it("serves the profile persona document rule block through the guide", () => {
+    const guide = buildDreamGuide("profile-document");
+    expect(guide).toContain("# Profile document guide");
+    expect(guide).toContain(`ONE persona document entry named "${PROFILE_DOCUMENT_NAME}"`);
+    for (const section of PROFILE_DOCUMENT_SECTIONS) expect(guide).toContain(section);
+    expect(guide).toContain("body <= 2000 characters");
+    expect(guide).toContain("Strictly evidence-based");
+    expect(guide).toContain("insufficient evidence / to be added");
+    expect(guide).toContain(PROFILE_DOCUMENT_STYLE_RULE);
+    expect(guide).toContain("kind: user");
+    expect(guide).toContain("What happened in a session is still never a profile fact");
+    expect(guide).toContain("never create a second profile entry");
+    expect(guide).toContain("applied directly");
+    expect(guide).toContain("fold their durable facts");
+    expect(guide).toContain("dream_propose_delete");
   });
-
   it("states the documented-fact rule and dream withdrawal contract", () => {
     const instructions = buildDreamInstructions();
     expect(instructions).toContain("must not be kept or created as memory");

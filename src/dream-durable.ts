@@ -91,8 +91,6 @@ export interface DurableDreamRuntimeOptions {
   readonly models: DurableModels;
   readonly cacheRetention?: "short" | "long" | "none";
   readonly contextWindow?: number;
-  readonly descriptionLimit?: number;
-  readonly bodyLimit?: number;
   readonly loader?: DurableModuleLoader;
   /** Installs the read-only dream tools and their per-run state; every dream run uses tools. */
   readonly dreamTools: {
@@ -313,12 +311,7 @@ export async function openDurableDreamRuntime(
   const context = chord.BACKGROUND_CONTEXT;
   const dreamRegistry = durable.createRegistry();
   const dreamTools = options.dreamTools.createExtension(options.dreamTools.state);
-  const instructions = buildDreamInstructions({
-    ...(options.descriptionLimit === undefined
-      ? {}
-      : { descriptionLimit: options.descriptionLimit }),
-    ...(options.bodyLimit === undefined ? {} : { bodyLimit: options.bodyLimit }),
-  });
+  const instructions = buildDreamInstructions();
   dreamRegistry.install(dreamTools.extension);
   let storage: Awaited<ReturnType<JsonlModule["openNodeJsonlStorage"]>> | undefined;
   try {
