@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Fails when active source, skills, docs, or eval fixtures cite the removed
-// confirm/reject shell subcommands.
+// Fails when active source, skills, docs, or eval fixtures cite removed shell
+// subcommands (`confirm`/`reject`) or the removed bare pre-nightly command.
 //
 // Why this exists: the subcommands were removed in favor of the `/dual-mem pending`
 // panel, but old citations lingered in user-facing hints, docs and replay fixtures.
@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 const FORBIDDEN = [
   /(?:^|[^A-Za-z0-9_-])dual-mem\s+(?:confirm|reject)\b/,
   /\b(?:confirm|reject)\s+pending-\d+\b/,
+  /(?:^|[^A-Za-z0-9_-])dream-[r]un(?![-_\w]|(?:\.test)?\.[cm]?[jt]s\b)/,
 ];
 const TEXT_EXTENSIONS = new Set([
   ".ts",

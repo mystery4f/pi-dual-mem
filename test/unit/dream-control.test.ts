@@ -207,11 +207,11 @@ describe("dream control actions", () => {
       expect(mocks.startManualDream).not.toHaveBeenCalled();
     });
 
-    it("directs to dream-run when the journal is missing, unreadable or not failed", async () => {
+    it("directs to dream-nightly when the journal is missing, unreadable or not failed", async () => {
       const { actions, ctx, notifications, mocks } = createHarness();
       const expected = {
         message:
-          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
+          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-nightly.",
         type: "info",
       };
 

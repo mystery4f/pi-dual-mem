@@ -72,7 +72,7 @@ export async function handleDreamSay(
     });
     if (otherSession !== undefined) {
       ctx.ui.notify(
-        `[pi-dual-mem] Dream is running in session ${otherSession}. Run /dual-mem dream-say there, or /dual-mem dream-run to queue a round.`,
+        `[pi-dual-mem] Dream is running in session ${otherSession}. Run /dual-mem dream-say there, or /dual-mem dream-nightly to queue a round.`,
         "info",
       );
       return;
@@ -85,7 +85,7 @@ export async function handleDreamSay(
   await options.dream(ctx, { request });
 }
 
-export async function handleDreamRun(
+export async function handleDreamNightly(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
   requestParts: readonly string[],

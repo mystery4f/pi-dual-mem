@@ -327,7 +327,7 @@ export class DreamViewPanel implements Component {
     if (this.options.projects.length === 0) {
       body.push(muted("No durable dream transcripts found."));
       if (this.options.root !== undefined) body.push(muted(`Looked in ${this.options.root}`));
-      body.push(muted("Run /dual-mem dream-run to create one."));
+      body.push(muted("Run /dual-mem dream-nightly to create one."));
       body.push(muted("Esc close"));
       return body;
     }

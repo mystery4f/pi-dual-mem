@@ -52,7 +52,7 @@
 - 影响：额度被无信息量的整理轮次吃掉；报告越积越多，没人看。
 - 验收：
   - 没有新 capture、没有候选的轮次不调用模型（便宜的前置判断先跑）。
-  - `dream.sessionEnd` 默认改关，保留手动 `dream-run` 与 nightly；如要开，按项目设每天调用上限。
+  - `dream.sessionEnd` 默认改关，保留手动 `dream-nightly` 与 nightly；如要开，按项目设每天调用上限。
   - 新增 `/dual-mem dream-stats`（或 doctor 一行）：最近 7 天调用次数、失败次数、产出候选数、消耗的模型。
   - 真实数据副本上跑一天：空转轮次为 0 次模型调用。
 

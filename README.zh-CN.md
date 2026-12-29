@@ -45,7 +45,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 - **只注入索引**：注入提示词的只有条目名、描述、分类和使用信息，profile 画像文档除外（完整注入）。新写入的条目在下次会话、压缩上下文或 `/dual-mem refresh` 后被模型看到。
 - **写入安全**：每个库可配 `writePolicy`（`auto`、`confirm`、`off`），支持待确认提案、交互式复核面板、变更日志、撤销和配置备份。
 - **待审复核**：`/dual-mem pending` 每个事务 bundle 一张卡片（旧版单条操作也有一张卡片），带可选拒绝原因，结果持久保存；待审项超过 `pending.expireDays` 天（默认 7）后按系统撤回读取，不产生拒绝反馈，状态栏与面板标题显示最老待审天数。
-- **dream 周期（可选）**：配置的模型用只读 `dream_*` 工具调查项目，只暂存待确认的提案 bundle，从不直接写记忆。可手动 `/dual-mem dream-run`，也可开夜间或会话结束调度。需要配置 `dream.model`。
+- **dream 周期（可选）**：配置的模型用只读 `dream_*` 工具调查项目，只暂存待确认的提案 bundle，从不直接写记忆。可手动 `/dual-mem dream-nightly`，也可开夜间或会话结束调度。需要配置 `dream.model`。
 - **capture 与可选检索**：可选的 T0 capture 记录对话内容供 dream 扫描；可选语义检索把排序交给外部命令；可选自动召回给每条用户提示追加一段有界只读摘要。
 - **诊断**：`/dual-mem status`、`doctor`、`audit`、`search`、`captures`、`feedback`、`quarantine`、`log` 都是只读的（明确的重置和清理命令除外）。
 
@@ -67,7 +67,7 @@ pi install git:github.com/mystery4f/pi-dual-mem
 | `log [n]`、`undo`、`refresh`、`audit` | 变更历史、撤销、刷新快照和只读审计。 |
 | `doctor` | 只读健康检查，附路径与下一步命令。 |
 | `captures [clear [archive]]` | 查看 T0 capture 状态；确认后清理 capture 记录。 |
-| `dream-run [请求...]`、`dream-say`、`dream-retry`、`dream-reset`、`dream-view` | 运行与查看 dream 轮次。 |
+| `dream-nightly [focus...]`、`dream-say`、`dream-retry`、`dream-reset`、`dream-view` | 运行与查看 dream 轮次。 |
 | `feedback [n]`、`quarantine [list\|show\|delete] [id]` | 工作模式反馈账本与隔离候选。 |
 
 完整的命令与工具参考见 [`docs/usage.zh-CN.md`](docs/usage.zh-CN.md)。

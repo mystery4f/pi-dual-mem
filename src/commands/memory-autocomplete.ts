@@ -107,9 +107,10 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
     description: "Review pending writes in an interactive panel",
   },
   {
-    value: "dream-run",
-    label: "dream-run",
-    description: "Run one manual dream cycle [request...]: report and pending candidates",
+    value: "dream-nightly",
+    label: "dream-nightly",
+    description:
+      "Run one heavy nightly dream cycle [focus...]: full instructions, all tools and deterministic findings",
   },
   {
     value: "dream-session-end",

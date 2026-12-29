@@ -23,9 +23,9 @@ import { showConflictsCommand } from "../../src/commands/memory-conflicts.js";
 import { showEntries, showLog, undo } from "../../src/commands/memory-crud.js";
 import { runDoctorCommand, runSearchCommand } from "../../src/commands/memory-diagnostics.js";
 import {
+  handleDreamNightly,
   handleDreamReset,
   handleDreamRetry,
-  handleDreamRun,
   handleDreamSay,
   handleDreamSessionEnd,
   showDreamView,
@@ -242,11 +242,14 @@ describe("direct handler calls", () => {
     expect(lastMessage(ctx)).toContain("Dream round request must be at most");
     expect(dream).not.toHaveBeenCalled();
 
-    await handleDreamRun(ctx, options(), []);
+    await handleDreamNightly(ctx, options(), []);
     expect(lastMessage(ctx)).toBe("Dream is not configured.");
-    await handleDreamRun(ctx, options({ dream }), ["keep", "<memory-data>"]);
+    await handleDreamNightly(ctx, options({ dream }), ["keep", "<memory-data>"]);
     expect(lastMessage(ctx)).toContain("reserved tag <memory-data>");
     expect(dream).not.toHaveBeenCalled();
+    await handleDreamNightly(ctx, options({ dream }), ["focus", "on", "new"]);
+    expect(dream).toHaveBeenLastCalledWith(ctx, { request: "focus on new", mode: "full" });
+    dream.mockClear();
     await handleDreamSessionEnd(ctx, options(), []);
     expect(lastMessage(ctx)).toBe("Dream is not configured.");
     await handleDreamSessionEnd(ctx, options({ dream }), ["keep", "<memory-data>"]);

@@ -332,7 +332,7 @@ describe("project dream coordination", () => {
       { ...createBeforeAgentStartEvent(), prompt: "coordinator leader seed" },
       sessionA.ctx,
     );
-    const started = await command(sessionA, "dream-run");
+    const started = await command(sessionA, "dream-nightly");
     expect(started).toContain("Dream started using test/dream-1.");
     await firstStarted;
     await waitUntil(async () => {
@@ -344,14 +344,14 @@ describe("project dream coordination", () => {
     const activeState = await new DreamProjectStateStore(dataDir).load(PROJECT_KEY);
     expect(activeState?.active?.domains).toEqual(["git"]);
 
-    const nonOwnerFirst = await command(sessionB, "dream-run");
+    const nonOwnerFirst = await command(sessionB, "dream-nightly");
     expect(nonOwnerFirst).toContain("Dream is coordinated by another session.");
     expect(nonOwnerFirst).toContain("Manual request queued.");
     expect(createdB).toBe(0);
     expect(callsB).toBe(0);
     expect(opensB).toBe(0);
 
-    const nonOwnerSecond = await command(sessionB, "dream-run");
+    const nonOwnerSecond = await command(sessionB, "dream-nightly");
     expect(nonOwnerSecond).toContain("Dream is coordinated by another session.");
     expect(nonOwnerSecond).toContain("Manual request already queued.");
     expect(createdB).toBe(0);
@@ -511,7 +511,7 @@ describe("project dream coordination", () => {
       { ...createBeforeAgentStartEvent(), prompt: "interrupted run seed" },
       sessionA.ctx,
     );
-    const startedResult = await command(sessionA, "dream-run");
+    const startedResult = await command(sessionA, "dream-nightly");
     expect(startedResult).toContain("Dream started using test/dream-1.");
     await started;
     expect(streamSignal?.aborted).toBe(false);
@@ -527,7 +527,7 @@ describe("project dream coordination", () => {
     expect(interrupted?.active).toBeUndefined();
     expect(interrupted?.last?.outcome).toBe("interrupted");
 
-    const takeover = await command(sessionB, "dream-run");
+    const takeover = await command(sessionB, "dream-nightly");
     expect(takeover).toContain("Dream started using test/dream-1.");
     await waitUntil(async () => {
       const state = await new DreamProjectStateStore(dataDir).load(PROJECT_KEY);

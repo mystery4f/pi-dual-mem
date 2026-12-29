@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type DualMemConfig, resolveConfig } from "../../src/config.js";
 import { DreamRerunRequestStore } from "../../src/dream-activity.js";
 import {
@@ -108,19 +108,68 @@ describe("nightly planning", () => {
     expect(plan.notes).toEqual([]);
   });
 
-  it("skips missed, overlap, budget and unchanged slots", () => {
-    expect(
-      planNightlyTick({
-        state: { ...dueState(), nextRunAt: localDate(2, 50).toISOString() },
-        at: "03:00",
-        now,
-        busy: false,
-        unchanged: false,
-        entryCount: 0,
-        inputChars: 0,
-        captureCount: 0,
-      }),
-    ).toMatchObject({ action: "skip", reason: "missed" });
+  it("turns a missed slot into one catch-up run and keeps the missed slot addressable", () => {
+    const missed = {
+      ...dueState(),
+      nextRunAt: localDate(2, 50).toISOString(),
+    };
+    const plan = planNightlyTick({
+      state: missed,
+      at: "03:00",
+      now,
+      busy: false,
+      unchanged: false,
+      entryCount: 3,
+      inputChars: 100,
+      captureCount: 0,
+    });
+    expect(plan).toMatchObject({
+      action: "run",
+      catchUp: true,
+      scheduledFor: missed.nextRunAt,
+    });
+    if (plan.action !== "run") return;
+    expect(plan.state.nextRunAt).toBe(missed.nextRunAt);
+    expect(plan.state.missedCatchUp).toEqual({
+      scheduledFor: missed.nextRunAt,
+      recordedAt: now.toISOString(),
+    });
+    expect(plan.state.skipped.at(-1)).toMatchObject({
+      reason: "missed",
+      scheduledFor: missed.nextRunAt,
+    });
+  });
+
+  it("resumes a persisted missed catch-up without recording a duplicate missed entry", () => {
+    const missedScheduledFor = localDate(2, 50).toISOString();
+    const pending = {
+      ...dueState(),
+      nextRunAt: missedScheduledFor,
+      missedCatchUp: { scheduledFor: missedScheduledFor, recordedAt: now.toISOString() },
+      skipped: [
+        {
+          at: now.toISOString(),
+          scheduledFor: missedScheduledFor,
+          reason: "missed" as const,
+        },
+      ],
+    };
+    const plan = planNightlyTick({
+      state: pending,
+      at: "03:00",
+      now,
+      busy: false,
+      unchanged: false,
+      entryCount: 3,
+      inputChars: 100,
+      captureCount: 0,
+    });
+    expect(plan).toMatchObject({ action: "run", catchUp: true, scheduledFor: missedScheduledFor });
+    if (plan.action !== "run") return;
+    expect(plan.state).toEqual(pending);
+  });
+
+  it("still skips overlap, budget and unchanged slots", () => {
     expect(
       planNightlyTick({
         state: dueState(),
@@ -161,6 +210,83 @@ describe("nightly planning", () => {
         captureCount: 0,
       }),
     ).toMatchObject({ action: "skip", reason: "unchanged" });
+  });
+
+  it("clears a missed catch-up when a gate blocks it and advances to the next nightly slot", () => {
+    const next = nextNightlyRun("03:00", now).toISOString();
+    const missed = () => ({
+      ...dueState(),
+      nextRunAt: localDate(2, 50).toISOString(),
+    });
+    const cases = [
+      {
+        label: "overlap",
+        input: {
+          state: missed(),
+          at: "03:00",
+          now,
+          busy: true,
+          unchanged: false,
+          entryCount: 3,
+          inputChars: 100,
+          captureCount: 0,
+        },
+      },
+      {
+        label: "budget",
+        input: {
+          state: missed(),
+          at: "03:00",
+          now,
+          busy: false,
+          unchanged: false,
+          entryCount: 201,
+          inputChars: 100,
+          captureCount: 0,
+        },
+      },
+      {
+        label: "empty",
+        input: {
+          state: missed(),
+          at: "03:00",
+          now,
+          busy: false,
+          unchanged: false,
+          entryCount: 0,
+          inputChars: 100,
+          captureCount: 0,
+        },
+      },
+      {
+        label: "unchanged",
+        input: {
+          state: {
+            ...missed(),
+            lastSuccessAt: localDate(16, 3).toISOString(),
+            lastFingerprint: "same",
+          },
+          at: "03:00",
+          now,
+          busy: false,
+          unchanged: true,
+          entryCount: 3,
+          inputChars: 100,
+          captureCount: 0,
+        },
+      },
+    ] as const;
+    for (const testCase of cases) {
+      const plan = planNightlyTick(testCase.input);
+      expect(plan, testCase.label).toMatchObject({ action: "skip", reason: testCase.label });
+      if (plan.action !== "skip") continue;
+      expect(plan.state.missedCatchUp, testCase.label).toBeUndefined();
+      expect(plan.state.nextRunAt, testCase.label).toBe(next);
+      expect(
+        plan.state.skipped.map((record) => record.reason),
+        testCase.label,
+      ).toEqual(["missed", testCase.label]);
+    }
   });
 
   it("skips empty slots without calling the model, including retries", () => {
@@ -279,6 +405,10 @@ describe("nightly outcomes", () => {
       ...initialNightlyState("key", "03:00", localDate(2, 0)),
       lastError: "old",
       failureCount: 2,
+      missedCatchUp: {
+        scheduledFor: localDate(2, 0).toISOString(),
+        recordedAt: localDate(2, 10).toISOString(),
+      },
     };
     const next = applyNightlyOutcome(state, "03:00", now, {
       kind: "success",
@@ -293,15 +423,23 @@ describe("nightly outcomes", () => {
       nextRunKind: "nightly",
     });
     expect(next.lastError).toBeUndefined();
+    expect(next.missedCatchUp).toBeUndefined();
   });
 
   it("backs off after failure and records overlap as a skip", () => {
-    const state = initialNightlyState("key", "03:00", localDate(2, 0));
+    const state = {
+      ...initialNightlyState("key", "03:00", localDate(2, 0)),
+      missedCatchUp: {
+        scheduledFor: localDate(2, 0).toISOString(),
+        recordedAt: localDate(2, 10).toISOString(),
+      },
+    };
     const failed = applyNightlyOutcome(state, "03:00", now, { kind: "failure", error: "boom" });
     expect(failed).toMatchObject({ failureCount: 1, lastError: "boom", nextRunKind: "retry" });
     expect(failed.nextRunAt).toBe(
       new Date(now.getTime() + DREAM_NIGHTLY_BACKOFF_BASE_MS).toISOString(),
     );
+    expect(failed.missedCatchUp).toBeUndefined();
     const overlap = applyNightlyOutcome(state, "03:00", now, {
       kind: "overlap",
       detail: "already running",
@@ -370,9 +508,31 @@ describe("nightly schedule store", () => {
     const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-nightly-"));
     roots.push(root);
     const store = new NightlyScheduleStore(root);
-    const state = initialNightlyState("github.com/acme/repo", "03:00", localDate(2, 0));
+    const state = {
+      ...initialNightlyState("github.com/acme/repo", "03:00", localDate(2, 0)),
+      missedCatchUp: {
+        scheduledFor: localDate(2, 50).toISOString(),
+        recordedAt: localDate(3, 1).toISOString(),
+      },
+      skipped: [
+        {
+          at: localDate(3, 1).toISOString(),
+          scheduledFor: localDate(2, 50).toISOString(),
+          reason: "missed" as const,
+        },
+      ],
+    };
     await store.save("github.com/acme/repo", state);
     await expect(store.load("github.com/acme/repo")).resolves.toEqual(state);
+    await writeFile(
+      store.pathFor("github.com/acme/repo"),
+      JSON.stringify({
+        ...initialNightlyState("github.com/acme/repo", "03:00", localDate(2, 0)),
+        missedCatchUp: { scheduledFor: 1 },
+      }),
+      "utf8",
+    );
+    await expect(store.load("github.com/acme/repo")).resolves.toBeUndefined();
     await writeFile(store.pathFor("github.com/acme/repo"), "{ broken", "utf8");
     await expect(store.load("github.com/acme/repo")).resolves.toBeUndefined();
   });
@@ -464,6 +624,55 @@ describe("NightlyDreamScheduler", () => {
     const state = await store.load("key");
     expect(state).toMatchObject({ failureCount: 0, nextRunAt: due.nextRunAt, skipped: [] });
     expect(state?.lastSuccessAt).toBeUndefined();
+  });
+
+  it("persists a missed catch-up before enqueueing once", async () => {
+    const config = enabledConfig();
+    const { scheduler, store, rerunStore, now } = await createScheduler({ config });
+    const missedDue = localDate(2, 50).toISOString();
+    await store.save("key", {
+      ...initialNightlyState("key", "03:00", localDate(2, 0)),
+      nextRunAt: missedDue,
+    });
+    const enqueue = vi.spyOn(rerunStore, "enqueue");
+    await scheduler.tick();
+    await scheduler.tick();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(await rerunStore.load("key")).toMatchObject({
+      reasons: ["nightly"],
+      scheduledFor: missedDue,
+      mode: "full",
+    });
+    const state = await store.load("key");
+    expect(state).toMatchObject({
+      nextRunAt: missedDue,
+      missedCatchUp: { scheduledFor: missedDue, recordedAt: now.toISOString() },
+    });
+    expect(state?.skipped.at(-1)).toMatchObject({ reason: "missed", scheduledFor: missedDue });
+  });
+
+  it("clears a missed catch-up without enqueueing when the budget blocks it", async () => {
+    const config = enabledConfig();
+    const { scheduler, store, rerunStore, now } = await createScheduler({
+      config,
+      analyze: () => ({
+        fingerprint: "over-budget",
+        entryCount: 201,
+        captureCount: 0,
+        inputChars: 10,
+      }),
+    });
+    const missedDue = localDate(2, 50).toISOString();
+    await store.save("key", {
+      ...initialNightlyState("key", "03:00", localDate(2, 0)),
+      nextRunAt: missedDue,
+    });
+    await scheduler.tick();
+    expect(await rerunStore.load("key")).toBeUndefined();
+    const state = await store.load("key");
+    expect(state?.missedCatchUp).toBeUndefined();
+    expect(state?.nextRunAt).toBe(nextNightlyRun("03:00", now).toISOString());
+    expect(state?.skipped.map((record) => record.reason)).toEqual(["missed", "budget"]);
   });
 
   it("does nothing while nightly is disabled", async () => {

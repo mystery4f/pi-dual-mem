@@ -242,7 +242,7 @@ describe("runDoctor", () => {
       status: "WARN",
       message: "coordinator lease is damaged",
       path: displayMemoryPath(coordinatorPath),
-      next: "/dual-mem dream-run",
+      next: "/dual-mem dream-nightly",
     });
     const reviews = report.findings.filter((finding) => finding.check === "reviews");
     expect(reviews).toEqual([

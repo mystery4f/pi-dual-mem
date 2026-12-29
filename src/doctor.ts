@@ -535,14 +535,14 @@ async function checkCoordinator(options: DoctorOptions, add: AddFinding): Promis
   if (inspection.status === "unreadable") {
     add("coordinator", "WARN", `coordinator lease is unreadable: ${oneLine(inspection.error)}`, {
       path,
-      next: "/dual-mem dream-run",
+      next: "/dual-mem dream-nightly",
     });
     return;
   }
   if (inspection.status === "damaged") {
     add("coordinator", "WARN", "coordinator lease is damaged", {
       path,
-      next: "/dual-mem dream-run",
+      next: "/dual-mem dream-nightly",
     });
     return;
   }
@@ -554,7 +554,7 @@ async function checkCoordinator(options: DoctorOptions, add: AddFinding): Promis
       "coordinator",
       "WARN",
       `coordinator lease is stale (pid ${String(lease.pid)}, heartbeat ${String(lease.heartbeatAt)})`,
-      { path, next: "/dual-mem dream-run" },
+      { path, next: "/dual-mem dream-nightly" },
     );
     return;
   }
@@ -601,7 +601,7 @@ async function checkDreamState(options: DoctorOptions, add: AddFinding): Promise
     if (Number.isFinite(heartbeat) && now - heartbeat > DREAM_COORDINATOR_TTL_MS) {
       add("dream-state", "WARN", "active dream state heartbeat is stale", {
         path,
-        next: "/dual-mem dream-run",
+        next: "/dual-mem dream-nightly",
       });
       return;
     }
@@ -618,7 +618,7 @@ async function checkDreamSchedule(options: DoctorOptions, add: AddFinding): Prom
     if (options.config.dream?.nightly.enabled === true) {
       add("schedule", "WARN", "nightly dreaming is enabled but no schedule state exists yet", {
         path,
-        next: "/dual-mem dream-run",
+        next: "/dual-mem dream-nightly",
       });
     } else {
       add("schedule", "OK", "nightly dreaming is disabled and no schedule state exists", { path });
@@ -628,7 +628,7 @@ async function checkDreamSchedule(options: DoctorOptions, add: AddFinding): Prom
     if (state === undefined) {
       add("schedule", "WARN", "nightly schedule state is unreadable", {
         path,
-        next: "/dual-mem dream-run",
+        next: "/dual-mem dream-nightly",
       });
     } else if (
       state.failureCount > 0 ||
@@ -655,7 +655,7 @@ async function checkDreamSchedule(options: DoctorOptions, add: AddFinding): Prom
       if (state === undefined) {
         add("schedule", "WARN", "session-end dream state is unreadable", {
           path: sessionPath,
-          next: "/dual-mem dream-run",
+          next: "/dual-mem dream-nightly",
         });
       } else if (state.lastError !== undefined) {
         add("schedule", "WARN", `session-end dream last failed: ${oneLine(state.lastError)}`, {
@@ -674,12 +674,12 @@ async function checkDreamSchedule(options: DoctorOptions, add: AddFinding): Prom
       if (request === undefined) {
         add("schedule", "WARN", "manual dream request file is unreadable", {
           path: requestPath,
-          next: "/dual-mem dream-run",
+          next: "/dual-mem dream-nightly",
         });
       } else {
         add("schedule", "WARN", "a manual dream request is pending", {
           path: requestPath,
-          next: "/dual-mem dream-run",
+          next: "/dual-mem dream-nightly",
         });
       }
     }
@@ -815,21 +815,21 @@ async function checkCapture(options: DoctorOptions, add: AddFinding): Promise<vo
         "capture",
         "FAIL",
         `capture backlog is at the active limit (${counts.active}/${CAPTURE_MAX_ACTIVE_PER_PROJECT})`,
-        { path: recordsDir, next: "/dual-mem dream-run" },
+        { path: recordsDir, next: "/dual-mem dream-nightly" },
       );
     } else if (counts.active >= nearLimit) {
       add(
         "capture",
         "WARN",
         `capture backlog is near the active limit (${counts.active}/${CAPTURE_MAX_ACTIVE_PER_PROJECT})`,
-        { path: recordsDir, next: "/dual-mem dream-run" },
+        { path: recordsDir, next: "/dual-mem dream-nightly" },
       );
     } else if (counts.outsideWindow > 0) {
       add(
         "capture",
         "WARN",
         `${counts.outsideWindow} capture record(s) outside the ${window}-record dream window`,
-        { path: recordsDir, next: "/dual-mem dream-run" },
+        { path: recordsDir, next: "/dual-mem dream-nightly" },
       );
     } else {
       add(

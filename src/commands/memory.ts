@@ -21,9 +21,9 @@ import { showConflictsCommand } from "./memory-conflicts.js";
 import { showEntries, showLog, showMemoryPanel, undo } from "./memory-crud.js";
 import { runDoctorCommand, runSearchCommand } from "./memory-diagnostics.js";
 import {
+  handleDreamNightly,
   handleDreamReset,
   handleDreamRetry,
-  handleDreamRun,
   handleDreamSay,
   handleDreamSessionEnd,
   showDreamStats,
@@ -140,8 +140,8 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await handleDreamSay(ctx, options, parts.slice(1));
         return;
       }
-      if (action === "dream-run") {
-        await handleDreamRun(ctx, options, parts.slice(1));
+      if (action === "dream-nightly") {
+        await handleDreamNightly(ctx, options, parts.slice(1));
         return;
       }
       if (action === "dream-session-end") {

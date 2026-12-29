@@ -47,7 +47,7 @@ export interface MemoryCommandOptions {
     domains: readonly string[],
     ctx: ExtensionCommandContext,
   ) => Promise<void> | void;
-  /** Run one manual dream cycle; undefined disables the subcommand. */
+  /** Run one heavy manual nightly dream cycle; undefined disables the subcommand. */
   readonly dream?: (
     ctx: ExtensionCommandContext,
     runOptions?: { readonly request?: string; readonly mode?: "full" | "light" },

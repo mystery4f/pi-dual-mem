@@ -297,7 +297,7 @@ describe("project trigger coalescing", () => {
     );
 
     await addActiveCapture(dataDir, "coalesce-initial");
-    const started = await command(sessionA, "dream-run");
+    const started = await command(sessionA, "dream-nightly");
     expect(started).toContain("Dream started using test/dream-1.");
     await firstStarted;
     const dueNow = await nightlyStore.load(PROJECT_KEY);
@@ -318,7 +318,7 @@ describe("project trigger coalescing", () => {
       { type: "agent_settled", aborted: false },
       sessionB.ctx,
     );
-    const queued = await command(sessionB, "dream-run");
+    const queued = await command(sessionB, "dream-nightly");
     expect(queued).toContain("Manual request queued.");
     const rerunStore = new DreamRerunRequestStore(dataDir);
     await waitUntil(async () => {
@@ -459,8 +459,8 @@ describe("project trigger coalescing", () => {
     expect((await sessionEndLeft.load(lockKey))?.lastError).toBe("error-10");
   });
 
-  it("deterministically advances a missed nightly slot without a live session and keeps skip reasons out of prompts", async () => {
-    let now = new Date(2026, 11, 17, 4, 0, 0, 0);
+  it("catches up a missed nightly slot once on session start without skip reasons in the prompt", async () => {
+    const now = new Date(2026, 11, 17, 4, 0, 0, 0);
     const { root, agentDir, dataDir } = await setup({
       project: { key: PROJECT_KEY },
       dream: dreamConfig({ nightly: { enabled: true, at: "03:00" } }),
@@ -481,7 +481,7 @@ describe("project trigger coalescing", () => {
         now: () => now,
         openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
           prompts.push(prompt);
-          return JSON.stringify({ report: "next nightly report", candidates: [] });
+          return JSON.stringify({ report: "missed catch-up report", candidates: [] });
         }),
       },
       "missed-window",
@@ -495,29 +495,26 @@ describe("project trigger coalescing", () => {
     const expectedNext = new Date(2026, 11, 18, 3, 0, 0, 0).toISOString();
     await waitUntil(async () => {
       const state = await nightlyStore.load(PROJECT_KEY);
-      return state?.nextRunAt === expectedNext && state.skipped.at(-1)?.reason === "missed";
-    }, "missed slot advanced");
-    expect(prompts).toHaveLength(0);
-    expect(
-      session.ctx.testUi.notifications.some(
-        (item) => item.message.includes("missed") || item.message.includes("skipped"),
-      ),
-    ).toBe(false);
-
-    now = new Date(2026, 11, 18, 3, 1, 0, 0);
-    await waitUntil(async () => {
-      if (prompts.length !== 1) return false;
-      const state = await nightlyStore.load(PROJECT_KEY);
-      return state?.lastSuccessAt === now.toISOString();
-    }, "next nightly run after missed slot");
+      return prompts.length === 1 && state?.lastSuccessAt === now.toISOString();
+    }, "missed slot caught up on session start");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(prompts).toHaveLength(1);
     expect(prompts[0]).not.toContain("Scheduled dream skipped");
     expect(prompts[0]).not.toContain("(missed)");
+    expect(
+      session.ctx.testUi.notifications.some(
+        (item) =>
+          item.message.includes("Scheduled dream skipped") || item.message.includes("(missed)"),
+      ),
+    ).toBe(false);
     const state = await nightlyStore.load(PROJECT_KEY);
     expect(state).toMatchObject({
       lastSuccessAt: now.toISOString(),
+      nextRunAt: expectedNext,
       nextRunKind: "nightly",
       skipped: [],
     });
+    expect(state?.missedCatchUp).toBeUndefined();
   });
 
   it("passes session-end previous errors through the coordinator trigger path", async () => {

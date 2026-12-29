@@ -156,13 +156,13 @@ Commands:
 
 | Command | Purpose |
 | --- | --- |
-| `/dual-mem dream-run [request...]` | Run a dream round now, optionally steering it with a request. |
+| `/dual-mem dream-nightly [focus...]` | Run one heavy manual nightly dream cycle now, optionally with a focus request. |
 | `/dual-mem dream-say <text...>` | Send a follow-up instruction to the active dream session. |
 | `/dual-mem dream-retry` | Retry the last failed round. |
 | `/dual-mem dream-reset` | Reset the dream session for the current project. |
 | `/dual-mem dream-view` | Print or open the current dream transcript (read-only). |
 
-Scheduling: `dream.nightly` runs once a night in a silent window; `dream.sessionEnd` runs shortly after a session ends, debounced and rate-limited. Both are off by default. Runs are coordinated per project so only one runs at a time, and a run that has nothing new to look at, an overlapping run, or a budget limit ends without consuming a model call where possible.
+Scheduling: `dream.nightly` runs once a night in a silent window; a missed slot (session closed at the slot, or late by more than five minutes) is caught up once on the next session start when it still passes the overlap, budget and freshness gates. `dream.sessionEnd` runs shortly after a session ends, debounced and rate-limited. Both are off by default. Runs are coordinated per project so only one runs at a time, and a run that has nothing new to look at, an overlapping run, or a budget limit ends without consuming a model call where possible.
 
 The dream runtime uses a continuous `pi-durable` session per project. Before each run the session context is reset and a deterministic journal handoff is injected. A run that fails is retried up to three times with backoff. Durable transcripts live under `<dataDir>/dream-durable/` and must be opened read-only.
 

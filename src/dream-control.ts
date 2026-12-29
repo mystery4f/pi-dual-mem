@@ -181,7 +181,7 @@ export function createDreamControl<Ctx extends DreamControlContext>(
       if (lastRun === undefined) {
         deps.notify(
           ctx,
-          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
+          "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-nightly.",
           "info",
         );
         return;

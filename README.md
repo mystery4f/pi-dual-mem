@@ -45,7 +45,7 @@ Every entry carries `name`, `type` (`preference`, `architecture`, `decision`, `c
 - **Index-only injection** — only entry names, descriptions, categories and usage metadata enter the prompt, except the complete profile persona document. Written entries reach the model at the next session, compaction, or `/dual-mem refresh`.
 - **Write safety** — a configurable `writePolicy` (`auto`, `confirm`, `off`) per library, pending-write proposals, an interactive review workbench, change log, undo and config backups.
 - **Pending review** — `/dual-mem pending` shows one card per transactional bundle (or one card per legacy single operation) and persists decisions with optional rejection reasons; pending items older than `pending.expireDays` days (default 7) read as withdrawn by the system with no rejection feedback, and the status bar and panel title show the oldest pending age.
-- **Dream cycle (optional)** — a configured model investigates the project with read-only `dream_*` tools and stages pending-only proposal bundles; it never writes memory directly. Runs manually (`/dual-mem dream-run`) or on nightly / session-end schedules. Requires `dream.model`.
+- **Dream cycle (optional)** — a configured model investigates the project with read-only `dream_*` tools and stages pending-only proposal bundles; it never writes memory directly. Runs manually (`/dual-mem dream-nightly`) or on nightly / session-end schedules. Requires `dream.model`.
 - **Capture and optional retrieval** — opt-in T0 capture records conversation facts for the dream scan; optional semantic search delegates ranking to an external provider command; opt-in recall appends a bounded read-only block to each user prompt.
 - **Diagnostics** — `/dual-mem status`, `doctor`, `audit`, `search`, `captures`, `feedback`, `quarantine` and `log` are read-only apart from the explicit reset and clear commands.
 
@@ -67,7 +67,7 @@ Common `/dual-mem` subcommands:
 | `log [n]`, `undo`, `refresh`, `audit` | History, undo, snapshot refresh and read-only audit. |
 | `doctor` | Read-only health check with paths and next steps. |
 | `captures [clear [archive]]` | View T0 capture status; clear captured records after confirmation. |
-| `dream-run [request...]`, `dream-say`, `dream-retry`, `dream-reset`, `dream-view` | Run and inspect dream rounds. |
+| `dream-nightly [focus...]`, `dream-say`, `dream-retry`, `dream-reset`, `dream-view` | Run and inspect dream rounds. |
 | `feedback [n]`, `quarantine [list\|show\|delete] [id]` | Work-mode feedback ledger and quarantined candidates. |
 
 The complete command and tool reference is in [`docs/usage.md`](docs/usage.md).

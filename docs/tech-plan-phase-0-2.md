@@ -50,7 +50,7 @@
 
 设计：
 
-- `dream.sessionEnd.enabled` 默认改 `false`；手动 `dream-run` 与 nightly 不变。
+- `dream.sessionEnd.enabled` 默认改 `false`；手动 `dream-nightly` 与 nightly 不变。
 - 调用模型前加一道确定性前置判断 `shouldCallModel(input)`：本轮扫描窗口里有没有上次 run 未消费的新 capture/候选，没有就直接记一条 `skipped`（不写模型调用），失败重试复用同一个窗口不重复消费（P1-4）。
 - 项目每日调用上限：`dream.dailyCallLimit`（正整数，默认 10），超限当轮跳过并在报告里写原因。
 - 新增 `/dual-mem dream-stats`：读最近 7 天的 run 记录，打印调用次数、失败次数、skipped 次数、产出候选数、用到的模型。

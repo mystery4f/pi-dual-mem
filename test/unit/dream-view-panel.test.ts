@@ -296,7 +296,7 @@ describe("DreamViewPanel", () => {
     expect(emptyText).toContain("Dream transcripts (0)");
     expect(emptyText).toContain("No durable dream transcripts found.");
     expect(emptyText).toContain("Looked in /data/dream-durable");
-    expect(emptyText).toContain("Run /dual-mem dream-run to create one.");
+    expect(emptyText).toContain("Run /dual-mem dream-nightly to create one.");
     empty.panel.handleInput("\x1b");
     expect(empty.done).toHaveBeenCalledTimes(1);
 

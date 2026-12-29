@@ -1,8 +1,8 @@
 /**
  * Nightly dream trigger: configuration helpers, persisted schedule state and a
- * coordinator-owned timer. Missed windows are recorded as internal skips and
- * are never queued for a later manual run; without a live session no daemon
- * exists, so the next session start deterministically advances a missed slot.
+ * coordinator-owned timer. A missed window beyond the grace period is recorded
+ * as `missed` and queued once for catch-up on the next session start; without a
+ * live session no daemon exists.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -38,6 +38,11 @@ export interface NightlySkipRecord {
   readonly detail?: string;
 }
 
+export interface NightlyMissedCatchUp {
+  readonly scheduledFor: string;
+  readonly recordedAt: string;
+}
+
 export interface NightlyScheduleState {
   readonly version: 1;
   readonly projectKey: string;
@@ -50,6 +55,7 @@ export interface NightlyScheduleState {
   readonly failureCount: number;
   readonly lastFingerprint?: string;
   readonly lastReportPath?: string;
+  readonly missedCatchUp?: NightlyMissedCatchUp;
   readonly skipped: readonly NightlySkipRecord[];
 }
 
@@ -62,6 +68,16 @@ function parseNightlyScheduleState(value: unknown): NightlyScheduleState | undef
     typeof (value as { nextRunAt?: unknown }).nextRunAt !== "string" ||
     ((value as { nextRunKind?: unknown }).nextRunKind !== "nightly" &&
       (value as { nextRunKind?: unknown }).nextRunKind !== "retry")
+  ) {
+    return undefined;
+  }
+  const missedCatchUp = (value as { missedCatchUp?: unknown }).missedCatchUp;
+  if (
+    missedCatchUp !== undefined &&
+    (typeof missedCatchUp !== "object" ||
+      missedCatchUp === null ||
+      typeof (missedCatchUp as { scheduledFor?: unknown }).scheduledFor !== "string" ||
+      typeof (missedCatchUp as { recordedAt?: unknown }).recordedAt !== "string")
   ) {
     return undefined;
   }
@@ -134,6 +150,11 @@ export function initialNightlyState(
   };
 }
 
+function withoutMissedCatchUp(state: NightlyScheduleState): NightlyScheduleState {
+  const { missedCatchUp: _omitted, ...rest } = state;
+  return rest;
+}
+
 function skipState(
   state: NightlyScheduleState,
   at: string,
@@ -148,7 +169,7 @@ function skipState(
     ...(detail === undefined ? {} : { detail }),
   };
   return {
-    ...state,
+    ...withoutMissedCatchUp(state),
     nextRunAt: nextNightlyRun(at, now).toISOString(),
     nextRunKind: "nightly",
     skipped: [...state.skipped, record].slice(-20),
@@ -195,6 +216,7 @@ export type NightlyPlan =
       readonly scheduledFor: string;
       readonly previousError?: string;
       readonly notes: readonly string[];
+      readonly catchUp?: boolean;
     };
 
 export function planNightlyTick(input: NightlyPlanInput): NightlyPlan {
@@ -208,20 +230,35 @@ export function planNightlyTick(input: NightlyPlanInput): NightlyPlan {
       state: initialNightlyState(input.state.projectKey, input.at, input.now),
     };
   }
-  if (input.now.getTime() < dueAt) return { action: "none" };
+  const nowMs = input.now.getTime();
+  const pendingCatchUp = input.state.missedCatchUp;
+  if (pendingCatchUp === undefined && nowMs < dueAt) return { action: "none" };
 
-  const lateBy = input.now.getTime() - dueAt;
-  if (input.state.nextRunKind === "nightly" && lateBy > DREAM_NIGHTLY_MISSED_GRACE_MS) {
-    return {
-      action: "skip",
-      state: skipState(input.state, input.at, input.now, "missed"),
-      reason: "missed",
-    };
+  let state = input.state;
+  let scheduledFor = input.state.nextRunAt;
+  let catchUp = false;
+  if (pendingCatchUp === undefined) {
+    const lateBy = nowMs - dueAt;
+    if (state.nextRunKind === "nightly" && lateBy > DREAM_NIGHTLY_MISSED_GRACE_MS) {
+      state = {
+        ...state,
+        missedCatchUp: { scheduledFor: state.nextRunAt, recordedAt: input.now.toISOString() },
+        skipped: [
+          ...state.skipped,
+          { at: input.now.toISOString(), scheduledFor: state.nextRunAt, reason: "missed" as const },
+        ].slice(-20),
+      };
+      catchUp = true;
+    }
+  } else {
+    scheduledFor = pendingCatchUp.scheduledFor;
+    catchUp = true;
   }
+
   if (input.busy) {
     return {
       action: "skip",
-      state: skipState(input.state, input.at, input.now, "overlap"),
+      state: skipState(state, input.at, input.now, "overlap"),
       reason: "overlap",
     };
   }
@@ -229,7 +266,7 @@ export function planNightlyTick(input: NightlyPlanInput): NightlyPlan {
   if (budget !== undefined) {
     return {
       action: "skip",
-      state: skipState(input.state, input.at, input.now, "budget", budget),
+      state: skipState(state, input.at, input.now, "budget", budget),
       reason: "budget",
       detail: budget,
     };
@@ -237,33 +274,33 @@ export function planNightlyTick(input: NightlyPlanInput): NightlyPlan {
   if (input.entryCount === 0 && input.captureCount === 0) {
     return {
       action: "skip",
-      state: skipState(input.state, input.at, input.now, "empty"),
+      state: skipState(state, input.at, input.now, "empty"),
       reason: "empty",
       detail: "no memory entries or pending captures to process",
     };
   }
   if (
-    input.state.nextRunKind === "nightly" &&
-    input.state.lastSuccessAt !== undefined &&
-    input.state.lastError === undefined &&
+    state.nextRunKind === "nightly" &&
+    state.lastSuccessAt !== undefined &&
+    state.lastError === undefined &&
     input.unchanged
   ) {
     return {
       action: "skip",
-      state: skipState(input.state, input.at, input.now, "unchanged"),
+      state: skipState(state, input.at, input.now, "unchanged"),
       reason: "unchanged",
     };
   }
   return {
     action: "run",
-    state: input.state,
-    scheduledFor: input.state.nextRunAt,
-    ...(input.state.lastError === undefined ? {} : { previousError: input.state.lastError }),
+    state,
+    scheduledFor,
+    ...(state.lastError === undefined ? {} : { previousError: state.lastError }),
     // Internal scheduling skip reasons stay out of next-run prompt notes.
     notes: [],
+    ...(catchUp ? { catchUp: true } : {}),
   };
 }
-
 export type NightlyOutcome =
   | { readonly kind: "success"; readonly reportPath?: string; readonly fingerprint: string }
   | { readonly kind: "failure"; readonly error: string }
@@ -277,7 +314,7 @@ export function applyNightlyOutcome(
 ): NightlyScheduleState {
   if (outcome.kind === "failure") {
     return {
-      ...state,
+      ...withoutMissedCatchUp(state),
       lastAttemptAt: now.toISOString(),
       lastError: outcome.error,
       failureCount: state.failureCount + 1,
@@ -289,7 +326,7 @@ export function applyNightlyOutcome(
     return skipState(state, at, now, "overlap", outcome.detail);
   }
   return {
-    ...state,
+    ...withoutMissedCatchUp(state),
     lastAttemptAt: now.toISOString(),
     lastSuccessAt: now.toISOString(),
     failureCount: 0,
@@ -506,7 +543,11 @@ export class NightlyDreamScheduler {
         await this.options.store.save(project.projectKey, plan.state);
         return;
       }
-      // The coordinator dispatcher owns the run and both schedule files.
+      if (plan.state !== state) {
+        if (this.options.canWriteState?.() === false) return;
+        await this.options.store.save(project.projectKey, plan.state);
+      }
+      // The coordinator dispatcher owns the run; a changed plan state (missed catch-up) is saved first.
       if (this.lastEnqueuedScheduledFor !== plan.scheduledFor) {
         await this.options.rerunStore.enqueue({
           projectKey: project.projectKey,

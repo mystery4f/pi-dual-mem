@@ -360,7 +360,7 @@ describe("capture and scan integration", () => {
     await emitUser(fake, ctx, "We prefer pnpm everywhere");
     await emitUser(fake, ctx, "Remember pnpm for installs");
 
-    const started = await runCommand(fake, ctx, "dream-run");
+    const started = await runCommand(fake, ctx, "dream-nightly");
     expect(started.type).toBe("info");
     expect(started.message).toContain("Dream started");
     const report = await waitForDream(ctx);
@@ -388,7 +388,7 @@ describe("capture and scan integration", () => {
     expect(pendingId).toBeDefined();
 
     await emitUser(fake, ctx, "A fresh neutral note for the second round");
-    const secondStarted = await runCommand(fake, ctx, "dream-run");
+    const secondStarted = await runCommand(fake, ctx, "dream-nightly");
     expect(secondStarted.message).toContain("Dream started");
     ctx.testUi.notifications.length = 0;
     const secondReport = await waitForDream(ctx);
@@ -463,7 +463,7 @@ describe("capture and scan integration", () => {
       },
     );
     await emitUser(fake, ctx, "We prefer pnpm everywhere");
-    await runCommand(fake, ctx, "dream-run");
+    await runCommand(fake, ctx, "dream-nightly");
     await waitForDream(ctx);
     const rejected = await resolvePendingViaPanel(fake, ctx, "reject");
     expect(rejected.message).toContain("Rejected pending write");
@@ -509,14 +509,14 @@ describe("capture and scan integration", () => {
       },
     );
     await emitUser(fake, ctx, "First preference");
-    await runCommand(fake, ctx, "dream-run");
+    await runCommand(fake, ctx, "dream-nightly");
     const first = await waitForDream(ctx);
     expect(first.message).toContain("Dream report:");
     expect(calls).toBe(1);
 
     await emitUser(fake, ctx, "Second preference");
     ctx.testUi.notifications.length = 0;
-    await runCommand(fake, ctx, "dream-run");
+    await runCommand(fake, ctx, "dream-nightly");
     const second = await waitForDream(ctx);
     expect(second.message).toContain("Dream report:");
     expect(calls).toBe(2);

@@ -248,7 +248,7 @@ describe("/dual-mem argument completion", () => {
         "log",
         "undo",
         "pending",
-        "dream-run",
+        "dream-nightly",
         "dream-retry",
         "dream-reset",
         "dream-view",
@@ -258,6 +258,7 @@ describe("/dual-mem argument completion", () => {
     );
     expect(values("")).not.toContain("confirm");
     expect(values("")).not.toContain("reject");
+    expect(values("")).not.toContain("dream-run");
     expect(values("sh")).toEqual(["show"]);
     expect(values("show ")).toEqual(expect.arrayContaining(["all", "global", "self"]));
     expect(values("show g")).toEqual(["global", "git"]);
@@ -270,8 +271,18 @@ describe("/dual-mem argument completion", () => {
   it("lists dream-retry and dream-reset in the command usage text", async () => {
     const { fake, ctx } = await setup();
     const message = await runCommand(fake, ctx, "unknown-subcommand");
+    expect(message).toContain("/dual-mem dream-nightly");
+    expect(message).not.toContain("/dual-mem dream-run");
     expect(message).toContain("/dual-mem dream-retry");
     expect(message).toContain("/dual-mem dream-reset");
+  });
+
+  it("removes the old dream-run command without an alias", async () => {
+    const { fake, ctx } = await setup();
+    const message = await runCommand(fake, ctx, "dream-run focus");
+    expect(message).toContain("Usage: /dual-mem status");
+    expect(message).not.toContain("Dream is not configured.");
+    expect(message).not.toContain("/dual-mem dream-run");
   });
 
   it("rejects dream-reset arguments with usage and no reset notification", async () => {

@@ -181,7 +181,7 @@ describe("shared project dream state across sessions", () => {
         { ...createBeforeAgentStartEvent(), prompt: "shared state seed capture" },
         sessionA.ctx,
       );
-      const started = await command(sessionA, "dream-run");
+      const started = await command(sessionA, "dream-nightly");
       expect(started).toContain("Dream started using test/dream-1.");
       const stateStore = new DreamProjectStateStore(dataDir);
       await waitUntil(async () => {
@@ -378,7 +378,7 @@ describe("shared project dream state across sessions", () => {
         { type: "session_start", reason: "startup" },
         session.ctx,
       );
-      const started = await command(session, "dream-run");
+      const started = await command(session, "dream-nightly");
       expect(started).toContain("Dream started using test/dream-1.");
       await waitUntil(
         () =>

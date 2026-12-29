@@ -295,7 +295,7 @@ describe("/dual-mem dream-view", () => {
     const text = stripAnsi(panel.render(90).join("\n"));
     expect(text).toContain("Dream transcripts (0)");
     expect(text).toContain("No durable dream transcripts found.");
-    expect(text).toContain("Run /dual-mem dream-run to create one.");
+    expect(text).toContain("Run /dual-mem dream-nightly to create one.");
     panel.handleInput("\x1b");
     await running;
     expect(await readdir(join(dataDir, "dream-durable")).catch(() => null)).toBeNull();
@@ -335,7 +335,7 @@ describe("/dual-mem dream-view", () => {
     const values = (command.getArgumentCompletions("") ?? []).map((item) => item.value);
     expect(values).toContain("dream-view");
     expect(command.getArgumentCompletions("dream-")?.map((item) => item.value)).toEqual([
-      "dream-run",
+      "dream-nightly",
       "dream-session-end",
       "dream-say",
       "dream-retry",
