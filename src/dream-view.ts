@@ -13,7 +13,7 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type DreamJournalEntry, normalizeDreamJournal } from "./dream-journal.js";
-import { type DreamRunMode, dreamModeStorageKey } from "./dream-mode.js";
+import { type DreamRunMode, dreamModeStorageKey, dreamModeStorageLabel } from "./dream-mode.js";
 import type { DreamProgressBase } from "./dream-run.js";
 import { DreamProjectStateStore } from "./dream-state.js";
 import {
@@ -383,7 +383,8 @@ export async function loadDreamViewProject(
     checkpoints: [],
     ...(sharedProgress === undefined ? {} : { progress: sharedProgress }),
   };
-  if (sharedState !== undefined) builder.projectKeys.add(sharedState.projectKey);
+  if (sharedState !== undefined)
+    builder.projectKeys.add(dreamModeStorageLabel(sharedState.projectKey));
   try {
     const conversations = await collectPages((cursor) =>
       storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
@@ -433,11 +434,12 @@ export async function loadDreamViewProject(
       if (progress !== undefined && sharedProgress === undefined) builder.progress = progress;
       if (!isRecord(value)) continue;
       if (isRecord(value.projects)) {
-        for (const key of Object.keys(value.projects)) builder.projectKeys.add(key);
+        for (const key of Object.keys(value.projects))
+          builder.projectKeys.add(dreamModeStorageLabel(key));
       }
       if (isRecord(value.checkpoints)) {
         for (const [key, raw] of Object.entries(value.checkpoints)) {
-          builder.checkpoints.push(parseCheckpoint(key, raw));
+          builder.checkpoints.push(parseCheckpoint(dreamModeStorageLabel(key), raw));
         }
       }
       options.onPartial?.(toProjectData(builder));

@@ -24,3 +24,11 @@ export function parseDreamRunMode(value: unknown): DreamRunMode | undefined {
 export function dreamModeStorageKey(projectKey: string, mode: DreamRunMode): string {
   return mode === "full" ? projectKey : `${projectKey}::${mode}`;
 }
+
+/** Human-readable display label for a mode-scoped storage key. */
+export function dreamModeStorageLabel(storageKey: string): string {
+  const suffix = "::light";
+  if (!storageKey.endsWith(suffix)) return storageKey;
+  const projectPart = storageKey.slice(0, -suffix.length);
+  return projectPart === "" ? storageKey : `${projectPart} (light)`;
+}

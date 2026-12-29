@@ -42,6 +42,7 @@ export interface DreamControlProjectState {
 export interface DreamControlJournalEntry {
   readonly lastRun?: {
     readonly outcome: "completed" | "failed" | "skipped";
+    readonly at?: string;
     readonly error?: string;
     readonly skipReason?: string;
     readonly mode?: DreamRunMode;
@@ -160,15 +161,24 @@ export function createDreamControl<Ctx extends DreamControlContext>(
         );
         return;
       }
-      const journal = await deps
-        .loadJournal(active.dataDir, project.projectKey)
-        .catch(() => undefined);
-      const lastRun = journal?.lastRun;
-      const retryable =
-        lastRun !== undefined &&
-        (lastRun.outcome === "failed" ||
-          (lastRun.outcome === "skipped" && lastRun.skipReason === undefined));
-      if (!retryable) {
+      const journals = await Promise.all([
+        deps.loadJournal(active.dataDir, project.projectKey, "full").catch(() => undefined),
+        deps.loadJournal(active.dataDir, project.projectKey, "light").catch(() => undefined),
+      ]);
+      const retryableRuns = journals
+        .map((journal) => journal?.lastRun)
+        .filter(
+          (run): run is NonNullable<DreamControlJournalEntry["lastRun"]> =>
+            run !== undefined &&
+            (run.outcome === "failed" ||
+              (run.outcome === "skipped" && run.skipReason === undefined)),
+        );
+      const runTime = (value: string | undefined): number => {
+        const parsed = value === undefined ? Number.NaN : Date.parse(value);
+        return Number.isFinite(parsed) ? parsed : 0;
+      };
+      const lastRun = retryableRuns.sort((left, right) => runTime(right.at) - runTime(left.at))[0];
+      if (lastRun === undefined) {
         deps.notify(
           ctx,
           "[pi-dual-mem] No failed dream to retry for this project; use /dual-mem dream-run.",
@@ -177,8 +187,8 @@ export function createDreamControl<Ctx extends DreamControlContext>(
         return;
       }
       await deps.triggers.startManualDream(ctx, {
-        previousError: lastRun?.error ?? "previous dream failed",
-        ...(lastRun?.mode === undefined ? {} : { mode: lastRun.mode }),
+        previousError: lastRun.error ?? "previous dream failed",
+        ...(lastRun.mode === undefined ? {} : { mode: lastRun.mode }),
       });
     },
     dreamReset: async (ctx) => {
@@ -264,8 +274,9 @@ export function createDreamControl<Ctx extends DreamControlContext>(
           }
           let supported = false;
           let hadConversation = false;
-          try {
-            for (const mode of ["full", "light"] as const) {
+          let failure: unknown;
+          for (const mode of ["full", "light"] as const) {
+            try {
               const openedRuntime: DreamControlConversation | undefined = await deps.runtime.open(
                 ctx,
                 {
@@ -283,11 +294,14 @@ export function createDreamControl<Ctx extends DreamControlContext>(
                 if (openedRuntime?.close !== undefined)
                   await openedRuntime.close().catch(() => undefined);
               }
+            } catch (error) {
+              failure ??= error;
             }
-          } catch (error) {
+          }
+          if (failure !== undefined) {
             deps.notify(
               ctx,
-              `[pi-dual-mem] Dream reset failed: ${error instanceof Error ? error.message : String(error)}`,
+              `[pi-dual-mem] Dream reset failed: ${failure instanceof Error ? failure.message : String(failure)}`,
               "warning",
             );
             return;

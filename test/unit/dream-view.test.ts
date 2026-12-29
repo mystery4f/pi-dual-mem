@@ -561,4 +561,36 @@ describe("dream viewer accessors", () => {
       queued: 1,
     });
   });
+
+  it("labels mode-scoped runtime storage keys in the viewer", async () => {
+    const dataDir = await tempDir();
+    const directory = join(dreamDurableRoot(dataDir), encodeProjectKey("project"));
+    await mkdir(directory, { recursive: true });
+    const { loader } = fakeLoader({
+      documents: [runtimeDocument],
+      documentValues: {
+        "doc-1": {
+          projects: { project: 1, "project::light": 2 },
+          checkpoints: {
+            "project::light": JSON.stringify({
+              version: 1,
+              projectKey: "project",
+              rounds: 1,
+              lastSuccessAt: "2026-12-17T00:00:00.000Z",
+              lastScannedIds: [],
+              pendingArchive: [],
+              updatedAt: "2026-12-17T01:00:00.000Z",
+            }),
+          },
+        },
+      },
+    });
+    const loaded = await loadDreamViewProject(directory, { loader });
+    expect(loaded.ok).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.data.projectKeys).toEqual(["project", "project (light)"]);
+    expect(loaded.data.checkpoints).toEqual([
+      expect.objectContaining({ projectKey: "project (light)" }),
+    ]);
+  });
 });

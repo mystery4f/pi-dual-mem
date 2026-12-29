@@ -76,6 +76,7 @@ async function findDocumentedProposalDuplicate(
   operations: readonly BundleOperation[],
   agentDir?: string,
   cache?: DocumentationCache,
+  light = false,
 ): Promise<string | undefined> {
   for (const [index, operation] of operations.entries()) {
     if (operation.action !== "upsert") continue;
@@ -90,7 +91,10 @@ async function findDocumentedProposalDuplicate(
       ...(cache === undefined ? {} : { cache }),
     });
     if (duplicate === undefined) continue;
-    return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs, user instruction files or the LLM wiki already state this fact; memory must not repeat documented content. Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
+    const removal = light
+      ? `Remove the operation with ${DREAM_PROPOSAL_TOOL_NAMES.dropOperation} (staged bundles only).`
+      : `Remove the proposal, or if it is already staged or pending, withdraw the whole bundle with ${DREAM_PROPOSAL_TOOL_NAMES.withdrawProposal}.`;
+    return `Operation #${index + 1} duplicates documented content in ${duplicate.path}:${duplicate.line} (similarity ${duplicate.similarity.toFixed(2)}). Repository docs, user instruction files or the LLM wiki already state this fact; memory must not repeat documented content. ${removal}`;
   }
   return undefined;
 }
@@ -106,6 +110,7 @@ export async function documentedProposalFailure(
     operations,
     input.agentDir,
     cache,
+    input.mode === "light",
   );
   if (documented === undefined) return undefined;
   return context.mode === "stage"

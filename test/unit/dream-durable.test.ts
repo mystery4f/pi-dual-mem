@@ -25,6 +25,7 @@ import {
   type DreamCheckpoint,
   type DreamJournalEntry,
 } from "../../src/dream-journal.js";
+import { DREAM_LIGHT_MAX_TOOL_TURNS } from "../../src/dream-mode.js";
 import {
   buildDreamInstructions,
   buildDreamPrompt,
@@ -1932,6 +1933,51 @@ describe("pi-durable dream adapter", () => {
       expect(executorError.message).toContain("2 turns");
       expect(executorError.message).toContain("after 3 attempts");
       expect(calls).toHaveLength(6);
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("applies the light 8-turn cap to the durable agent config", async () => {
+    const directory = await tempDir();
+    let calls = 0;
+    const base = fakeModels(() => validReply);
+    const models = {
+      ...(base.models as Record<string, unknown>),
+      streamSimple: (
+        requested: { provider: string; id: string },
+        _context: { messages?: Array<{ role: string; content: unknown }> },
+      ) => {
+        calls += 1;
+        return assistantToolCall(requested, {
+          id: `call-light-${calls}`,
+          name: "dream_project_context",
+          args: {},
+        });
+      },
+    };
+    const runtime = await openDurableDreamRuntime({
+      directory,
+      projectKey: "project",
+      mode: "light",
+      model: { provider: "fake", id: "m" },
+      models: models as never,
+      dreamTools: { state: {}, createExtension: createDreamToolExtension },
+      retryDelaysMs: [1, 1],
+    });
+    try {
+      let caught: unknown;
+      try {
+        await runtime.executor.run({ ...input, mode: "light" });
+      } catch (error) {
+        caught = error;
+      }
+      expect(DREAM_LIGHT_MAX_TOOL_TURNS).toBe(8);
+      expect(caught).toBeInstanceOf(DreamExecutorError);
+      const error = caught as DreamExecutorError;
+      expect(error.message).toContain("dream model returned no answer: turn_limit");
+      expect(error.message).toContain("8 turns");
+      expect(calls).toBeGreaterThan(0);
     } finally {
       await runtime.close();
     }

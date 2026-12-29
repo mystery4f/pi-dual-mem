@@ -305,6 +305,9 @@ describe("dream instructions and run prompt", () => {
     expect(instructions).toContain(
       "no merges, moves, deletes, domain definition changes, history scans or pending cleanup",
     );
+    expect(instructions).not.toContain("scope=history");
+    expect(instructions).toContain("scope=window only");
+    expect(instructions).not.toContain("dream_withdraw_proposal");
   });
   it("keeps the hard dream_finish_dream reminder in the slimmed instructions", () => {
     const instructions = buildDreamInstructions();

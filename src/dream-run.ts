@@ -1520,10 +1520,10 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     );
   }
   const nextCheckpoint: DreamCheckpoint = {
-    mode: session.mode,
     ...checkpoint,
     version: 1,
     projectKey: options.projectKey,
+    mode: session.mode,
     rounds: checkpoint.rounds + 1,
     lastSuccessAt: timestamp,
     lastScannedIds: scanIds,

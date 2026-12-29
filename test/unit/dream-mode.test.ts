@@ -12,7 +12,11 @@ import { resolveConfig } from "../../src/config.js";
 import { DreamRerunRequestStore } from "../../src/dream-activity.js";
 import { planPendingTrigger } from "../../src/dream-dispatch.js";
 import { buildDreamHandoff } from "../../src/dream-journal.js";
-import { dreamModeStorageKey, parseDreamRunMode } from "../../src/dream-mode.js";
+import {
+  dreamModeStorageKey,
+  dreamModeStorageLabel,
+  parseDreamRunMode,
+} from "../../src/dream-mode.js";
 import { countDailyModelCalls, type DreamRunRecord } from "../../src/dream-run-records.js";
 import { DreamManualRequestStore } from "../../src/dream-state.js";
 
@@ -51,6 +55,8 @@ describe("dream run modes", () => {
     expect(parseDreamRunMode("LIGHT")).toBeUndefined();
     expect(dreamModeStorageKey("project", "full")).toBe("project");
     expect(dreamModeStorageKey("project", "light")).toBe("project::light");
+    expect(dreamModeStorageLabel("project")).toBe("project");
+    expect(dreamModeStorageLabel("project::light")).toBe("project (light)");
   });
 
   it("routes manual, session-end and nightly triggers to the right mode", () => {
@@ -102,6 +108,37 @@ describe("dream run modes", () => {
         marker,
       }),
     ).toMatchObject({ action: "run", reasons: ["session-end"], mode: "light" });
+    expect(
+      planPendingTrigger({
+        ...base,
+        manual: undefined,
+        rerun: {
+          version: 1,
+          projectKey: "project",
+          requestId: "stored-full",
+          requestedAt: now.toISOString(),
+          sessionId: "session",
+          reasons: ["session-end"],
+          mode: "full",
+        },
+        marker,
+      }),
+    ).toMatchObject({ action: "run", reasons: ["session-end"], mode: "full" });
+    expect(
+      planPendingTrigger({
+        ...base,
+        manual: undefined,
+        rerun: {
+          version: 1,
+          projectKey: "project",
+          requestId: "legacy",
+          requestedAt: now.toISOString(),
+          sessionId: "session",
+          reasons: ["session-end"],
+        },
+        marker,
+      }),
+    ).toMatchObject({ action: "run", reasons: ["session-end"], mode: "full" });
     expect(
       planPendingTrigger({
         ...base,

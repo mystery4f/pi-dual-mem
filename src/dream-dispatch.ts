@@ -115,9 +115,7 @@ export function planPendingTrigger(input: PendingTriggerInput): PendingTriggerPl
   if (sessionEndReason) reasons.push("session-end");
   if (nightlyReason) reasons.push("nightly");
   const manualMode = input.manual === undefined ? undefined : (input.manual.mode ?? "full");
-  const mode: DreamRunMode = nightlyReason
-    ? "full"
-    : (manualMode ?? (sessionEndReason ? "light" : "full"));
+  const mode: DreamRunMode = nightlyReason ? "full" : (manualMode ?? input.rerun?.mode ?? "full");
 
   const waitingForSessionEnd =
     sessionEndChanged && rerunReasons.has("session-end") && !sessionEndReason;

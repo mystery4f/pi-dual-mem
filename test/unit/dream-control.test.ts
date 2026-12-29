@@ -217,7 +217,11 @@ describe("dream control actions", () => {
 
       await actions.dreamRetry(ctx);
       expect(notifications.at(-1)).toEqual(expected);
-      expect(mocks.loadJournal).toHaveBeenLastCalledWith(DREAM_CONFIG.dataDir, "project-key");
+      expect(mocks.loadJournal).toHaveBeenLastCalledWith(
+        DREAM_CONFIG.dataDir,
+        "project-key",
+        "light",
+      );
 
       mocks.loadJournal.mockResolvedValueOnce({});
       await actions.dreamRetry(ctx);
@@ -271,6 +275,32 @@ describe("dream control actions", () => {
       await actions.dreamRetry(ctx);
       expect(mocks.startManualDream).toHaveBeenLastCalledWith(ctx, {
         previousError: "timeout",
+        mode: "light",
+      });
+    });
+
+    it("retries an older failed light run even when the full journal is newer and completed", async () => {
+      const { actions, ctx, mocks } = createHarness();
+      mocks.loadJournal.mockImplementation(
+        async (
+          _dataDir: string,
+          _projectKey: string,
+          mode?: "full" | "light",
+        ): Promise<DreamControlJournalEntry | undefined> =>
+          mode === "full"
+            ? { lastRun: { outcome: "completed", at: "2026-12-24T12:00:00.000Z" } }
+            : {
+                lastRun: {
+                  outcome: "failed",
+                  error: "light failure",
+                  mode: "light",
+                  at: "2026-12-24T11:00:00.000Z",
+                },
+              },
+      );
+      await actions.dreamRetry(ctx);
+      expect(mocks.startManualDream).toHaveBeenLastCalledWith(ctx, {
+        previousError: "light failure",
         mode: "light",
       });
     });
@@ -527,7 +557,9 @@ describe("dream control actions", () => {
       const rejected = createHarness();
       rejected.mocks.resetConversation.mockRejectedValueOnce(new Error("reset boom"));
       await rejected.actions.dreamReset(rejected.ctx);
-      expect(rejected.mocks.close).toHaveBeenCalledTimes(1);
+      expect(rejected.mocks.close).toHaveBeenCalledTimes(2);
+      expect(rejected.mocks.open).toHaveBeenCalledTimes(2);
+      expect(rejected.mocks.resetConversation).toHaveBeenCalledTimes(2);
       expect(rejected.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(rejected.notifications).toEqual([
         { message: "[pi-dual-mem] Dream reset failed: reset boom", type: "warning" },
@@ -536,7 +568,7 @@ describe("dream control actions", () => {
       const raw = createHarness();
       raw.mocks.resetConversation.mockRejectedValueOnce("plain failure");
       await raw.actions.dreamReset(raw.ctx);
-      expect(raw.mocks.close).toHaveBeenCalledTimes(1);
+      expect(raw.mocks.close).toHaveBeenCalledTimes(2);
       expect(raw.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(raw.notifications).toEqual([
         { message: "[pi-dual-mem] Dream reset failed: plain failure", type: "warning" },
@@ -547,7 +579,9 @@ describe("dream control actions", () => {
       const { actions, ctx, notifications, mocks } = createHarness();
       mocks.open.mockRejectedValueOnce(new Error("durable unavailable"));
       await actions.dreamReset(ctx);
-      expect(mocks.close).not.toHaveBeenCalled();
+      expect(mocks.open).toHaveBeenCalledTimes(2);
+      expect(mocks.resetConversation).toHaveBeenCalledTimes(1);
+      expect(mocks.close).toHaveBeenCalledTimes(1);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications).toEqual([
         { message: "[pi-dual-mem] Dream reset failed: durable unavailable", type: "warning" },

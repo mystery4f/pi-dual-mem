@@ -200,9 +200,9 @@ function input(overrides: Partial<DreamRunInput> = {}): DreamRunInput {
   };
 }
 
-function toolRunner(state: DreamToolState) {
-  const { tools: list } = createDreamToolExtension(state);
-  return async (name: string, args: Record<string, unknown>) => {
+function toolRunner(state: DreamToolState, options?: { readonly mode?: "full" | "light" }) {
+  const { tools: list } = createDreamToolExtension(state, options);
+  return (name: string, args: Record<string, unknown>) => {
     const tool = list.find((candidateTool) => candidateTool.name === name);
     if (tool === undefined) throw new Error(`missing tool ${name}`);
     return tool.execute(args, undefined as never, undefined as never);
@@ -342,11 +342,41 @@ describe("dream investigation tools", () => {
     expect(list.map((tool) => tool.name)).not.toContain("dream_find_duplicates");
     expect(list.map((tool) => tool.name)).not.toContain("dream_memory_stats");
     expect(list.map((tool) => tool.name)).toContain("dream_propose_upsert");
+    expect(list.map((tool) => tool.name)).not.toContain("dream_withdraw_proposal");
+    expect(list.map((tool) => tool.name)).toContain("dream_drop_proposal_operation");
     const total = list.reduce(
       (sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length,
       0,
     );
     expect(total).toBeLessThanOrEqual(8_000);
+  });
+
+  it("restricts light capture search to the scan window and hides history in schema and runtime", async () => {
+    const { tools } = createDreamToolExtension({}, { mode: "light" });
+    const search = tools.find((tool) => tool.name === "dream_search_captures");
+    expect(search).toBeDefined();
+    if (search === undefined) return;
+    expect(search.description).not.toContain("history");
+    expect(JSON.stringify(search.parameters)).not.toContain("history");
+    const historyCall: ToolCall = {
+      type: "toolCall",
+      id: "call-history",
+      name: search.name,
+      arguments: { scope: "history" },
+    };
+    expect(() => validateToolArguments(search as Tool, historyCall)).toThrow();
+    const lightState: DreamToolState = {
+      current: input({ mode: "light", history: [record(), record({ id: "cap-old" })] }),
+    };
+    const runLight = toolRunner(lightState, { mode: "light" });
+    const refused = await runLight("dream_search_captures", { scope: "history" });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain("scope=history is unavailable in light session-end mode");
+    const windowed = await runLight("dream_search_captures", { scope: "window" });
+    expect(windowed.isError).toBeUndefined();
+    const guide = await runLight(DREAM_TOOL_NAMES.readGuide, { topic: "profile-document" });
+    expect(textOf(guide)).toContain("scope=window");
+    expect(textOf(guide)).not.toContain("scope=history");
   });
   it("refuses every tool outside an active dream run", async () => {
     for (const name of [...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]) {

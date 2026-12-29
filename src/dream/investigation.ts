@@ -343,6 +343,12 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
           true,
         );
       }
+      if (scope === "history" && input.mode === "light") {
+        return textResult(
+          "scope=history is unavailable in light session-end mode; use scope=window for the frozen scan window.",
+          true,
+        );
+      }
       const query =
         typeof args.query === "string" && args.query.trim() !== ""
           ? args.query.trim().toLowerCase()
@@ -864,7 +870,12 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
         );
       }
       const limits = domainDefaults(this.input);
-      return textResult(buildDreamGuide(topic, { bodyLimit: limits.body }));
+      return textResult(
+        buildDreamGuide(topic, {
+          bodyLimit: limits.body,
+          ...(this.input.mode === undefined ? {} : { mode: this.input.mode }),
+        }),
+      );
     });
   }
 }

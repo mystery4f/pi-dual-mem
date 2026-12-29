@@ -5,6 +5,8 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+
+import type { DreamRunMode } from "../dream-mode.js";
 import { DEFAULT_ENTRY_BODY_LIMIT, PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
 import {
   PROFILE_ADMISSION_RULE,
@@ -19,8 +21,8 @@ export type DreamGuideTopic = (typeof DREAM_GUIDE_TOPICS)[number];
 
 export interface DreamGuideLimits {
   readonly bodyLimit?: number;
+  readonly mode?: DreamRunMode;
 }
-
 /** True when the argument names one of the on-demand dream guide topics. */
 export function isDreamGuideTopic(topic: string): topic is DreamGuideTopic {
   return (DREAM_GUIDE_TOPICS as readonly string[]).includes(topic);
@@ -32,6 +34,10 @@ export function buildDreamGuide(topic: DreamGuideTopic, limits: DreamGuideLimits
     limits.bodyLimit ?? DEFAULT_ENTRY_BODY_LIMIT,
     PROFILE_DOCUMENT_CHAR_LIMIT,
   );
+  const evidenceScope =
+    limits.mode === "light"
+      ? "- Mine evidence with dream_search_captures scope=window filtered to kind: user records for current-session statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person."
+      : "- Mine evidence with dream_search_captures scope=history filtered to kind: user records for past user statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person.";
   switch (topic) {
     case "profile-document":
       return [
@@ -43,7 +49,7 @@ export function buildDreamGuide(topic: DreamGuideTopic, limits: DreamGuideLimits
         `- Under each heading start with a \`summary: <short line>\` line of a sentence or less (at most ${PROFILE_SUMMARY_LINE_LIMIT} characters) that opens the section, then the section body as short bullets. The whole document is injected into the system prompt every turn, so every line spends tokens.`,
         `- ${PROFILE_DOCUMENT_STYLE_RULE}`,
         "- Strictly evidence-based: admit only traits, preferences and behaviour patterns with explicit evidence from profile entries, user statements in captures (kind: user records) or observable behaviour. When evidence is missing, mark the area as insufficient evidence / to be added (rendered in the document's language) with the inference basis or an example; never invent.",
-        "- Mine evidence with dream_search_captures scope=history filtered to kind: user records for past user statements and examples. What happened in a session is still never a profile fact, only what it reveals about the person.",
+        evidenceScope,
         `- On every dream run that finds new evidence about the person, rewrite the whole document with dream_propose_upsert scope "profile" using the exact name "${PROFILE_DOCUMENT_NAME}" (update by name; never create a second profile entry). A bundle whose operations are all scope profile with this single document upsert follows writePolicy.profile: under auto it is applied directly when you call dream_finish_dream (not staged for review), and under confirm it stays pending until the user confirms it. Compress the prose to stay within the body limit; never overflow it.`,
         "- When the profile library holds entries other than the document, fold their durable facts into the document rewrite and stage dream_propose_delete for them in the same bundle (still all scope profile, so the bundle follows the same profile write policy), so the library holds one entry over time.",
       ].join("\n");

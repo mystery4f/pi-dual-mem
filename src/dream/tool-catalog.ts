@@ -39,6 +39,22 @@ const CAPTURE_KIND = stringEnum(["user", "tool", "assistant"]);
 const CANDIDATE_STATUS = stringEnum(["all", "pending", "refused", "rejected", "quarantine"]);
 const STRICT = { additionalProperties: false } as const;
 
+const LIGHT_CAPTURE_SEARCH_PARAMETERS = Type.Object(
+  {
+    scope: Type.Optional(Type.Literal("window")),
+    query: Type.Optional(Type.String()),
+    kind: Type.Optional(CAPTURE_KIND),
+    sessionId: Type.Optional(Type.String()),
+    toolName: Type.Optional(Type.String()),
+    path: Type.Optional(Type.String()),
+    status: Type.Optional(CAPTURE_STATUS),
+    since: Type.Optional(Type.String()),
+    before: Type.Optional(Type.String()),
+    limit: Type.Optional(Type.Number()),
+    offset: Type.Optional(Type.Number()),
+  },
+  STRICT,
+);
 const INVESTIGATION_TOOLS = [
   {
     key: "listDomains",
@@ -426,11 +442,22 @@ const LIGHT_EXCLUDED_TOOL_KEYS: ReadonlySet<string> = new Set([
   "proposeMove",
   "proposeCreateDomain",
   "proposeUpdateDomain",
+  "withdrawProposal",
 ]);
 
 /** Dream tool descriptors available in light session-end mode: incremental intake only. */
 export const DREAM_LIGHT_TOOL_DEFINITIONS: readonly DreamToolDescriptor[] =
-  DREAM_TOOL_DEFINITIONS.filter((descriptor) => !LIGHT_EXCLUDED_TOOL_KEYS.has(descriptor.key));
+  DREAM_TOOL_DEFINITIONS.filter((descriptor) => !LIGHT_EXCLUDED_TOOL_KEYS.has(descriptor.key)).map(
+    (descriptor) =>
+      descriptor.key === "searchCaptures"
+        ? {
+            ...descriptor,
+            description:
+              "Search T0 captures in the frozen scan window by query, kind, sessionId, toolName, path, since/before and status; paginated. Short previews only.",
+            parameters: LIGHT_CAPTURE_SEARCH_PARAMETERS,
+          }
+        : descriptor,
+  );
 
 /** Tool names available in light session-end mode. */
 export const DREAM_LIGHT_TOOL_NAMES_LIST: readonly string[] = DREAM_LIGHT_TOOL_DEFINITIONS.map(
