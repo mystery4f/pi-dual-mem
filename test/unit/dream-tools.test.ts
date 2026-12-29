@@ -379,6 +379,28 @@ describe("dream investigation tools", () => {
     expect(textOf(guide)).not.toContain("scope=history");
     expect(textOf(guide)).not.toContain("dream_propose_delete");
   });
+  it("rejects out-of-window capture reads in light mode and keeps full-mode history reads", async () => {
+    const { tools } = createDreamToolExtension({}, { mode: "light" });
+    const readCaptureTool = tools.find((tool) => tool.name === DREAM_TOOL_NAMES.readCapture);
+    expect(readCaptureTool?.description).toContain("refused in light session-end mode");
+    const history = [record(), record({ id: "cap-old", text: "old capture text" })];
+    const lightState: DreamToolState = { current: input({ mode: "light", history }) };
+    const lightRead = toolRunner(lightState, { mode: "light" });
+    const refused = await lightRead(DREAM_TOOL_NAMES.readCapture, { id: "cap-old" });
+    expect(refused.isError).toBe(true);
+    expect(textOf(refused)).toContain(
+      `Capture id "cap-old" is outside this round's frozen scan window`,
+    );
+    const inside = await lightRead(DREAM_TOOL_NAMES.readCapture, { id: "cap-1" });
+    expect(inside.isError).toBeUndefined();
+    expect(textOf(inside)).toContain("text: use pnpm");
+
+    const fullState: DreamToolState = { current: input({ mode: "full", history }) };
+    const fullRead = toolRunner(fullState, { mode: "full" });
+    const old = await fullRead(DREAM_TOOL_NAMES.readCapture, { id: "cap-old" });
+    expect(old.isError).toBeUndefined();
+    expect(textOf(old)).toContain("text: old capture text");
+  });
   it("refuses every tool outside an active dream run", async () => {
     for (const name of [...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]) {
       const result = await runTool(name, {});

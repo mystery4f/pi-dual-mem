@@ -445,18 +445,29 @@ const LIGHT_EXCLUDED_TOOL_KEYS: ReadonlySet<string> = new Set([
   "withdrawProposal",
 ]);
 
+function lightToolDescriptor(descriptor: DreamToolDescriptor): DreamToolDescriptor {
+  if (descriptor.key === "searchCaptures") {
+    return {
+      ...descriptor,
+      description:
+        "Search T0 captures in the frozen scan window by query, kind, sessionId, toolName, path, since/before and status; paginated. Short previews only.",
+      parameters: LIGHT_CAPTURE_SEARCH_PARAMETERS,
+    };
+  }
+  if (descriptor.key === "readCapture") {
+    return {
+      ...descriptor,
+      description:
+        "Read one T0 capture by id from the frozen scan window in full; ids outside the scan window are refused in light session-end mode.",
+    };
+  }
+  return descriptor;
+}
+
 /** Dream tool descriptors available in light session-end mode: incremental intake only. */
 export const DREAM_LIGHT_TOOL_DEFINITIONS: readonly DreamToolDescriptor[] =
   DREAM_TOOL_DEFINITIONS.filter((descriptor) => !LIGHT_EXCLUDED_TOOL_KEYS.has(descriptor.key)).map(
-    (descriptor) =>
-      descriptor.key === "searchCaptures"
-        ? {
-            ...descriptor,
-            description:
-              "Search T0 captures in the frozen scan window by query, kind, sessionId, toolName, path, since/before and status; paginated. Short previews only.",
-            parameters: LIGHT_CAPTURE_SEARCH_PARAMETERS,
-          }
-        : descriptor,
+    lightToolDescriptor,
   );
 
 /** Tool names available in light session-end mode. */

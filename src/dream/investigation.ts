@@ -445,6 +445,12 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
           true,
         );
       }
+      if (input.mode === "light" && !input.windowIds.has(record.id)) {
+        return textResult(
+          `Capture id "${id}" is outside this round's frozen scan window; light session-end mode reads only scan-window captures. Use dream_search_captures (scope=window) to find readable ids.`,
+          true,
+        );
+      }
       const archived =
         input.activeCaptureIds === undefined ? false : !input.activeCaptureIds.has(record.id);
       return textResult(
