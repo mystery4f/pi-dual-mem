@@ -932,9 +932,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     runtime,
     triggers: {
       startManualDream: triggers.startManualDream,
-      ensureCoordinator: triggers.ensureCoordinator,
     },
-    gate: { holdsLease: (projectKey) => gate.holdsLease(projectKey) },
+    acquireDreamLock: (projectKey, sessionId) =>
+      captureStore.acquireDreamLock(projectKey, sessionId),
     notify: (ctx, message, type) => ctx.ui.notify(message, type),
     now: currentDate,
     coordinatorTtlMs: options.coordinatorTtlMs ?? DREAM_COORDINATOR_TTL_MS,

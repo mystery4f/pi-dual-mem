@@ -118,8 +118,6 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
       readonly model: DreamModelConfig;
     },
   ): Promise<DreamRunRuntime> => {
-    deps.gate.requireLeader(input.projectKey);
-    await deps.gate.assertLeadership(input.projectKey);
     const dreamToolState: DreamToolState = {
       proposals: createBundleDreamProposalService({
         ctx,
@@ -220,12 +218,15 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
         onNotice: (message, type) => notices.push({ message, type }),
         ...(input.onProgress === undefined ? {} : { onProgress: input.onProgress }),
         ...(input.signal === undefined ? {} : { signal: input.signal }),
-        openRuntime: () =>
-          open(ctx, {
+        openRuntime: async () => {
+          deps.gate.requireLeader(input.projectKey);
+          await deps.gate.assertLeadership(input.projectKey);
+          return open(ctx, {
             config: input.config,
             projectKey: input.projectKey,
             model,
-          }),
+          });
+        },
         assertOwnership: async () => {
           await deps.gate.assertLeadership(input.projectKey);
         },

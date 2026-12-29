@@ -11,6 +11,7 @@ import { join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DreamCoordinatorStore } from "../../src/dream-coordinator.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
@@ -1113,6 +1114,35 @@ describe("manual dream integration", () => {
     expect(resets).toBe(1);
     expect(opened).toBe(1);
     expect(closed).toBe(1);
+  });
+
+  it("resets when another session holds the coordinator lease but no dream runs", async () => {
+    const projectKey = "coordinator-held-project";
+    let resets = 0;
+    const { dataDir, fake, ctx } = await setup(
+      { ...DREAM_MODEL, project: { key: projectKey } },
+      {
+        openDreamRuntime: fakeDreamRuntimeOpener(() => "{}", {
+          resetConversation: () => {
+            resets += 1;
+            return true;
+          },
+        }),
+      },
+    );
+    const store = new DreamCoordinatorStore(dataDir);
+    const held = await store.acquire({ projectKey, sessionId: "other-session" });
+    expect(held.ok).toBe(true);
+    if (!held.ok) return;
+    try {
+      const reset = await runCommand(fake, ctx, "dream-reset");
+      expect(reset.message).toContain("Dream conversation reset for this project.");
+      expect(reset.type).toBe("info");
+      expect(resets).toBe(1);
+      expect((await store.load(projectKey))?.sessionId).toBe("other-session");
+    } finally {
+      await held.handle.release();
+    }
   });
 
   it("reports when there is no dream conversation to reset", async () => {

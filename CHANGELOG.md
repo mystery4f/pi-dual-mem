@@ -38,5 +38,6 @@ All notable changes to pi-dual-mem are recorded here. The format follows [Keep a
 - Concurrent `pi-durable` commits are serialized per runtime so transcript sequence numbers stay strictly increasing.
 - Refused safety-scan candidates no longer count as pending, and bundle signatures include the content digest so changed proposals cannot collide with old records.
 - T0 capture records are no longer selected by single-entry id order when several share a millisecond timestamp.
+- `/dual-mem dream-reset` now acquires the per-project dream lock instead of requiring the coordinator leader lease, so another idle session holding the coordinator no longer blocks a reset (ADR-0116).
 
 [Unreleased]: https://github.com/mystery4f/pi-dual-mem

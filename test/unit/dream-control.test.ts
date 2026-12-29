@@ -13,6 +13,7 @@ import {
   type DreamControlContext,
   type DreamControlConversation,
   type DreamControlDeps,
+  type DreamControlDreamLockResult,
   type DreamControlJournalEntry,
   type DreamControlProject,
   type DreamControlProjectOptions,
@@ -82,14 +83,16 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
       _runOptions?: { readonly previousError?: string; readonly request?: string },
     ): Promise<void> => undefined,
   );
-  const coordinatorStart = vi.fn(async (): Promise<boolean> => true);
-  const ensureCoordinator = vi.fn(async (_ctx: DreamControlContext, _projectKey: string) => ({
-    start: coordinatorStart,
-  }));
+  const releaseDreamLock = vi.fn(async (): Promise<void> => undefined);
+  const acquireDreamLock = vi.fn(
+    async (_projectKey: string, _sessionId: string): Promise<DreamControlDreamLockResult> => ({
+      ok: true,
+      release: releaseDreamLock,
+    }),
+  );
   const beginReset = vi.fn();
   const endReset = vi.fn();
   const hasPendingTrigger = vi.fn(async () => false);
-  const holdsLease = vi.fn(() => true);
   const ensureConfig = vi.fn(() => DREAM_CONFIG);
   const deps: DreamControlDeps<DreamControlContext> = {
     ensureConfig,
@@ -98,8 +101,8 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
     loadJournal,
     projectStateStore: { load: loadState },
     runtime: { isRunning, steer, open },
-    triggers: { startManualDream, ensureCoordinator, beginReset, endReset, hasPendingTrigger },
-    gate: { holdsLease },
+    triggers: { startManualDream, beginReset, endReset, hasPendingTrigger },
+    acquireDreamLock,
     notify,
     now: () => new Date("2026-12-24T12:00:00.000Z"),
     coordinatorTtlMs: 60_000,
@@ -121,9 +124,8 @@ function createHarness(overrides: Partial<DreamControlDeps<DreamControlContext>>
       close,
       open,
       startManualDream,
-      ensureCoordinator,
-      coordinatorStart,
-      holdsLease,
+      acquireDreamLock,
+      releaseDreamLock,
       beginReset,
       endReset,
       hasPendingTrigger,
@@ -262,7 +264,7 @@ describe("dream control actions", () => {
         },
       ]);
       expect(mocks.isRunning).not.toHaveBeenCalled();
-      expect(mocks.ensureCoordinator).not.toHaveBeenCalled();
+      expect(mocks.acquireDreamLock).not.toHaveBeenCalled();
       expect(mocks.open).not.toHaveBeenCalled();
     });
 
@@ -277,7 +279,7 @@ describe("dream control actions", () => {
           type: "warning",
         },
       ]);
-      expect(mocks.ensureCoordinator).not.toHaveBeenCalled();
+      expect(mocks.acquireDreamLock).not.toHaveBeenCalled();
       expect(mocks.open).not.toHaveBeenCalled();
     });
 
@@ -294,7 +296,7 @@ describe("dream control actions", () => {
           type: "info",
         },
       ]);
-      expect(mocks.ensureCoordinator).not.toHaveBeenCalled();
+      expect(mocks.acquireDreamLock).not.toHaveBeenCalled();
       expect(mocks.open).not.toHaveBeenCalled();
     });
 
@@ -305,8 +307,8 @@ describe("dream control actions", () => {
         projectKey: "project-key",
         aliases: { alias: "project-key" },
       });
-      expect(mocks.ensureCoordinator).toHaveBeenCalledWith(ctx, "project-key");
-      expect(mocks.coordinatorStart).not.toHaveBeenCalled();
+      expect(mocks.acquireDreamLock).toHaveBeenCalledWith("project-key", "session-1");
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(mocks.loadState).toHaveBeenCalledWith("project-key");
       expect(mocks.open).toHaveBeenCalledWith(ctx, {
         config: DREAM_CONFIG,
@@ -324,49 +326,36 @@ describe("dream control actions", () => {
       ]);
     });
 
-    it("starts the coordinator when the lease is not held and proceeds after winning it", async () => {
+    it("refuses reset when a dream trigger is queued and releases the dream lock", async () => {
       const { actions, ctx, notifications, mocks } = createHarness();
-      mocks.holdsLease.mockReturnValueOnce(false).mockReturnValueOnce(true);
-      await actions.dreamReset(ctx);
-      expect(mocks.ensureCoordinator).toHaveBeenCalledWith(ctx, "project-key");
-      expect(mocks.coordinatorStart).toHaveBeenCalledTimes(1);
-      expect(mocks.loadState).toHaveBeenCalledWith("project-key");
-      expect(mocks.open).toHaveBeenCalledTimes(1);
-      expect(notifications).toEqual([
-        {
-          message:
-            "[pi-dual-mem] Dream conversation reset for this project. The next dream run starts in a clean conversation.",
-          type: "info",
-        },
-      ]);
-    });
-
-    it("refuses reset after acquiring the lease when a trigger request is queued", async () => {
-      const { actions, ctx, notifications, mocks } = createHarness();
-      mocks.holdsLease.mockReturnValueOnce(false).mockReturnValueOnce(true);
       mocks.hasPendingTrigger.mockResolvedValueOnce(true);
       await actions.dreamReset(ctx);
       expect(mocks.beginReset).toHaveBeenCalledWith("project-key");
-      expect(mocks.coordinatorStart).toHaveBeenCalledTimes(1);
+      expect(mocks.acquireDreamLock).toHaveBeenCalledWith("project-key", "session-1");
       expect(mocks.hasPendingTrigger).toHaveBeenCalledWith("project-key");
       expect(mocks.open).not.toHaveBeenCalled();
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(mocks.endReset).toHaveBeenCalledWith("project-key");
       expect(notifications.at(-1)?.message).toContain("A dream trigger is queued");
     });
 
-    it("refuses when the coordinator is still held by another session", async () => {
+    it("warns and stops when another session holds the dream lock", async () => {
       const { actions, ctx, notifications, mocks } = createHarness();
-      mocks.holdsLease.mockReturnValue(false);
-      mocks.coordinatorStart.mockResolvedValue(false);
+      mocks.acquireDreamLock.mockResolvedValueOnce({
+        ok: false,
+        message: "Dream is already running in another session.",
+        contended: true,
+      });
       await actions.dreamReset(ctx);
-      expect(mocks.ensureCoordinator).toHaveBeenCalledTimes(1);
-      expect(mocks.coordinatorStart).toHaveBeenCalledTimes(1);
-      expect(mocks.loadState).toHaveBeenCalledWith("project-key");
+      expect(mocks.beginReset).toHaveBeenCalledWith("project-key");
+      expect(mocks.loadState).not.toHaveBeenCalled();
       expect(mocks.open).not.toHaveBeenCalled();
+      expect(mocks.releaseDreamLock).not.toHaveBeenCalled();
+      expect(mocks.endReset).toHaveBeenCalledWith("project-key");
       expect(notifications).toEqual([
         {
           message:
-            "[pi-dual-mem] Dream is active or coordinated by another session; /dual-mem dream-reset is refused while a dream run may be in flight.",
+            "[pi-dual-mem] A dream run is active for this project; wait for it to finish before /dual-mem dream-reset.",
           type: "warning",
         },
       ]);
@@ -379,6 +368,7 @@ describe("dream control actions", () => {
       });
       await actions.dreamReset(ctx);
       expect(mocks.open).not.toHaveBeenCalled();
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications).toEqual([
         {
           message:
@@ -393,6 +383,7 @@ describe("dream control actions", () => {
       });
       await customTtl.actions.dreamReset(customTtl.ctx);
       expect(customTtl.mocks.open).not.toHaveBeenCalled();
+      expect(customTtl.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(customTtl.notifications.at(-1)?.message).toContain("(other-session)");
     });
 
@@ -403,6 +394,7 @@ describe("dream control actions", () => {
       });
       await actions.dreamReset(ctx);
       expect(mocks.open).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications.at(-1)).toEqual({
         message:
           "[pi-dual-mem] Dream conversation reset for this project. The next dream run starts in a clean conversation.",
@@ -418,6 +410,7 @@ describe("dream control actions", () => {
       await actions.dreamReset(ctx);
       expect(mocks.open).toHaveBeenCalledTimes(1);
       expect(mocks.resetConversation).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
     });
 
     it("treats an unreadable project state as no active run", async () => {
@@ -425,6 +418,7 @@ describe("dream control actions", () => {
       mocks.loadState.mockRejectedValueOnce(new Error("state unreadable"));
       await actions.dreamReset(ctx);
       expect(mocks.open).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
     });
 
     it("reports when there is no conversation to reset", async () => {
@@ -432,6 +426,7 @@ describe("dream control actions", () => {
       mocks.resetConversation.mockResolvedValueOnce(false);
       await actions.dreamReset(ctx);
       expect(mocks.close).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications).toEqual([
         {
           message:
@@ -448,6 +443,7 @@ describe("dream control actions", () => {
       await closeOnly.actions.dreamReset(closeOnly.ctx);
       expect(runtimeClose).toHaveBeenCalledTimes(1);
       expect(closeOnly.mocks.resetConversation).not.toHaveBeenCalled();
+      expect(closeOnly.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(closeOnly.notifications).toEqual([
         {
           message: "[pi-dual-mem] Dream runtime does not support conversation reset.",
@@ -459,6 +455,7 @@ describe("dream control actions", () => {
       missing.mocks.open.mockResolvedValueOnce(undefined);
       await missing.actions.dreamReset(missing.ctx);
       expect(missing.mocks.resetConversation).not.toHaveBeenCalled();
+      expect(missing.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(missing.notifications).toEqual([
         {
           message: "[pi-dual-mem] Dream runtime does not support conversation reset.",
@@ -472,6 +469,7 @@ describe("dream control actions", () => {
       rejected.mocks.resetConversation.mockRejectedValueOnce(new Error("reset boom"));
       await rejected.actions.dreamReset(rejected.ctx);
       expect(rejected.mocks.close).toHaveBeenCalledTimes(1);
+      expect(rejected.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(rejected.notifications).toEqual([
         { message: "[pi-dual-mem] Dream reset failed: reset boom", type: "warning" },
       ]);
@@ -480,6 +478,7 @@ describe("dream control actions", () => {
       raw.mocks.resetConversation.mockRejectedValueOnce("plain failure");
       await raw.actions.dreamReset(raw.ctx);
       expect(raw.mocks.close).toHaveBeenCalledTimes(1);
+      expect(raw.mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(raw.notifications).toEqual([
         { message: "[pi-dual-mem] Dream reset failed: plain failure", type: "warning" },
       ]);
@@ -490,6 +489,7 @@ describe("dream control actions", () => {
       mocks.open.mockRejectedValueOnce(new Error("durable unavailable"));
       await actions.dreamReset(ctx);
       expect(mocks.close).not.toHaveBeenCalled();
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications).toEqual([
         { message: "[pi-dual-mem] Dream reset failed: durable unavailable", type: "warning" },
       ]);
@@ -499,6 +499,7 @@ describe("dream control actions", () => {
       const { actions, ctx, notifications, mocks } = createHarness();
       mocks.close.mockRejectedValueOnce(new Error("close failed"));
       await actions.dreamReset(ctx);
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
       expect(notifications).toEqual([
         {
           message:

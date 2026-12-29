@@ -38,15 +38,19 @@ describe("leader gate", () => {
     expect(() => gate.requireLeader("other")).toThrow(DREAM_LEASE_LOST_MESSAGE);
   });
 
-  it("refuses runtime open with the lease-lost message", async () => {
+  it("does not require the leader lease to open the runtime for reset", async () => {
     const { runtime } = runtimeWithGate(false);
-    await expect(
-      runtime.open({} as ExtensionContext, {
+    let message = "";
+    try {
+      await runtime.open({} as ExtensionContext, {
         config: {} as never,
         projectKey: "project",
         model: {} as never,
-      }),
-    ).rejects.toThrow(DREAM_LEASE_LOST_MESSAGE);
+      });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).not.toBe(DREAM_LEASE_LOST_MESSAGE);
   });
 
   it("refuses startLocked without running when the lease is lost", () => {
