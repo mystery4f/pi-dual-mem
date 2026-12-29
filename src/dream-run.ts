@@ -1254,7 +1254,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
           }),
     })),
   ).fingerprint;
-  const findings = computeDeterministicFindings(libraries);
+  const findings = computeDeterministicFindings(libraries, new Date(), session.mode);
   const activeDomains = resolveActiveDomains(config, options.sessionDomains);
   const definedDomains = Object.keys(config.domainDefinitions);
   const domainCatalog = await readDomainCatalog(config, activeDomains);

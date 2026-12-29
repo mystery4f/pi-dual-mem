@@ -140,15 +140,37 @@ export interface DreamNoticeInput {
   readonly workModeComplaints: readonly string[];
 }
 
+function computeNearDuplicates(libraries: readonly DreamLibrarySnapshot[]): string[] {
+  const allEntries = libraries.flatMap((library) => library.entries);
+  const nearDuplicates: string[] = [];
+  for (const cluster of clusterDuplicates(allEntries, DREAM_DUPLICATE_THRESHOLD)) {
+    const members = cluster.members
+      .map((index) => allEntries[index])
+      .filter((entry): entry is DreamEntrySnapshot => entry !== undefined);
+    if (members.length < 2) continue;
+    if (new Set(members.map((entry) => normalizeEntryNameKey(entry.name))).size === 1) continue;
+    const listed = members.map((entry) => `${entry.label}: ${entry.name}`).join("; ");
+    nearDuplicates.push(
+      `similar entries (similarity ${cluster.maxSimilarity.toFixed(2)}): ${listed}`,
+    );
+  }
+  return nearDuplicates;
+}
+
 export function computeDeterministicFindings(
   libraries: readonly DreamLibrarySnapshot[],
   now: Date = new Date(),
+  mode: DreamRunMode = "full",
 ): DreamDeterministicFindings {
+  const nearDuplicates = computeNearDuplicates(libraries);
+  if (mode === "light") {
+    return { duplicates: [], nearDuplicates, neverUsed: [], stale: [], overBudget: [] };
+  }
+
   const duplicates: string[] = [];
   const neverUsed: string[] = [];
   const stale: string[] = [];
   const overBudget: string[] = [];
-  const nearDuplicates: string[] = [];
 
   const byName = new Map<string, DreamEntrySnapshot[]>();
   for (const library of libraries) {
@@ -185,18 +207,6 @@ export function computeDeterministicFindings(
       );
     }
   }
-  const allEntries = libraries.flatMap((library) => library.entries);
-  for (const cluster of clusterDuplicates(allEntries, DREAM_DUPLICATE_THRESHOLD)) {
-    const members = cluster.members
-      .map((index) => allEntries[index])
-      .filter((entry): entry is DreamEntrySnapshot => entry !== undefined);
-    if (members.length < 2) continue;
-    if (new Set(members.map((entry) => normalizeEntryNameKey(entry.name))).size === 1) continue;
-    const listed = members.map((entry) => `${entry.label}: ${entry.name}`).join("; ");
-    nearDuplicates.push(
-      `similar entries (similarity ${cluster.maxSimilarity.toFixed(2)}): ${listed}`,
-    );
-  }
   return { duplicates, nearDuplicates, neverUsed, stale, overBudget };
 }
 
@@ -209,8 +219,15 @@ function appendFindingLines(lines: string[], prefix: string, entries: readonly s
   }
 }
 
-export function renderDreamFindings(findings: DreamDeterministicFindings): string[] {
+export function renderDreamFindings(
+  findings: DreamDeterministicFindings,
+  mode: DreamRunMode = "full",
+): string[] {
   const lines: string[] = [];
+  if (mode === "light") {
+    appendFindingLines(lines, "similar", findings.nearDuplicates);
+    return lines;
+  }
   appendFindingLines(lines, "duplicate", findings.duplicates);
   appendFindingLines(lines, "similar", findings.nearDuplicates);
   appendFindingLines(lines, "never used", findings.neverUsed);
@@ -411,13 +428,14 @@ export function buildDreamPrompt(input: DreamPromptInput): string {
           })
           .join("; ")
       : "(none)";
-  const findingLines = renderDreamFindings(input.findings).map(promptDataLine);
+  const runMode = input.mode ?? "full";
+  const findingLines = renderDreamFindings(input.findings, runMode).map(promptDataLine);
   const runHeader = [
     "<run-header>",
     `Project: ${promptDataLine(input.projectKey)} (root: ${promptDataLine(input.projectRoot)})`,
     `Active shared domains: ${activeDomains}`,
     `Scan window boundary: ${promptDataLine(describeScanWindow(windowRecords, captureWindow, input.outsideWindow))}`,
-    `Mode: ${input.mode ?? "full"}`,
+    `Mode: ${runMode}`,
     ...(findingLines.length > 0 ? ["Deterministic findings:", ...findingLines] : []),
     "</run-header>",
   ].join("\n");

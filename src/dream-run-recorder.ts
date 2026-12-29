@@ -127,7 +127,7 @@ export function buildDreamReportFile(input: DreamReportFileInput): string {
   lines.push("");
   lines.push("## Deterministic findings");
   lines.push("");
-  const findingLines = renderDreamFindings(input.findings);
+  const findingLines = renderDreamFindings(input.findings, input.mode);
   lines.push(...(findingLines.length > 0 ? findingLines : ["- (none)"]));
   lines.push("");
   lines.push("## Model report");

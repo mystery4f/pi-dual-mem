@@ -149,6 +149,49 @@ describe("dream deterministic findings", () => {
     expect(findings.nearDuplicates[0]).toContain("self: 视频合成滤镜图");
     expect(findings.nearDuplicates[0]).toContain("self: ffmpeg 合成");
   });
+
+  it("computes only near duplicates in light mode", () => {
+    const libraries: DreamLibrarySnapshot[] = [
+      library({
+        indexUsage: 3600,
+        indexLimit: 4000,
+        entries: [
+          entry({
+            name: "unused",
+            description: "never invoked",
+            body: "never invoked entry body",
+            injections: 0,
+            reads: 0,
+            lists: 0,
+            lastUsedAt: "2026-10-01T00:00:00.000Z",
+          }),
+          entry({ name: "pnpm" }),
+          entry({ name: "PNPM" }),
+          entry({
+            name: "视频合成滤镜图",
+            description: "合成视频",
+            body: "视频合成统一走 ffmpeg filter_complex 滤镜图，不要做中间文件拼接，防止重复编码。",
+          }),
+          entry({
+            name: "ffmpeg 合成",
+            description: "合成视频",
+            body: "视频合成统一走 ffmpeg filter_complex 滤镜图，不要做中间文件拼接，防止重复编码。",
+          }),
+        ],
+      }),
+    ];
+    const findings = computeDeterministicFindings(
+      libraries,
+      new Date("2026-12-17T00:00:00.000Z"),
+      "light",
+    );
+    expect(findings.duplicates).toEqual([]);
+    expect(findings.neverUsed).toEqual([]);
+    expect(findings.stale).toEqual([]);
+    expect(findings.overBudget).toEqual([]);
+    expect(findings.nearDuplicates).toHaveLength(1);
+    expect(findings.nearDuplicates[0]).toContain("self: 视频合成滤镜图");
+  });
 });
 
 function record(overrides: Partial<CaptureRecord> = {}): CaptureRecord {
@@ -459,6 +502,34 @@ describe("dream instructions and run prompt", () => {
   it("omits the deterministic findings section when there are no findings", () => {
     const prompt = buildDreamPrompt(promptInput());
     expect(prompt).not.toContain("Deterministic findings:");
+  });
+
+  it("limits the light run header to scan-window captures and near duplicates", () => {
+    const prompt = buildDreamPrompt(
+      promptInput({
+        mode: "light",
+        history: [record()],
+        window: [record()],
+        windowIds: new Set(["rec-1"]),
+        total: 1,
+        findings: {
+          duplicates: ['duplicate name "pnpm" in global: PNPM, self: pnpm'],
+          nearDuplicates: ["similar entries (similarity 0.91): self: a; self: b"],
+          neverUsed: ["self: unused (injections=0, reads=0, lists=0)"],
+          stale: ["self: stale (lastUsedAt=2026-10-01T00:00:00.000Z)"],
+          overBudget: ["global: index 3600/4000 characters (90%)"],
+        },
+      }),
+    );
+    const header = prompt.slice(prompt.indexOf("<run-header>"), prompt.indexOf("</run-header>"));
+    expect(header).toContain("Mode: light");
+    expect(header).toContain("Scan window boundary: latest 1 active T0 records");
+    expect(header).toContain("[rec-1]");
+    expect(header).toContain("- similar: similar entries (similarity 0.91): self: a; self: b");
+    expect(header).not.toContain("- duplicate:");
+    expect(header).not.toContain("- never used:");
+    expect(header).not.toContain("- stale:");
+    expect(header).not.toContain("- index near or over budget:");
   });
 });
 

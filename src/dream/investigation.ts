@@ -694,7 +694,7 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
       const limits = domainDefaults(input);
       const lastCapture = input.history.at(-1);
       const checkpoint = input.checkpoint;
-      const findings = renderDreamFindings(input.findings);
+      const findings = renderDreamFindings(input.findings, input.mode);
       const scanWindow = describeScanWindow(
         input.window,
         input.captureWindow ?? DEFAULT_CAPTURE_WINDOW,
