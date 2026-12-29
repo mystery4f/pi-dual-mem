@@ -319,6 +319,16 @@ describe("dream investigation tools", () => {
     expect(new Set(names).size).toBe(names.length);
   });
 
+  it("keeps dream tool descriptions plus parameter schemas within 8,000 characters", () => {
+    const state: DreamToolState = {};
+    const { tools: list } = createDreamToolExtension(state);
+    const total = list.reduce(
+      (sum, tool) => sum + tool.description.length + JSON.stringify(tool.parameters).length,
+      0,
+    );
+    expect(total).toBeLessThanOrEqual(8_000);
+  });
+
   it("refuses every tool outside an active dream run", async () => {
     for (const name of [...DREAM_TOOL_NAMES_LIST, ...DREAM_PROPOSAL_TOOL_NAMES_LIST]) {
       const result = await runTool(name, {});
