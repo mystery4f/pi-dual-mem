@@ -103,7 +103,7 @@ describe("subcommand argument shapes", () => {
   it("exports the full usage line with every subcommand", () => {
     expect(COMMAND_USAGE.startsWith("Usage: /dual-mem status [reset]")).toBe(true);
     expect(COMMAND_USAGE).toContain("/dual-mem config-fill");
-    expect(COMMAND_USAGE).toContain("/dual-mem dream-view");
+    expect(COMMAND_USAGE).toContain("/dual-mem dream-view [full|light]");
     expect(COMMAND_USAGE).toContain("/dual-mem feedback [n]");
     expect(COMMAND_USAGE).not.toContain("confirm");
   });

@@ -32,3 +32,16 @@ export function dreamModeStorageLabel(storageKey: string): string {
   const projectPart = storageKey.slice(0, -suffix.length);
   return projectPart === "" ? storageKey : `${projectPart} (light)`;
 }
+
+/** Split a mode-scoped storage key back into its project key and run mode. */
+export function parseDreamModeStorageKey(storageKey: string): {
+  readonly projectKey: string;
+  readonly mode: DreamRunMode;
+} {
+  const suffix = "::light";
+  if (storageKey.endsWith(suffix)) {
+    const projectKey = storageKey.slice(0, -suffix.length);
+    if (projectKey !== "") return { projectKey, mode: "light" };
+  }
+  return { projectKey: storageKey, mode: "full" };
+}

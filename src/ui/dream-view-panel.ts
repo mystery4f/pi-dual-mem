@@ -139,7 +139,7 @@ export class DreamViewPanel implements Component {
     const titleText =
       this.mode === "projects"
         ? `Dream transcripts (${this.options.projects.length})`
-        : `Dream transcript — ${this.detail?.project.name ?? ""}`;
+        : `Dream transcript — ${this.detail?.project.name ?? ""}${this.detail?.data?.mode === undefined ? "" : ` [${this.detail.data.mode}]`}`;
     const title = this.options.theme.fg("toolTitle", titleText);
     const titleWidth = Math.max(1, safeWidth - 6);
     const fittedTitle = truncateToWidth(title, titleWidth, "…", false);

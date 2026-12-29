@@ -69,6 +69,7 @@ export function toProjectData(builder: DreamViewDataBuilder): DreamViewProjectDa
     entries: [...builder.entries],
     documents: [...builder.documents],
     checkpoints: [...builder.checkpoints],
+    ...(builder.mode === undefined ? {} : { mode: builder.mode }),
     ...(builder.progress === undefined ? {} : { progress: builder.progress }),
   };
 }

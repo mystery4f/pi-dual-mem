@@ -15,6 +15,7 @@ import {
   type DreamSteerOutcome,
 } from "./dream-prompt.js";
 import { type DreamProgress, throwIfDreamAborted } from "./dream-run.js";
+import type { DreamRunCost } from "./dream-run-records.js";
 import {
   assertDreamPromptFitsContext,
   DreamExecutorError,
@@ -23,6 +24,7 @@ import {
   type DreamRunInput,
 } from "./dream-validation.js";
 import { errorText } from "./errors.js";
+import { estimateTokens } from "./injection.js";
 
 const DREAM_PROVIDER_RETRY_DELAYS_MS = [1_000, 3_000] as const;
 
@@ -33,6 +35,47 @@ function abortError(): Error {
   const error = new Error("Dream cancelled.");
   error.name = "AbortError";
   return error;
+}
+
+type MutableDreamRunCost = { -readonly [Key in keyof DreamRunCost]: DreamRunCost[Key] };
+
+function createDreamRunCost(): MutableDreamRunCost {
+  return { modelCalls: 0, toolCalls: 0, promptChars: 0, estimatedTokens: 0 };
+}
+
+function addPromptCost(cost: MutableDreamRunCost, instructions: string, prompt: string): void {
+  const promptChars = instructions.length + prompt.length;
+  const estimatedTokens = estimateTokens(`${instructions}${prompt}`);
+  cost.promptChars = Math.max(cost.promptChars, promptChars);
+  cost.estimatedTokens = Math.max(cost.estimatedTokens, estimatedTokens);
+}
+
+async function snapshotEntryMarker<ConversationHandle, SubmissionHandle>(
+  port: DreamConversationPort<ConversationHandle, SubmissionHandle>,
+  conversation: ConversationHandle,
+): Promise<number | undefined> {
+  if (port.latestEntryId === undefined) return undefined;
+  try {
+    return await port.latestEntryId(conversation);
+  } catch {
+    return undefined;
+  }
+}
+
+async function addEntryCounts<ConversationHandle, SubmissionHandle>(
+  port: DreamConversationPort<ConversationHandle, SubmissionHandle>,
+  conversation: ConversationHandle,
+  afterEntryId: number | undefined,
+  cost: MutableDreamRunCost,
+): Promise<void> {
+  if (afterEntryId === undefined || port.countEntriesAfter === undefined) return;
+  try {
+    const counts = await port.countEntriesAfter(conversation, afterEntryId);
+    cost.modelCalls += counts.modelCalls;
+    cost.toolCalls += counts.toolCalls;
+  } catch {
+    // Cost accounting is best effort and must never fail a dream run.
+  }
 }
 
 function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
@@ -100,6 +143,13 @@ export interface DreamConversationPort<ConversationHandle, SubmissionHandle> {
   abort(submission: SubmissionHandle): Promise<void>;
   abortConversation(conversation: ConversationHandle): Promise<void>;
   waitForIdle(conversation: ConversationHandle): Promise<void>;
+  /** Newest entry id before submitting this attempt; omitted disables entry-based counts. */
+  latestEntryId?(conversation: ConversationHandle): Promise<number>;
+  /** Count assistant and tool-result entries appended after `afterEntryId`. */
+  countEntriesAfter?(
+    conversation: ConversationHandle,
+    afterEntryId: number,
+  ): Promise<{ readonly modelCalls: number; readonly toolCalls: number }>;
 }
 
 export interface DreamFinishedRunResult {
@@ -151,6 +201,7 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
   const signal = controller.signal;
   const timeoutError = (): DreamExecutorError =>
     new DreamExecutorError("timeout", `Dream run timed out after ${timeoutMs} ms.`);
+  const cost = createDreamRunCost();
   let attempt = 0;
   try {
     for (;;) {
@@ -162,9 +213,9 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
         ...(attempt > 1 ? { attempt, attempts: maxAttempts } : {}),
       });
       try {
-        const result = await runDreamAttempt(input, port, hooks, signal, attempt);
+        const result = await runDreamAttempt(input, port, hooks, signal, attempt, cost);
         await hooks.onProgress({ outcome: "completed" });
-        return result;
+        return { ...result, cost: { ...cost } };
       } catch (error) {
         const aborted =
           signal.aborted === true || (error instanceof Error && error.name === "AbortError");
@@ -183,7 +234,11 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
       }
     }
   } catch (error) {
-    const finalError = timedOut ? timeoutError() : error;
+    const rawError = timedOut ? timeoutError() : error;
+    const finalError =
+      rawError instanceof DreamExecutorError && rawError.cost === undefined
+        ? new DreamExecutorError(rawError.stage, rawError.message, { ...cost })
+        : rawError;
     const aborted =
       !timedOut &&
       (hooks.signal?.aborted === true || (error instanceof Error && error.name === "AbortError"));
@@ -276,6 +331,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   hooks: DreamExecutionHooks,
   signal: AbortSignal | undefined,
   attempt: number,
+  cost: MutableDreamRunCost,
 ): Promise<DreamExecutorResult> {
   throwIfDreamAborted(signal);
   if (input.projectKey !== hooks.projectKey) {
@@ -288,6 +344,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
   const contextWindow = hooks.contextWindow ?? input.contextWindow;
   const promptChars = hooks.instructions.length + prompt.length;
   assertDreamPromptFitsContext(prompt, contextWindow, hooks.instructions.length);
+  addPromptCost(cost, hooks.instructions, prompt);
   const journal = await hooks.loadJournal(hooks.projectKey).catch(() => undefined);
   const handoff = buildDreamHandoff(journal, {
     checkpoint: input.checkpoint,
@@ -306,6 +363,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
       await port.reset(conversation, handoff);
     }
     throwIfDreamAborted(signal);
+    const entryMarker = await snapshotEntryMarker(port, conversation);
     const liveSteer = (text: string): Promise<void> => {
       const task = steerChain.then(async () => {
         const submission = await port.submit(conversation, {
@@ -329,6 +387,7 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
       admittedSteers,
       settled.status === "done" ? settled.answer : undefined,
     );
+    await addEntryCounts(port, conversation, entryMarker, cost);
     throwIfDreamAborted(signal);
     const finished = () => hooks.getFinishedDreamResult(input);
     if (settled.status !== "done" && finished() === undefined) {

@@ -11,6 +11,8 @@ import type {
   AgentChange,
   Conversation,
   ConversationId,
+  Cursor,
+  EntryId,
   Harness,
   HarnessOptions,
   Submission,
@@ -565,6 +567,32 @@ export async function openDurableDreamRuntime(
       },
       waitForIdle: async (conversation) => {
         await conversation.waitForIdle(context);
+      },
+      latestEntryId: async (conversation) => {
+        const page = await conversation.entries({ order: "descending" }, 1, undefined, context);
+        const newest = page.items[0];
+        return newest === undefined ? 0 : Number(newest.id);
+      },
+      countEntriesAfter: async (conversation, afterEntryId) => {
+        let modelCalls = 0;
+        let toolCalls = 0;
+        let cursor: Cursor | undefined;
+        for (let pageIndex = 0; pageIndex < 10_000; pageIndex += 1) {
+          const page = await conversation.entries(
+            { order: "ascending", minEntryId: (afterEntryId + 1) as EntryId },
+            500,
+            cursor,
+            context,
+          );
+          for (const entry of page.items) {
+            if (Number(entry.id) <= afterEntryId) continue;
+            if (entry.kind === "pi.assistant") modelCalls += 1;
+            else if (entry.kind === "pi.tool-result") toolCalls += 1;
+          }
+          if (page.next === undefined) break;
+          cursor = page.next;
+        }
+        return { modelCalls, toolCalls };
       },
     };
     return {

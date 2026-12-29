@@ -8,6 +8,7 @@ import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { resolveCaptureProject } from "../capture-observation.js";
+import type { DreamRunMode } from "../dream-mode.js";
 import {
   DREAM_STATS_DAYS,
   dreamRunRecordsDir,
@@ -187,6 +188,7 @@ export async function showDreamStats(
 export async function showDreamView(
   ctx: ExtensionCommandContext,
   options: MemoryCommandOptions,
+  mode?: DreamRunMode,
 ): Promise<void> {
   const config = options.ensureConfig?.();
   if (config === undefined) {
@@ -245,6 +247,7 @@ export async function showDreamView(
         dataDir: config.dataDir,
         ...(options.now === undefined ? {} : { now: options.now() }),
         ...(options.dreamStateTtlMs === undefined ? {} : { stateTtlMs: options.dreamStateTtlMs }),
+        ...(mode === undefined ? {} : { mode }),
         ...(onPartial === undefined ? {} : { onPartial }),
       });
       if (result.ok) {

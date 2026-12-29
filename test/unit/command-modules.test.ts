@@ -109,6 +109,9 @@ describe("completeMemoryArgs", () => {
     expect(
       (completeMemoryArgs("captures clear ", configured) ?? []).map((item) => item.value),
     ).toEqual(["archive"]);
+    expect((completeMemoryArgs("dream-view ", configured) ?? []).map((item) => item.value)).toEqual(
+      ["full", "light"],
+    );
   });
 });
 

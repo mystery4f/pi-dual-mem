@@ -11,6 +11,7 @@ import type { DreamCheckpoint } from "../../src/dream-journal.js";
 import { buildDreamRoundRequestBlock } from "../../src/dream-prompt.js";
 import type { DreamProgress } from "../../src/dream-run.js";
 import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
+import { estimateTokens } from "../../src/injection.js";
 
 const checkpoint: DreamCheckpoint = {
   version: 1,
@@ -72,6 +73,11 @@ interface FakePortHandlers {
   readonly onSubmitted?: (submission: FakeSubmission) => void;
   readonly abortConversation?: (conversation: FakeConversation) => Promise<void> | void;
   readonly waitForIdle?: (conversation: FakeConversation) => Promise<void> | void;
+  readonly latestEntryId?: (conversation: FakeConversation) => Promise<number>;
+  readonly countEntriesAfter?: (
+    conversation: FakeConversation,
+    afterEntryId: number,
+  ) => Promise<{ modelCalls: number; toolCalls: number }>;
 }
 
 class FakeConversationPort implements DreamConversationPort<FakeConversation, FakeSubmission> {
@@ -139,6 +145,22 @@ class FakeConversationPort implements DreamConversationPort<FakeConversation, Fa
     this.idleWaits.push(conversation);
     await this.handlers.waitForIdle?.(conversation);
   }
+
+  async latestEntryId(conversation: FakeConversation): Promise<number> {
+    return this.handlers.latestEntryId?.(conversation) ?? 0;
+  }
+
+  async countEntriesAfter(
+    conversation: FakeConversation,
+    afterEntryId: number,
+  ): Promise<{ modelCalls: number; toolCalls: number }> {
+    return (
+      this.handlers.countEntriesAfter?.(conversation, afterEntryId) ?? {
+        modelCalls: 0,
+        toolCalls: 0,
+      }
+    );
+  }
 }
 
 function baseHooks(
@@ -196,7 +218,7 @@ describe("durable dream turn execution", () => {
     answer.resolve({ status: "done", answer: 10 });
     const result = await resultPromise;
 
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       report: "done",
       proposals: [],
       proposalBundles: [],
@@ -459,10 +481,51 @@ describe("durable dream turn execution", () => {
         getFinishedDreamResult: () => ({ report: "done", proposalBundles: [pendingBundle] }),
       }),
     );
-    expect(result).toEqual({
+    expect(result).toMatchObject({
       report: "done",
       proposals: [],
       proposalBundles: [pendingBundle],
     });
+  });
+  it("reports prompt size and new entry counts in the result cost", async () => {
+    const markers: number[] = [];
+    const port = new FakeConversationPort({
+      wait: async (submission) => ({ status: "done", answer: submission.id }),
+      latestEntryId: async () => 41,
+      countEntriesAfter: async (_conversation, afterEntryId) => {
+        markers.push(afterEntryId);
+        return { modelCalls: 3, toolCalls: 7 };
+      },
+    });
+    const result = await runDreamTurn(input, port, baseHooks([]));
+    const draft = port.drafts[0];
+    const prompt = draft !== undefined && "content" in draft ? draft.content : "";
+    expect(markers).toEqual([41]);
+    expect(result.cost).toEqual({
+      modelCalls: 3,
+      toolCalls: 7,
+      promptChars: "dream instructions".length + prompt.length,
+      estimatedTokens: estimateTokens(`dream instructions${prompt}`),
+    });
+  });
+
+  it("attaches accumulated cost to a validation failure", async () => {
+    const port = new FakeConversationPort({
+      wait: async (submission) => ({ status: "done", answer: submission.id }),
+      latestEntryId: async () => 12,
+      countEntriesAfter: async () => ({ modelCalls: 2, toolCalls: 4 }),
+    });
+    const error = await runDreamTurn(
+      input,
+      port,
+      baseHooks([], {
+        retryDelaysMs: [],
+        getFinishedDreamResult: () => {
+          throw new DreamExecutorError("validation", "validation exploded");
+        },
+      }),
+    ).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(DreamExecutorError);
+    expect((error as DreamExecutorError).cost).toMatchObject({ modelCalls: 2, toolCalls: 4 });
   });
 });

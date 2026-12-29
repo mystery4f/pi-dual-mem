@@ -46,8 +46,10 @@ import {
 } from "./dream-run-recorder.js";
 import {
   countDailyModelCalls,
+  type DreamRunCost,
   readDreamRunRecords,
   writeDreamRunRecord,
+  zeroDreamRunCost,
 } from "./dream-run-records.js";
 import type {
   DreamDeleteProposal,
@@ -57,6 +59,7 @@ import type {
   DreamRunInput,
   DreamUpsertProposal,
 } from "./dream-validation.js";
+import { DreamExecutorError } from "./dream-validation.js";
 import { EntryStore } from "./entry-store.js";
 import { deleteEntry, describeLocation, upsertEntry } from "./entry-write.js";
 import { errorMessage } from "./errors.js";
@@ -724,6 +727,7 @@ async function failRun(
   message: string,
   counts: DreamFailureCounts = {},
   existingWarnings: string[] = [],
+  cost: DreamRunCost = zeroDreamRunCost(),
 ): Promise<DreamRunReport> {
   const { recorder, checkpointStore, checkpoint } = requireRecorder(session);
   const warnings = existingWarnings;
@@ -796,6 +800,7 @@ async function failRun(
       mode: session.mode,
       outcome: "failed",
       modelCalls: stage === "recovery" ? 0 : 1,
+      cost,
       ...(stage === "recovery" ? {} : { model: session.options.modelLabel }),
       error: message,
       ...(counts.queued === undefined ? {} : { candidatesProduced: counts.queued }),
@@ -868,6 +873,7 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
       mode: session.mode,
       outcome: "completed",
       modelCalls: 0,
+      cost: zeroDreamRunCost(),
       scanned: 0,
       consumed: 0,
     },
@@ -950,6 +956,7 @@ async function skipGuardRun(
       mode: session.mode,
       outcome: "skipped",
       modelCalls: 0,
+      cost: zeroDreamRunCost(),
       reason: reasonText,
       scanned,
       consumed: 0,
@@ -1335,11 +1342,20 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     throwIfDreamAborted(signal);
   } catch (error) {
     if (isAbortError(error)) throw error;
-    return failRun(session, "executor", `Dream failed: ${errorMessage(error)}`, {
-      total: snapshot.total,
-      scanned: snapshot.records.length,
-      outsideWindow: snapshot.outsideWindow,
-    });
+    return failRun(
+      session,
+      "executor",
+      `Dream failed: ${errorMessage(error)}`,
+      {
+        total: snapshot.total,
+        scanned: snapshot.records.length,
+        outsideWindow: snapshot.outsideWindow,
+      },
+      [],
+      error instanceof DreamExecutorError && error.cost !== undefined
+        ? error.cost
+        : zeroDreamRunCost(),
+    );
   }
 
   await assertWritable();
@@ -1517,6 +1533,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
         skipped,
       },
       warnings,
+      result.cost ?? zeroDreamRunCost(),
     );
   }
   const nextCheckpoint: DreamCheckpoint = {
@@ -1586,6 +1603,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
       mode: session.mode,
       outcome: "completed",
       modelCalls: 1,
+      cost: result.cost ?? zeroDreamRunCost(),
       model: options.modelLabel,
       candidatesProduced: queued + pendingBundles,
       scanned: snapshot.records.length,

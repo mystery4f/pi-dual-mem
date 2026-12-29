@@ -170,6 +170,24 @@ describe("dream run records", () => {
       skipped: 1,
       candidatesProduced: 2,
       models: ["test/model-a", "test/model-b"],
+      modes: {
+        full: {
+          runs: 3,
+          costRuns: 0,
+          modelCalls: 0,
+          toolCalls: 0,
+          promptChars: 0,
+          estimatedTokens: 0,
+        },
+        light: {
+          runs: 0,
+          costRuns: 0,
+          modelCalls: 0,
+          toolCalls: 0,
+          promptChars: 0,
+          estimatedTokens: 0,
+        },
+      },
     });
     const text = formatDreamStats(stats, { days: 7, recordsDir: dreamRunRecordsDir(dataDir) });
     expect(text).toContain("- runs: 3");
@@ -178,5 +196,69 @@ describe("dream run records", () => {
     expect(text).toContain("- skipped: 1");
     expect(text).toContain("- candidates produced: 2");
     expect(text).toContain("- models: test/model-a, test/model-b");
+    expect(text).toContain("By mode:");
+    expect(text).toContain("- full: runs 3 · no cost records");
+    expect(text).toContain("- light: runs 0 · no cost records");
+  });
+  it("averages cost per mode and excludes legacy or skipped runs", async () => {
+    const dataDir = await tempDir();
+    const legacy = {
+      at: "2026-12-19T05:00:00.000Z",
+      projectKey: "p",
+      outcome: "completed" as const,
+      modelCalls: 1,
+      model: "test/model",
+    };
+    await writeDreamRunRecord(dataDir, legacy);
+    await writeDreamRunRecord(dataDir, {
+      ...legacy,
+      at: "2026-12-19T04:00:00.000Z",
+      mode: "full",
+      cost: { modelCalls: 4, toolCalls: 3, promptChars: 10_000, estimatedTokens: 2_500 },
+    });
+    await writeDreamRunRecord(dataDir, {
+      ...legacy,
+      at: "2026-12-19T03:00:00.000Z",
+      mode: "full",
+      outcome: "failed",
+      cost: { modelCalls: 2, toolCalls: 1, promptChars: 2_000, estimatedTokens: 500 },
+    });
+    await writeDreamRunRecord(dataDir, {
+      ...legacy,
+      at: "2026-12-19T02:00:00.000Z",
+      mode: "full",
+      outcome: "skipped",
+      cost: { modelCalls: 9, toolCalls: 9, promptChars: 9_000, estimatedTokens: 9_000 },
+    });
+    await writeDreamRunRecord(dataDir, {
+      ...legacy,
+      at: "2026-12-19T01:00:00.000Z",
+      mode: "light",
+      cost: { modelCalls: 6, toolCalls: 0, promptChars: 4_000, estimatedTokens: 1_000 },
+    });
+    const stats = summarizeDreamRunRecords(await readDreamRunRecords(dataDir));
+    expect(stats.modes.full).toEqual({
+      runs: 4,
+      costRuns: 2,
+      modelCalls: 6,
+      toolCalls: 4,
+      promptChars: 12_000,
+      estimatedTokens: 3_000,
+    });
+    expect(stats.modes.light).toEqual({
+      runs: 1,
+      costRuns: 1,
+      modelCalls: 6,
+      toolCalls: 0,
+      promptChars: 4_000,
+      estimatedTokens: 1_000,
+    });
+    const text = formatDreamStats(stats, { days: 7, recordsDir: dreamRunRecordsDir(dataDir) });
+    expect(text).toContain(
+      "- full: runs 4 (2 with cost) · avg model calls 3 · avg tool calls 2 · avg prompt chars 6000 · avg estimated tokens 1500",
+    );
+    expect(text).toContain(
+      "- light: runs 1 · avg model calls 6 · avg tool calls 0 · avg prompt chars 4000 · avg estimated tokens 1000",
+    );
   });
 });

@@ -655,7 +655,9 @@ describe("pi-durable dream adapter", () => {
     const loaded = await first.checkpointStore.load("project");
     expect(loaded).toEqual(checkpoint);
     const firstResult = await first.executor.run(input);
-    expect(firstResult).toEqual({ report: "hi", proposals: [], proposalBundles: [] });
+    expect(firstResult).toMatchObject({ report: "hi", proposals: [], proposalBundles: [] });
+    expect(firstResult.cost?.modelCalls).toBeGreaterThan(0);
+    expect(firstResult.cost?.promptChars).toBeGreaterThan(0);
     await first.close();
 
     const second = await openDurableDreamRuntime({

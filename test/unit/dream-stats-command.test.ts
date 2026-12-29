@@ -41,6 +41,8 @@ describe("/dual-mem dream-stats", () => {
       modelCalls: 1,
       model: "test/model-a",
       candidatesProduced: 2,
+      mode: "light",
+      cost: { modelCalls: 5, toolCalls: 4, promptChars: 12_000, estimatedTokens: 3_000 },
     });
     await writeDreamRunRecord(dataDir, {
       at: new Date(2026, 11, 18, 10, 0, 0).toISOString(),
@@ -48,6 +50,8 @@ describe("/dual-mem dream-stats", () => {
       outcome: "failed",
       modelCalls: 1,
       model: "test/model-b",
+      mode: "full",
+      cost: { modelCalls: 2, toolCalls: 1, promptChars: 3_000, estimatedTokens: 800 },
       error: "provider timeout",
     });
     await writeDreamRunRecord(dataDir, {
@@ -86,6 +90,13 @@ describe("/dual-mem dream-stats", () => {
     expect(message).toContain("- skipped: 1");
     expect(message).toContain("- candidates produced: 2");
     expect(message).toContain("- models: test/model-a, test/model-b");
+    expect(message).toContain("By mode:");
+    expect(message).toContain(
+      "- light: runs 1 · avg model calls 5 · avg tool calls 4 · avg prompt chars 12000 · avg estimated tokens 3000",
+    );
+    expect(message).toContain(
+      "- full: runs 2 (1 with cost) · avg model calls 2 · avg tool calls 1 · avg prompt chars 3000 · avg estimated tokens 800",
+    );
     expect(message).toContain(dreamRunRecordsDir(dataDir));
   });
 

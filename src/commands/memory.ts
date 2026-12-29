@@ -8,6 +8,7 @@
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { parseDreamRunMode } from "../dream-mode.js";
 import { completeMemoryArgs } from "./memory-autocomplete.js";
 import { runCapturesCommand } from "./memory-captures.js";
 import {
@@ -160,8 +161,14 @@ export function registerMemoryCommand(pi: ExtensionAPI, options: MemoryCommandOp
         await handleDreamReset(ctx, options);
         return;
       }
-      if (action === "dream-view" && parts.length <= 1) {
-        await showDreamView(ctx, options);
+      if (action === "dream-view") {
+        const modeArg = parts[1];
+        const mode = modeArg === undefined ? undefined : parseDreamRunMode(modeArg);
+        if (parts.length > 2 || (modeArg !== undefined && mode === undefined)) {
+          ctx.ui.notify("Usage: /dual-mem dream-view [full|light]", "info");
+          return;
+        }
+        await showDreamView(ctx, options, mode);
         return;
       }
       if (action === "dream-stats" && parts.length <= 1) {

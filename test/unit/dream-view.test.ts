@@ -593,4 +593,123 @@ describe("dream viewer accessors", () => {
       expect.objectContaining({ projectKey: "project (light)" }),
     ]);
   });
+  it("selects the latest mode by default and filters transcripts and checkpoints by mode", async () => {
+    const directory = await tempDir();
+    const fullTime = Date.UTC(2026, 11, 10, 10, 0, 0);
+    const lightTime = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const { loader } = fakeLoader({
+      documents: [runtimeDocument],
+      documentValues: {
+        "doc-1": {
+          projects: { project: 1, "project::light": 2 },
+          checkpoints: {
+            project: JSON.stringify({
+              version: 1,
+              projectKey: "project",
+              rounds: 3,
+              lastSuccessAt: new Date(fullTime).toISOString(),
+              lastScannedIds: [],
+              pendingArchive: [],
+              updatedAt: new Date(fullTime).toISOString(),
+            }),
+            "project::light": JSON.stringify({
+              version: 1,
+              projectKey: "project",
+              rounds: 4,
+              lastSuccessAt: new Date(lightTime).toISOString(),
+              lastScannedIds: [],
+              pendingArchive: [],
+              updatedAt: new Date(lightTime).toISOString(),
+            }),
+          },
+        },
+      },
+      entries: [
+        {
+          id: 1,
+          conversationId: 1,
+          kind: "pi.user",
+          model: [{ role: "user", content: "full round", timestamp: fullTime }],
+        },
+        {
+          id: 2,
+          conversationId: 2,
+          kind: "pi.user",
+          model: [{ role: "user", content: "light round", timestamp: lightTime }],
+        },
+      ],
+    });
+
+    const latest = await loadDreamViewProject(directory, { loader });
+    expect(latest.ok).toBe(true);
+    if (!latest.ok) return;
+    expect(latest.data.mode).toBe("light");
+    expect(latest.data.conversations).toEqual([{ id: "2", entryCount: 1 }]);
+    expect(latest.data.entries.map((entry) => entry.text)).toEqual(["light round"]);
+    expect(latest.data.checkpoints).toEqual([
+      expect.objectContaining({ projectKey: "project (light)", rounds: 4 }),
+    ]);
+
+    const full = await loadDreamViewProject(directory, { loader, mode: "full" });
+    expect(full.ok).toBe(true);
+    if (!full.ok) return;
+    expect(full.data.mode).toBe("full");
+    expect(full.data.conversations).toEqual([{ id: "1", entryCount: 1 }]);
+    expect(full.data.entries.map((entry) => entry.text)).toEqual(["full round"]);
+    expect(full.data.checkpoints).toEqual([
+      expect.objectContaining({ projectKey: "project", rounds: 3 }),
+    ]);
+  });
+
+  it("defaults to the mode with the newest entry when runtime metadata is not newer", async () => {
+    const directory = await tempDir();
+    const earlier = Date.UTC(2026, 11, 10, 10, 0, 0);
+    const later = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const { loader } = fakeLoader({
+      documents: [runtimeDocument],
+      documentValues: { "doc-1": { projects: { project: 1, "project::light": 2 } } },
+      entries: [
+        {
+          id: 1,
+          conversationId: 1,
+          kind: "pi.user",
+          model: [{ role: "user", content: "older full", timestamp: earlier }],
+        },
+        {
+          id: 2,
+          conversationId: 2,
+          kind: "pi.user",
+          model: [{ role: "user", content: "newer light", timestamp: later }],
+        },
+      ],
+    });
+    const light = await loadDreamViewProject(directory, { loader });
+    expect(light.ok).toBe(true);
+    if (light.ok) expect(light.data.mode).toBe("light");
+
+    const fullNewer = fakeLoader({
+      documents: [runtimeDocument],
+      documentValues: { "doc-1": { projects: { project: 1, "project::light": 2 } } },
+      entries: [
+        {
+          id: 1,
+          conversationId: 1,
+          kind: "pi.user",
+          model: [{ role: "user", content: "newer full", timestamp: later }],
+        },
+        {
+          id: 2,
+          conversationId: 2,
+          kind: "pi.user",
+          model: [{ role: "user", content: "older light", timestamp: earlier }],
+        },
+      ],
+    });
+    const full = await loadDreamViewProject(directory, { loader: fullNewer.loader });
+    expect(full.ok).toBe(true);
+    if (full.ok) {
+      expect(full.data.mode).toBe("full");
+      expect(full.data.entries.map((entry) => entry.text)).toEqual(["newer full"]);
+    }
+  });
 });

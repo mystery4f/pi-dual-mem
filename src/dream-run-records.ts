@@ -8,7 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
+import { DREAM_RUN_MODES, type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import { atomicWrite } from "./file-lock.js";
 
 export const DREAM_RUN_RECORD_VERSION = 1 as const;
@@ -18,13 +18,33 @@ const DAY_MS = 24 * 60 * 60 * 1_000;
 
 export type DreamRunRecordOutcome = "completed" | "failed" | "skipped";
 
+/**
+ * Measured work for one run attempt. `modelCalls` counts assistant answers and
+ * `toolCalls` counts tool results in the run's own conversation entries; the
+ * top-level record `modelCalls` keeps its daily-cap meaning (executor starts).
+ * `estimatedTokens` applies the injection estimator to instructions plus prompt,
+ * so it is a deterministic approximation, not a provider-reported token count.
+ */
+export interface DreamRunCost {
+  readonly modelCalls: number;
+  readonly toolCalls: number;
+  readonly promptChars: number;
+  readonly estimatedTokens: number;
+}
+
+export function zeroDreamRunCost(): DreamRunCost {
+  return { modelCalls: 0, toolCalls: 0, promptChars: 0, estimatedTokens: 0 };
+}
+
 export interface DreamRunRecord {
   readonly version: 1;
   readonly at: string;
   readonly projectKey: string;
   readonly outcome: DreamRunRecordOutcome;
-  /** Model calls made by this run: 1 when the executor ran, 0 otherwise. */
+  /** Executor starts recorded for the daily call cap: 1 when the executor ran, 0 otherwise. */
   readonly modelCalls: number;
+  /** Measured work inside this run; legacy records omit it. */
+  readonly cost?: DreamRunCost;
   /** Model label used for the call; omitted when modelCalls is 0. */
   readonly model?: string;
   /** Skip reason when outcome is skipped. */
@@ -39,6 +59,16 @@ export interface DreamRunRecord {
   readonly mode?: DreamRunMode;
 }
 
+export interface DreamModeRunStats {
+  readonly runs: number;
+  /** Non-skipped runs that carry a cost record. */
+  readonly costRuns: number;
+  readonly modelCalls: number;
+  readonly toolCalls: number;
+  readonly promptChars: number;
+  readonly estimatedTokens: number;
+}
+
 export interface DreamRunStats {
   readonly runs: number;
   readonly modelCalls: number;
@@ -46,6 +76,7 @@ export interface DreamRunStats {
   readonly skipped: number;
   readonly candidatesProduced: number;
   readonly models: readonly string[];
+  readonly modes: Readonly<Record<DreamRunMode, DreamModeRunStats>>;
 }
 
 export interface DreamStatsWindow {
@@ -81,6 +112,24 @@ function parseRecord(value: unknown): DreamRunRecord | undefined {
       ? Math.trunc(raw)
       : undefined;
   };
+  const parseCost = (): DreamRunCost | undefined => {
+    if (!isRecord(value.cost)) return undefined;
+    const costField = (key: keyof DreamRunCost): number => {
+      const raw = value.cost;
+      if (!isRecord(raw)) return 0;
+      const parsed = raw[key];
+      return typeof parsed === "number" && Number.isFinite(parsed) && parsed >= 0
+        ? Math.trunc(parsed)
+        : 0;
+    };
+    return {
+      modelCalls: costField("modelCalls"),
+      toolCalls: costField("toolCalls"),
+      promptChars: costField("promptChars"),
+      estimatedTokens: costField("estimatedTokens"),
+    };
+  };
+  const cost = parseCost();
   const model = optionalString("model");
   const reason = optionalString("reason");
   const error = optionalString("error");
@@ -95,6 +144,7 @@ function parseRecord(value: unknown): DreamRunRecord | undefined {
     projectKey: value.projectKey,
     outcome: value.outcome,
     modelCalls,
+    ...(cost === undefined ? {} : { cost }),
     ...(model === undefined ? {} : { model }),
     ...(reason === undefined ? {} : { reason }),
     ...(error === undefined ? {} : { error }),
@@ -177,6 +227,17 @@ export function countDailyModelCalls(
   return calls;
 }
 
+function emptyModeStats(): {
+  runs: number;
+  costRuns: number;
+  modelCalls: number;
+  toolCalls: number;
+  promptChars: number;
+  estimatedTokens: number;
+} {
+  return { runs: 0, costRuns: 0, modelCalls: 0, toolCalls: 0, promptChars: 0, estimatedTokens: 0 };
+}
+
 /** Aggregate run records inside the time window; totals reconcile one-to-one with files. */
 export function summarizeDreamRunRecords(
   records: readonly DreamRunRecord[],
@@ -194,6 +255,10 @@ export function summarizeDreamRunRecords(
   let skipped = 0;
   let candidatesProduced = 0;
   const models = new Set<string>();
+  const modes: Record<DreamRunMode, ReturnType<typeof emptyModeStats>> = {
+    full: emptyModeStats(),
+    light: emptyModeStats(),
+  };
   for (const record of records) {
     const at = Date.parse(record.at);
     if (sinceMs !== undefined && Number.isFinite(sinceMs)) {
@@ -205,6 +270,15 @@ export function summarizeDreamRunRecords(
     if (record.outcome === "skipped") skipped += 1;
     candidatesProduced += record.candidatesProduced ?? 0;
     if (record.modelCalls > 0 && record.model !== undefined) models.add(record.model);
+    const modeStats = modes[record.mode ?? "full"];
+    modeStats.runs += 1;
+    if (record.outcome !== "skipped" && record.cost !== undefined) {
+      modeStats.costRuns += 1;
+      modeStats.modelCalls += record.cost.modelCalls;
+      modeStats.toolCalls += record.cost.toolCalls;
+      modeStats.promptChars += record.cost.promptChars;
+      modeStats.estimatedTokens += record.cost.estimatedTokens;
+    }
   }
   return {
     runs,
@@ -213,6 +287,7 @@ export function summarizeDreamRunRecords(
     skipped,
     candidatesProduced,
     models: [...models].sort(),
+    modes,
   };
 }
 
@@ -228,6 +303,20 @@ export function formatDreamStats(stats: DreamRunStats, options: DreamStatsWindow
     `- candidates produced: ${stats.candidatesProduced}`,
     `- models: ${stats.models.length > 0 ? stats.models.join(", ") : "(none)"}`,
   ];
+  lines.push("By mode:");
+  for (const mode of DREAM_RUN_MODES) {
+    const modeStats = stats.modes[mode];
+    if (modeStats.costRuns === 0) {
+      lines.push(`- ${mode}: runs ${modeStats.runs} · no cost records`);
+      continue;
+    }
+    const average = (value: number): number => Math.round(value / modeStats.costRuns);
+    const partial =
+      modeStats.costRuns === modeStats.runs ? "" : ` (${modeStats.costRuns} with cost)`;
+    lines.push(
+      `- ${mode}: runs ${modeStats.runs}${partial} · avg model calls ${average(modeStats.modelCalls)} · avg tool calls ${average(modeStats.toolCalls)} · avg prompt chars ${average(modeStats.promptChars)} · avg estimated tokens ${average(modeStats.estimatedTokens)}`,
+    );
+  }
   if (options.recordsDir !== undefined) lines.push(`- run records: ${options.recordsDir}`);
   return lines.join("\n");
 }

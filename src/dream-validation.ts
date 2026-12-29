@@ -111,6 +111,8 @@ export interface DreamExecutorResult {
   readonly workModeComplaints?: readonly string[];
   /** Operator steers admitted during the run, with whether each landed before the answer. */
   readonly steers?: readonly DreamSteerOutcome[];
+  /** Measured work accumulated across attempts; set by the durable turn. */
+  readonly cost?: import("./dream-run-records.js").DreamRunCost;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -336,11 +338,17 @@ export type DreamExecutorStage = "provider" | "validation" | "context" | "timeou
 
 export class DreamExecutorError extends Error {
   readonly stage: DreamExecutorStage;
+  readonly cost?: import("./dream-run-records.js").DreamRunCost;
 
-  constructor(stage: DreamExecutorStage, message: string) {
+  constructor(
+    stage: DreamExecutorStage,
+    message: string,
+    cost?: import("./dream-run-records.js").DreamRunCost,
+  ) {
     super(message);
     this.name = "DreamExecutorError";
     this.stage = stage;
+    if (cost !== undefined) this.cost = cost;
   }
 }
 

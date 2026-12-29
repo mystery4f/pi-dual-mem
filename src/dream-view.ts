@@ -13,7 +13,12 @@ import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { type DreamJournalEntry, normalizeDreamJournal } from "./dream-journal.js";
-import { type DreamRunMode, dreamModeStorageKey, dreamModeStorageLabel } from "./dream-mode.js";
+import {
+  type DreamRunMode,
+  dreamModeStorageKey,
+  dreamModeStorageLabel,
+  parseDreamModeStorageKey,
+} from "./dream-mode.js";
 import type { DreamProgressBase } from "./dream-run.js";
 import { DreamProjectStateStore } from "./dream-state.js";
 import {
@@ -150,6 +155,8 @@ export interface DreamViewProjectData {
   readonly entries: readonly DreamViewEntry[];
   readonly documents: readonly DreamViewDocumentSummary[];
   readonly checkpoints: readonly DreamViewCheckpoint[];
+  /** Run mode whose conversations and transcript entries this data contains. */
+  readonly mode?: DreamRunMode;
   /** Live dream progress from the runtime document, when a run recorded one. */
   readonly progress?: DreamViewProgress;
 }
@@ -176,6 +183,8 @@ export interface DreamViewLoadOptions {
   /** Clock and heartbeat TTL used when projecting shared state. */
   readonly now?: number | Date;
   readonly stateTtlMs?: number;
+  /** Explicit run mode to show; omitted selects the most recently active mode. */
+  readonly mode?: DreamRunMode;
 }
 
 /** Mutable accumulator so a failed load can still hand back what it read. */
@@ -188,6 +197,7 @@ export interface DreamViewDataBuilder {
   readonly documents: DreamViewDocumentSummary[];
   readonly checkpoints: DreamViewCheckpoint[];
   progress?: DreamViewProgress;
+  mode?: DreamRunMode;
 }
 
 interface RawPage<T> {
@@ -332,6 +342,26 @@ async function collectPages<T>(scan: (cursor: unknown) => Promise<RawPage<T>>): 
   return items;
 }
 
+interface ScannedConversation {
+  readonly id: number;
+  readonly summary: DreamViewConversationSummary;
+  readonly entries: readonly DreamViewEntry[];
+  readonly latestTimestamp?: number;
+  readonly latestId?: number;
+  readonly mode: DreamRunMode;
+}
+
+interface RuntimeDocument {
+  readonly id: string;
+  readonly kind: string;
+  readonly value: unknown;
+}
+
+interface ParsedRuntimeCheckpoint {
+  readonly mode: DreamRunMode;
+  readonly checkpoint: DreamViewCheckpoint;
+}
+
 export async function loadDreamViewProject(
   directory: string,
   options: DreamViewLoadOptions = {},
@@ -354,6 +384,7 @@ export async function loadDreamViewProject(
     entries: [],
     documents: [],
     checkpoints: [],
+    ...(options.mode === undefined ? {} : { mode: options.mode }),
     ...(sharedProgress === undefined ? {} : { progress: sharedProgress }),
   });
   let jsonl: JsonlModuleLike;
@@ -385,63 +416,194 @@ export async function loadDreamViewProject(
   };
   if (sharedState !== undefined)
     builder.projectKeys.add(dreamModeStorageLabel(sharedState.projectKey));
+  let scanError: unknown;
   try {
-    const conversations = await collectPages((cursor) =>
-      storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
-    );
-    for (const conversation of conversations) {
-      const id = numberValue(conversation.id);
-      if (id === undefined) continue;
-      const rawEntries = await collectPages((cursor) =>
-        storage.scanEntries(
-          { conversationId: id, order: "ascending" },
+    let documentRecords: RawDocumentRecord[] = [];
+    const runtimeDocs: RuntimeDocument[] = [];
+    try {
+      documentRecords = await collectPages((cursor) =>
+        storage.scanDocuments(
+          { scope: { kind: "session" }, at: "current" },
           PAGE_LIMIT,
           cursor,
           context,
         ),
       );
-      builder.conversations.push({ id: String(id), entryCount: rawEntries.length });
-      for (const rawEntry of rawEntries) {
-        try {
-          builder.entries.push(toDreamViewEntry(rawEntry));
-        } catch (error) {
-          builder.entries.push({
-            id: rawEntry.id === undefined ? "?" : String(rawEntry.id),
-            kind: typeof rawEntry.kind === "string" ? rawEntry.kind : "unknown",
-            text: `Unreadable entry: ${errorText(error)}`,
-            messages: [],
+      for (const record of documentRecords) {
+        if (record.kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
+        const stored = await storage.document(record.id, "current", context);
+        runtimeDocs.push({
+          id: String(record.id),
+          kind: record.kind,
+          value: stored?.value,
+        });
+      }
+    } catch (error) {
+      scanError = error;
+    }
+
+    const projectModes = new Map<number, DreamRunMode>();
+    const projectModePresent = new Set<DreamRunMode>();
+    const runtimeLabels: string[] = [];
+    const parsedCheckpoints: ParsedRuntimeCheckpoint[] = [];
+    let runtimeProgress: DreamViewProgress | undefined;
+    for (const document of runtimeDocs) {
+      const value = document.value;
+      const progress = isRecord(value) ? parseProgress(value.progress) : undefined;
+      if (progress !== undefined && runtimeProgress === undefined) runtimeProgress = progress;
+      if (!isRecord(value)) continue;
+      if (isRecord(value.projects)) {
+        for (const [key, rawId] of Object.entries(value.projects)) {
+          const parsedKey = parseDreamModeStorageKey(key);
+          projectModePresent.add(parsedKey.mode);
+          runtimeLabels.push(dreamModeStorageLabel(key));
+          const conversationId = numberValue(rawId);
+          if (conversationId !== undefined) projectModes.set(conversationId, parsedKey.mode);
+        }
+      }
+      if (isRecord(value.checkpoints)) {
+        for (const [key, raw] of Object.entries(value.checkpoints)) {
+          const parsedKey = parseDreamModeStorageKey(key);
+          parsedCheckpoints.push({
+            mode: parsedKey.mode,
+            checkpoint: parseCheckpoint(dreamModeStorageLabel(key), raw),
           });
         }
       }
     }
+
+    const scanned: ScannedConversation[] = [];
+    if (scanError === undefined) {
+      try {
+        const conversations = await collectPages((cursor) =>
+          storage.scanConversations({ order: "ascending" }, PAGE_LIMIT, cursor, context),
+        );
+        for (const conversation of conversations) {
+          const id = numberValue(conversation.id);
+          if (id === undefined) continue;
+          const rawEntries = await collectPages((cursor) =>
+            storage.scanEntries(
+              { conversationId: id, order: "ascending" },
+              PAGE_LIMIT,
+              cursor,
+              context,
+            ),
+          );
+          const entries: DreamViewEntry[] = [];
+          let latestTimestamp: number | undefined;
+          let latestId: number | undefined;
+          for (const rawEntry of rawEntries) {
+            let entry: DreamViewEntry;
+            try {
+              entry = toDreamViewEntry(rawEntry);
+            } catch (error) {
+              entry = {
+                id: rawEntry.id === undefined ? "?" : String(rawEntry.id),
+                kind: typeof rawEntry.kind === "string" ? rawEntry.kind : "unknown",
+                text: `Unreadable entry: ${errorText(error)}`,
+                messages: [],
+              };
+            }
+            entries.push(entry);
+            if (
+              typeof entry.timestamp === "number" &&
+              Number.isFinite(entry.timestamp) &&
+              (latestTimestamp === undefined || entry.timestamp > latestTimestamp)
+            )
+              latestTimestamp = entry.timestamp;
+            const entryId = numberValue(rawEntry.id);
+            if (entryId !== undefined && (latestId === undefined || entryId > latestId))
+              latestId = entryId;
+          }
+          scanned.push({
+            id,
+            summary: { id: String(id), entryCount: rawEntries.length },
+            entries,
+            ...(latestTimestamp === undefined ? {} : { latestTimestamp }),
+            ...(latestId === undefined ? {} : { latestId }),
+            mode: projectModes.get(id) ?? "full",
+          });
+        }
+      } catch (error) {
+        scanError = error;
+      }
+    }
+
+    const resolveMode = (): DreamRunMode => {
+      if (options.mode !== undefined) return options.mode;
+      const scores: Record<DreamRunMode, { time: number; id: number; present: boolean }> = {
+        full: { time: -Infinity, id: -Infinity, present: false },
+        light: { time: -Infinity, id: -Infinity, present: false },
+      };
+      for (const conversation of scanned) {
+        const score = scores[conversation.mode];
+        score.present = true;
+        if (conversation.latestTimestamp !== undefined)
+          score.time = Math.max(score.time, conversation.latestTimestamp);
+        if (conversation.latestId !== undefined)
+          score.id = Math.max(score.id, conversation.latestId);
+      }
+      for (const mode of projectModePresent) scores[mode].present = true;
+      for (const parsed of parsedCheckpoints) {
+        const score = scores[parsed.mode];
+        score.present = true;
+        for (const at of [parsed.checkpoint.updatedAt, parsed.checkpoint.lastSuccessAt]) {
+          if (at === undefined) continue;
+          const time = Date.parse(at);
+          if (Number.isFinite(time)) score.time = Math.max(score.time, time);
+        }
+      }
+      const { full, light } = scores;
+      if (!full.present && !light.present) return "full";
+      if (full.present !== light.present) return full.present ? "full" : "light";
+      if (light.time !== full.time) return light.time > full.time ? "light" : "full";
+      if (light.id !== full.id) return light.id > full.id ? "light" : "full";
+      return "full";
+    };
+    const selectedMode = resolveMode();
+    builder.mode = selectedMode;
+    for (const conversation of scanned) {
+      if (conversation.mode !== selectedMode) continue;
+      builder.conversations.push(conversation.summary);
+      builder.entries.push(...conversation.entries);
+    }
     options.onPartial?.(toProjectData(builder));
-    const documentRecords = await collectPages((cursor) =>
-      storage.scanDocuments(
-        { scope: { kind: "session" }, at: "current" },
-        PAGE_LIMIT,
-        cursor,
-        context,
-      ),
-    );
+
+    if (scanError !== undefined) {
+      if (
+        sharedProgress !== undefined &&
+        builder.conversations.length === 0 &&
+        builder.entries.length === 0 &&
+        builder.documents.length === 0 &&
+        builder.checkpoints.length === 0
+      ) {
+        return { ok: true, data: toProjectData(builder) };
+      }
+      return {
+        ok: false,
+        message: `Could not read durable dream transcript: ${errorText(scanError)}`,
+        ...(builder.conversations.length === 0 &&
+        builder.entries.length === 0 &&
+        builder.documents.length === 0 &&
+        builder.checkpoints.length === 0 &&
+        builder.progress === undefined
+          ? {}
+          : { partial: toProjectData(builder) }),
+      };
+    }
+
     for (const record of documentRecords) {
       const id = record.id === undefined ? "?" : String(record.id);
       const kind = typeof record.kind === "string" ? record.kind : "unknown";
       builder.documents.push({ id, kind });
-      if (kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
-      const stored = await storage.document(record.id, "current", context);
-      const value = stored?.value;
-      const progress = isRecord(value) ? parseProgress(value.progress) : undefined;
-      if (progress !== undefined && sharedProgress === undefined) builder.progress = progress;
-      if (!isRecord(value)) continue;
-      if (isRecord(value.projects)) {
-        for (const key of Object.keys(value.projects))
-          builder.projectKeys.add(dreamModeStorageLabel(key));
-      }
-      if (isRecord(value.checkpoints)) {
-        for (const [key, raw] of Object.entries(value.checkpoints)) {
-          builder.checkpoints.push(parseCheckpoint(dreamModeStorageLabel(key), raw));
-        }
-      }
+    }
+    for (const label of runtimeLabels) builder.projectKeys.add(label);
+    for (const parsed of parsedCheckpoints) {
+      if (parsed.mode === selectedMode) builder.checkpoints.push(parsed.checkpoint);
+    }
+    if (runtimeProgress !== undefined && builder.progress === undefined)
+      builder.progress = runtimeProgress;
+    for (let index = 0; index < runtimeDocs.length; index += 1) {
       options.onPartial?.(toProjectData(builder));
     }
     return { ok: true, data: toProjectData(builder) };
@@ -458,7 +620,6 @@ export async function loadDreamViewProject(
     return {
       ok: false,
       message: `Could not read durable dream transcript: ${errorText(error)}`,
-      // Hand back what was read only when it holds something to show.
       ...(builder.conversations.length === 0 &&
       builder.entries.length === 0 &&
       builder.documents.length === 0 &&

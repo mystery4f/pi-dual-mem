@@ -14,7 +14,7 @@ import type { DomainStores } from "../../src/domain-stores.js";
 import { buildDreamPrompt } from "../../src/dream-prompt.js";
 import { runDream } from "../../src/dream-run.js";
 import { readDreamRunRecords } from "../../src/dream-run-records.js";
-import type { DreamRunInput } from "../../src/dream-validation.js";
+import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
 import { memoryDreamCheckpointStore } from "../support/dream-runtime.js";
 
@@ -237,5 +237,36 @@ describe("dream model-call guard", () => {
     expect(fullCheckpoint.lastScannedIds).not.toContain("rec-light");
     expect(lightCheckpoint.lastScannedIds).toContain("rec-light");
     expect(lightCheckpoint.mode).toBe("light");
+  });
+
+  it("persists executor cost on completed and failed run records", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-cost");
+    const cost = { modelCalls: 3, toolCalls: 4, promptChars: 1_200, estimatedTokens: 300 };
+    const completed = await env.run({
+      executor: {
+        async run() {
+          return { report: "done", proposals: [], cost };
+        },
+      },
+    });
+    expect(completed.ok).toBe(true);
+    let records = await readDreamRunRecords(env.dataDir);
+    expect(records.find((record) => record.outcome === "completed")).toMatchObject({
+      mode: "full",
+      cost,
+    });
+
+    await addActive(env.captureStore, "rec-fail");
+    const failed = await env.run({
+      executor: {
+        async run() {
+          throw new DreamExecutorError("provider", "provider down", cost);
+        },
+      },
+    });
+    expect(failed.ok).toBe(false);
+    records = await readDreamRunRecords(env.dataDir);
+    expect(records.find((record) => record.outcome === "failed")).toMatchObject({ cost });
   });
 });

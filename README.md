@@ -67,7 +67,7 @@ Common `/dual-mem` subcommands:
 | `log [n]`, `undo`, `refresh`, `audit` | History, undo, snapshot refresh and read-only audit. |
 | `doctor` | Read-only health check with paths and next steps. |
 | `captures [clear [archive]]` | View T0 capture status; clear captured records after confirmation. |
-| `dream-nightly [focus...]`, `dream-say`, `dream-retry`, `dream-reset`, `dream-view` | Run and inspect dream rounds. |
+| `dream-nightly [focus...]`, `dream-say`, `dream-retry`, `dream-reset`, `dream-view [full\|light]`, `dream-stats` | Run and inspect dream rounds. |
 | `feedback [n]`, `quarantine [list\|show\|delete] [id]` | Work-mode feedback ledger and quarantined candidates. |
 
 The complete command and tool reference is in [`docs/usage.md`](docs/usage.md).

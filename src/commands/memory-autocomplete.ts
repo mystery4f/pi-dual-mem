@@ -21,6 +21,11 @@ export function completeMemoryArgs(
   };
   if (head.length === 0) return pick(SUBCOMMAND_ITEMS);
   if (head[0] === "show" && head.length === 1) return pick(showTargetItems(options));
+  if (head[0] === "dream-view" && head.length === 1)
+    return pick([
+      { value: "full", label: "full", description: "Nightly curation transcript" },
+      { value: "light", label: "light", description: "Session-end intake transcript" },
+    ]);
   if (head[0] === "domain" && head.length === 1)
     return pick([{ value: "new", label: "new", description: "Define a shared domain" }]);
   if (head[0] === "captures" && head.length === 1)
@@ -137,12 +142,12 @@ export const SUBCOMMAND_ITEMS: AutocompleteItem[] = [
   {
     value: "dream-view",
     label: "dream-view",
-    description: "Browse durable dream transcripts read-only",
+    description: "Browse durable dream transcripts read-only [full|light]",
   },
   {
     value: "dream-stats",
     label: "dream-stats",
-    description: "Last 7 days of dream runs: model calls, failures, skips, candidates and models",
+    description: "Last 7 days of dream runs by mode: calls, failures, skips, candidates and models",
   },
   {
     value: "domain",

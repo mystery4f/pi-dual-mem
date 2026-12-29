@@ -160,7 +160,8 @@ dream 周期是可选的自主记忆维护运行。它需要一个模型：在�
 | `/dual-mem dream-say <文本...>` | 给当前 dream 会话发一条追加指令。 |
 | `/dual-mem dream-retry` | 重试上一轮失败。 |
 | `/dual-mem dream-reset` | 重置当前项目的 dream 会话。 |
-| `/dual-mem dream-view` | 查看或只读打开当前 dream 转录。 |
+| `/dual-mem dream-view [full\|light]` | 查看或只读打开 dream 转录；不指定模式时显示最近活跃的模式。 |
+| `/dual-mem dream-stats` | 查看近 7 天 dream 运行汇总及按模式（`full`/`light`）统计的成本均值。 |
 
 调度：`dream.nightly` 每晚在静默窗口跑一次；错过的时段（当时没开会话，或迟到超过五分钟）会在下一次调度 tick（含会话启动）时补跑一次，前提仍是没和正在跑的撞车、不超预算、内容有变化。`dream.sessionEnd` 在会话结束后稍等再跑，有防抖和冷却。两者默认都关。运行按项目协调，同一项目同时只跑一个；没新内容、和正在跑的重叠、或超出预算时，能跳过就不花模型调用。
 

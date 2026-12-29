@@ -160,7 +160,8 @@ Commands:
 | `/dual-mem dream-say <text...>` | Send a follow-up instruction to the active dream session. |
 | `/dual-mem dream-retry` | Retry the last failed round. |
 | `/dual-mem dream-reset` | Reset the dream session for the current project. |
-| `/dual-mem dream-view` | Print or open the current dream transcript (read-only). |
+| `/dual-mem dream-view [full\|light]` | Print or open a dream transcript (read-only); omitting the mode shows the latest active mode. |
+| `/dual-mem dream-stats` | Read the 7-day dream run summary with per-mode cost averages (`full` and `light`). |
 
 Scheduling: `dream.nightly` runs once a night in a silent window; a missed slot (session closed at the slot, or late by more than five minutes) is caught up once on the next scheduling tick (including session start) when it still passes the overlap, budget and freshness gates. `dream.sessionEnd` runs shortly after a session ends, debounced and rate-limited. Both are off by default. Runs are coordinated per project so only one runs at a time, and a run that has nothing new to look at, an overlapping run, or a budget limit ends without consuming a model call where possible.
 
