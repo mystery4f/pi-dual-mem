@@ -339,7 +339,7 @@ export function buildDreamInstructions(): string {
     `- report must be a non-empty markdown string of at most ${DREAM_MAX_REPORT_CHARS} characters.`,
     "- If nothing qualifies, still call dream_finish_dream with a report stating what you checked and why nothing qualified.",
     "- In the report, account for every destination separately (profile, global, each active shared domain, self): say what you proposed there or why nothing qualified. Never invent a proposal to fill a scope.",
-    "- Your final answer must be the dream_finish_dream call itself: never replace it with a prose summary or plain-text reply, and never write prose before calling it.",
+    "- Hard reminder: the final answer must be the dream_finish_dream call itself; never end with a prose or plain-text reply, and never write prose before calling it.",
   ].join("\n");
   cachedInstructions = text;
   return text;

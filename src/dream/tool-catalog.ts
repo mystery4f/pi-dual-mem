@@ -60,7 +60,7 @@ const INVESTIGATION_TOOLS = [
     key: "searchMemories",
     name: "dream_search_memories",
     description:
-      "Search memory libraries by scope, domain, category, provenance, usage, since/before and query; paginated metadata lines, not bodies.",
+      "Search memory libraries by filters and query or queries (batch); paginated metadata lines, not bodies.",
     parameters: Type.Object(
       {
         scope: Type.Optional(SEARCH_SCOPE),
@@ -69,6 +69,7 @@ const INVESTIGATION_TOOLS = [
         provenance: Type.Optional(PROVENANCE),
         usage: Type.Optional(USAGE),
         query: Type.Optional(Type.String()),
+        queries: Type.Optional(Type.Array(Type.String())),
         since: Type.Optional(Type.String()),
         before: Type.Optional(Type.String()),
         limit: Type.Optional(Type.Number()),
@@ -170,10 +171,11 @@ const INVESTIGATION_TOOLS = [
     key: "searchDocs",
     name: "dream_search_docs",
     description:
-      "Search project README*.md, AGENTS.md, docs/**/*.md (incl. ADRs) and user instruction files; paginated line hits. Not the LLM wiki vault.",
+      "Search project README*.md, AGENTS.md, docs/**/*.md (incl. ADRs) and user instruction files by query or queries; paginated line hits. Not the LLM wiki vault.",
     parameters: Type.Object(
       {
-        query: Type.String(),
+        query: Type.Optional(Type.String()),
+        queries: Type.Optional(Type.Array(Type.String())),
         limit: Type.Optional(Type.Number()),
         offset: Type.Optional(Type.Number()),
       },

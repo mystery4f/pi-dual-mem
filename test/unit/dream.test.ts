@@ -289,6 +289,15 @@ describe("dream instructions and run prompt", () => {
     expect(buildDreamInstructions().length).toBeLessThanOrEqual(12_000);
   });
 
+  it("keeps the hard dream_finish_dream reminder in the slimmed instructions", () => {
+    const instructions = buildDreamInstructions();
+    expect(instructions).toContain(
+      "Hard reminder: the final answer must be the dream_finish_dream call itself",
+    );
+    expect(instructions).toContain("never end with a prose or plain-text reply");
+    expect(instructions).toContain("never write prose before calling it");
+  });
+
   it("serves the profile persona document rule block through the guide", () => {
     const guide = buildDreamGuide("profile-document");
     expect(guide).toContain("# Profile document guide");

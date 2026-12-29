@@ -59,6 +59,18 @@ export function clampOffset(value: unknown): number {
   return Math.max(0, Math.floor(value));
 }
 
+function requestedQueries(query: unknown, queries: unknown): string[] {
+  const batch = Array.isArray(queries)
+    ? queries.filter((item): item is string => typeof item === "string").map((item) => item.trim())
+    : [];
+  const requested = batch.some((item) => item !== "")
+    ? batch
+    : typeof query === "string"
+      ? [query.trim()]
+      : [];
+  return requested.filter((item) => item !== "");
+}
+
 export function parseDateArg(
   value: unknown,
   label: string,
@@ -198,10 +210,7 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
           true,
         );
       }
-      const query =
-        typeof args.query === "string" && args.query.trim() !== ""
-          ? args.query.trim().toLowerCase()
-          : undefined;
+      const queries = requestedQueries(args.query, args.queries);
       const category = typeof args.category === "string" ? args.category : undefined;
       const provenance = typeof args.provenance === "string" ? args.provenance : undefined;
       const usage = typeof args.usage === "string" ? args.usage : "any";
@@ -216,7 +225,7 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
       }
       const limit = clampLimit(args.limit, DEFAULT_LIMIT, MAX_LIMIT);
       const offset = clampOffset(args.offset);
-      const matches: { library: DreamLibrarySnapshot; entry: DreamEntrySnapshot }[] = [];
+      const candidates: { library: DreamLibrarySnapshot; entry: DreamEntrySnapshot }[] = [];
       for (const library of libraries) {
         for (const entry of library.entries) {
           if (category !== undefined && entry.category !== category) continue;
@@ -230,35 +239,46 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
             if (since !== undefined && stamp < (since as number)) continue;
             if (before !== undefined && stamp > (before as number)) continue;
           }
-          if (query !== undefined) {
-            const haystack = `${entry.name}\n${entry.description}\n${entry.body}`.toLowerCase();
-            if (!query.split(/\s+/).every((term) => haystack.includes(term))) continue;
-          }
-          matches.push({ library, entry });
+          candidates.push({ library, entry });
         }
       }
-      matches.sort(
+      candidates.sort(
         (left, right) =>
           left.library.location.localeCompare(right.library.location) ||
           left.entry.name.localeCompare(right.entry.name),
       );
-      const seenEntries = new Set<string>();
-      const uniqueMatches = matches.filter(({ library, entry }) => {
-        const key = `${library.location}\u0000${entry.name}`;
-        if (seenEntries.has(key)) return false;
-        seenEntries.add(key);
-        return true;
+      const batches = queries.length === 0 ? [undefined] : queries;
+      const sections = batches.map((rawQuery) => {
+        const query = rawQuery?.toLowerCase();
+        const matches =
+          query === undefined
+            ? candidates
+            : candidates.filter(({ entry }) => {
+                const haystack = `${entry.name}\n${entry.description}\n${entry.body}`.toLowerCase();
+                return query.split(/\s+/).every((term) => haystack.includes(term));
+              });
+        const seenEntries = new Set<string>();
+        const uniqueMatches = matches.filter(({ library, entry }) => {
+          const key = `${library.location}\u0000${entry.name}`;
+          if (seenEntries.has(key)) return false;
+          seenEntries.add(key);
+          return true;
+        });
+        const page = uniqueMatches.slice(offset, offset + limit);
+        const lines = [
+          `memory matches: total=${uniqueMatches.length} offset=${offset} limit=${limit} returned=${page.length}`,
+          ...page.map(({ library, entry }) => {
+            const usageInfo = entryUsage(entry);
+            return `- [${domainLabel(library.location)}] ${entry.name} (category=${entry.category}, provenance=${entry.provenance}, usage=${entry.injections + entry.reads + entry.lists}${usageInfo.used ? "" : ", never used"}${usageInfo.stale ? ", stale" : ""}, modified=${entry.modifiedAt ?? entry.createdAt ?? "unknown"}): ${entry.description.replace(/\s+/g, " ").trim()}`;
+          }),
+        ];
+        if (matches.length === 0) lines.push("(no matching entries)");
+        const body = lines.join("\n");
+        return batches.length > 1 && rawQuery !== undefined
+          ? `query "${rawQuery}":\n${body}`
+          : body;
       });
-      const page = uniqueMatches.slice(offset, offset + limit);
-      const lines = [
-        `memory matches: total=${uniqueMatches.length} offset=${offset} limit=${limit} returned=${page.length}`,
-        ...page.map(({ library, entry }) => {
-          const usageInfo = entryUsage(entry);
-          return `- [${domainLabel(library.location)}] ${entry.name} (category=${entry.category}, provenance=${entry.provenance}, usage=${entry.injections + entry.reads + entry.lists}${usageInfo.used ? "" : ", never used"}${usageInfo.stale ? ", stale" : ""}, modified=${entry.modifiedAt ?? entry.createdAt ?? "unknown"}): ${entry.description.replace(/\s+/g, " ").trim()}`;
-        }),
-      ];
-      if (matches.length === 0) lines.push("(no matching entries)");
-      return textResult(lines.join("\n"));
+      return textResult(sections.join("\n\n"));
     });
   }
 
@@ -698,8 +718,9 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
   ): Promise<ToolExecutionResult> {
     return this.execute(state, args, {}, async () => {
       const input = this.input;
-      const query = typeof args.query === "string" ? args.query.trim().toLowerCase() : "";
-      if (query === "") return textResult("dream_search_docs requires a non-empty query.", true);
+      const queries = requestedQueries(args.query, args.queries);
+      if (queries.length === 0)
+        return textResult("dream_search_docs requires a non-empty query.", true);
       const limit = clampLimit(args.limit, DOC_DEFAULT_LIMIT, DOC_MAX_LIMIT);
       const offset = clampOffset(args.offset);
       const sources = await collectCachedDocumentationSources(
@@ -707,24 +728,40 @@ export class DreamInvestigationTools extends DreamToolboxGroup {
         input.projectRoot,
         input.agentDir,
       );
-      const terms = query.split(/\s+/).filter((term) => term.length > 0);
-      const matches: { path: string; line: number; text: string }[] = [];
+      const snapshots: { path: string; lines: readonly string[] }[] = [];
       for (const source of sources) {
         const snapshot = await loadDocumentationFile(state.documentationCache, source);
         if (snapshot === undefined) continue;
-        for (const [index, line] of snapshot.lines.entries()) {
-          const lowered = line.toLowerCase();
-          if (!terms.every((term) => lowered.includes(term))) continue;
-          matches.push({ path: source.path, line: index + 1, text: line.trim().slice(0, 300) });
-        }
+        snapshots.push({ path: source.path, lines: snapshot.lines });
       }
-      const page = matches.slice(offset, offset + limit);
-      const lines = [
-        `doc matches: total=${matches.length} offset=${offset} limit=${limit} returned=${page.length} (read-only: repository docs and user instruction files)`,
-        ...page.map((match) => `- ${match.path}:${match.line}: ${match.text}`),
-      ];
-      if (matches.length === 0) lines.push("(no matching project docs or user instruction files)");
-      return textResult(lines.join("\n"));
+      const sections = queries.map((rawQuery) => {
+        const terms = rawQuery
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((term) => term.length > 0);
+        const matches: { path: string; line: number; text: string }[] = [];
+        for (const snapshot of snapshots) {
+          for (const [index, line] of snapshot.lines.entries()) {
+            const lowered = line.toLowerCase();
+            if (!terms.every((term) => lowered.includes(term))) continue;
+            matches.push({
+              path: snapshot.path,
+              line: index + 1,
+              text: line.trim().slice(0, 300),
+            });
+          }
+        }
+        const page = matches.slice(offset, offset + limit);
+        const lines = [
+          `doc matches: total=${matches.length} offset=${offset} limit=${limit} returned=${page.length} (read-only: repository docs and user instruction files)`,
+          ...page.map((match) => `- ${match.path}:${match.line}: ${match.text}`),
+        ];
+        if (matches.length === 0)
+          lines.push("(no matching project docs or user instruction files)");
+        const body = lines.join("\n");
+        return queries.length > 1 ? `query "${rawQuery}":\n${body}` : body;
+      });
+      return textResult(sections.join("\n\n"));
     });
   }
 

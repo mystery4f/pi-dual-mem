@@ -382,6 +382,66 @@ describe("dream investigation tools", () => {
     expect(missing.isError).toBe(true);
   });
 
+  it("batches memory search queries with labelled sections", async () => {
+    const current = input();
+    const single = await runTool(DREAM_TOOL_NAMES.searchMemories, { query: "pnpm" }, current);
+    const singleViaBatch = await runTool(
+      DREAM_TOOL_NAMES.searchMemories,
+      { queries: ["pnpm"] },
+      current,
+    );
+    expect(textOf(singleViaBatch)).toBe(textOf(single));
+    expect(textOf(single)).not.toContain('query "pnpm":');
+
+    const batch = await runTool(
+      DREAM_TOOL_NAMES.searchMemories,
+      { queries: ["pnpm", "widget"] },
+      current,
+    );
+    const text = textOf(batch);
+    expect(text).toContain('query "pnpm":\nmemory matches: total=1');
+    expect(text).toContain("[global] pnpm");
+    expect(text).toContain('query "widget":\nmemory matches: total=1');
+    expect(text).toContain("[domain pi-plugin] widget height");
+  });
+
+  it("batches doc search queries with labelled sections and rejects empty input", async () => {
+    const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-docs-batch-"));
+    roots.push(root);
+    await mkdir(join(root, "docs"), { recursive: true });
+    await writeFile(join(root, "AGENTS.md"), "# Agents\nuse pnpm\n", "utf8");
+    await writeFile(join(root, "docs", "adr-1.md"), "# ADR\npnpm decision\n", "utf8");
+
+    const single = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { query: "pnpm" },
+      input({ projectRoot: root }),
+    );
+    const singleViaBatch = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { queries: ["pnpm"] },
+      input({ projectRoot: root }),
+    );
+    expect(textOf(singleViaBatch)).toBe(textOf(single));
+    expect(textOf(single)).not.toContain('query "pnpm":');
+
+    const batch = await runTool(
+      DREAM_TOOL_NAMES.searchDocs,
+      { queries: ["pnpm", "ADR"] },
+      input({ projectRoot: root }),
+    );
+    const text = textOf(batch);
+    expect(text).toContain('query "pnpm":\ndoc matches: total=2');
+    expect(text).toContain("AGENTS.md:2: use pnpm");
+    expect(text).toContain("docs/adr-1.md:2: pnpm decision");
+    expect(text).toContain('query "ADR":\ndoc matches: total=1');
+    expect(text).toContain("docs/adr-1.md:1: # ADR");
+
+    const missing = await runTool(DREAM_TOOL_NAMES.searchDocs, {}, input({ projectRoot: root }));
+    expect(missing.isError).toBe(true);
+    expect(textOf(missing)).toContain("dream_search_docs requires a non-empty query.");
+  });
+
   it("searches, reads and proposes profile entries", async () => {
     const profileLibrary = library({
       location: "profile",
