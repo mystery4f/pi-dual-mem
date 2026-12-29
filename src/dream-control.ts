@@ -7,6 +7,7 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import type { DreamModelConfig, DualMemConfig } from "./config.js";
+import { activeDreamSession } from "./dream-state.js";
 
 /** Minimal command context the actions need; pi's context satisfies it structurally. */
 export interface DreamControlContext {
@@ -70,9 +71,9 @@ export interface DreamControlTriggers<Ctx extends DreamControlContext> {
       readonly request?: string;
     },
   ): Promise<void>;
-  beginReset?(projectKey: string): void;
-  endReset?(projectKey: string): void;
-  hasPendingTrigger?(projectKey: string): Promise<boolean>;
+  beginReset(projectKey: string): void;
+  endReset(projectKey: string): void;
+  hasPendingTrigger(projectKey: string): Promise<boolean>;
 }
 
 export type DreamControlDreamLockResult =
@@ -201,7 +202,7 @@ export function createDreamControl<Ctx extends DreamControlContext>(
         );
         return;
       }
-      deps.triggers.beginReset?.(project.projectKey);
+      deps.triggers.beginReset(project.projectKey);
       try {
         const lock = await deps.acquireDreamLock(
           project.projectKey,
@@ -210,7 +211,9 @@ export function createDreamControl<Ctx extends DreamControlContext>(
         if (!lock.ok) {
           deps.notify(
             ctx,
-            "[pi-dual-mem] A dream run is active for this project; wait for it to finish before /dual-mem dream-reset.",
+            lock.contended === true
+              ? "[pi-dual-mem] A dream run is active for this project; wait for it to finish before /dual-mem dream-reset."
+              : `[pi-dual-mem] ${lock.message}`,
             "warning",
           );
           return;
@@ -219,15 +222,16 @@ export function createDreamControl<Ctx extends DreamControlContext>(
           const state = await deps.projectStateStore
             .load(project.projectKey)
             .catch(() => undefined);
-          const activeState = state?.active;
-          const fresh =
-            activeState !== undefined &&
-            activeState.sessionId !== ctx.sessionManager.getSessionId() &&
-            Date.parse(activeState.heartbeatAt) + deps.coordinatorTtlMs >= deps.now().getTime();
-          if (fresh && activeState !== undefined) {
+          // activeDreamSession ignores an empty sessionId; a missing id is not a live owner.
+          const activeSession = activeDreamSession(state, {
+            now: deps.now(),
+            ttlMs: deps.coordinatorTtlMs,
+            excludeSessionId: ctx.sessionManager.getSessionId(),
+          });
+          if (activeSession !== undefined) {
             deps.notify(
               ctx,
-              `[pi-dual-mem] Dream is active or coordinated by another session (${activeState.sessionId}); /dual-mem dream-reset is refused while a dream run may be in flight.`,
+              `[pi-dual-mem] Dream is active or coordinated by another session (${activeSession}); /dual-mem dream-reset is refused while a dream run may be in flight.`,
               "warning",
             );
             return;
@@ -240,10 +244,10 @@ export function createDreamControl<Ctx extends DreamControlContext>(
             );
             return;
           }
-          if (
-            (await deps.triggers.hasPendingTrigger?.(project.projectKey).catch(() => false)) ===
-            true
-          ) {
+          const pendingTrigger = await deps.triggers
+            .hasPendingTrigger(project.projectKey)
+            .catch(() => false);
+          if (pendingTrigger) {
             deps.notify(
               ctx,
               "[pi-dual-mem] A dream trigger is queued for this project; wait for it to start or finish before /dual-mem dream-reset.",
@@ -288,7 +292,7 @@ export function createDreamControl<Ctx extends DreamControlContext>(
           await lock.release().catch(() => undefined);
         }
       } finally {
-        deps.triggers.endReset?.(project.projectKey);
+        deps.triggers.endReset(project.projectKey);
       }
     },
   };

@@ -12,6 +12,7 @@ import type { ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DreamCoordinatorStore } from "../../src/dream-coordinator.js";
+import { DreamManualRequestStore } from "../../src/dream-state.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
@@ -1143,6 +1144,31 @@ describe("manual dream integration", () => {
     } finally {
       await held.handle.release();
     }
+  });
+
+  it("refuses dream-reset while a dream trigger is queued", async () => {
+    const projectKey = "queued-trigger-project";
+    let resets = 0;
+    const { dataDir, fake, ctx } = await setup(
+      { ...DREAM_MODEL, project: { key: projectKey } },
+      {
+        openDreamRuntime: fakeDreamRuntimeOpener(() => "{}", {
+          resetConversation: () => {
+            resets += 1;
+            return true;
+          },
+        }),
+      },
+    );
+    const queued = await new DreamManualRequestStore(dataDir).enqueue({
+      projectKey,
+      sessionId: "other-session",
+    });
+    expect(queued).toBe(true);
+    const reset = await runCommand(fake, ctx, "dream-reset");
+    expect(reset.message).toContain("A dream trigger is queued for this project");
+    expect(reset.type).toBe("warning");
+    expect(resets).toBe(0);
   });
 
   it("reports when there is no dream conversation to reset", async () => {

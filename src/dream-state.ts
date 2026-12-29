@@ -63,9 +63,16 @@ export interface ActiveDreamSessionOptions {
   readonly excludeSessionId?: string;
 }
 
+export interface ActiveDreamSessionState {
+  readonly active?: {
+    readonly sessionId: string;
+    readonly heartbeatAt: string;
+  };
+}
+
 /** Session id of another fresh active dream run, when one is running outside this session. */
 export function activeDreamSession(
-  state: DreamProjectState | undefined,
+  state: ActiveDreamSessionState | undefined,
   options: ActiveDreamSessionOptions = {},
 ): string | undefined {
   const active = state?.active;

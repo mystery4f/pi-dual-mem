@@ -932,6 +932,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     runtime,
     triggers: {
       startManualDream: triggers.startManualDream,
+      beginReset: triggers.beginReset,
+      endReset: triggers.endReset,
+      hasPendingTrigger: triggers.hasPendingTrigger,
     },
     acquireDreamLock: (projectKey, sessionId) =>
       captureStore.acquireDreamLock(projectKey, sessionId),

@@ -361,6 +361,24 @@ describe("dream control actions", () => {
       ]);
     });
 
+    it("reports the lock message when acquisition fails for a non-contention reason", async () => {
+      const { actions, ctx, notifications, mocks } = createHarness();
+      mocks.acquireDreamLock.mockResolvedValueOnce({
+        ok: false,
+        message: "Cannot acquire dream lock at /data/dream.lock: EACCES",
+      });
+      await actions.dreamReset(ctx);
+      expect(mocks.open).not.toHaveBeenCalled();
+      expect(mocks.releaseDreamLock).not.toHaveBeenCalled();
+      expect(mocks.endReset).toHaveBeenCalledWith("project-key");
+      expect(notifications).toEqual([
+        {
+          message: "[pi-dual-mem] Cannot acquire dream lock at /data/dream.lock: EACCES",
+          type: "warning",
+        },
+      ]);
+    });
+
     it("refuses while another session holds a fresh heartbeat at the TTL boundary", async () => {
       const { actions, ctx, notifications, mocks } = createHarness();
       mocks.loadState.mockResolvedValueOnce({
@@ -410,6 +428,16 @@ describe("dream control actions", () => {
       await actions.dreamReset(ctx);
       expect(mocks.open).toHaveBeenCalledTimes(1);
       expect(mocks.resetConversation).toHaveBeenCalledTimes(1);
+      expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
+    });
+
+    it("ignores an empty active session id in project state", async () => {
+      const { actions, ctx, mocks } = createHarness();
+      mocks.loadState.mockResolvedValueOnce({
+        active: { sessionId: "", heartbeatAt: "2026-12-24T11:59:30.000Z" },
+      });
+      await actions.dreamReset(ctx);
+      expect(mocks.open).toHaveBeenCalledTimes(1);
       expect(mocks.releaseDreamLock).toHaveBeenCalledTimes(1);
     });
 
