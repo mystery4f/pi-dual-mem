@@ -134,7 +134,7 @@ The 9 failures and 88 skipped runs are all legacy records from the real snapshot
 | Scanned / consumed | 2 / 2 | 2 / 2 | equal |
 | `cost.modelCalls` | 8 | 3 | 2.67× (more) |
 | `cost.toolCalls` | 15 | 4 | 3.75× (more) |
-| `cost.promptChars` | 7711 | 14739 | 0.523× (47.3% less) |
+| `cost.promptChars` | 7711 | 14739 | 0.523× (47.7% less) |
 | `cost.estimatedTokens` | 1963 | 3808 | 0.515× (48.5% less) |
 
 Conclusion from this sample: light cut the per-run prompt footprint roughly in half (about 47% fewer prompt chars, about 48% fewer estimated tokens), matching the smaller light instruction set. It did not reduce model or tool calls here: on a tiny two-capture backlog the light run spent more assistant answers and tool calls than full (8 vs 3 model calls, 15 vs 4 tool calls) and completed on its last allowed turn. So prompt-size savings are clear, while call-count savings are not demonstrated by this sample and can go the other way for small inputs.
