@@ -400,7 +400,7 @@ export class DreamViewPanel implements Component {
       `t thinking:${onOff(style.showThinking)} · o expand:${onOff(style.expanded)} · i info:${onOff(style.showInfo)}`,
     );
     const sep = muted(" · ");
-    const candidates = [[count, actions].join(sep), count, actions];
+    const candidates = [[count, actions].join(sep), count, actions, ""];
     const fits = (left: string): boolean =>
       visibleWidth(left) + 1 + visibleWidth(right) <= contentWidth;
     const left = candidates.find(fits);

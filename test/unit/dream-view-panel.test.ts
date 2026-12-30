@@ -184,6 +184,16 @@ describe("DreamViewPanel", () => {
     expect(info).toContain("info:on");
   });
 
+  it("keeps the footer navigation hint alone when the readout cannot fit", async () => {
+    const { panel } = makePanel();
+    panel.handleInput("\r");
+    await flush();
+    const text = panel.render(60).join("\n");
+    expect(text).toContain("↑↓ scroll");
+    expect(text).toContain("Esc close");
+    expect(text).not.toMatch(/\(\d+\/\d+ · \d+%\)/);
+  });
+
   it("scrolls and pages through the transcript without passing the bounds", async () => {
     const longEntries: DreamViewProjectData = {
       ...sampleData,
