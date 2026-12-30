@@ -46,7 +46,7 @@ Single-context: one `GLOSSARY.md` plus `docs/adr/` at the repo root. See `docs/a
 
 A non-trivial change needs an independent review before it is pushed or its issue is closed. The implementer cannot self-approve.
 
-- Give the reviewer a fresh context, the issue or ADR acceptance criteria, the exact commit range (`git diff <base>..HEAD`), and the verification command.
+- Give the reviewer a fresh context, the issue or ADR acceptance criteria, the diff written to a file (`.tmp/review-<id>.diff` from `git diff <base>..HEAD`; the reviewer has no shell), and the verification command.
 - Use the `code-review` skill when it is available; otherwise use a read-only reviewer with no edit access.
 - Require findings grouped as blocking or non-blocking, each with a file and line reference.
 - Fix every blocking finding, add a regression test when the finding is behavioural, and re-run `npm run verify`.
