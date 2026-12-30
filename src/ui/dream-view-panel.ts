@@ -244,6 +244,7 @@ export class DreamViewPanel implements Component {
     }
     if (data === "p") {
       if (view.jumpToPreviousPrompt()) this.requestRender();
+      return;
     }
   }
 
@@ -435,7 +436,7 @@ export class DreamViewPanel implements Component {
         ? "Session info"
         : `#${pos.entryId} ${pos.entryKind ?? ""} · message ${pos.message}/${pos.messageCount}`;
     const first = truncateToWidth(
-      muted(`${where} · ↑↓ scroll · n/p prompt · PgUp/PgDn page · g/G top/end`),
+      muted(`${where} · ↑↓ n/p prompt · PgUp/PgDn · g/G`),
       contentWidth,
       "…",
       false,

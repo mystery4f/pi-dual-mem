@@ -298,7 +298,8 @@ describe("DreamViewPanel", () => {
     expect(oneRow).toContain("n/p prompt");
     const narrow = panel.render(50).join("\n");
     expect(narrow).toContain("n/p prompt");
-    expect(narrow).toContain("↑↓ scroll");
+    expect(narrow).toContain("↑↓ n/p prompt");
+    expect(narrow).toContain("g/G");
     expect(narrow).not.toMatch(/\(\d+\/\d+ · \d+%\)/);
   });
 
