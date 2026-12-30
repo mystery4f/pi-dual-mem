@@ -97,6 +97,7 @@
 - [Observation: pi-dual-mem 阶段 0-2 技术方案已入 main](obs-2026-12-26-pi-dual-mem-%E9%98%B6%E6%AE%B5-0-2-%E6%8A%80%E6%9C%AF%E6%96%B9%E6%A1%88%E5%B7%B2%E5%85%A5-main.md)
 - [Observation: pi-dual-mem dream program #101-#109 completed](obs-2026-12-29-pi-dual-mem-dream-program-101-109-completed.md)
 - [Observation: #111 与 #112 已合并推送：worktree 同项目键 + dream 状态 fs.watch](obs-2026-12-30-111-%E4%B8%8E-112-%E5%B7%B2%E5%90%88%E5%B9%B6%E6%8E%A8%E9%80%81-worktree-%E5%90%8C%E9%A1%B9%E7%9B%AE%E9%94%AE-dream-%E7%8A%B6%E6%80%81-fs-watch.md)
+- [Observation: dream 窗口截断导致信号闸门永远跳过（双轨游标）](obs-2026-12-30-dream-%E7%AA%97%E5%8F%A3%E6%88%AA%E6%96%AD%E5%AF%BC%E8%87%B4%E4%BF%A1%E5%8F%B7%E9%97%B8%E9%97%A8%E6%B0%B8%E8%BF%9C%E8%B7%B3%E8%BF%87-%E5%8F%8C%E8%BD%A8%E6%B8%B8%E6%A0%87.md)
 - [Observation: subagent machine local 被拒的根因是 defaultExtensions 注入，不是 worker frontmatter](obs-2026-12-30-subagent-machine-local-%E8%A2%AB%E6%8B%92%E7%9A%84%E6%A0%B9%E5%9B%A0%E6%98%AF-defaultextensions-%E6%B3%A8%E5%85%A5-%E4%B8%8D%E6%98%AF-worker.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [并行 worktree 改同一批文件必冲突，用专用 merge worker 收口](parallel-aihead-worktrees-need-merge-worker.md)
