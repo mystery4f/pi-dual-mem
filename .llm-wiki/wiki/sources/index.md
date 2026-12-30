@@ -97,6 +97,7 @@
 - [Observation: pi-dual-mem 阶段 0-2 技术方案已入 main](obs-2026-12-26-pi-dual-mem-%E9%98%B6%E6%AE%B5-0-2-%E6%8A%80%E6%9C%AF%E6%96%B9%E6%A1%88%E5%B7%B2%E5%85%A5-main.md)
 - [Observation: pi-dual-mem dream program #101-#109 completed](obs-2026-12-29-pi-dual-mem-dream-program-101-109-completed.md)
 - [Observation: #111 与 #112 已合并推送：worktree 同项目键 + dream 状态 fs.watch](obs-2026-12-30-111-%E4%B8%8E-112-%E5%B7%B2%E5%90%88%E5%B9%B6%E6%8E%A8%E9%80%81-worktree-%E5%90%8C%E9%A1%B9%E7%9B%AE%E9%94%AE-dream-%E7%8A%B6%E6%80%81-fs-watch.md)
+- [Observation: dream-view 查看器新增 n/p 跳转提示词并合入 main](obs-2026-12-30-dream-view-%E6%9F%A5%E7%9C%8B%E5%99%A8%E6%96%B0%E5%A2%9E-n-p-%E8%B7%B3%E8%BD%AC%E6%8F%90%E7%A4%BA%E8%AF%8D%E5%B9%B6%E5%90%88%E5%85%A5-main.md)
 - [Observation: dream-view 转录视图重做为紧凑 pi 风格并合入 main](obs-2026-12-30-dream-view-%E8%BD%AC%E5%BD%95%E8%A7%86%E5%9B%BE%E9%87%8D%E5%81%9A%E4%B8%BA%E7%B4%A7%E5%87%91-pi-%E9%A3%8E%E6%A0%BC%E5%B9%B6%E5%90%88%E5%85%A5-main.md)
 - [Observation: dream 窗口截断导致信号闸门永远跳过（双轨游标）](obs-2026-12-30-dream-%E7%AA%97%E5%8F%A3%E6%88%AA%E6%96%AD%E5%AF%BC%E8%87%B4%E4%BF%A1%E5%8F%B7%E9%97%B8%E9%97%A8%E6%B0%B8%E8%BF%9C%E8%B7%B3%E8%BF%87-%E5%8F%8C%E8%BD%A8%E6%B8%B8%E6%A0%87.md)
 - [Observation: pi-dual-mem CI 两处环境相关测试脆弱点](obs-2026-12-30-pi-dual-mem-ci-%E4%B8%A4%E5%A4%84%E7%8E%AF%E5%A2%83%E7%9B%B8%E5%85%B3%E6%B5%8B%E8%AF%95%E8%84%86%E5%BC%B1%E7%82%B9.md)
