@@ -310,7 +310,7 @@ The pipeline is project-scoped by `encodeProjectKey(projectKey)` and stores raw 
 Layout and ownership:
 
 - `records/<id>.json`: active capture records written by capture hooks in `src/index.ts` and `CaptureStore` in `src/capture-store.ts`.
-- `archive/<id>.json`: consumed records moved here by a successful dream run.
+- `archive/<id>.json`: records moved here by retention cleanup or legacy archive recovery.
 - `dream.lock`: per-project dream lease file holding `{ v: 2, token, pid, hostname, sessionId, startedAt }`; the holder refreshes its mtime every 30 seconds.
 
 Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessionId`, `createdAt`, `kind`, plus kind-specific fields):
@@ -336,8 +336,8 @@ Record format `CaptureRecord` (`v: 1`, `id`, `projectKey`, `root`, `cwd`, `sessi
 Lifecycle and failure behavior:
 
 - Writes are serialized per session in process, written to `<path>.tmp-<pid>-<time>` and atomically renamed to `<id>.json`; an active project is capped at 10,000 records. The 10-second dedupe window is per session/kind; user/assistant text is redacted and injection-scanned (no body truncation); tool record path (240 characters), error (400 characters) and legacy target fields are redacted and collapsed to one line before truncation; injection-rule matches are skipped rather than stored; failures warn at most once per session in the hook caller.
-- Reads ignore missing directories; corrupt or invalid JSON files are counted as `unreadable` and left on disk. `scanSnapshot()` reads only the latest `capture.window` active records (default 120) as the consumable window and reports `outsideWindow`; `readHistory()` reads active plus archive, deduped by id and sorted chronologically, for dream context. The dream prompt summarizes the latest `dream.candidateSummaryWindow` provisional candidates (default 120).
-- `archive()` atomically renames selected active files into `archive/`; a missing source with an existing archive target counts as moved (idempotent retry). Failed moves stay active. Archive files have no automatic retention or pruning; deleting active records loses unconsumed observations and deleting archive records changes the history later fed to dream context.
+- Reads ignore missing directories; corrupt or invalid JSON files are counted as `unreadable` and left on disk. `scanSnapshot()` reads the latest `capture.window` active records (default 120), or only active records after a mode read position when one is supplied, and reports `outsideWindow` as unread records beyond the window; `readHistory()` reads active plus archive, deduped by id and sorted chronologically, for dream context. The dream prompt summarizes the latest `dream.candidateSummaryWindow` provisional candidates (default 120).
+- `archive()` atomically renames selected active files into `archive/`; a missing source with an existing archive target counts as moved (idempotent retry). Failed moves stay active. `archiveExpired()` moves active records older than the fixed 30-day `CAPTURE_RETENTION_MS` window into `archive/` and runs before each dream scan; reading captures never archives them, and each dream mode tracks its own read position in its checkpoint. Archive files have no automatic retention or pruning; deleting active records loses active observations and deleting archive records changes the history later fed to dream context.
 
 ### T1 provisional candidates: `<dataDir>/provisional/<encoded-key>/`
 
@@ -391,9 +391,9 @@ A run validates the model response before writing anything. On model/validation/
 - write a Markdown report `<dataDir>/dreams/<timestamp>.md` with host-generated summary/header, deterministic findings, model report, and candidate notes; the filename timestamp is UTC with `:` and `.` replaced by `-`;
 - save accepted candidates into `provisional/<encoded-key>/active/` and unsafe candidates into `quarantine/` after the shared scanner;
 - update the project checkpoint in the pi-durable session document;
-- move scanned records that were actually consumed from `records/` to `archive/` and clear successfully handled archive ids from the checkpoint's `pendingArchive`.
+- advance the mode's capture read position (newest scanned record) in the project checkpoint; scanned records stay in `records/` until retention cleanup moves them to `archive/`, and legacy `pendingArchive` ids are cleared as recovery handles them.
 
-Report files are written through a temporary file and renamed atomically; if report writing fails the run returns `ok: false`, warns, and stops before checkpoint update or archive consumption, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
+Report files are written through a temporary file and renamed atomically; if report writing fails the run returns `ok: false`, warns, and stops before checkpoint update, leaving captures active for the next attempt. Reports are user-facing history and are not read back as dream input. They accumulate without automatic pruning; old reports can be archived or deleted manually without affecting entries or checkpoints.
 
 ### Work-mode feedback ledger: `<dataDir>/feedback/work-mode.jsonl`
 
@@ -409,6 +409,10 @@ Checkpoint format (`DreamCheckpoint`, JSON 2-space, stored in the project's pi-d
   "lastSuccessAt": "2026-12-17T10:00:00.000Z",
   "lastScannedIds": ["20261217T100000123Z-6ce9053f"],
   "pendingArchive": [],
+  "captureCursor": {
+    "id": "20261217T100000123Z-6ce9053f",
+    "createdAt": "2026-12-17T10:00:00.000Z"
+  },
   "updatedAt": "2026-12-17T10:00:01.000Z"
 }
 ```
@@ -458,7 +462,7 @@ captures/records (T0) ──► dream run + history + checkpoint
                              ├─► dreams/requests/<project>.json (coalesced manual dream request)
                              ├─► dreams/session-end/<project>.json (session-end trigger state)
                              ├─► dream-durable/<project>/ (pi-durable conversation + checkpoint; sole dream runtime)
-                             └─► captures/archive/<id>.json (consumed)
+                             └─► captures/archive/<id>.json (retention cleanup)
                                       │
 provisional candidate/bundle + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
                                       ├─► reviews/<key>/pending|history/<id>.json (ReviewItem v2 decision audit)
