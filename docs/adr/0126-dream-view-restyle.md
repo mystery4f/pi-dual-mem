@@ -1,4 +1,4 @@
-# ADR-0125 — Compact dream-view tool calls
+# ADR-0126 — Compact dream-view tool calls
 
 ## Background
 
