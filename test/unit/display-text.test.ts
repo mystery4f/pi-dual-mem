@@ -6,12 +6,29 @@
  */
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import { clipWidth, oneLine, sanitizeDisplayText, truncate } from "../../src/display-text.js";
+import {
+  clipWidth,
+  oneLine,
+  sanitizeDisplayText,
+  sanitizeTerminalText,
+  truncate,
+} from "../../src/display-text.js";
 
 describe("sanitizeDisplayText", () => {
   it("strips terminal sequences and control characters while keeping newlines", () => {
     expect(sanitizeDisplayText("red\x1b[31m!\x1b[0m\nblue\u0007")).toBe("red!\nblue ");
     expect(sanitizeDisplayText("one\r\ntwo\rthree")).toBe("one\ntwo\nthree");
+  });
+});
+
+describe("sanitizeTerminalText", () => {
+  it("strips DEC private-mode sequences, bidi controls and unterminated introducers", () => {
+    expect(
+      sanitizeTerminalText(
+        "\u001b[?1049hhide\u001b[?1049l\u001b]0;title\u0007\u202ereversed\u001b]open",
+      ),
+    ).toBe("hidereversed]open");
+    expect(sanitizeTerminalText("a\u0007b\tc")).toBe("ab\tc");
   });
 });
 
