@@ -442,7 +442,6 @@ export class CaptureStore {
   }
 
   /**
-  /**
    * Earliest unread scan window of active records after an optional read position.
    * Without a position the window starts at the oldest active records; with one it
    * starts at the records that follow that position, still capped at `window`, so a
