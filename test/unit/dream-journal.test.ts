@@ -108,7 +108,7 @@ async function setup() {
   } as unknown as ExtensionContext;
   const domainStores = {
     resolveAll: async () => [],
-    resolve: async () => ({ ok: false, message: "not used" }),
+    resolve: async () => ({ ok: true, value: { store: {} } }),
   } as unknown as DomainStores;
   const config = resolveConfig({ dataDir });
   const run = (overrides: Partial<Parameters<typeof runDream>[0]> = {}) =>
@@ -508,7 +508,7 @@ describe("runDream journal updates", () => {
       onNotice: (message, type) => notices.push({ message, type }),
     });
     expect(completed.ok).toBe(true);
-    expect(completed.reportPath).toBeDefined();
+    expect(completed.reportPath).toBeUndefined();
     expect(completed.warnings.join("\n")).toContain("Dream journal could not be saved");
     expect(notices).toContainEqual(
       expect.objectContaining({
@@ -517,10 +517,10 @@ describe("runDream journal updates", () => {
       }),
     );
     expect((await env.checkpointStore.load(PROJECT_KEY)).rounds).toBe(1);
-    const reportFiles = (await readdir(join(env.dataDir, "dreams"))).filter((name) =>
-      name.endsWith(".md"),
+    const reportFiles = (await readdir(join(env.dataDir, "dreams")).catch(() => [])).filter(
+      (name) => name.endsWith(".md"),
     );
-    expect(reportFiles).toHaveLength(1);
+    expect(reportFiles).toEqual([]);
 
     await addActive(env.captureStore, "rec-2");
     const failed = await env.run({
@@ -685,9 +685,9 @@ describe("runDream journal updates", () => {
       version: 1,
       projectKey: PROJECT_KEY,
       model: "test/model",
-      reportPath: withComplaints.reportPath,
       complaints: ["tool results were truncated", "turn budget too tight"],
     });
+    expect(records[0]).not.toHaveProperty("reportPath");
 
     await addActive(env.captureStore, "rec-2");
     const withoutComplaints = await env.run({
@@ -700,6 +700,38 @@ describe("runDream journal updates", () => {
     });
     expect(withoutComplaints.ok).toBe(true);
     expect(await feedbackStore.recent()).toHaveLength(1);
+
+    await addActive(env.captureStore, "rec-3");
+    const withReport = await env.run({
+      feedbackStore,
+      executor: {
+        async run() {
+          return {
+            report: "done with report",
+            proposals: [
+              {
+                action: "upsert" as const,
+                scope: "global" as const,
+                category: "convention" as const,
+                name: "feedback-report-note",
+                description: "candidate with a report",
+                content: "Keep this feedback candidate pending.",
+                reason: "test",
+              },
+            ],
+            workModeComplaints: ["with report"],
+          };
+        },
+      },
+    });
+    expect(withReport.ok).toBe(true);
+    expect(withReport.reportPath).toBeDefined();
+    const withReportRecords = await feedbackStore.recent();
+    expect(withReportRecords).toHaveLength(2);
+    expect(withReportRecords[0]).toMatchObject({
+      reportPath: withReport.reportPath,
+      complaints: ["with report"],
+    });
   });
 
   it("keeps a work-mode feedback write failure advisory on completed runs", async () => {
@@ -723,7 +755,7 @@ describe("runDream journal updates", () => {
       onNotice: (message, type) => notices.push({ message, type }),
     });
     expect(result.ok).toBe(true);
-    expect(result.reportPath).toBeDefined();
+    expect(result.reportPath).toBeUndefined();
     expect(result.warnings.join("\n")).toContain(
       "Work-mode feedback could not be saved: feedback disk full",
     );

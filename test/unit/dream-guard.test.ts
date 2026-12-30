@@ -1,7 +1,7 @@
 /**
  * Dream model-call guard integration through runDream: an empty or already
  * attempted window makes zero model calls, a failed retry does not consume the
- * same window twice, and the daily cap skips with a report reason.
+ * same window twice, and the daily cap skips with a run-record reason.
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -59,7 +59,7 @@ async function setup(options: { dailyCallLimit?: number } = {}) {
   } as unknown as ExtensionContext;
   const domainStores = {
     resolveAll: async () => [],
-    resolve: async () => ({ ok: false, message: "not used" }),
+    resolve: async () => ({ ok: true, value: { store: {} } }),
   } as unknown as DomainStores;
   const config = resolveConfig({
     dataDir,
@@ -112,13 +112,34 @@ describe("dream model-call guard", () => {
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({ outcome: "skipped", modelCalls: 0 });
     expect(records[0]?.reason).toContain("empty");
-    const reports = (await readdir(join(env.dataDir, "dreams"))).filter((name) =>
+    expect(records[0]).not.toHaveProperty("reportPath");
+    expect(result.reportPath).toBeUndefined();
+    const reports = (await readdir(join(env.dataDir, "dreams")).catch(() => [])).filter((name) =>
       name.endsWith(".md"),
     );
-    expect(reports).toHaveLength(1);
-    const report = await readFile(join(env.dataDir, "dreams", reports[0] ?? ""), "utf8");
-    expect(report).toContain("- Outcome: skipped");
-    expect(report).toContain("empty");
+    expect(reports).toEqual([]);
+  });
+
+  it("writes run stats without a report file when a completed run produces no candidates", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-empty");
+    const result = await env.run({ executor: countingExecutor().executor });
+    expect(result.ok).toBe(true);
+    expect(result.reportPath).toBeUndefined();
+    expect(result.queued).toBe(0);
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      outcome: "completed",
+      candidatesProduced: 0,
+      scanned: 1,
+      consumed: 1,
+    });
+    expect(records[0]).not.toHaveProperty("reportPath");
+    const reports = (await readdir(join(env.dataDir, "dreams")).catch(() => [])).filter((name) =>
+      name.endsWith(".md"),
+    );
+    expect(reports).toEqual([]);
   });
 
   it("consumes the same window only once and skips a repeat run with no new input", async () => {
@@ -174,7 +195,7 @@ describe("dream model-call guard", () => {
     expect(history.records.filter((record) => record.id === "rec-2")).toHaveLength(1);
   });
 
-  it("skips over the daily call limit with the reason in the report and run record", async () => {
+  it("skips over the daily call limit with the reason in the run record", async () => {
     const env = await setup({ dailyCallLimit: 1 });
     await addActive(env.captureStore, "rec-1");
     const first = countingExecutor();
@@ -188,14 +209,16 @@ describe("dream model-call guard", () => {
     expect(second.calls()).toBe(0);
     expect(secondResult.ok).toBe(true);
     expect(secondResult.skipReason).toContain("daily-call-limit");
-    expect(secondResult.reportPath).toBeDefined();
-    const report = await readFile(secondResult.reportPath ?? "", "utf8");
-    expect(report).toContain("daily model call limit reached for this project (1/1)");
+    expect(secondResult.skipReason).toContain(
+      "daily model call limit reached for this project (1/1)",
+    );
+    expect(secondResult.reportPath).toBeUndefined();
     const records = await readDreamRunRecords(env.dataDir);
     expect(records.filter((record) => record.outcome === "skipped")).toHaveLength(1);
     expect(records.find((record) => record.outcome === "skipped")?.reason).toContain(
       "daily-call-limit",
     );
+    expect(records.find((record) => record.outcome === "skipped")).not.toHaveProperty("reportPath");
   });
 
   it("calls the model for an explicit round request even with no records", async () => {
@@ -214,7 +237,20 @@ describe("dream model-call guard", () => {
         seenModes.push(input.mode ?? "missing");
         expect(input.mode).toBe(expectedMode);
         expect(buildDreamPrompt(input)).toContain(`Mode: ${expectedMode}`);
-        return { report: "done", proposals: [] };
+        return {
+          report: "done",
+          proposals: [
+            {
+              action: "upsert" as const,
+              scope: "global" as const,
+              category: "convention" as const,
+              name: `mode-${expectedMode}-note`,
+              description: `Note recorded in ${expectedMode} mode`,
+              content: `Keep the ${expectedMode} mode note.`,
+              reason: "test",
+            },
+          ],
+        };
       },
     });
     const full = await env.run({ executor: promptFor("full") });

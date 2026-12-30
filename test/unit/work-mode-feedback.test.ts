@@ -102,6 +102,21 @@ describe("WorkModeFeedbackStore", () => {
     expect(await store.recent()).toEqual([]);
   });
 
+  it("accepts report-less records from runs that produced no candidates", async () => {
+    const { store } = await tempStore();
+    const reportless: WorkModeFeedbackRecord = {
+      version: 1,
+      at: "2026-12-22T10:00:00.000Z",
+      projectKey: "github.com/owner/repo",
+      model: "test/model",
+      complaints: ["kept"],
+    };
+    await store.append(reportless);
+    const line = JSON.parse((await readFile(store.path, "utf8")).trim()) as Record<string, unknown>;
+    expect(line).not.toHaveProperty("reportPath");
+    expect(await store.recent()).toEqual([reportless]);
+  });
+
   it("does not treat the lock path as a record", async () => {
     const { store } = await tempStore();
     await store.append(record());

@@ -57,6 +57,7 @@ export interface DreamRunRecord {
   readonly candidatesProduced?: number;
   readonly scanned?: number;
   readonly consumed?: number;
+  /** Report file path; omitted when the run produced no candidates. */
   readonly reportPath?: string;
   readonly mode?: DreamRunMode;
 }

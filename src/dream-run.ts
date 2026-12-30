@@ -39,7 +39,6 @@ import {
 import {
   buildDreamReportFile,
   buildDreamRunReport,
-  buildSkippedDreamReportFile,
   createDreamRunRecorder,
   type DreamRunReport,
   publishDreamReport,
@@ -908,7 +907,7 @@ async function skipGuardRun(
   input: GuardSkipInput,
 ): Promise<DreamRunReport> {
   const { recorder, checkpoint } = requireRecorder(session);
-  const { options, config, signal, notify } = session;
+  const { options, notify } = session;
   const timestamp = (options.now?.() ?? new Date()).toISOString();
   const scanned = input.snapshot.records.length;
   const warnings: string[] = [];
@@ -919,26 +918,6 @@ async function skipGuardRun(
     outsideWindow: input.snapshot.outsideWindow,
   });
   const reasonText = `${input.reason}: ${input.detail}`;
-  let reportPath: string | undefined;
-  try {
-    reportPath = await publishDreamReport({
-      dataDir: config.dataDir,
-      timestamp,
-      reportText: buildSkippedDreamReportFile({
-        timestamp,
-        modelLabel: options.modelLabel,
-        mode: session.mode,
-        projectKey: options.projectKey,
-        reason: reasonText,
-      }),
-      ...(signal === undefined ? {} : { signal }),
-    });
-  } catch (error) {
-    if (isAbortError(error)) throw error;
-    const warning = `Dream skipped report could not be written: ${errorMessage(error)}`;
-    warnings.push(warning);
-    notify(`[pi-dual-mem] ${warning}`, "warning");
-  }
   const journalWarning = await recorder.writeJournal({
     at: timestamp,
     outcome: "skipped",
@@ -960,18 +939,13 @@ async function skipGuardRun(
       reason: reasonText,
       scanned,
       consumed: 0,
-      ...(reportPath === undefined ? {} : { reportPath }),
     },
     warnings,
   );
-  notify(
-    `[pi-dual-mem] Dream report: ${reportPath ?? "(skipped)"} — skipped: ${reasonText}.`,
-    "info",
-  );
+  notify(`[pi-dual-mem] Dream skipped — ${reasonText}.`, "info");
   return buildDreamRunReport({
     mode: session.mode,
     ok: true,
-    ...(reportPath === undefined ? {} : { reportPath }),
     queued: 0,
     quarantined: 0,
     skipped: 0,
@@ -1490,51 +1464,57 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const backlogWarning = formatPendingBacklogWarningForCount(pendingSummary.total, maxPending);
   if (backlogWarning !== undefined) warnings.push(backlogWarning);
   const workModeComplaints = result.workModeComplaints ?? [];
-  const reportText = buildDreamReportFile({
-    timestamp,
-    modelLabel: options.modelLabel,
-    mode: session.mode,
-    projectKey: options.projectKey,
-    t0Summary,
-    candidateSummary,
-    pendingSummary,
-    maxPending,
-    ...(backlogWarning === undefined ? {} : { backlogWarning }),
-    libraries,
-    findings,
-    report: result.report,
-    workModeComplaints,
-    notes,
-  });
-  await assertWritable();
-  let reportPath: string;
-  try {
-    reportPath = await publishDreamReport({
-      dataDir: config.dataDir,
+  const pendingBundles = (result.proposalBundles ?? []).filter(
+    (bundle) => bundle.status === "pending",
+  ).length;
+  const candidatesProduced = queued + pendingBundles;
+  let reportPath: string | undefined;
+  if (candidatesProduced > 0) {
+    const reportText = buildDreamReportFile({
       timestamp,
-      reportText,
-      ...(signal === undefined ? {} : { signal }),
+      modelLabel: options.modelLabel,
+      mode: session.mode,
+      projectKey: options.projectKey,
+      t0Summary,
+      candidateSummary,
+      pendingSummary,
+      maxPending,
+      ...(backlogWarning === undefined ? {} : { backlogWarning }),
+      libraries,
+      findings,
+      report: result.report,
+      workModeComplaints,
+      notes,
     });
-  } catch (error) {
-    if (isAbortError(error)) throw error;
-    const warning = `Dream report could not be written; ${queued} proposal candidate(s) were already queued: ${errorMessage(error)}`;
-    return failRun(
-      session,
-      "report",
-      warning,
-      {
-        total: snapshot.total,
-        scanned: snapshot.records.length,
-        outsideWindow: snapshot.outsideWindow,
-        queued,
-        duplicates,
-        refusedCollision,
-        quarantined,
-        skipped,
-      },
-      warnings,
-      result.cost ?? zeroDreamRunCost(),
-    );
+    await assertWritable();
+    try {
+      reportPath = await publishDreamReport({
+        dataDir: config.dataDir,
+        timestamp,
+        reportText,
+        ...(signal === undefined ? {} : { signal }),
+      });
+    } catch (error) {
+      if (isAbortError(error)) throw error;
+      const warning = `Dream report could not be written; ${queued} proposal candidate(s) were already queued: ${errorMessage(error)}`;
+      return failRun(
+        session,
+        "report",
+        warning,
+        {
+          total: snapshot.total,
+          scanned: snapshot.records.length,
+          outsideWindow: snapshot.outsideWindow,
+          queued,
+          duplicates,
+          refusedCollision,
+          quarantined,
+          skipped,
+        },
+        warnings,
+        result.cost ?? zeroDreamRunCost(),
+      );
+    }
   }
   const nextCheckpoint: DreamCheckpoint = {
     ...checkpoint,
@@ -1563,11 +1543,8 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   session.checkpoint = checkpoint;
   await assertWritable();
   await checkpointStore.save(options.projectKey, checkpoint, session.mode);
-  const pendingBundles = (result.proposalBundles ?? []).filter(
-    (bundle) => bundle.status === "pending",
-  ).length;
   const message = formatDreamNotice({
-    reportPath,
+    ...(reportPath === undefined ? {} : { reportPath }),
     scanned: snapshot.records.length,
     consumed,
     remaining,
@@ -1605,10 +1582,10 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
       modelCalls: 1,
       cost: result.cost ?? zeroDreamRunCost(),
       model: options.modelLabel,
-      candidatesProduced: queued + pendingBundles,
+      candidatesProduced,
       scanned: snapshot.records.length,
       consumed,
-      reportPath,
+      ...(reportPath === undefined ? {} : { reportPath }),
     },
     warnings,
   );
@@ -1620,7 +1597,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
         at: timestamp,
         projectKey: options.projectKey,
         model: options.modelLabel,
-        reportPath,
+        ...(reportPath === undefined ? {} : { reportPath }),
         complaints: workModeComplaints,
       });
     } catch (error) {
@@ -1631,7 +1608,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   }
   reportProgress({
     outcome: "completed",
-    reportPath,
+    ...(reportPath === undefined ? {} : { reportPath }),
     total: snapshot.total,
     scanned: snapshot.records.length,
     outsideWindow: snapshot.outsideWindow,
@@ -1647,7 +1624,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   return buildDreamRunReport({
     mode: session.mode,
     ok: true,
-    reportPath,
+    ...(reportPath === undefined ? {} : { reportPath }),
     queued,
     quarantined,
     skipped,

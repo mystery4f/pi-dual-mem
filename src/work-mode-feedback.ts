@@ -19,7 +19,7 @@ export interface WorkModeFeedbackRecord {
   readonly at: string;
   readonly projectKey: string;
   readonly model: string;
-  readonly reportPath: string;
+  readonly reportPath?: string;
   readonly complaints: readonly string[];
 }
 
@@ -59,7 +59,7 @@ function validateRecord(raw: unknown): WorkModeFeedbackRecord {
   }
   if (!nonEmptyString(record.projectKey)) throw new Error("projectKey must be a non-empty string.");
   if (!nonEmptyString(record.model)) throw new Error("model must be a non-empty string.");
-  if (!nonEmptyString(record.reportPath)) {
+  if (record.reportPath !== undefined && !nonEmptyString(record.reportPath)) {
     throw new Error("reportPath must be a non-empty string.");
   }
   const complaints = validateComplaints(record.complaints);
@@ -68,7 +68,7 @@ function validateRecord(raw: unknown): WorkModeFeedbackRecord {
     at: record.at,
     projectKey: record.projectKey,
     model: record.model,
-    reportPath: record.reportPath,
+    ...(record.reportPath === undefined ? {} : { reportPath: record.reportPath }),
     complaints,
   };
 }

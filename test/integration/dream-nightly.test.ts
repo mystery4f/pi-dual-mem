@@ -90,6 +90,6 @@ describe("nightly dream integration", () => {
     expect(prompts).toBe(1);
     expect(state).toMatchObject({ failureCount: 0, nextRunKind: "nightly" });
     expect(state?.lastSuccessAt).toBe(now.toISOString());
-    expect(state?.lastReportPath).toContain("dreams");
+    expect(state?.lastReportPath).toBeUndefined();
   });
 });

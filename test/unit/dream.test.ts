@@ -967,6 +967,13 @@ describe("dream report notice", () => {
     expect(notice).not.toContain("refusedCollision");
   });
 
+  it("uses a plain run heading when no report file was written", () => {
+    const notice = formatDreamNotice({ ...base, reportPath: undefined });
+    expect(notice).toBe(
+      "[pi-dual-mem] Dream run — 3 captures scanned, 3 consumed, no new candidates.",
+    );
+  });
+
   it("appends the first prose line of the model report and skips its heading", () => {
     const report = "# 梦境周期报告 — demo\n\n结果：**无新提案**，`done`。\n\n更多内容";
     const notice = formatDreamNotice({
