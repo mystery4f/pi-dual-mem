@@ -28,6 +28,10 @@ import {
 } from "../memory-admission.js";
 import type { PendingWrites } from "../pending.js";
 import { policyScopeFor, writePolicyFor } from "../policy.js";
+import {
+  findProfileDocumentIssues,
+  formatProfileDocumentIssues,
+} from "../profile-document-checks.js";
 import type { ProvenanceStore } from "../provenance.js";
 import { firstLine, MemoryCard } from "../ui/memory-card.js";
 
@@ -255,6 +259,20 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             location,
             params.category,
             `Memory refused [E_PROFILE_DOCUMENT_NAME]: The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}". Upsert scope=profile using the exact name "${PROFILE_DOCUMENT_NAME}" to update that document; any other name for scope profile is refused.`,
+            undefined,
+            params.name,
+            params.content,
+          );
+        }
+        const styleIssues = findProfileDocumentIssues({
+          body: params.content,
+          ...(params.description === undefined ? {} : { description: params.description }),
+        });
+        if (styleIssues.length > 0) {
+          return failureResult(
+            location,
+            params.category,
+            `Memory refused [E_PROFILE_DOCUMENT_STYLE]: The profile persona document repeats facts or copies rule text (${formatProfileDocumentIssues(styleIssues)}). State each fact once, let each summary line only open its section, never copy rule files, and fix these issues before saving.`,
             undefined,
             params.name,
             params.content,

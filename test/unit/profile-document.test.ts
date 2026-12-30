@@ -45,20 +45,28 @@ const PERSONA_SECTIONS = [
   "给 Agent 的协作指南",
 ];
 
+const PERSONA_OPENERS = ["Kilo", "Lima", "Mike", "November", "Oscar"];
+const PERSONA_FACTS: ReadonlyArray<readonly [string, string]> = [
+  ["Alpha", "Bravo"],
+  ["Charlie", "Delta"],
+  ["Echo", "Foxtrot"],
+  ["Golf", "Hotel"],
+  ["India", "Juliet"],
+];
+
 function personaBody(): string {
   return [
     "# 用户画像",
     "",
     ...PERSONA_SECTIONS.flatMap((heading, index) => [
       `## ${heading}`,
-      `summary: Section summary ${index + 1}.`,
+      `summary: ${PERSONA_OPENERS[index] ?? "Opening"} opening.`,
       "",
       "**明确表达过的偏好**",
-      "- Evidence item.",
+      `- ${PERSONA_FACTS[index]?.[0] ?? "Alpha"} preference.`,
       "",
       "**从行为中推断出的习惯**",
-      "- Inferred item.",
-      "",
+      `- ${PERSONA_FACTS[index]?.[1] ?? "Bravo"} habit.`,
     ]),
   ].join("\n");
 }
@@ -205,12 +213,34 @@ describe("profile persona document", () => {
     expect(files).toHaveLength(1);
     const saved = await readFile(join(dataDir, "profile", "entries", files[0] as string), "utf8");
     expect(saved).toContain("## 核心定位与关注领域");
-    expect(saved).toContain("summary: Section summary 1.");
+    expect(saved).toContain("summary: Kilo opening.");
     const changes = (await readFile(hostScopedPath(dataDir, "changes", ".jsonl"), "utf8"))
       .trim()
       .split("\n")
       .map((line) => JSON.parse(line) as { scope?: string; operation?: string });
     expect(changes.at(-1)).toMatchObject({ scope: "profile", operation: "upsert" });
+  });
+
+  it("refuses a direct profile upsert with repeated persona facts", async () => {
+    const { fake, dataDir } = await setupExtension({ writePolicy: { profile: "auto" } });
+    const content = [
+      "# Persona",
+      "",
+      "## Core",
+      "summary: Prefers concise replies.",
+      "",
+      "- Prefers concise replies.",
+    ].join("\n");
+    const result = await callUpsert(fake, {
+      scope: "profile",
+      category: "preference",
+      name: PROFILE_DOCUMENT_NAME,
+      description: "User persona summary",
+      content,
+    });
+    expect(result?.isError).toBe(true);
+    expect(resultText(result)).toContain("E_PROFILE_DOCUMENT_STYLE");
+    expect(await profileEntryFiles(dataDir)).toHaveLength(0);
   });
 
   it("writes a document upsert directly under writePolicy.profile auto", async () => {

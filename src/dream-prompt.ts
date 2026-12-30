@@ -18,8 +18,16 @@ import { clusterDuplicates, DREAM_DUPLICATE_THRESHOLD } from "./dream-duplicates
 import { truncateJournalText } from "./dream-journal.js";
 import type { DreamRunMode } from "./dream-mode.js";
 import { normalizeEntryNameKey } from "./entry-name.js";
-import { PROFILE_ADMISSION_RULE, PROFILE_LIBRARY_DESCRIPTION } from "./library-descriptions.js";
+import {
+  isProfileDocumentName,
+  PROFILE_ADMISSION_RULE,
+  PROFILE_LIBRARY_DESCRIPTION,
+} from "./library-descriptions.js";
 import type { MemoryCategory } from "./memory.js";
+import {
+  findProfileDocumentIssues,
+  formatProfileDocumentIssues,
+} from "./profile-document-checks.js";
 import type { ProvenanceLevel } from "./provenance.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 import { REJECTION_CODE_DESCRIPTIONS, type RejectionFeedback } from "./review-store.js";
@@ -97,6 +105,7 @@ export interface DreamDeterministicFindings {
   readonly neverUsed: readonly string[];
   readonly stale: readonly string[];
   readonly overBudget: readonly string[];
+  readonly profileDocument?: readonly string[];
 }
 
 export interface DreamPromptInput {
@@ -156,6 +165,21 @@ function computeNearDuplicates(libraries: readonly DreamLibrarySnapshot[]): stri
   }
   return nearDuplicates;
 }
+function computeProfileDocumentFindings(libraries: readonly DreamLibrarySnapshot[]): string[] {
+  const issues: string[] = [];
+  for (const library of libraries) {
+    if (library.location !== "profile") continue;
+    for (const entry of library.entries) {
+      if (!isProfileDocumentName(entry.name)) continue;
+      const found = findProfileDocumentIssues({
+        body: entry.body,
+        description: entry.description,
+      });
+      if (found.length > 0) issues.push(`${entry.name}: ${formatProfileDocumentIssues(found, 8)}`);
+    }
+  }
+  return issues;
+}
 
 export function computeDeterministicFindings(
   libraries: readonly DreamLibrarySnapshot[],
@@ -163,8 +187,16 @@ export function computeDeterministicFindings(
   mode: DreamRunMode = "full",
 ): DreamDeterministicFindings {
   const nearDuplicates = computeNearDuplicates(libraries);
+  const profileDocument = computeProfileDocumentFindings(libraries);
   if (mode === "light") {
-    return { duplicates: [], nearDuplicates, neverUsed: [], stale: [], overBudget: [] };
+    return {
+      duplicates: [],
+      nearDuplicates,
+      neverUsed: [],
+      stale: [],
+      overBudget: [],
+      profileDocument,
+    };
   }
 
   const duplicates: string[] = [];
@@ -207,7 +239,7 @@ export function computeDeterministicFindings(
       );
     }
   }
-  return { duplicates, nearDuplicates, neverUsed, stale, overBudget };
+  return { duplicates, nearDuplicates, neverUsed, stale, overBudget, profileDocument };
 }
 
 function appendFindingLines(lines: string[], prefix: string, entries: readonly string[]): void {
@@ -226,6 +258,7 @@ export function renderDreamFindings(
   const lines: string[] = [];
   if (mode === "light") {
     appendFindingLines(lines, "similar", findings.nearDuplicates);
+    appendFindingLines(lines, "profile document", findings.profileDocument ?? []);
     return lines;
   }
   appendFindingLines(lines, "duplicate", findings.duplicates);
@@ -233,6 +266,7 @@ export function renderDreamFindings(
   appendFindingLines(lines, "never used", findings.neverUsed);
   appendFindingLines(lines, "stale", findings.stale);
   appendFindingLines(lines, "index near or over budget", findings.overBudget);
+  appendFindingLines(lines, "profile document", findings.profileDocument ?? []);
   return lines;
 }
 

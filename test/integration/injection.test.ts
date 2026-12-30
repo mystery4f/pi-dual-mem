@@ -154,7 +154,7 @@ describe("global memory injection", () => {
         scope: "profile",
         category: "preference",
         name: PROFILE_DOCUMENT_NAME,
-        description: "prefers short answers",
+        description: "profile overview",
         content: "# Persona\n\n## Core\nsummary: Prefers short answers.\n\nBody.",
       },
       undefined,

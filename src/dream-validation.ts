@@ -23,7 +23,12 @@ import {
 import { ENTRY_NAME_LIMIT, PROFILE_DOCUMENT_CHAR_LIMIT } from "./entry-file.js";
 import { profileTargetIssue, resolveEntryLimits } from "./entry-rules.js";
 import { errorMessage } from "./errors.js";
+import { isProfileDocumentName } from "./library-descriptions.js";
 import { isMemoryCategory, MEMORY_CATEGORIES, type MemoryCategory } from "./memory.js";
+import {
+  findProfileDocumentIssues,
+  formatProfileDocumentIssues,
+} from "./profile-document-checks.js";
 import type { ProvisionalCandidate } from "./provisional-store.js";
 import type { QuarantineRecord } from "./quarantine.js";
 import type { RejectionFeedback } from "./review-store.js";
@@ -319,6 +324,15 @@ export function validateDreamOutput(
       scope === "profile" ? Math.min(bodyLimit, PROFILE_DOCUMENT_CHAR_LIMIT) : bodyLimit;
     if (content.length > scopeBodyLimit) {
       return { ok: false, error: `${label} content must be <=${scopeBodyLimit} characters` };
+    }
+    if (scope === "profile" && isProfileDocumentName(name)) {
+      const styleIssues = findProfileDocumentIssues({ body: content, description });
+      if (styleIssues.length > 0) {
+        return {
+          ok: false,
+          error: `${label} profile document style refused: ${formatProfileDocumentIssues(styleIssues)}`,
+        };
+      }
     }
     proposals.push({
       action: "upsert",

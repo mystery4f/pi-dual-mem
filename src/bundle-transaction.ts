@@ -53,6 +53,7 @@ import {
 } from "./entry-store.js";
 import { errorCode, errorText } from "./errors.js";
 import { atomicWrite } from "./file-lock.js";
+import { isProfileDocumentName } from "./library-descriptions.js";
 import { isMemoryCategory } from "./memory.js";
 import {
   describeMemoryAdmissionViolation,
@@ -60,6 +61,10 @@ import {
   MEMORY_ADMISSION_PROPOSAL_GUIDANCE,
 } from "./memory-admission.js";
 import { writePolicyFor } from "./policy.js";
+import {
+  findProfileDocumentIssues,
+  formatProfileDocumentIssues,
+} from "./profile-document-checks.js";
 import type { ProvenanceStore } from "./provenance.js";
 import { QuarantineStore, scanTextForQuarantine } from "./quarantine.js";
 import {
@@ -536,6 +541,18 @@ async function simulateBundle(
         );
         if (profileError !== undefined) {
           return failure("E_INVALID", `Operation ${label}: ${profileError}. Nothing was applied.`);
+        }
+      }
+      if (location === "profile" && isProfileDocumentName(operation.name)) {
+        const styleIssues = findProfileDocumentIssues({
+          body: operation.content,
+          ...(operation.description === undefined ? {} : { description: operation.description }),
+        });
+        if (styleIssues.length > 0) {
+          return failure(
+            "E_INVALID",
+            `Operation ${label}: profile document style refused: ${formatProfileDocumentIssues(styleIssues)}. Nothing was applied.`,
+          );
         }
       }
       const sourceLocations = moveSourceLocations.get(normalizeEntryNameKey(operation.name));

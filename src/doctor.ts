@@ -23,9 +23,14 @@ import { loadDreamViewProject } from "./dream-view.js";
 import { errorText } from "./errors.js";
 import { hostScopedPath, listHostScopedFiles } from "./host-file.js";
 import { formatInjectionLine, type InjectionReport } from "./injection.js";
+import { isProfileDocumentName } from "./library-descriptions.js";
 import { localIndexStatus } from "./local-index.js";
 import type { PendingWrites } from "./pending.js";
 import { readPendingSummary } from "./pending-review.js";
+import {
+  findProfileDocumentIssues,
+  formatProfileDocumentIssues,
+} from "./profile-document-checks.js";
 import { encodeProjectKey } from "./project-key.js";
 import type { ProvenanceStore } from "./provenance.js";
 import { listLegacyProvisionalDetailed } from "./provisional-store.js";
@@ -159,10 +164,23 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
   let totalEntries = 0;
   const failures: Array<{ label: string; message: string; path: string }> = [];
   const conflictLibraries: Array<{ label: string; count: number; path: string }> = [];
+  const profileStyleIssues: string[] = [];
   for (const library of libraries) {
     try {
       const state = await library.store.read();
       totalEntries += state.entries.length;
+      if (library.label === "profile") {
+        for (const entry of state.entries) {
+          if (!isProfileDocumentName(entry.name)) continue;
+          const issues = findProfileDocumentIssues({
+            body: entry.body,
+            description: entry.description,
+          });
+          if (issues.length > 0) {
+            profileStyleIssues.push(`${entry.name}: ${formatProfileDocumentIssues(issues)}`);
+          }
+        }
+      }
       if (state.invalid.length > 0) {
         failures.push({
           label: library.label,
@@ -228,7 +246,24 @@ async function checkEntries(options: DoctorOptions, add: AddFinding): Promise<vo
       { path: legacyPaths[0], next: "/dual-mem status" },
     );
   }
-  if (failures.length === 0 && legacyPaths.length === 0 && conflictLibraries.length === 0) {
+  if (profileStyleIssues.length > 0) {
+    const profileLibrary = libraries.find((library) => library.label === "profile");
+    add(
+      "entries",
+      "WARN",
+      `profile document style: ${oneLine(profileStyleIssues.join("; "), 500)}`,
+      {
+        ...(profileLibrary === undefined ? {} : { path: profileLibrary.dir }),
+        next: "/dual-mem dream-nightly",
+      },
+    );
+  }
+  if (
+    failures.length === 0 &&
+    legacyPaths.length === 0 &&
+    conflictLibraries.length === 0 &&
+    profileStyleIssues.length === 0
+  ) {
     add(
       "entries",
       "OK",
