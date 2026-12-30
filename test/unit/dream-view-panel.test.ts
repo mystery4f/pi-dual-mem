@@ -239,6 +239,69 @@ describe("DreamViewPanel", () => {
     expect(panel.render(80).join("\n")).toBe(top);
   });
 
+  it("jumps between prompts with n and p and stops at the ends", async () => {
+    const promptEntries: DreamViewProjectData = {
+      ...sampleData,
+      entries: [userEntry(1), userEntry(2), userEntry(3)],
+    };
+    const { panel, requestRender } = makePanel({
+      visibleRows: 1,
+      loadProject: async () => ({ ok: true, data: promptEntries }),
+    });
+    panel.handleInput("\r");
+    await flush();
+    panel.render(80);
+    expect(panel.transcriptPosition).toMatchObject({ unit: 0, message: 0, messageCount: 3 });
+
+    requestRender.mockClear();
+    panel.handleInput("p");
+    expect(panel.transcriptPosition?.unit).toBe(0);
+    expect(requestRender).not.toHaveBeenCalled();
+
+    panel.handleInput("n");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 1, message: 1 });
+    expect(requestRender).toHaveBeenCalledTimes(1);
+    panel.render(80);
+    panel.handleInput("n");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 2, message: 2 });
+    panel.render(80);
+    panel.handleInput("n");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 3, message: 3 });
+    const atLast = panel.render(80).join("\n");
+
+    requestRender.mockClear();
+    panel.handleInput("n");
+    expect(panel.render(80).join("\n")).toBe(atLast);
+    expect(panel.transcriptPosition).toMatchObject({ unit: 3, message: 3 });
+    expect(requestRender).not.toHaveBeenCalled();
+
+    panel.handleInput("p");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 2, message: 2 });
+    panel.render(80);
+    panel.handleInput("p");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 1, message: 1 });
+    panel.render(80);
+    requestRender.mockClear();
+    panel.handleInput("p");
+    expect(panel.transcriptPosition).toMatchObject({ unit: 1, message: 1 });
+    expect(requestRender).not.toHaveBeenCalled();
+  });
+
+  it("shows the prompt jump keys in the footer and the narrow fallback", async () => {
+    const { panel } = makePanel();
+    panel.handleInput("\r");
+    await flush();
+    const wide = panel.render(140).join("\n");
+    expect(wide).toContain("n/p prompt");
+    expect(wide).toContain("←/b projects");
+    const oneRow = panel.render(80).join("\n");
+    expect(oneRow).toContain("n/p prompt");
+    const narrow = panel.render(50).join("\n");
+    expect(narrow).toContain("n/p prompt");
+    expect(narrow).toContain("↑↓ scroll");
+    expect(narrow).not.toMatch(/\(\d+\/\d+ · \d+%\)/);
+  });
+
   it("keeps the cursor while live updates append entries and can reach the new end", async () => {
     const first: DreamViewProjectData = {
       ...sampleData,
