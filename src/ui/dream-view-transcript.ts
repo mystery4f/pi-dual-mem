@@ -385,6 +385,12 @@ function contentLineCount(text: string): number {
   return lines.length;
 }
 
+/** Drop trailing blank rows so a block never ends with empty background padding. */
+function trimTrailingBlankRows(lines: string[]): string[] {
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
 /** A folded run of consecutive call-only assistant units. */
 interface CallRun {
   readonly start: number;
@@ -1169,7 +1175,7 @@ export class TranscriptView {
     const output = this.toolResultText(message);
     const rows: string[] = [this.toolResultHeader(name, message.isError === true)];
     if (output !== "") {
-      const lines = output.split("\n");
+      const lines = trimTrailingBlankRows(output.split("\n"));
       const shown = this.style.expanded ? lines : lines.slice(0, TRANSCRIPT_PREVIEW_LINES);
       for (const line of shown) rows.push(this.options.theme.fg("toolOutput", line));
       const remaining = lines.length - shown.length;
@@ -1241,7 +1247,7 @@ export class TranscriptView {
       rows.push(this.toolResultHeader(result.toolName ?? name, result.isError === true));
       const output = this.toolResultText(result);
       if (output !== "") {
-        const lines = output.split("\n");
+        const lines = trimTrailingBlankRows(output.split("\n"));
         const shown = this.style.expanded ? lines : lines.slice(0, TRANSCRIPT_PREVIEW_LINES);
         for (const line of shown) rows.push(theme.fg("toolOutput", line));
         const remaining = lines.length - shown.length;
