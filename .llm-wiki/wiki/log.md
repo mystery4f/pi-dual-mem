@@ -1,5 +1,8 @@
 # Wiki Update Log
 
+## 2026-12-29
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-29-pi-dual-mem-dream-program-101-109-completed","title":"pi-dual-mem dream program #101-#109 completed"}
 ## 2026-12-25
 
 - **retro**: {"category":"workflow","slug":"aihead-subtask-visible-under-current-session","title":"aihead 子任务要挂在当前会话下才可见"}

@@ -93,6 +93,8 @@
 - [Observation: pi-dual-mem 架构治理第三轮十项全部合并](obs-2026-12-24-pi-dual-mem-%E6%9E%B6%E6%9E%84%E6%B2%BB%E7%90%86%E7%AC%AC%E4%B8%89%E8%BD%AE%E5%8D%81%E9%A1%B9%E5%85%A8%E9%83%A8%E5%90%88%E5%B9%B6.md)
 - [Observation: Syncthing 冲突副本被当成坏审核文件，列目录要过滤](obs-2026-12-24-syncthing-%E5%86%B2%E7%AA%81%E5%89%AF%E6%9C%AC%E8%A2%AB%E5%BD%93%E6%88%90%E5%9D%8F%E5%AE%A1%E6%A0%B8%E6%96%87%E4%BB%B6-%E5%88%97%E7%9B%AE%E5%BD%95%E8%A6%81%E8%BF%87%E6%BB%A4.md)
 - [Observation: pi-dual-mem dream 三批改造已推送 main（bc9ad4c）](obs-2026-12-25-pi-dual-mem-dream-%E4%B8%89%E6%89%B9%E6%94%B9%E9%80%A0%E5%B7%B2%E6%8E%A8%E9%80%81-main-bc9ad4c.md)
+- [Observation: pi-dual-mem 阶段 0-2 技术方案已入 main](obs-2026-12-26-pi-dual-mem-%E9%98%B6%E6%AE%B5-0-2-%E6%8A%80%E6%9C%AF%E6%96%B9%E6%A1%88%E5%B7%B2%E5%85%A5-main.md)
+- [Observation: pi-dual-mem dream program #101-#109 completed](obs-2026-12-29-pi-dual-mem-dream-program-101-109-completed.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [并行 worktree 改同一批文件必冲突，用专用 merge worker 收口](parallel-aihead-worktrees-need-merge-worker.md)
 - [pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏](pending-overlay-full-width-solid-bg.md)
