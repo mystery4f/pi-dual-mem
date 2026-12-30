@@ -359,12 +359,15 @@ describe("session-end dream integration", () => {
 
   it("skips with no-signal and zero model calls when new captures carry no hint", async () => {
     let prompts = 0;
-    const { dataDir, fake, ctx } = await setup(() => ({
-      async complete() {
-        prompts += 1;
-        return JSON.stringify({ report: "unexpected", candidates: [] });
-      },
-    }));
+    const { dataDir, fake, ctx } = await setup(
+      () => ({
+        async complete() {
+          prompts += 1;
+          return JSON.stringify({ report: "unexpected", candidates: [] });
+        },
+      }),
+      { curate: { heuristics: true } },
+    );
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     await fake.emit(
       "before_agent_start",
@@ -403,12 +406,15 @@ describe("session-end dream integration", () => {
 
   it("gates on the captures after the light checkpoint cursor, not the whole window", async () => {
     let prompts = 0;
-    const { dataDir, fake, ctx } = await setup(() => ({
-      async complete() {
-        prompts += 1;
-        return JSON.stringify({ report: "unexpected", candidates: [] });
-      },
-    }));
+    const { dataDir, fake, ctx } = await setup(
+      () => ({
+        async complete() {
+          prompts += 1;
+          return JSON.stringify({ report: "unexpected", candidates: [] });
+        },
+      }),
+      { curate: { heuristics: true } },
+    );
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     await fake.emit(
       "before_agent_start",
@@ -464,6 +470,65 @@ describe("session-end dream integration", () => {
     }
     // Both skips share the frozen clock timestamp, so assert the scanned counts as a set.
     expect(records.map((record) => record.scanned).sort()).toEqual([0, 1]);
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("enqueues a run when curation heuristics are disabled", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "Heuristic gate bypassed.", candidates: [] });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "explain the failing build step" },
+      ctx,
+    );
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    const state = await waitForState(
+      dataDir,
+      (candidate) => candidate?.lastSuccessAt !== undefined,
+    );
+    expect(prompts).toBe(1);
+    expect(state.lastSuccessAt).toBeDefined();
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("enqueues a run when unread captures exceed the capture window", async () => {
+    let prompts = 0;
+    const { root, dataDir, fake, ctx } = await setup(
+      () => ({
+        async complete() {
+          prompts += 1;
+          return JSON.stringify({ report: "Window overflow run.", candidates: [] });
+        },
+      }),
+      { capture: { window: 2 }, curate: { heuristics: true } },
+    );
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    const store = new CaptureStore(dataDir);
+    const project = { projectKey: PROJECT_KEY, root, cwd: root };
+    const append = async (text: string) => {
+      const result = await store.append(project, "session-end-session", { kind: "user", text });
+      if (!result.ok) throw new Error(`append failed: ${result.reason}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    };
+    await append("explain the failing build script");
+    await append("show the failing test output");
+    await append("describe the deployment steps");
+    await append("Remember: always use pnpm for installs");
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    const state = await waitForState(
+      dataDir,
+      (candidate) => candidate?.lastSuccessAt !== undefined,
+    );
+    expect(prompts).toBe(1);
+    expect(state.lastSuccessAt).toBeDefined();
+    const records = await readDreamRunRecords(dataDir);
+    expect(records.some((record) => record.reason === "no-signal")).toBe(false);
     await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 

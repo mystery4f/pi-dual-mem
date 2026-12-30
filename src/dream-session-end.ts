@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CaptureReadPosition, CaptureRecord, CaptureStore } from "./capture-store.js";
-import { DEFAULT_CAPTURE_WINDOW, type DualMemConfig } from "./config.js";
+import { DEFAULT_CAPTURE_WINDOW, DEFAULT_CURATE_HEURISTICS, type DualMemConfig } from "./config.js";
 import { hasCurateHint } from "./curate.js";
 import type {
   DreamProjectActivity,
@@ -181,21 +181,30 @@ export interface SessionEndSignalReaderOptions {
   readonly sessionDomains?: readonly string[];
 }
 
-/** Run the sentence heuristic over the captures the light mode has not read yet. */
+/**
+ * Run the sentence heuristic over the captures the light mode has not read yet.
+ * Fails open to enqueue when the heuristic is disabled, when unread records sit
+ * outside the scan window, or when the capture store cannot be read.
+ */
 export async function readSessionEndSignal(
   options: SessionEndSignalReaderOptions,
 ): Promise<SessionEndSignal> {
+  if (!(options.config.curate?.heuristics ?? DEFAULT_CURATE_HEURISTICS)) {
+    return { hasHint: true, scanned: 0 };
+  }
   const snapshot = await options.captureStore.scanSnapshot(
     options.projectKey,
     undefined,
     options.config.capture?.window ?? DEFAULT_CAPTURE_WINDOW,
     options.cursor,
   );
+  const scanned = snapshot.records.length;
+  if (snapshot.outsideWindow > 0) return { hasHint: true, scanned };
   const activeDomains = resolveActiveDomains(options.config, options.sessionDomains);
   const definedDomains = Object.keys(options.config.domainDefinitions);
   return {
     hasHint: hasSessionEndHint(snapshot.records, { activeDomains, definedDomains }),
-    scanned: snapshot.records.length,
+    scanned,
   };
 }
 
@@ -535,6 +544,10 @@ export class SessionEndDreamScheduler {
               ? undefined
               : await probe(ctx, project.projectKey).catch(() => undefined);
           if (signal !== undefined && !signal.hasHint) {
+            await this.options.store.save(project.projectKey, {
+              ...state,
+              lastActivityKey: marker.activityKey,
+            });
             await writeDreamRunRecord(config.dataDir, {
               at: now.toISOString(),
               projectKey: project.projectKey,
@@ -545,10 +558,6 @@ export class SessionEndDreamScheduler {
               scanned: signal.scanned,
               consumed: 0,
               mode: "light",
-            });
-            await this.options.store.save(project.projectKey, {
-              ...state,
-              lastActivityKey: marker.activityKey,
             });
             this.lastEnqueuedActivityKey = undefined;
             this.lastEnqueuedAttemptAt = undefined;

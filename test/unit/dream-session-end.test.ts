@@ -404,6 +404,48 @@ describe("session-end signal gate", () => {
     expect(await reader()).toEqual({ hasHint: true, scanned: 4 });
     expect(await reader(position(firstId))).toEqual({ hasHint: true, scanned: 3 });
   });
+
+  it("fails open when unread records sit outside the capture window", async () => {
+    const root = await makeRoot();
+    const store = new CaptureStore(root);
+    const project = { projectKey: "p", root: "/repo", cwd: "/repo" };
+    for (const text of [
+      "explain the build script",
+      "show the failing test output",
+      "describe the deployment steps",
+      "Remember: always use pnpm",
+    ]) {
+      const result = await store.append(project, "s", { kind: "user", text });
+      if (!result.ok) throw new Error(`append failed: ${result.reason}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const config = resolveConfig({
+      dataDir: root,
+      capture: { window: 2 },
+      dream: { model: { provider: "test", id: "dream-1" }, sessionEnd: { enabled: true } },
+    });
+    const signal = await readSessionEndSignal({ captureStore: store, config, projectKey: "p" });
+    expect(signal).toEqual({ hasHint: true, scanned: 2 });
+  });
+
+  it("fails open when curation heuristics are disabled", async () => {
+    const root = await makeRoot();
+    const store = new CaptureStore(root);
+    const result = await store.append({ projectKey: "p", root: "/repo", cwd: "/repo" }, "s", {
+      kind: "user",
+      text: "Remember: always use pnpm",
+    });
+    if (!result.ok) throw new Error(`append failed: ${result.reason}`);
+    const config = resolveConfig({
+      dataDir: root,
+      curate: { heuristics: false },
+      dream: { model: { provider: "test", id: "dream-1" }, sessionEnd: { enabled: true } },
+    });
+    expect(await readSessionEndSignal({ captureStore: store, config, projectKey: "p" })).toEqual({
+      hasHint: true,
+      scanned: 0,
+    });
+  });
 });
 
 describe("session-end idle poll backoff", () => {
