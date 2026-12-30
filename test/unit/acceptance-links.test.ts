@@ -8,6 +8,7 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   findDuplicateAdrNumbers,
+  findGluedTableRows,
   findHeadingMismatches,
   findMissing,
   scopedFiles,
@@ -95,5 +96,33 @@ describe("acceptance link check", () => {
       "README.zh-CN.md": "# 说明\n## 甲\n",
     });
     expect(findHeadingMismatches(balanced)).toEqual([]);
+  });
+  it("reports a table row glued to prose and accepts a clean table", () => {
+    const broken = fixture({
+      "docs/usage.md": [
+        "| Command | Purpose |",
+        "| --- | --- |",
+        "| `/dual-mem dream-view` | Print a transcript. |",
+        "",
+        "Inside the viewer, keys scroll.",
+        "| `/dual-mem dream-stats` | Read the summary. |",
+        "",
+      ].join("\n"),
+      "docs/usage.zh-CN.md": "| 命令 | 用途 |\n| --- | --- |\n| 一 | 二 |\n\n段落\n| 三 | 四 |\n",
+      "README.md": "| A | B |\n| --- | --- |\n| 1 | 2 |\nProse.\n| 3 | 4 |\n",
+      "docs/sub/page.md": "| A | B |\n| --- | --- |\nProse.\n| 1 | 2 |\n",
+    });
+    expect(findGluedTableRows(broken)).toEqual([
+      "README.md:5: | 3 | 4 |",
+      "docs/sub/page.md:4: | 1 | 2 |",
+      "docs/usage.md:6: | `/dual-mem dream-stats` | Read the summary. |",
+      "docs/usage.zh-CN.md:6: | 三 | 四 |",
+    ]);
+    const clean = fixture({
+      "docs/clean.md": "| 命令 | 用途 |\n| --- | --- |\n| 一 | 二 |\n\n段落。\n",
+      "README.md": "| A | B |\n| --- | --- |\n| 1 | 2 |\n",
+      "docs/fenced.md": "```markdown\n| A | B |\n| --- | --- |\nProse.\n| 1 | 2 |\n```\n",
+    });
+    expect(findGluedTableRows(clean)).toEqual([]);
   });
 });

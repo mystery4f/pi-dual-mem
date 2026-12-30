@@ -1,13 +1,10 @@
 #!/usr/bin/env node
-// Fails when a current spec cites a test file that does not exist.
-//
-// Why this exists: docs/scope-v3.md's acceptance table points each behaviour at the test that
-// proves it, and four of those pointers went stale when tests were renamed or moved — the table
-// still said `test/unit/store.test.ts` after the store was split, so a reader checking coverage
-// chased a file that had not existed for weeks. A pointer nobody verifies is worse than none.
-//
-// Scope: the highest `docs/scope-v<N>.md` plus every `docs/adr/*.md`. Earlier scope documents
-// are frozen history and are left alone.
+// Documentation checks run by `npm run check:docs`:
+// - the highest scope document and every ADR cite test files that exist;
+// - ADR numbers are unique;
+// - bilingual pairs (docs/<name>.md vs .zh-CN.md, README) keep the same number of ## headings;
+// - markdown table rows under docs/**/*.md and the READMEs are not glued to a non-table line
+//   without a blank line (a paragraph inserted between table rows used to pass silently).
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
@@ -106,12 +103,58 @@ export function findHeadingMismatches(root) {
   return mismatches;
 }
 
+const TABLE_SEPARATOR = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+
+function isTableRow(line) {
+  return line.trimStart().startsWith("|") && line.split("|").length >= 3;
+}
+
+function documentationFiles(root) {
+  const files = [];
+  const walk = (dir) => {
+    if (!existsSync(dir)) return;
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".md")) files.push(path);
+    }
+  };
+  walk(join(root, "docs"));
+  for (const name of ["README.md", "README.zh-CN.md"]) {
+    const path = join(root, name);
+    if (existsSync(path)) files.push(path);
+  }
+  return files.sort();
+}
+
+export function findGluedTableRows(root) {
+  const broken = [];
+  for (const file of documentationFiles(root)) {
+    const lines = readFileSync(file, "utf8").split(/\r?\n/);
+    let inFence = false;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*(`{3,}|~{3,})/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      if (!isTableRow(line) || TABLE_SEPARATOR.test(line)) continue;
+      const prev = i > 0 ? lines[i - 1] : "";
+      if (prev.trim() === "" || isTableRow(prev)) continue;
+      broken.push(`${displayPath(root, file)}:${i + 1}: ${line.trim()}`);
+    }
+  }
+  return broken;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const files = scopedFiles(root);
   const missing = findMissing(files, (path) => existsSync(join(root, path)));
   const duplicateAdrs = findDuplicateAdrNumbers(root);
   const headingMismatches = findHeadingMismatches(root);
+  const gluedTableRows = findGluedTableRows(root);
   let failed = false;
   if (missing.length > 0) {
     console.error("Acceptance tables cite test files that do not exist:");
@@ -128,8 +171,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for (const line of headingMismatches) console.error(`  ${line}`);
     failed = true;
   }
+  if (gluedTableRows.length > 0) {
+    console.error(
+      "Table rows are glued to adjacent non-table text (missing blank line before the row):",
+    );
+    for (const line of gluedTableRows) console.error(`  ${line}`);
+    failed = true;
+  }
   if (failed) process.exit(1);
   console.log(
-    `Acceptance links checked: ${files.length} file(s); ADR numbers are unique and bilingual heading counts match.`,
+    `Acceptance links checked: ${files.length} file(s); ADR numbers are unique, bilingual heading counts match and table rows are not glued to prose.`,
   );
 }
