@@ -8,7 +8,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CaptureStore } from "../../src/capture-store.js";
+import { type CaptureReadPosition, CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
 import { executeProvisionalCandidate, runDream } from "../../src/dream-run.js";
@@ -122,10 +122,15 @@ class GatedScanCaptureStore extends CaptureStore {
     this.releaseGate();
   }
 
-  override async scanSnapshot(projectKey: string, signal?: AbortSignal) {
+  override async scanSnapshot(
+    projectKey: string,
+    signal?: AbortSignal,
+    window?: number,
+    after?: CaptureReadPosition,
+  ) {
     this.signalStarted();
     await this.gate;
-    return super.scanSnapshot(projectKey, signal);
+    return super.scanSnapshot(projectKey, signal, window, after);
   }
 }
 

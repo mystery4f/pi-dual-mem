@@ -334,7 +334,7 @@ describe("capture and scan integration", () => {
     expect(captured[0]?.thinking).toBe("private reasoning");
   });
 
-  it("consumes scanned T0 records and keeps captures out of the next round's prompt", async () => {
+  it("keeps scanned T0 records active while the next round scans only unread captures", async () => {
     const prompts: string[] = [];
     const { dataDir, fake, ctx } = await setup(
       { dream: { model: { provider: "test", id: "dream-1" } } },
@@ -375,11 +375,11 @@ describe("capture and scan integration", () => {
     const activeAfter = (await listFiles(join(dataDir, "captures"))).filter(
       (file) => !file.includes("archive") && file.endsWith(".json"),
     );
-    expect(activeAfter).toEqual([]);
+    expect(activeAfter).toHaveLength(2);
     const archived = (await listFiles(join(dataDir, "captures"))).filter(
       (file) => file.endsWith(".json") && file.includes("archive"),
     );
-    expect(archived).toHaveLength(2);
+    expect(archived).toEqual([]);
 
     const status = await runCommand(fake, ctx, "status");
     expect(status.message).toContain("pending: 1 (shared 1 · local 0)");
@@ -480,7 +480,7 @@ describe("capture and scan integration", () => {
     expect(expanded).not.toContain("capture");
   });
 
-  it("treats curate.maxPending as an advisory backlog warning while still running and consuming captures", async () => {
+  it("treats curate.maxPending as an advisory backlog warning while still running and scanning new captures", async () => {
     let calls = 0;
     const { dataDir, fake, ctx } = await setup(
       {
@@ -530,11 +530,11 @@ describe("capture and scan integration", () => {
     const activeAfter = (await listFiles(join(dataDir, "captures"))).filter(
       (file) => !file.includes("archive") && file.endsWith(".json"),
     );
-    expect(activeAfter).toEqual([]);
+    expect(activeAfter).toHaveLength(2);
     const archived = (await listFiles(join(dataDir, "captures"))).filter(
       (file) => file.endsWith(".json") && file.includes("archive"),
     );
-    expect(archived).toHaveLength(2);
+    expect(archived).toEqual([]);
 
     const reportFiles = (await listFiles(join(dataDir, "dreams"))).filter((file) =>
       file.endsWith(".md"),

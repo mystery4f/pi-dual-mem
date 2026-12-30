@@ -306,37 +306,42 @@ describe("dream crash recovery", () => {
     expect(saved.pendingArchive).toEqual([]);
   });
 
-  it("surfaces the final checkpoint save error and recovers archive-only on the next run", async () => {
+  it("surfaces a checkpoint save error and reads the same captures on the next run", async () => {
     const env = await setup();
     await addActive(env.captureStore, "rec-1");
     const localStore = memoryDreamCheckpointStore();
-    let saves = 0;
-    const flakyStore = {
+    const failingStore = {
       load: (projectKey: string) => localStore.load(projectKey),
-      save: async (projectKey: string, checkpoint: DreamCheckpoint) => {
-        saves += 1;
-        if (saves === 2) throw new Error("final checkpoint write failed");
-        await localStore.save(projectKey, checkpoint);
+      save: async () => {
+        throw new Error("checkpoint write failed");
       },
     };
-    await expect(env.run({ checkpointStore: flakyStore })).rejects.toThrow(
-      "final checkpoint write failed",
+    await expect(env.run({ checkpointStore: failingStore })).rejects.toThrow(
+      "checkpoint write failed",
     );
     const afterFailure = await localStore.load(PROJECT_KEY);
-    expect(afterFailure.rounds).toBe(1);
-    expect(afterFailure.pendingArchive).toEqual(["rec-1"]);
-    let providerCalls = 0;
-    const recovered = await env.run({
-      checkpointStore: localStore,
-      executor: makeExecutor(() => {
-        providerCalls += 1;
-      }),
-    });
-    expect(providerCalls).toBe(0);
-    expect(recovered.ok).toBe(true);
-    expect(recovered.warnings).toContain(RECOVERY_SKIP_MESSAGE);
+    expect(afterFailure.rounds).toBe(0);
+    expect(afterFailure.captureCursor).toBeUndefined();
+    expect(
+      (await env.captureStore.readActive(PROJECT_KEY)).records.map((record) => record.id),
+    ).toEqual(["rec-1"]);
+
+    const seen: Array<{ mode?: string; ids: string[] }> = [];
+    const executor = {
+      async run(input: DreamRunInput) {
+        seen.push({ mode: input.mode, ids: input.window.map((record) => record.id) });
+        return { report: "summary", proposals: [] };
+      },
+    };
+    const retried = await env.run({ checkpointStore: localStore, executor });
+    expect(retried.ok).toBe(true);
+    expect(seen).toEqual([{ mode: "full", ids: ["rec-1"] }]);
     const finalCheckpoint = await localStore.load(PROJECT_KEY);
     expect(finalCheckpoint.rounds).toBe(1);
+    expect(finalCheckpoint.captureCursor).toEqual({
+      id: "rec-1",
+      createdAt: "2026-12-18T00:00:00.000Z",
+    });
     expect(finalCheckpoint.pendingArchive).toEqual([]);
   });
   it("passes withdrawn proposal bundles to the run so duplicate signatures stay refused", async () => {

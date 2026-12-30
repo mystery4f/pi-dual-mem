@@ -1160,11 +1160,20 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const captureStore = session.captureStore;
   const captureWindow = session.captureWindow;
   throwIfDreamAborted(signal);
+  await session.assertWritable();
+  const nowDate = options.now?.() ?? new Date();
+  await captureStore.archiveExpired(options.projectKey, nowDate, signal);
+  throwIfDreamAborted(signal);
   const initialActiveSignatures = new Set(
     (await session.reviewStore.listCandidates(options.projectKey)).map(candidateSignature),
   );
   throwIfDreamAborted(signal);
-  const snapshot = await captureStore.scanSnapshot(options.projectKey, signal, captureWindow);
+  const snapshot = await captureStore.scanSnapshot(
+    options.projectKey,
+    signal,
+    captureWindow,
+    checkpoint.captureCursor,
+  );
   session.snapshot = snapshot;
   session.snapshotUnreadable = snapshot.unreadable;
   throwIfDreamAborted(signal);
@@ -1175,7 +1184,6 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const reviewStore = session.reviewStore;
   const reportProgress = session.reportProgress;
   const assertWritable = session.assertWritable;
-  const nowDate = options.now?.() ?? new Date();
   const activeCandidates = await reviewStore.listCandidates(options.projectKey);
   const proposalBundles: readonly ProposalBundle[] = await reviewStore
     .listProposalBundles(options.projectKey)
@@ -1442,16 +1450,16 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     await reviewStore.listCandidates(options.projectKey),
     await reviewStore.listProposalBundles(options.projectKey).catch(() => []),
   );
-  const expectedConsumed = scanIds.length;
-  const expectedRemaining = Math.max(0, snapshot.total - expectedConsumed);
+  const consumed = 0;
+  const remaining = snapshot.total;
   reportProgress({
     outcome: "running",
     stage: "saving",
     total: snapshot.total,
     scanned: snapshot.records.length,
     outsideWindow: snapshot.outsideWindow,
-    consumed: expectedConsumed,
-    remaining: expectedRemaining,
+    consumed: consumed,
+    remaining: remaining,
     queued,
     duplicates,
     refusedCollision,
@@ -1466,9 +1474,9 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     " · outsideWindow=" +
     snapshot.outsideWindow +
     " · consumed=" +
-    expectedConsumed +
+    consumed +
     " · remaining=" +
-    expectedRemaining +
+    remaining +
     " · unreadable=" +
     snapshot.unreadable;
   const candidateSummary =
@@ -1536,6 +1544,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
       result.cost ?? zeroDreamRunCost(),
     );
   }
+  const lastReadRecord = snapshot.records.at(-1);
   const nextCheckpoint: DreamCheckpoint = {
     ...checkpoint,
     version: 1,
@@ -1544,25 +1553,17 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     rounds: checkpoint.rounds + 1,
     lastSuccessAt: timestamp,
     lastScannedIds: scanIds,
+    ...(lastReadRecord === undefined
+      ? {}
+      : { captureCursor: { id: lastReadRecord.id, createdAt: lastReadRecord.createdAt } }),
     lastAttemptCaptureIds: scanIds,
     lastAttemptCandidateKeys: finalCandidateKeys,
-    pendingArchive: [...new Set([...checkpoint.pendingArchive, ...scanIds])],
     updatedAt: timestamp,
   };
   await assertWritable();
   await checkpointStore.save(options.projectKey, nextCheckpoint, session.mode);
-  await assertWritable();
-  const archived = await captureStore.archive(options.projectKey, scanIds, signal);
-  const consumed = archived.moved.length;
-  const remaining = Math.max(0, snapshot.total - consumed);
-  checkpoint = {
-    ...nextCheckpoint,
-    pendingArchive: archived.failed,
-    updatedAt: timestamp,
-  };
+  checkpoint = nextCheckpoint;
   session.checkpoint = checkpoint;
-  await assertWritable();
-  await checkpointStore.save(options.projectKey, checkpoint, session.mode);
   const pendingBundles = (result.proposalBundles ?? []).filter(
     (bundle) => bundle.status === "pending",
   ).length;
