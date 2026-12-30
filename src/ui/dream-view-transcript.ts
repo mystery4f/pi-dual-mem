@@ -15,7 +15,6 @@ import {
   type DefaultTextStyle,
   Markdown,
   type MarkdownTheme,
-  stripTerminalSequences,
   truncateToWidth,
   visibleWidth,
   wrapTextWithAnsi,
@@ -335,15 +334,23 @@ function blockFallbackText(block: DreamViewBlock): string {
   return block.json;
 }
 
+// One terminal control sequence: CSI, OSC/DCS/SOS/PMC/APC strings, or a lone ESC.
+const CONTROL_SEQUENCE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+  /\u001B(?:\[[0-?]*[ -/]*[@-~]|[PX^_][^\u0007\u001B\u009C]*(?:\u0007|\u001B\\|\u009C)|][^\u0007\u001B\u009C]*(?:\u0007|\u001B\\|\u009C))|\u009B[0-?]*[ -/]*[@-~]/g;
+// C0 except tab/LF, DEL, C1, bidi controls and interlinear annotation controls.
+const CONTROL_CHARACTER =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Bidi_Control}\uFFF9-\uFFFB]/gu;
+
+/** Strip terminal sequences and control characters from untrusted display text. */
+function sanitizeTerminalText(text: string): string {
+  return text.replace(CONTROL_SEQUENCE, "").replace(CONTROL_CHARACTER, "");
+}
+
 /** Strip terminal sequences and control characters from untrusted call arguments. */
 function sanitizeCallText(text: string): string {
-  return (
-    stripTerminalSequences(text)
-      .replace(/\r/g, "")
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
-      .replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "")
-      .replace(/\t/g, "   ")
-  );
+  return sanitizeTerminalText(text).replace(/\t/g, "   ");
 }
 
 /** A string argument as plain text, an absent one as "", anything else as invalid. */
@@ -1199,11 +1206,11 @@ export class TranscriptView {
     const parts: string[] = [];
     for (const block of result.blocks) {
       if (block.type === "text") {
-        parts.push(stripTerminalSequences(block.text).replace(/\r/g, ""));
+        parts.push(sanitizeTerminalText(block.text));
       } else if (block.type === "image") {
         parts.push(`[image: ${block.mimeType ?? "unknown"}]`);
       } else if (block.type === "other") {
-        parts.push(stripTerminalSequences(block.json).replace(/\r/g, ""));
+        parts.push(sanitizeTerminalText(block.json));
       }
     }
     return parts.join("\n");

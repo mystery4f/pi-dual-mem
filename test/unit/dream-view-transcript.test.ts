@@ -421,6 +421,26 @@ describe("TranscriptView", () => {
     expect(text).not.toContain("\u001b");
   });
 
+  it("strips DEC private-mode sequences, bidi controls and unterminated introducers from tool output", () => {
+    const data = makeData([
+      assistantEntry(
+        "a1",
+        [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "echo hi" } }],
+        { stopReason: "toolUse" },
+      ),
+      toolResultEntry(
+        "t1",
+        "c1",
+        "bash",
+        "\u001b[?1049hhide\u001b[?1049l\u001b]0;title\u0007\u202ereversed\u202c\u001b]unterminated text",
+      ),
+    ]);
+    const text = renderText(new TranscriptView(data, { theme: makeTheme() }), 120, 40);
+    expect(text).toContain("hidereversed]unterminated text");
+    expect(text).not.toContain("\u001b");
+    expect(text).not.toContain("\u202e");
+  });
+
   it("folds consecutive call-only assistant units into one run and expands every call on o", () => {
     const data = makeData([
       assistantEntry(
