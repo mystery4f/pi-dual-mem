@@ -13,6 +13,34 @@ import {
 } from "@earendil-works/pi-tui";
 
 /**
+ * One terminal control sequence: CSI (`ESC [` parameters, intermediates and final
+ * byte, or the 8-bit CSI introducing them directly), or a string sequence
+ * (OSC/DCS/SOS/PMC/APC) ended by BEL or ST, or a lone `ESC`. Parameters cannot hold
+ * a terminator and string sequences stop at the next `ESC`, BEL or ST, so text
+ * after an unterminated sequence survives.
+ */
+const CONTROL_SEQUENCE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+  /\u001B(?:\[[0-?]*[ -/]*[@-~]|[PX^_][^\u0007\u001B\u009C]*(?:\u0007|\u001B\\|\u009C)|][^\u0007\u001B\u009C]*(?:\u0007|\u001B\\|\u009C))|\u009B[0-?]*[ -/]*[@-~]/g;
+
+/**
+ * C0 except tab/LF, DEL, C1, Unicode bidi controls and interlinear annotation
+ * controls. Carriage return is removed as a C0 control.
+ */
+const CONTROL_CHARACTER =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+  /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\p{Bidi_Control}\uFFF9-\uFFFB]/gu;
+
+/**
+ * Remove terminal control sequences and control characters instead of replacing
+ * them with spaces. Used by surfaces that must drop every repaint or bidirectional
+ * override rather than preserve one cell per control.
+ */
+export function sanitizeTerminalText(text: string): string {
+  return text.replace(CONTROL_SEQUENCE, "").replace(CONTROL_CHARACTER, "");
+}
+
+/**
  * Strip terminal control sequences and replace remaining control characters
  * with spaces while preserving explicit line breaks.
  */

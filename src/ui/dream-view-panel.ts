@@ -351,6 +351,7 @@ export class DreamViewPanel implements Component {
   private detailBody(contentWidth: number): string[] {
     const theme = this.options.theme;
     const muted = (text: string): string => theme.fg("muted", text);
+    const dim = (text: string): string => theme.fg("dim", text);
     const detail = this.detail;
     if (detail === undefined) return [muted("Esc close")];
     if (detail.status === "loading") {
@@ -369,6 +370,7 @@ export class DreamViewPanel implements Component {
     }
     const progressLines = this.progressLines(data);
     if (progressLines.length > 0) body.push(...progressLines, "");
+    body.push(dim("─".repeat(contentWidth)));
     let view = this.transcript;
     if (view === undefined) {
       this.syncTranscript(data);
@@ -380,6 +382,7 @@ export class DreamViewPanel implements Component {
     if (view.position.messageCount === 0) {
       body.push(muted("No conversation entries."));
     }
+    body.push(dim("─".repeat(contentWidth)));
     body.push(...this.footerLines(view, contentWidth));
     return body;
   }
@@ -388,12 +391,41 @@ export class DreamViewPanel implements Component {
     const theme = this.options.theme;
     const muted = (text: string): string => theme.fg("muted", text);
     const pos = view.position;
+    const style = view.styleOptions;
+    const onOff = (value: boolean): string => (value ? "on" : "off");
+    const rightShort = muted("↑↓ scroll · g/G top/bottom · PgUp/PgDn · Esc close");
+    const rightWide = muted("↑↓ scroll · g/G top/bottom · PgUp/PgDn · ←/b projects · Esc close");
+    const current = Math.max(0, Math.min(pos.message, pos.messageCount));
+    const pct = pos.messageCount === 0 ? 100 : Math.round((current / pos.messageCount) * 100);
+    const count = muted(`(${current}/${pos.messageCount} · ${pct}%)`);
+    const toggles = muted(
+      `t thinking:${onOff(style.showThinking)} · o expand:${onOff(style.expanded)} · i info:${onOff(style.showInfo)}`,
+    );
+    const sep = muted(" · ");
+    const candidates = [[count, toggles].join(sep), count, toggles, ""];
+    const fits = (left: string, rightHint: string): boolean =>
+      visibleWidth(left) + 1 + visibleWidth(rightHint) <= contentWidth;
+    let left: string | undefined;
+    let right = rightShort;
+    for (const candidate of candidates) {
+      if (fits(candidate, rightWide)) {
+        left = candidate;
+        right = rightWide;
+        break;
+      }
+      if (fits(candidate, rightShort)) {
+        left = candidate;
+        break;
+      }
+    }
+    if (left !== undefined) {
+      const gap = Math.max(1, contentWidth - visibleWidth(left) - visibleWidth(right));
+      return [left + " ".repeat(gap) + right];
+    }
     const where =
       pos.entryId === undefined
         ? "Session info"
         : `#${pos.entryId} ${pos.entryKind ?? ""} · message ${pos.message}/${pos.messageCount}`;
-    const style = view.styleOptions;
-    const onOff = (value: boolean): string => (value ? "on" : "off");
     const first = truncateToWidth(
       muted(`${where} · ↑↓ scroll · PgUp/PgDn page · g/G top/end`),
       contentWidth,
@@ -401,9 +433,7 @@ export class DreamViewPanel implements Component {
       false,
     );
     const second = truncateToWidth(
-      muted(
-        `t thinking:${onOff(style.showThinking)} · o expand:${onOff(style.expanded)} · i info:${onOff(style.showInfo)} · ←/b projects · Esc close`,
-      ),
+      [toggles, muted("←/b projects · Esc close")].join(muted(" · ")),
       contentWidth,
       "…",
       false,
