@@ -1032,7 +1032,8 @@ export class TranscriptView {
     const text = theme.bold(
       ` Dream model action · ${run.calls.length} tools (${names.join(", ")}) `,
     );
-    return ["", this.paintBgRow(text, "toolPendingBg", width)];
+    const clipped = truncateToWidth(text, Math.max(1, Math.floor(width) - 2), "…", false);
+    return ["", this.paintBgRow(clipped, "toolPendingBg", width)];
   }
 
   private renderAssistant(unit: TranscriptUnit, width: number): string[] {
