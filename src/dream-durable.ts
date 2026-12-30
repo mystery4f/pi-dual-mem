@@ -162,6 +162,85 @@ function readCheckpoint(raw: string | undefined, projectKey: string): DreamCheck
   }
 }
 
+const RUNTIME_DOCUMENT_KIND = "pi-dual-mem.dream-runtime";
+const DOCUMENT_PAGE_LIMIT = 200;
+
+interface CheckpointDocRecord {
+  readonly id?: unknown;
+  readonly kind?: unknown;
+}
+
+interface CheckpointDocPage {
+  readonly items?: readonly CheckpointDocRecord[];
+  readonly next?: unknown;
+}
+
+interface ReadOnlyCheckpointStorage {
+  scanDocuments(
+    query: unknown,
+    limit: number,
+    cursor: unknown,
+    context: unknown,
+  ): Promise<CheckpointDocPage>;
+  document(
+    id: unknown,
+    at: unknown,
+    context: unknown,
+  ): Promise<{ readonly value?: unknown } | undefined>;
+  close(context: unknown): Promise<void>;
+}
+
+interface ReadOnlyJsonlModule {
+  openNodeJsonlStorage(
+    directory: string,
+    context: unknown,
+    options?: { readonly readOnly?: boolean },
+  ): Promise<ReadOnlyCheckpointStorage>;
+}
+
+/**
+ * Read one mode's checkpoint from the durable runtime document without opening
+ * a harness: the JSONL store is opened read-only so a live writer is never
+ * disturbed. Returns undefined when the store has no runtime document yet.
+ */
+export async function readDurableDreamCheckpoint(
+  directory: string,
+  projectKey: string,
+  mode: DreamRunMode,
+  loader: DurableModuleLoader = defaultLoader,
+): Promise<DreamCheckpoint | undefined> {
+  const jsonl = await loadModule<ReadOnlyJsonlModule>(loader, JSONL_MODULE);
+  const chord = await loadModule<ChordContextModule>(loader, CHORD_CONTEXT_MODULE);
+  const context = chord.BACKGROUND_CONTEXT;
+  const storage = await jsonl.openNodeJsonlStorage(directory, context, { readOnly: true });
+  try {
+    const key = dreamModeStorageKey(projectKey, mode);
+    let cursor: unknown;
+    for (;;) {
+      const page = await storage.scanDocuments(
+        { scope: { kind: "session" }, at: "current" },
+        DOCUMENT_PAGE_LIMIT,
+        cursor,
+        context,
+      );
+      for (const record of page.items ?? []) {
+        if (record.kind !== RUNTIME_DOCUMENT_KIND || record.id === undefined) continue;
+        const stored = await storage.document(record.id, "current", context);
+        const value = stored?.value;
+        if (typeof value !== "object" || value === null) continue;
+        const checkpoints = (value as { checkpoints?: unknown }).checkpoints;
+        if (typeof checkpoints !== "object" || checkpoints === null) continue;
+        const raw = (checkpoints as Record<string, unknown>)[key];
+        return typeof raw === "string" ? readCheckpoint(raw, projectKey) : undefined;
+      }
+      if (page.next === undefined || page.next === null) return undefined;
+      cursor = page.next;
+    }
+  } finally {
+    await storage.close(context).catch(() => undefined);
+  }
+}
+
 /**
  * Adapt the host ModelRegistry to the pi-durable Models surface used by the
  * harness. Registry streaming performs provider auth resolution itself, so
