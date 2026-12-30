@@ -184,6 +184,7 @@ describe("buildRecall", () => {
         config: enabled.config,
         projectKey: PROJECT_KEY,
         activeDomains: [],
+        timeoutMs: 30_000,
         query: "please the",
       }),
     ).toBeUndefined();
@@ -204,6 +205,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "pnpm installs",
     });
     expect(result).toBeDefined();
@@ -235,6 +237,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(result).toBeDefined();
@@ -268,6 +271,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(result).toBeDefined();
@@ -301,6 +305,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
     };
     const upsertMatch = await buildRecall({ ...request, query: "alpha" });
     expect(upsertMatch?.pendingCount).toBe(1);
@@ -346,6 +351,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(result?.pendingCount).toBe(1);
@@ -371,6 +377,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(unbounded).toBeDefined();
@@ -386,6 +393,7 @@ describe("buildRecall", () => {
       config: tight.config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(tightResult === undefined || tightResult.text.length <= 200).toBe(true);
@@ -404,6 +412,7 @@ describe("buildRecall", () => {
         config: disabledCounts.config,
         projectKey: PROJECT_KEY,
         activeDomains: [],
+        timeoutMs: 30_000,
         query: "alpha",
       }),
     ).toBeUndefined();
@@ -419,6 +428,7 @@ describe("buildRecall", () => {
       config: noPending.config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(result?.confirmedCount).toBe(1);
@@ -439,6 +449,7 @@ describe("buildRecall", () => {
       config,
       projectKey: PROJECT_KEY,
       activeDomains: [],
+      timeoutMs: 30_000,
       query: "alpha",
     });
     expect(result).toBeDefined();

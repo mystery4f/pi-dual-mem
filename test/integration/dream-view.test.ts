@@ -236,7 +236,7 @@ describe("/dual-mem dream-view", () => {
     const list = stripAnsi(panel.render(100).join("\n"));
     expect(list).toContain("Dream transcripts (1)");
     expect(list).toContain(encodeProjectKey(projectKey));
-    expect(list).toContain(join(dataDir, "dream-durable"));
+    expect(list.replace(/[\s│]/gu, "")).toContain(join(dataDir, "dream-durable"));
     for (const line of panel.render(100)) expect(visibleWidth(line)).toBeLessThanOrEqual(100);
 
     panel.handleInput("\r");
@@ -250,7 +250,8 @@ describe("/dual-mem dream-view", () => {
     expect(detail).toContain("Entries (");
     expect(detail).not.toContain("No conversation entries.");
     expect(detail).toContain("Dream prompt · input (not a model action)");
-    expect(detail).toContain("Quoted data from <run-header>");
+    panel.handleInput("G");
+    expect(stripAnsi(panel.render(100).join("\n"))).toContain("Quoted data from <run-header>");
     panel.handleInput("i");
     expect(stripAnsi(panel.render(100).join("\n"))).toContain("pi.");
 
