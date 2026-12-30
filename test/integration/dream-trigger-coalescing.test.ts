@@ -61,7 +61,7 @@ async function addActiveCapture(dataDir: string, id: string): Promise<void> {
       sessionId: "seed-session",
       createdAt: "2026-12-17T00:00:00.000Z",
       kind: "user",
-      text: `trigger seed ${id}`,
+      text: `Always keep trigger seed ${id} in mind`,
     }),
     "utf8",
   );
@@ -71,7 +71,11 @@ async function setup(config: Record<string, unknown>) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-trigger-coalescing-"));
   roots.push(root);
   const dataDir = join(root, "data");
-  const { agentDir } = await seedUserConfig(root, { dataDir, ...config });
+  const { agentDir } = await seedUserConfig(root, {
+    dataDir,
+    curate: { heuristics: false },
+    ...config,
+  });
   return { root, dataDir, agentDir };
 }
 
@@ -172,12 +176,12 @@ describe("project trigger coalescing", () => {
 
     await sessionA.fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "quiet prompt from A" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       sessionA.ctx,
     );
     await sessionB.fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "quiet prompt from B" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       sessionB.ctx,
     );
     await sessionA.fake.emit(
@@ -310,7 +314,7 @@ describe("project trigger coalescing", () => {
 
     await sessionB.fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "coalesced activity prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       sessionB.ctx,
     );
     await sessionB.fake.emit(
@@ -566,7 +570,7 @@ describe("project trigger coalescing", () => {
     );
     await session.fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "activity prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       session.ctx,
     );
     await session.fake.emit(

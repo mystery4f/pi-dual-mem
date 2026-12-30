@@ -37,6 +37,7 @@ import {
   DREAM_SESSION_END_MIN_INTERVAL_MS,
   SessionEndDreamScheduler,
   type SessionEndDreamStateStore,
+  type SessionEndSignal,
 } from "./dream-session-end.js";
 import type {
   DreamManualRequest,
@@ -111,6 +112,10 @@ export interface DreamTriggerDeps {
     ctx: ExtensionContext,
     projectKey: string,
   ) => Promise<{ activityKey: string; captureCount: number }>;
+  readonly readSessionEndSignal: (
+    ctx: ExtensionContext,
+    projectKey: string,
+  ) => Promise<SessionEndSignal | undefined>;
   readonly trackBackground: (promise: Promise<unknown>) => void;
   readonly onSchedulerError?: (error: unknown) => void;
   readonly now?: () => Date;
@@ -261,6 +266,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     getConfig,
     getProject: deps.resolveCurrentProject,
     analyze: deps.readSessionEndActivity,
+    readSignal: deps.readSessionEndSignal,
     canWriteState: () =>
       coordinatorProjectKey !== undefined && gate.holdsLease(coordinatorProjectKey),
     activityStore: deps.activityStore,

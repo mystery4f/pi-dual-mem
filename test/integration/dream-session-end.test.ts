@@ -5,13 +5,21 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
-import { SessionEndDreamStateStore } from "../../src/dream-session-end.js";
+import { normalizeCheckpoint } from "../../src/dream-journal.js";
+import { dreamModeStorageKey } from "../../src/dream-mode.js";
+import { readDreamRunRecords } from "../../src/dream-run-records.js";
+import {
+  computeSessionEndActivityKey,
+  SessionEndDreamStateStore,
+} from "../../src/dream-session-end.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
+import { encodeProjectKey } from "../../src/project-key.js";
 import { ReviewStore } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
 import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
@@ -64,6 +72,7 @@ async function setup(
       model: { provider: "test", id: "dream-1" },
       sessionEnd: { enabled: true },
     },
+    curate: { heuristics: false },
     ...extraConfig,
   });
   const fake = createFakePi();
@@ -108,6 +117,113 @@ async function waitForState(
   }
   if (lastState !== undefined && predicate(lastState)) return lastState;
   throw new Error(`session-end dream did not finish; last state: ${JSON.stringify(lastState)}`);
+}
+
+async function waitForRunRecords(dataDir: string, count: number) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    const records = await readDreamRunRecords(dataDir);
+    if (records.length >= count) return records;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error(
+    `expected ${count} dream run records; got ${(await readDreamRunRecords(dataDir)).length}`,
+  );
+}
+
+async function captureActivityKey(dataDir: string): Promise<string> {
+  const history = await new CaptureStore(dataDir).readHistory(PROJECT_KEY);
+  return computeSessionEndActivityKey({
+    captureIds: history.records
+      .filter((record) => record.kind !== "tool")
+      .map((record) => record.id),
+  });
+}
+
+async function seedLightCheckpointCursor(
+  dataDir: string,
+  cursor: { id: string; createdAt: string },
+): Promise<void> {
+  const durable = await import("@earendil-works/pi-durable");
+  const jsonl = await import("@earendil-works/pi-durable/storage/jsonl/node");
+  const chord = await import("@earendil-works/chord/context");
+  const context = chord.BACKGROUND_CONTEXT;
+  type RuntimeDocShape = JsonObject & {
+    projects: Record<string, number>;
+    checkpoints: Record<string, string>;
+    journal: Record<string, string>;
+  };
+  const directory = join(dataDir, "dream-durable", encodeProjectKey(PROJECT_KEY));
+  const storage = await jsonl.openNodeJsonlStorage(directory, context);
+  const models = {
+    getProviders: () => [],
+    getProvider: () => undefined,
+    getModels: () => [],
+    getModel: () => undefined,
+    getModelsOfType: () => [],
+    getModelOfType: () => undefined,
+    getAllModels: () => [],
+    refresh: async () => ({}),
+    checkAuth: async () => undefined,
+    getAvailable: async () => [],
+    getAvailableOfType: async () => [],
+    getAllAvailable: async () => [],
+    getAuth: async () => undefined,
+    login: async () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    logout: async () => undefined,
+    stream: () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    complete: async () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    streamSimple: () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    completeSimple: async () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    streamDeferred: () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    fetchDeferred: async () => undefined,
+    cancelDeferred: async () => undefined,
+    generateImages: async () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+    classify: async () => {
+      throw new Error("models are not used while seeding a checkpoint");
+    },
+  };
+  const harness = await durable.Harness.open(
+    storage,
+    { models: models as never, registry: durable.createRegistry() },
+    context,
+  );
+  try {
+    const docToken = durable.defineDoc<RuntimeDocShape>({
+      kind: "pi-dual-mem.dream-runtime",
+      version: 1,
+      scope: "session",
+      initial: () => ({ projects: {}, checkpoints: {}, journal: {} }),
+      checkpointWhen: () => false,
+    });
+    const checkpoint = {
+      ...normalizeCheckpoint(undefined, PROJECT_KEY),
+      captureCursor: cursor,
+    };
+    await harness.commit(async (tx) => {
+      const document = await tx.doc(docToken);
+      document.checkpoints[dreamModeStorageKey(PROJECT_KEY, "light")] = JSON.stringify({
+        ...checkpoint,
+        updatedAt: "2026-12-17T00:00:00.000Z",
+      });
+    }, context);
+  } finally {
+    await harness.close(context);
+  }
 }
 
 describe("session-end dream integration", () => {
@@ -217,7 +333,7 @@ describe("session-end dream integration", () => {
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     await fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "session-entry prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       ctx,
     );
     await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
@@ -241,6 +357,116 @@ describe("session-end dream integration", () => {
     await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
   });
 
+  it("skips with no-signal and zero model calls when new captures carry no hint", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "unexpected", candidates: [] });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "explain the failing build step" },
+      ctx,
+    );
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    const records = await waitForRunRecords(dataDir, 1);
+    const activityKey = await captureActivityKey(dataDir);
+    const state = await waitForState(
+      dataDir,
+      (candidate) => candidate?.lastActivityKey === activityKey,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(prompts).toBe(0);
+    expect(state.lastAttemptAt).toBeUndefined();
+    expect(state.lastSuccessAt).toBeUndefined();
+    expect(state.lastReportPath).toBeUndefined();
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      projectKey: PROJECT_KEY,
+      outcome: "skipped",
+      modelCalls: 0,
+      reason: "no-signal",
+      scanned: 1,
+      consumed: 0,
+      mode: "light",
+    });
+    expect(records[0]?.error).toBeUndefined();
+    expect(records[0]?.reportPath).toBeUndefined();
+    const dreamFiles = await readdir(join(dataDir, "dreams"));
+    expect(dreamFiles.filter((name) => name.endsWith(".md"))).toEqual([]);
+    expect(await new ReviewStore(dataDir).listCandidates(PROJECT_KEY)).toEqual([]);
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
+  it("gates on the captures after the light checkpoint cursor, not the whole window", async () => {
+    let prompts = 0;
+    const { dataDir, fake, ctx } = await setup(() => ({
+      async complete() {
+        prompts += 1;
+        return JSON.stringify({ report: "unexpected", candidates: [] });
+      },
+    }));
+    await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
+      ctx,
+    );
+    const history = await new CaptureStore(dataDir).readHistory(PROJECT_KEY);
+    const first = history.records.find((record) => record.kind === "user");
+    if (first === undefined) throw new Error("expected a captured user prompt");
+    const firstActivityKey = computeSessionEndActivityKey({
+      captureIds: history.records
+        .filter((record) => record.kind !== "tool")
+        .map((record) => record.id),
+    });
+    // The light run already processed the hint capture before this settle.
+    await seedLightCheckpointCursor(dataDir, { id: first.id, createdAt: first.createdAt });
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    const firstRecords = await waitForRunRecords(dataDir, 1);
+    expect(firstRecords[0]).toMatchObject({
+      outcome: "skipped",
+      reason: "no-signal",
+      modelCalls: 0,
+      scanned: 0,
+      mode: "light",
+    });
+    await waitForState(dataDir, (candidate) => candidate?.lastActivityKey === firstActivityKey);
+    // A later millisecond keeps the new capture strictly after the light cursor.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await fake.emit(
+      "before_agent_start",
+      { ...createBeforeAgentStartEvent(), prompt: "show the failing test output" },
+      ctx,
+    );
+    const secondHistory = await new CaptureStore(dataDir).readHistory(PROJECT_KEY);
+    const secondActivityKey = computeSessionEndActivityKey({
+      captureIds: secondHistory.records
+        .filter((record) => record.kind !== "tool")
+        .map((record) => record.id),
+    });
+    await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
+    const records = await waitForRunRecords(dataDir, 2);
+    await waitForState(dataDir, (candidate) => candidate?.lastActivityKey === secondActivityKey);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(prompts).toBe(0);
+    expect(records).toHaveLength(2);
+    for (const record of records) {
+      expect(record).toMatchObject({
+        outcome: "skipped",
+        reason: "no-signal",
+        modelCalls: 0,
+        mode: "light",
+      });
+    }
+    // Both skips share the frozen clock timestamp, so assert the scanned counts as a set.
+    expect(records.map((record) => record.scanned).sort()).toEqual([0, 1]);
+    await fake.emit("session_shutdown", { type: "session_shutdown", reason: "quit" }, ctx);
+  });
+
   it("cancels a pending debounce on session_shutdown", async () => {
     let prompts = 0;
     const { fake, ctx } = await setup(() => ({
@@ -252,7 +478,7 @@ describe("session-end dream integration", () => {
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     await fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "shutdown prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       ctx,
     );
     await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);
@@ -272,6 +498,7 @@ describe("session-end dream integration", () => {
         model: { provider: "test", id: "dream-1" },
         sessionEnd: { enabled: true },
       },
+      curate: { heuristics: false },
     });
     let promptsA = 0;
     let promptsB = 0;
@@ -311,7 +538,7 @@ describe("session-end dream integration", () => {
     await fakeB.emit("session_start", { type: "session_start", reason: "startup" }, ctxB);
     await fakeA.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "overlap prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       ctxA,
     );
     await fakeA.emit("agent_settled", { type: "agent_settled", aborted: false }, ctxA);
@@ -352,7 +579,7 @@ describe("session-end dream integration", () => {
     await fake.emit("session_start", { type: "session_start", reason: "startup" }, ctx);
     await fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "cancel prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       ctx,
     );
     await fake.emit("agent_settled", { type: "agent_settled", aborted: false }, ctx);

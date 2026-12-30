@@ -9,12 +9,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { type CaptureRecord, CaptureStore } from "../../src/capture-store.js";
 import { type DualMemConfig, resolveConfig } from "../../src/config.js";
 import {
   type DreamProjectActivity,
   DreamProjectActivityStore,
   DreamRerunRequestStore,
 } from "../../src/dream-activity.js";
+import { readDreamRunRecords } from "../../src/dream-run-records.js";
 
 const markerOf = (activityKey: string, observedAtMs: number): DreamProjectActivity => ({
   version: 1,
@@ -33,8 +35,10 @@ import {
   computeSessionEndActivityKey,
   DREAM_SESSION_END_MAX_IDLE_POLL_MS,
   DREAM_SESSION_END_POLL_MS,
+  hasSessionEndHint,
   nextSessionEndIdleDelayMs,
   planSessionEndTick,
+  readSessionEndSignal,
   SessionEndDreamScheduler,
   SessionEndDreamStateStore,
 } from "../../src/dream-session-end.js";
@@ -229,6 +233,94 @@ describe("session-end tick planning and scheduler", () => {
     await scheduler.drain();
   });
 
+  it("records a no-signal skip without enqueueing when the signal probe finds no hint", async () => {
+    const root = await makeRoot();
+    const store = new SessionEndDreamStateStore(root);
+    const activityStore = new DreamProjectActivityStore(root);
+    const rerunStore = new DreamRerunRequestStore(root);
+    let activity = "baseline";
+    const scheduler = new SessionEndDreamScheduler({
+      store,
+      activityStore,
+      rerunStore,
+      getConfig: () => enabledConfig(root),
+      getProject: async () => ({ projectKey: "p", root }),
+      analyze: async () => ({ activityKey: activity }),
+      readSignal: async () => ({ hasHint: false, scanned: 2 }),
+      debounceMs: 0,
+      minIntervalMs: 0,
+      pollMs: 60_000,
+      now: () => new Date("2026-01-01T00:00:00.000Z"),
+    });
+    await scheduler.prepare(ctx);
+    activity = "changed";
+    await activityStore.recordSettled({
+      projectKey: "p",
+      sessionId: "s",
+      activityKey: "changed",
+      captureCount: 2,
+      observedAtMs: Date.now() - 60_000,
+    });
+    scheduler.noteSettled(ctx);
+    await scheduler.tick();
+    expect(await rerunStore.take("p")).toBeUndefined();
+    const state = await store.load("p");
+    expect(state?.lastActivityKey).toBe("changed");
+    expect(state?.lastAttemptAt).toBeUndefined();
+    expect(state?.lastSuccessAt).toBeUndefined();
+    expect(await readDreamRunRecords(root)).toEqual([
+      expect.objectContaining({
+        at: "2026-01-01T00:00:00.000Z",
+        projectKey: "p",
+        outcome: "skipped",
+        modelCalls: 0,
+        reason: "no-signal",
+        scanned: 2,
+        consumed: 0,
+        mode: "light",
+      }),
+    ]);
+    scheduler.stop();
+    await scheduler.drain();
+  });
+
+  it("enqueues a light run when the signal probe finds a hint", async () => {
+    const root = await makeRoot();
+    const store = new SessionEndDreamStateStore(root);
+    const activityStore = new DreamProjectActivityStore(root);
+    const rerunStore = new DreamRerunRequestStore(root);
+    let activity = "baseline";
+    const scheduler = new SessionEndDreamScheduler({
+      store,
+      activityStore,
+      rerunStore,
+      getConfig: () => enabledConfig(root),
+      getProject: async () => ({ projectKey: "p", root }),
+      analyze: async () => ({ activityKey: activity }),
+      readSignal: async () => ({ hasHint: true, scanned: 1 }),
+      debounceMs: 0,
+      minIntervalMs: 0,
+      pollMs: 60_000,
+    });
+    await scheduler.prepare(ctx);
+    activity = "changed";
+    await activityStore.recordSettled({
+      projectKey: "p",
+      sessionId: "s",
+      activityKey: "changed",
+      captureCount: 1,
+      observedAtMs: Date.now() - 60_000,
+    });
+    scheduler.noteSettled(ctx);
+    await scheduler.tick();
+    const request = await rerunStore.take("p");
+    expect(request?.reasons).toEqual(["session-end"]);
+    expect(request?.mode).toBe("light");
+    expect(await readDreamRunRecords(root)).toEqual([]);
+    scheduler.stop();
+    await scheduler.drain();
+  });
+
   it("does not enqueue when disabled", async () => {
     const root = await makeRoot();
     const store = new SessionEndDreamStateStore(root);
@@ -253,6 +345,67 @@ describe("session-end tick planning and scheduler", () => {
     await scheduler.drain();
   });
 });
+describe("session-end signal gate", () => {
+  const project = { projectKey: "p", root: "/repo", cwd: "/repo" };
+  const userRecord = (id: string, text: string): CaptureRecord => ({
+    v: 1,
+    id,
+    projectKey: "p",
+    root: "/repo",
+    cwd: "/repo",
+    sessionId: "s",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    kind: "user",
+    text,
+  });
+
+  it("matches only user captures that carry a curation hint", () => {
+    const domains = { activeDomains: [], definedDomains: [] };
+    expect(hasSessionEndHint([userRecord("a", "explain the build script")], domains)).toBe(false);
+    expect(hasSessionEndHint([userRecord("b", "Remember: always use pnpm")], domains)).toBe(true);
+    expect(
+      hasSessionEndHint(
+        [{ ...userRecord("c", "Remember: always use pnpm"), kind: "assistant" }],
+        domains,
+      ),
+    ).toBe(false);
+  });
+
+  it("reads only the captures after the light read cursor", async () => {
+    const root = await makeRoot();
+    const store = new CaptureStore(root);
+    const append = async (text: string): Promise<string> => {
+      const result = await store.append(project, "s", { kind: "user", text });
+      if (!result.ok) throw new Error(`append failed: ${result.reason}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return result.id;
+    };
+    const firstId = await append("Remember: always use pnpm");
+    const secondId = await append("Explain the build script");
+    const thirdId = await append("Always keep the changelog updated");
+    const fourthId = await append("Show the failing test output");
+    const { records } = await store.readActive("p");
+    const position = (id: string) => {
+      const record = records.find((entry) => entry.id === id);
+      if (record === undefined) throw new Error(`missing record ${id}`);
+      return { id: record.id, createdAt: record.createdAt };
+    };
+    const reader = (cursor?: { id: string; createdAt?: string }) =>
+      readSessionEndSignal({
+        captureStore: store,
+        config: enabledConfig(root),
+        projectKey: "p",
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+    // The hint before the light cursor was already processed; only the unread tail counts.
+    expect(await reader(position(thirdId))).toEqual({ hasHint: false, scanned: 1 });
+    expect(await reader(position(secondId))).toEqual({ hasHint: true, scanned: 2 });
+    expect(await reader(position(fourthId))).toEqual({ hasHint: false, scanned: 0 });
+    expect(await reader()).toEqual({ hasHint: true, scanned: 4 });
+    expect(await reader(position(firstId))).toEqual({ hasHint: true, scanned: 3 });
+  });
+});
+
 describe("session-end idle poll backoff", () => {
   afterEach(() => {
     vi.useRealTimers();

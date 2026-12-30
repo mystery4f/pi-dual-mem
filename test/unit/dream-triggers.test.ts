@@ -135,6 +135,7 @@ function triggerFixture(root: string, options: TriggerFixtureOptions = {}) {
       inputChars: 0,
     }),
     readSessionEndActivity: async () => ({ activityKey: "baseline", captureCount: 0 }),
+    readSessionEndSignal: async () => ({ hasHint: true, scanned: 1 }),
     trackBackground: (promise) => {
       background.push(promise);
     },

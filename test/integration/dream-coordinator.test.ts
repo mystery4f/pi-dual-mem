@@ -114,6 +114,7 @@ function baseConfig(extra: Record<string, unknown> = {}) {
       model: { provider: "test", id: "dream-1" },
       sessionEnd: { enabled: false },
     },
+    curate: { heuristics: false },
     ...extra,
   };
 }
@@ -197,7 +198,7 @@ describe("project dream coordination", () => {
 
     await sessionA.fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "leader scheduled prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       sessionA.ctx,
     );
     await sessionA.fake.emit(
@@ -432,7 +433,7 @@ describe("project dream coordination", () => {
     );
     await session.fake.emit(
       "before_agent_start",
-      { ...createBeforeAgentStartEvent(), prompt: "scheduled domain prompt" },
+      { ...createBeforeAgentStartEvent(), prompt: "Always use pnpm for installs in this repo." },
       session.ctx,
     );
     await session.fake.emit(
