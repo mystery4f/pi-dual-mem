@@ -6,7 +6,7 @@ links: [dream, pending]
 
 - [x] 对话记录落成可消费的流水 {#capture-records}
   tech: src/capture-store.ts
-- [ ] 流水改成按保留期清理，不再谁读谁搬走 {#capture-retention}
+- [x] 流水改成按保留期清理，不再谁读谁搬走 {#capture-retention}
   tech: src/capture-store.ts
   from: agent
 
@@ -19,13 +19,13 @@ links: [pending]
   tech: src/dream-mode.ts, src/dream-session-end.ts, src/dream-nightly.ts
 - [x] 做梦走独立的持久运行时并保留工具化调查 {#dream-durable}
   tech: src/dream-durable.ts, src/dream-durable-execution.ts, src/dream-tools.ts
-- [ ] 轻活和重活各记自己的读取进度 {#dream-per-mode-cursor}
+- [x] 轻活和重活各记自己的读取进度 {#dream-per-mode-cursor}
   tech: src/dream-state.ts, src/dream-run.ts, src/dream-run-records.ts
   from: agent
 - [ ] 会话结束先筛疑似能记的信号，筛不出不调模型 {#dream-session-end-gate}
   tech: src/dream-session-end.ts, src/curate.ts
   from: agent
-- [ ] 空手只留一行运行统计，不写报告文件 {#dream-empty-no-report}
+- [x] 空手只留一行运行统计，不写报告文件 {#dream-empty-no-report}
   tech: src/dream-run.ts, src/dream-run-recorder.ts, src/dream-run-records.ts
   from: agent
 
