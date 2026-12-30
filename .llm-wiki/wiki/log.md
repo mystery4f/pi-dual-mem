@@ -2,6 +2,7 @@
 
 ## 2026-12-30
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-30-recall-集成测试-ubuntu-偶发失败已修-加-recalltimeoutms-seam","title":"recall 集成测试 ubuntu 偶发失败已修：加 recallTimeoutMs seam"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-30-integration-recall-test-ts-在-ubuntu-ci-偶发失败","title":"integration/recall.test.ts 在 ubuntu CI 偶发失败"}
 - **retro**: {"category":"gotcha","slug":"hashline-grep-duplicate-hit-wrong-line","title":"grep 非唯一命中当锚点会改错行"}
 - **retro**: {"category":"gotcha","slug":"subagent-resume-freepi-account-mismatch","title":"子代理 resume 报 Freepi 账号不匹配"}
