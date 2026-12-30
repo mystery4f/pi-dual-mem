@@ -86,6 +86,8 @@ async function waitForDream(ctx: ReturnType<typeof createFakeContext>) {
     const notification = ctx.testUi.notifications.find(
       (item) =>
         item.message.includes("Dream report:") ||
+        item.message.includes("Dream run —") ||
+        item.message.includes("Dream skipped —") ||
         item.message.includes("Dream cancelled:") ||
         item.message.includes("Dream failed:"),
     );
@@ -392,7 +394,7 @@ describe("capture and scan integration", () => {
     expect(secondStarted.message).toContain("Dream started");
     ctx.testUi.notifications.length = 0;
     const secondReport = await waitForDream(ctx);
-    expect(secondReport.message).toContain("Dream report:");
+    expect(secondReport.message).toContain("Dream run —");
     expect(prompts[1]).toContain("<run-header>");
     expect(prompts[1]).toContain("Scan window boundary: latest 1 active T0 records");
     expect(prompts[1]).toContain("outsideWindow=0");

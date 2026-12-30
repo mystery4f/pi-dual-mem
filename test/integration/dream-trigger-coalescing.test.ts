@@ -541,7 +541,20 @@ describe("project trigger coalescing", () => {
         now: () => now,
         openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
           prompts.push(prompt);
-          return JSON.stringify({ report: "session-end previous error report", candidates: [] });
+          return JSON.stringify({
+            report: "session-end previous error report",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "session-end-previous-error-note",
+                description: "session-end previous error test candidate",
+                content: "Keep this candidate pending.",
+                reason: "test",
+              },
+            ],
+          });
         }),
       },
       "previous-error-session-end",
@@ -618,7 +631,20 @@ describe("project trigger coalescing", () => {
         now: () => now,
         openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
           prompts.push(prompt);
-          return JSON.stringify({ report: "nightly priority report", candidates: [] });
+          return JSON.stringify({
+            report: "nightly priority report",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "nightly-priority-note",
+                description: "nightly previous error test candidate",
+                content: "Keep this candidate pending.",
+                reason: "test",
+              },
+            ],
+          });
         }),
       },
       "previous-error-nightly-priority",
@@ -668,7 +694,20 @@ describe("project trigger coalescing", () => {
         now: () => now,
         openDreamRuntime: fakeDreamRuntimeOpener(async (prompt) => {
           prompts.push(prompt);
-          return JSON.stringify({ report: "manual priority report", candidates: [] });
+          return JSON.stringify({
+            report: "manual priority report",
+            candidates: [
+              {
+                action: "upsert",
+                scope: "global",
+                category: "convention",
+                name: "manual-priority-note",
+                description: "manual previous error test candidate",
+                content: "Keep this candidate pending.",
+                reason: "test",
+              },
+            ],
+          });
         }),
       },
       "previous-error-manual-priority",

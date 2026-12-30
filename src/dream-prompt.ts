@@ -132,7 +132,7 @@ export interface DreamSteerOutcome {
 }
 
 export interface DreamNoticeInput {
-  readonly reportPath: string;
+  readonly reportPath?: string;
   readonly reportSummary?: string;
   readonly scanned: number;
   readonly consumed: number;
@@ -513,7 +513,11 @@ export function formatDreamNotice(input: DreamNoticeInput): string {
   if (input.quarantined > 0) summary.push(`${input.quarantined} quarantined`);
   if (input.skipped > 0) summary.push(`${input.skipped} skipped`);
 
-  let message = `[pi-dual-mem] Dream report: ${input.reportPath} — ${summary.join(", ")}.`;
+  const heading =
+    input.reportPath === undefined
+      ? "[pi-dual-mem] Dream run"
+      : `[pi-dual-mem] Dream report: ${input.reportPath}`;
+  let message = `${heading} — ${summary.join(", ")}.`;
   if (input.reportSummary !== undefined && input.reportSummary !== "") {
     message += ` ${input.reportSummary}`;
   }

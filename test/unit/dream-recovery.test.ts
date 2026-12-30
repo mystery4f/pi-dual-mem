@@ -19,6 +19,7 @@ import {
   type DreamRunOptions,
   runDream,
 } from "../../src/dream-run.js";
+import { readDreamRunRecords } from "../../src/dream-run-records.js";
 import type { DreamRunInput } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
 import { ReviewStore } from "../../src/review-store.js";
@@ -70,6 +71,25 @@ function makeExecutor(onCall?: () => void): DreamExecutor {
     onCall?.();
     return JSON.stringify({ report: "summary", candidates: [] });
   });
+}
+
+function makeCandidateExecutor(): DreamExecutor {
+  return scriptedDreamExecutor(() =>
+    JSON.stringify({
+      report: "summary",
+      candidates: [
+        {
+          action: "upsert",
+          scope: "global",
+          category: "convention",
+          name: "report-candidate",
+          description: "candidate that requires a report",
+          content: "Keep the report candidate pending.",
+          reason: "test",
+        },
+      ],
+    }),
+  );
 }
 async function setup() {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-recovery-"));
@@ -171,6 +191,7 @@ describe("dream crash recovery", () => {
     const progress: DreamProgress[] = [];
     const notices: Array<{ message: string; type: string }> = [];
     const result = await env.run({
+      executor: makeCandidateExecutor(),
       onProgress: (item) => progress.push(item),
       onNotice: (message, type) => notices.push({ message, type }),
     });
@@ -227,7 +248,8 @@ describe("dream crash recovery", () => {
 
   it("writes the report through a temporary file and leaves no temporary file behind", async () => {
     const env = await setup();
-    const result = await env.run();
+    await addActive(env.captureStore, "rec-report");
+    const result = await env.run({ executor: makeCandidateExecutor() });
     expect(result.ok).toBe(true);
     expect(result.reportPath).toBeDefined();
     const entries = (await readdir(join(env.dataDir, "dreams"))).filter((name) =>
@@ -236,6 +258,28 @@ describe("dream crash recovery", () => {
     expect(entries).toHaveLength(1);
     expect(entries[0]).toBe(basename(result.reportPath ?? ""));
     expect(entries.some((name) => name.includes(".tmp-"))).toBe(false);
+  });
+
+  it("records completed run stats without writing a report file when no candidates are produced", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-empty");
+    const result = await env.run();
+    expect(result.ok).toBe(true);
+    expect(result.reportPath).toBeUndefined();
+    expect(result.queued).toBe(0);
+    const reportFiles = (await readdir(join(env.dataDir, "dreams")).catch(() => [])).filter(
+      (name) => name.endsWith(".md"),
+    );
+    expect(reportFiles).toEqual([]);
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      outcome: "completed",
+      candidatesProduced: 0,
+      scanned: 1,
+      consumed: 1,
+    });
+    expect(records[0]).not.toHaveProperty("reportPath");
   });
 
   it("completes pending archive recovery without calling the model when no active captures remain", async () => {
@@ -420,6 +464,8 @@ describe("dream crash recovery", () => {
       onNotice: (message, type) => notices.push({ message, type }),
     });
     expect(result.ok).toBe(true);
+    expect(result.reportPath).toBeDefined();
+    await expect(stat(result.reportPath ?? "")).resolves.toBeDefined();
     const reportNotice = notices.find((notice) => notice.message.includes("Dream report:"));
     expect(reportNotice?.message).toContain(
       "1 proposal bundle staged, review in /dual-mem pending",
