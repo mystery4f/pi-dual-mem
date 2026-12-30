@@ -176,6 +176,7 @@ describe("DreamViewPanel", () => {
     const thinking = panel.render(120).join("\n");
     expect(thinking).toContain("weigh the evidence");
     expect(thinking).toContain("thinking:on");
+    expect(panel.render(140).join("\n")).toContain("←/b projects");
 
     panel.handleInput("i");
     const info = panel.render(120).join("\n");
