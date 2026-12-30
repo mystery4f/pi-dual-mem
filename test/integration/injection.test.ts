@@ -223,6 +223,7 @@ describe("global memory injection", () => {
     expect(guidance).toContain("ordinary file tools");
     expect(guidance).toContain("assistant's first-person perspective");
     expect(guidance).toContain("tool results include file paths");
+    expect(guidance).toContain("both prompt injection");
   });
 });
 

@@ -17,6 +17,12 @@ A pi extension for dual-layer long-term memory: a global store shared across pro
 - Everything else is written with hyphens: prompt sections `dual-mem-global`, `dual-mem-project`, `dual-mem-guidance`; the slash command `/dual-mem` with the subcommands `status`, `show`, `refresh`, `log`, `undo` and `confirm`.
 - Before adding a name, list what the plugin already registers: tools, prompt sections, commands, settings keys, status keys and session entry types.
 
+## Prompt injection text
+
+- Injected prompt sections and `MEMORY_GUIDANCE` in `src/injection.ts` are product contract for every user: tool names, scopes, write rules and admission rules only; a rule about another plugin, another store or a personal working convention stays in the user's own context files.
+- Rules and memories are both prompt injection, so the guidance must state that a rule already written in AGENTS.md, the system prompt, skills or agent md stays in its file — a memory copy only doubles the prompt and drifts.
+- `MEMORY_GUIDANCE` sits under a hard budget (`test/integration/injection.test.ts` asserts the injected guidance is at most 2000 characters): adding a sentence means trimming another one in the same array, and the budget test must run with the change.
+
 ## Agent skills
 
 ### Issue tracker
