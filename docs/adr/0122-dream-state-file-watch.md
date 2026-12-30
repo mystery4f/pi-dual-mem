@@ -27,16 +27,19 @@ ADR-0069 were re-evaluated:
   watcher together with the timer, so the watcher shares the poll lifecycle and
   `pollMs <= 0` still means "no polling and no watcher".
 - A change event whose filename is absent or equals `<encodedProjectKey>.json`
-  schedules one coalesced refresh: re-read the state file after a short debounce
-  (50 ms) so the burst of atomic renames during a run collapses into one read.
-  Events naming any other file are ignored.
+  schedules one coalesced refresh: the first event arms a fixed 50 ms window and
+  re-reads the state file when the window closes; events arriving while a window
+  is armed are covered by that read, so at most one reload runs per window and a
+  stream of writes faster than the window cannot starve it. Events naming any
+  other file are ignored.
 - The watcher never replaces the poll. The existing backoff loop stays as the
   safety net (idle cap 60 s) for missed events, a re-created directory and
   platforms where the watcher is unreliable.
 - If `fs.watch` throws at startup (ENOENT, unsupported filesystem) or emits an
   error, the watcher is closed and the session continues with the poll only —
   no behaviour change compared to today. The watch is re-attempted on the next
-  `startPoll` (session start or leadership change), not retried on a timer.
+  `startPoll` (session start), not retried on a timer. The watcher creates the
+  state directory when it is missing, so a first-run project arms it too.
 - A watcher-driven refresh updates the shared dream state and repaints the panel;
   it does not call `refreshStatus`, so the expensive status line rebuild (entry
   reads for usage percentages, capture stats) still runs on the session's own
@@ -58,8 +61,9 @@ ADR-0069 were re-evaluated:
 - An idle session learns about another session's dream start within one debounce
   window (about 50 ms) instead of up to 60 s, with zero idle reads while nothing
   changes.
-- During a run the watcher fires on each state write; the debounce collapses the
-  bursts, and the existing active-state 1 s poll cadence remains as the floor.
+- During a run the watcher fires on each state write; one reload per 50 ms window
+  bounds the reads, and the existing active-state 1 s poll cadence remains as the
+  floor.
 - One new platform surface (watcher lifecycle). Every failure path degrades to the
   ADR-0069 poll, which stays tested.
 - ADR-0069's rejected-option entry for `fs.watch` is superseded by this ADR; the

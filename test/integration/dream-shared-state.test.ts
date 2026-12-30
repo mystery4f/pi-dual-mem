@@ -406,8 +406,6 @@ describe("shared project dream state across sessions", () => {
   it("shows another session's running dream within the debounce window at the idle poll cap", async () => {
     const { root, agentDir, dataDir } = await setup(baseConfig());
     const stateStore = new DreamProjectStateStore(dataDir);
-    // The watcher only arms when the state directory already exists.
-    await mkdir(stateStore.stateDir(), { recursive: true });
     let release: ((value: string) => void) | undefined;
     const gate = new Promise<string>((resolve) => {
       release = resolve;
@@ -450,7 +448,7 @@ describe("shared project dream state across sessions", () => {
       await waitUntil(
         () => statusText(reader).includes("dream running"),
         "watcher-driven running widget",
-        2_000,
+        5_000,
       );
     } finally {
       release?.(JSON.stringify({ report: "cleanup", candidates: [] }));

@@ -1,7 +1,7 @@
 /**
  * Project identity: a stable key derived from the `origin` git remote when
  * usable, otherwise the first usable git remote in name order, falling back
- * to the real absolute path. The key is then encoded into
+ * to the git common-directory root (or the real absolute cwd outside git). The key is then encoded into
  * one safe directory name so two clones of the same repository share a store.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
@@ -88,9 +88,10 @@ export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdenti
 /**
  * Resolve the shared repository root from the git common directory so all
  * worktrees of one repository map to a single project key. A directory named
- * `.git` gives its parent as the root; any other name is a bare repository,
- * itself the root. Returns undefined when git lacks `--path-format=absolute`
- * or the call fails, letting the caller keep the toplevel fallback.
+ * `.git` gives its parent as the root; any other common directory is used only
+ * when it is itself a bare repository, so a submodule's admin directory or a
+ * separate git dir returns undefined and the caller keeps the toplevel. Returns
+ * undefined when git lacks `--path-format=absolute` or the call fails.
  */
 async function sharedRootFromCommonDir(dir: string): Promise<string | undefined> {
   try {
@@ -101,7 +102,13 @@ async function sharedRootFromCommonDir(dir: string): Promise<string | undefined>
     );
     const commonDir = stdout.trim();
     if (commonDir === "") return undefined;
-    return basename(commonDir) === ".git" ? dirname(commonDir) : commonDir;
+    if (basename(commonDir) === ".git") return dirname(commonDir);
+    const { stdout: bare } = await execFileAsync(
+      "git",
+      ["--git-dir", commonDir, "rev-parse", "--is-bare-repository"],
+      { windowsHide: true },
+    );
+    return bare.trim() === "true" ? commonDir : undefined;
   } catch {
     return undefined;
   }

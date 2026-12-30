@@ -17,12 +17,15 @@ memory stores, capture records, pending proposals, the dream coordinator lease a
 - When no usable remote exists, derive the fallback key from the git common
   directory instead of the toplevel: run
   `git rev-parse --path-format=absolute --git-common-dir`; when the returned
-  directory is named `.git`, its parent directory is the repository root, otherwise
-  the common directory itself (bare repository) is the root. The key stays
-  `local/<that root>`.
+  directory is named `.git`, its parent directory is the repository root; otherwise
+  the common directory is used only when it is itself a bare repository
+  (`--is-bare-repository`), so a submodule admin directory or a separate git dir
+  keeps the toplevel. The key stays `local/<that root>`.
 - For the main checkout this resolves to the same root the toplevel gives today, so
   the main checkout's key is unchanged and existing stores need no migration.
-  Linked worktrees resolve to the main checkout's root and share its key.
+  Linked worktrees resolve to the main checkout's root and share its key; `root` is
+  the shared root too, so a dream started in a linked worktree reads the main
+  checkout's working tree.
 - `normalizeRemoteUrl` and the remote-derived key path are unchanged; a repository
   with a usable remote keeps its existing key.
 - Outside git (no repository) the fallback stays the real absolute cwd.

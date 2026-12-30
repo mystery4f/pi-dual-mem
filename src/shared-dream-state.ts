@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { type FSWatcher, watch as fsWatch } from "node:fs";
+import { type FSWatcher, watch as fsWatch, mkdirSync } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DreamCoordinator } from "./dream-coordinator.js";
@@ -37,7 +37,7 @@ function progressEqual(a: DreamProgress | undefined, b: DreamProgress | undefine
 
 /** Idle poll ceiling: one shared-state check a minute once the backoff has ramped. */
 const IDLE_POLL_CAP_MS = 60_000;
-/** Debounce that collapses the burst of state writes during one run into one reload. */
+/** Fixed reload window: state writes during a run coalesce into one read per window. */
 const WATCH_DEBOUNCE_MS = 50;
 
 export interface ActiveDreamRun {
@@ -214,7 +214,10 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
   };
 
   const scheduleWatchReload = (ctx: ExtensionContext): void => {
-    if (watchDebounceTimer !== undefined) clearTimeout(watchDebounceTimer);
+    // One reload per window: events arriving while the window is armed are
+    // covered by the read that closes it, so a stream of writes faster than
+    // the window cannot starve the refresh.
+    if (watchDebounceTimer !== undefined) return;
     watchDebounceTimer = setTimeout(() => {
       watchDebounceTimer = undefined;
       if (!pollStarted) return;
@@ -227,7 +230,9 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     const watch = deps.watch ?? fsWatch;
     let created: FSWatcher | undefined;
     try {
-      created = watch(deps.projectStateStore.stateDir(), { recursive: false });
+      const stateDir = deps.projectStateStore.stateDir();
+      mkdirSync(stateDir, { recursive: true });
+      created = watch(stateDir, { recursive: false });
       watcher = created;
       created.on("change", (_eventType, filename) => {
         if (watcher !== created) return;

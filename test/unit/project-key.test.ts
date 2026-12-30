@@ -245,4 +245,38 @@ describe("resolveProjectIdentity worktree sharing", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+
+  it("keeps a submodule's own toplevel key instead of its git admin directory", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      const superRepo = join(dir, "super");
+      await initRepo(superRepo, {});
+      await commitRepo(superRepo);
+      const subSource = join(dir, "sub-source");
+      await initRepo(subSource, {});
+      await commitRepo(subSource);
+      await execFileAsync(
+        "git",
+        [
+          "-C",
+          superRepo,
+          "-c",
+          "protocol.file.allow=always",
+          "submodule",
+          "add",
+          "-q",
+          toSlash(subSource),
+          "libs/sub",
+        ],
+        { windowsHide: true },
+      );
+      const subDir = join(superRepo, "libs", "sub");
+      const identity = await resolveProjectIdentity(subDir);
+      const absolute = toSlash(await realpath(subDir)).replace(/^\/+/, "");
+      expect(identity.source).toBe("local");
+      expect(identity.key).toBe(`local/${absolute}`);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -6,7 +6,9 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { EventEmitter } from "node:events";
-import type { FSWatcher } from "node:fs";
+import { existsSync, type FSWatcher, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DreamCoordinator } from "../../src/dream-coordinator.js";
@@ -17,6 +19,12 @@ import { type ActiveDreamRun, createSharedDreamState } from "../../src/shared-dr
 const PROJECT = "project-key";
 /** Same debounce as the production watcher. */
 const WATCH_DEBOUNCE_MS = 50;
+
+const tempRoots: string[] = [];
+
+afterEach(() => {
+  for (const dir of tempRoots.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function activeState(heartbeatAt: Date): DreamProjectState {
   return {
@@ -61,6 +69,9 @@ interface HarnessOptions {
 }
 
 function harness(options: HarnessOptions = {}) {
+  const tempRoot = mkdtempSync(join(tmpdir(), "pi-dual-mem-state-"));
+  tempRoots.push(tempRoot);
+  const stateDir = join(tempRoot, "dreams", "state");
   let loads = 0;
   let currentCoordinator: DreamCoordinator | undefined = coordinator();
   let leader = true;
@@ -86,7 +97,7 @@ function harness(options: HarnessOptions = {}) {
     settleStale: vi.fn(async () => undefined),
     finish,
     updateActive,
-    stateDir: () => "/tmp/pi-dual-mem-shared-state",
+    stateDir: () => stateDir,
   } as unknown as DreamProjectStateStore;
   const onPanelChange = vi.fn();
   const shared = createSharedDreamState({
@@ -110,6 +121,7 @@ function harness(options: HarnessOptions = {}) {
   shared.selectProject(PROJECT);
   return {
     shared,
+    stateDir,
     ctx: {} as ExtensionContext,
     onPanelChange,
     loads: () => loads,
@@ -277,7 +289,7 @@ describe("shared dream state watcher", () => {
     const h = harness({ state: () => activeState(new Date()) });
     h.shared.startPoll(h.ctx);
     const [call] = h.watchers();
-    expect(call?.path).toBe("/tmp/pi-dual-mem-shared-state");
+    expect(call?.path).toBe(h.stateDir);
 
     call?.watcher.emit("change", "rename", stateFileName());
     await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS - 1);
@@ -287,7 +299,7 @@ describe("shared dream state watcher", () => {
     expect(h.onPanelChange).toHaveBeenCalledTimes(1);
   });
 
-  it("collapses a burst of writes into one read", async () => {
+  it("collapses a burst of writes inside one window into one read", async () => {
     const h = harness({ state: () => activeState(new Date()) });
     h.shared.startPoll(h.ctx);
     const watcher = h.watchers()[0]?.watcher;
@@ -297,11 +309,28 @@ describe("shared dream state watcher", () => {
     watcher?.emit("change", "change", stateFileName());
     await vi.advanceTimersByTimeAsync(20);
     watcher?.emit("change", "change", stateFileName());
-    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS - 1);
+    await vi.advanceTimersByTimeAsync(9);
     expect(h.loads()).toBe(0);
     await vi.advanceTimersByTimeAsync(1);
     expect(h.loads()).toBe(1);
     expect(h.onPanelChange).toHaveBeenCalledTimes(1);
+
+    // No trailing read once the stream stops after the window closed.
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS * 4);
+    expect(h.loads()).toBe(1);
+  });
+
+  it("keeps reloading when writes arrive faster than the window", async () => {
+    const h = harness({ state: () => activeState(new Date()) });
+    h.shared.startPoll(h.ctx);
+    const watcher = h.watchers()[0]?.watcher;
+
+    for (let elapsed = 0; elapsed < 200; elapsed += 20) {
+      watcher?.emit("change", "change", stateFileName());
+      await vi.advanceTimersByTimeAsync(20);
+    }
+    // A write every 20 ms never starves the fixed window: one read per 50 ms.
+    expect(h.loads()).toBeGreaterThanOrEqual(3);
   });
 
   it("ignores events for other state files and reloads on a missing filename", async () => {
@@ -365,5 +394,14 @@ describe("shared dream state watcher", () => {
     expect(h.watchers()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(h.loads()).toBe(0);
+  });
+
+  it("creates the state directory before watching when it is missing", async () => {
+    const h = harness({ state: () => activeState(new Date()) });
+    expect(existsSync(h.stateDir)).toBe(false);
+    h.shared.startPoll(h.ctx);
+    expect(existsSync(h.stateDir)).toBe(true);
+    expect(h.watchers()).toHaveLength(1);
+    expect(h.watchers()[0]?.path).toBe(h.stateDir);
   });
 });
