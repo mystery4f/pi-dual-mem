@@ -402,4 +402,58 @@ describe("shared project dream state across sessions", () => {
       await lock.release();
     }
   });
+
+  it("shows another session's running dream within the debounce window at the idle poll cap", async () => {
+    const { root, agentDir, dataDir } = await setup(baseConfig());
+    const stateStore = new DreamProjectStateStore(dataDir);
+    // The watcher only arms when the state directory already exists.
+    await mkdir(stateStore.stateDir(), { recursive: true });
+    let release: ((value: string) => void) | undefined;
+    const gate = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const openGated = () => fakeDreamRuntimeOpener(async () => gate);
+    const leader = createSession(
+      root,
+      agentDir,
+      { ...coordinatorOptions, dreamStatePollMs: 60_000, openDreamRuntime: openGated() },
+      "leader-session",
+    );
+    const reader = createSession(
+      root,
+      agentDir,
+      { ...coordinatorOptions, dreamStatePollMs: 60_000, openDreamRuntime: openGated() },
+      "idle-reader",
+    );
+    await leader.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      leader.ctx,
+    );
+    await reader.fake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      reader.ctx,
+    );
+    try {
+      await leader.fake.emit(
+        "before_agent_start",
+        { ...createBeforeAgentStartEvent(), prompt: "watcher shared state seed" },
+        leader.ctx,
+      );
+      const started = await command(leader, "dream-nightly");
+      expect(started).toContain("Dream started using test/dream-1.");
+      await waitUntil(async () => {
+        const state = await stateStore.load(PROJECT_KEY);
+        return state?.active?.sessionId === "leader-session";
+      }, "leader active shared state");
+      await waitUntil(
+        () => statusText(reader).includes("dream running"),
+        "watcher-driven running widget",
+        2_000,
+      );
+    } finally {
+      release?.(JSON.stringify({ report: "cleanup", candidates: [] }));
+    }
+  });
 });

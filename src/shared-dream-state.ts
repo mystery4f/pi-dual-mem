@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { type FSWatcher, watch as fsWatch } from "node:fs";
 import { hostname as osHostname } from "node:os";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DreamCoordinator } from "./dream-coordinator.js";
@@ -23,6 +24,7 @@ import {
   type DreamProjectStateStore,
   projectStateProgress,
 } from "./dream-state.js";
+import { encodeProjectKey } from "./project-key.js";
 
 /** Compare two progress projections field by field, avoiding a JSON round-trip per poll. */
 function progressEqual(a: DreamProgress | undefined, b: DreamProgress | undefined): boolean {
@@ -32,8 +34,11 @@ function progressEqual(a: DreamProgress | undefined, b: DreamProgress | undefine
   for (const field of DREAM_PROGRESS_COUNT_FIELDS) if (a[field] !== b[field]) return false;
   return true;
 }
+
 /** Idle poll ceiling: one shared-state check a minute once the backoff has ramped. */
 const IDLE_POLL_CAP_MS = 60_000;
+/** Debounce that collapses the burst of state writes during one run into one reload. */
+const WATCH_DEBOUNCE_MS = 50;
 
 export interface ActiveDreamRun {
   readonly runId: string;
@@ -59,6 +64,8 @@ export interface SharedDreamStateDeps {
   readonly ttlMs?: number;
   readonly pollMs: number;
   readonly onPanelChange: (ctx: ExtensionContext) => void;
+  /** Watch factory for the shared state directory; tests inject a fake watcher. */
+  readonly watch?: (path: string, options?: { recursive?: boolean }) => FSWatcher;
 }
 
 export interface SharedDreamState {
@@ -98,6 +105,8 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
   let lastCoordinator: DreamCoordinator | undefined;
   let lastLeader = false;
   let writeQueue: Promise<void> = Promise.resolve();
+  let watcher: FSWatcher | undefined;
+  let watchDebounceTimer: ReturnType<typeof setTimeout> | undefined;
 
   const progressForPanel = (): DreamProgress | undefined => {
     const activeProjectKey = deps.getCoordinatorProjectKey() ?? projectKey;
@@ -182,9 +191,66 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     pollTimer.unref?.();
   };
 
+  const closeWatcher = (): void => {
+    if (watchDebounceTimer !== undefined) {
+      clearTimeout(watchDebounceTimer);
+      watchDebounceTimer = undefined;
+    }
+    const active = watcher;
+    watcher = undefined;
+    if (active === undefined) return;
+    try {
+      active.close();
+    } catch {
+      // A close failure leaves the session on the poll fallback.
+    }
+  };
+
+  const isRelevantStateFile = (filename: string | Buffer | null): boolean => {
+    if (filename === null) return true;
+    const targetKey = deps.getCoordinatorProjectKey() ?? projectKey;
+    if (targetKey === undefined) return false;
+    return filename.toString() === `${encodeProjectKey(targetKey)}.json`;
+  };
+
+  const scheduleWatchReload = (ctx: ExtensionContext): void => {
+    if (watchDebounceTimer !== undefined) clearTimeout(watchDebounceTimer);
+    watchDebounceTimer = setTimeout(() => {
+      watchDebounceTimer = undefined;
+      if (!pollStarted) return;
+      void poll(ctx).catch(() => undefined);
+    }, WATCH_DEBOUNCE_MS);
+    watchDebounceTimer.unref?.();
+  };
+
+  const startWatcher = (ctx: ExtensionContext): void => {
+    const watch = deps.watch ?? fsWatch;
+    let created: FSWatcher | undefined;
+    try {
+      created = watch(deps.projectStateStore.stateDir(), { recursive: false });
+      watcher = created;
+      created.on("change", (_eventType, filename) => {
+        if (watcher !== created) return;
+        if (!isRelevantStateFile(filename)) return;
+        scheduleWatchReload(ctx);
+      });
+      created.on("error", () => {
+        if (watcher === created) closeWatcher();
+      });
+    } catch {
+      try {
+        created?.close();
+      } catch {
+        // Ignore a close failure on the watcher that failed to start.
+      }
+      watcher = undefined;
+    }
+  };
+
   const stopPoll = (): void => {
     pollStarted = false;
     pollGeneration += 1;
+    closeWatcher();
     if (pollTimer === undefined) return;
     clearTimeout(pollTimer);
     pollTimer = undefined;
@@ -198,6 +264,7 @@ export function createSharedDreamState(deps: SharedDreamStateDeps): SharedDreamS
     lastCoordinator = deps.getCoordinator();
     const startKey = deps.getCoordinatorProjectKey() ?? projectKey;
     lastLeader = startKey === undefined ? false : deps.isLeader(startKey);
+    startWatcher(ctx);
     armPoll(ctx, pollDelay);
   };
 

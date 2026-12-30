@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import type { DreamProgress, DreamProgressCounts, DreamProgressStage } from "./dream-run.js";
 import { renameWithRetry } from "./file-lock.js";
@@ -266,6 +266,10 @@ export class DreamProjectStateStore {
 
   private pathForEncoded(encodedProjectKey: string): string {
     return projectPath(this.dataDir, ["dreams", "state"], encodedProjectKey);
+  }
+  /** Directory holding every project's shared state file. */
+  stateDir(): string {
+    return join(this.dataDir, "dreams", "state");
   }
 
   async load(projectKey: string): Promise<DreamProjectState | undefined> {

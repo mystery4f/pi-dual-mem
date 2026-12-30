@@ -5,13 +5,18 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { EventEmitter } from "node:events";
+import type { FSWatcher } from "node:fs";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DreamCoordinator } from "../../src/dream-coordinator.js";
 import type { DreamProjectState, DreamProjectStateStore } from "../../src/dream-state.js";
+import { encodeProjectKey } from "../../src/project-key.js";
 import { type ActiveDreamRun, createSharedDreamState } from "../../src/shared-dream-state.js";
 
 const PROJECT = "project-key";
+/** Same debounce as the production watcher. */
+const WATCH_DEBOUNCE_MS = 50;
 
 function activeState(heartbeatAt: Date): DreamProjectState {
   return {
@@ -28,14 +33,38 @@ function activeState(heartbeatAt: Date): DreamProjectState {
   };
 }
 
+class FakeWatch extends EventEmitter {
+  closed = false;
+
+  close(): void {
+    this.closed = true;
+  }
+}
+
+interface WatchCall {
+  readonly path: string;
+  readonly watcher: FakeWatch;
+}
+
+function stateFileName(): string {
+  return `${encodeProjectKey(PROJECT)}.json`;
+}
+
 function coordinator(): DreamCoordinator {
   return { isLeader: () => true } as unknown as DreamCoordinator;
 }
 
-function harness(options: { pollMs?: number; state?: () => DreamProjectState | undefined } = {}) {
+interface HarnessOptions {
+  pollMs?: number;
+  state?: () => DreamProjectState | undefined;
+  failWatch?: number;
+}
+
+function harness(options: HarnessOptions = {}) {
   let loads = 0;
   let currentCoordinator: DreamCoordinator | undefined = coordinator();
   let leader = true;
+  let watchFailures = options.failWatch ?? 0;
   const finish = vi.fn(
     async (projectKey: string, last: Record<string, unknown>, _runId?: string) => ({
       version: 1,
@@ -48,6 +77,7 @@ function harness(options: { pollMs?: number; state?: () => DreamProjectState | u
     projectKey,
     active,
   }));
+  const watchCalls: WatchCall[] = [];
   const projectStateStore = {
     load: vi.fn(async () => {
       loads += 1;
@@ -56,6 +86,7 @@ function harness(options: { pollMs?: number; state?: () => DreamProjectState | u
     settleStale: vi.fn(async () => undefined),
     finish,
     updateActive,
+    stateDir: () => "/tmp/pi-dual-mem-shared-state",
   } as unknown as DreamProjectStateStore;
   const onPanelChange = vi.fn();
   const shared = createSharedDreamState({
@@ -66,6 +97,15 @@ function harness(options: { pollMs?: number; state?: () => DreamProjectState | u
     now: () => new Date(),
     pollMs: options.pollMs ?? 1_000,
     onPanelChange,
+    watch: (path) => {
+      if (watchFailures > 0) {
+        watchFailures -= 1;
+        throw new Error("watch unavailable");
+      }
+      const watcher = new FakeWatch();
+      watchCalls.push({ path, watcher });
+      return watcher as unknown as FSWatcher;
+    },
   });
   shared.selectProject(PROJECT);
   return {
@@ -81,6 +121,7 @@ function harness(options: { pollMs?: number; state?: () => DreamProjectState | u
     },
     finish,
     updateActive,
+    watchers: () => watchCalls,
   };
 }
 
@@ -218,6 +259,110 @@ describe("shared-state poll backoff", () => {
     const h = harness({ pollMs: 0 });
     h.shared.startPoll(h.ctx);
     await h.shared.pollNow(h.ctx);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(h.loads()).toBe(0);
+  });
+});
+
+describe("shared dream state watcher", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reloads and repaints once when the watched state file changes", async () => {
+    const h = harness({ state: () => activeState(new Date()) });
+    h.shared.startPoll(h.ctx);
+    const [call] = h.watchers();
+    expect(call?.path).toBe("/tmp/pi-dual-mem-shared-state");
+
+    call?.watcher.emit("change", "rename", stateFileName());
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS - 1);
+    expect(h.loads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.loads()).toBe(1);
+    expect(h.onPanelChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("collapses a burst of writes into one read", async () => {
+    const h = harness({ state: () => activeState(new Date()) });
+    h.shared.startPoll(h.ctx);
+    const watcher = h.watchers()[0]?.watcher;
+
+    watcher?.emit("change", "change", stateFileName());
+    await vi.advanceTimersByTimeAsync(20);
+    watcher?.emit("change", "change", stateFileName());
+    await vi.advanceTimersByTimeAsync(20);
+    watcher?.emit("change", "change", stateFileName());
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS - 1);
+    expect(h.loads()).toBe(0);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(h.loads()).toBe(1);
+    expect(h.onPanelChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores events for other state files and reloads on a missing filename", async () => {
+    const h = harness({ state: () => activeState(new Date()) });
+    h.shared.startPoll(h.ctx);
+    const watcher = h.watchers()[0]?.watcher;
+
+    watcher?.emit("change", "rename", "another-project.json");
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS * 4);
+    expect(h.loads()).toBe(0);
+    expect(h.onPanelChange).not.toHaveBeenCalled();
+
+    watcher?.emit("change", "rename", null);
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS);
+    expect(h.loads()).toBe(1);
+  });
+
+  it("falls back to polling when the watcher emits an error", async () => {
+    const h = harness({ state: () => activeState(new Date()) });
+    h.shared.startPoll(h.ctx);
+    const call = h.watchers()[0];
+    call?.watcher.emit("error", new Error("watch failed"));
+    expect(call?.watcher.closed).toBe(true);
+
+    call?.watcher.emit("change", "change", stateFileName());
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS);
+    expect(h.loads()).toBe(0);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.loads()).toBe(1);
+    expect(h.onPanelChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries the watch on the next startPoll after a startup failure", async () => {
+    const h = harness({ failWatch: 1, state: () => activeState(new Date()) });
+    h.shared.startPoll(h.ctx);
+    expect(h.watchers()).toHaveLength(0);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(h.loads()).toBe(1);
+
+    h.shared.startPoll(h.ctx);
+    expect(h.watchers()).toHaveLength(1);
+  });
+
+  it("closes the watcher when polling stops", async () => {
+    const h = harness();
+    h.shared.startPoll(h.ctx);
+    const watcher = h.watchers()[0]?.watcher;
+    h.shared.stopPoll();
+    expect(watcher?.closed).toBe(true);
+
+    watcher?.emit("change", "change", stateFileName());
+    await vi.advanceTimersByTimeAsync(WATCH_DEBOUNCE_MS * 2);
+    expect(h.loads()).toBe(0);
+  });
+
+  it("creates neither a timer nor a watcher when pollMs is zero", async () => {
+    const h = harness({ pollMs: 0 });
+    h.shared.startPoll(h.ctx);
+    expect(h.watchers()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(120_000);
     expect(h.loads()).toBe(0);
   });
