@@ -1,5 +1,10 @@
 # Wiki Update Log
 
+## 2026-12-30
+
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-30-111-与-112-已合并推送-worktree-同项目键-dream-状态-fs-watch","title":"#111 与 #112 已合并推送：worktree 同项目键 + dream 状态 fs.watch"}
+- **retro**: {"category":"bugfix","slug":"agenttrail-pi-todo-report-chain-gaps","title":"Agenttrail todo 上报链路的两处缺口与 reload 缓存坑"}
+
 ## 2026-12-29
 
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-29-pi-dual-mem-dream-program-101-109-completed","title":"pi-dual-mem dream program #101-#109 completed"}

@@ -4,6 +4,7 @@
 
 - [小延伸只补原 ADR，不单开 ADR](adr-extend-existing-decision-for-small-config-extension.md)
 - [多行命令走脚本文件而不是套 bash -c](agent-shell-multiline-via-script-file.md)
+- [Agenttrail todo 上报链路的两处缺口与 reload 缓存坑](agenttrail-pi-todo-report-chain-gaps.md)
 - [aihead hc worker must be told to hc send parent](aihead-hc-worker-must-report-to-parent.md)
 - [aihead 子任务要挂在当前会话下才可见](aihead-subtask-visible-under-current-session.md)
 - [context-mode folds bash and codemode output over ~4KB](context-mode-folds-codemode-large-output.md)
@@ -95,6 +96,7 @@
 - [Observation: pi-dual-mem dream 三批改造已推送 main（bc9ad4c）](obs-2026-12-25-pi-dual-mem-dream-%E4%B8%89%E6%89%B9%E6%94%B9%E9%80%A0%E5%B7%B2%E6%8E%A8%E9%80%81-main-bc9ad4c.md)
 - [Observation: pi-dual-mem 阶段 0-2 技术方案已入 main](obs-2026-12-26-pi-dual-mem-%E9%98%B6%E6%AE%B5-0-2-%E6%8A%80%E6%9C%AF%E6%96%B9%E6%A1%88%E5%B7%B2%E5%85%A5-main.md)
 - [Observation: pi-dual-mem dream program #101-#109 completed](obs-2026-12-29-pi-dual-mem-dream-program-101-109-completed.md)
+- [Observation: #111 与 #112 已合并推送：worktree 同项目键 + dream 状态 fs.watch](obs-2026-12-30-111-%E4%B8%8E-112-%E5%B7%B2%E5%90%88%E5%B9%B6%E6%8E%A8%E9%80%81-worktree-%E5%90%8C%E9%A1%B9%E7%9B%AE%E9%94%AE-dream-%E7%8A%B6%E6%80%81-fs-watch.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [并行 worktree 改同一批文件必冲突，用专用 merge worker 收口](parallel-aihead-worktrees-need-merge-worker.md)
 - [pending 面板撑满 TUI：浮层只刷矩形与整行铺底色的前景泄漏](pending-overlay-full-width-solid-bg.md)
