@@ -2,6 +2,9 @@
 
 ## 2026-12-30
 
+- **observe**: {"relevance":"medium","slug":"obs-2026-12-30-integration-recall-test-ts-在-ubuntu-ci-偶发失败","title":"integration/recall.test.ts 在 ubuntu CI 偶发失败"}
+- **retro**: {"category":"gotcha","slug":"hashline-grep-duplicate-hit-wrong-line","title":"grep 非唯一命中当锚点会改错行"}
+- **retro**: {"category":"gotcha","slug":"subagent-resume-freepi-account-mismatch","title":"子代理 resume 报 Freepi 账号不匹配"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-30-dream-view-查看器新增-n-p-跳转提示词并合入-main","title":"dream-view 查看器新增 n/p 跳转提示词并合入 main"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-30-pi-dual-mem-ci-两处环境相关测试脆弱点","title":"pi-dual-mem CI 两处环境相关测试脆弱点"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-30-dream-view-转录视图重做为紧凑-pi-风格并合入-main","title":"dream-view 转录视图重做为紧凑 pi 风格并合入 main"}
