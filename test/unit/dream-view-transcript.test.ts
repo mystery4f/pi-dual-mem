@@ -94,7 +94,7 @@ function toolResultEntry(
   toolCallId: string,
   toolName: string,
   text: string,
-  options: { isError?: boolean; date?: string } = {},
+  options: { isError?: boolean; date?: string; durationMs?: number } = {},
 ): DreamViewEntry {
   return {
     id,
@@ -107,6 +107,7 @@ function toolResultEntry(
         toolCallId,
         toolName,
         isError: options.isError === true,
+        ...(options.durationMs === undefined ? {} : { durationMs: options.durationMs }),
         blocks: [{ type: "text", text }],
       },
     ],
@@ -209,14 +210,13 @@ describe("TranscriptView", () => {
     expect(text).toContain("Dream model action · read");
     expect(text).toContain("Tool result · read · success");
     expect(text).toContain("read");
-    expect(text).toContain('path="src/a.ts"');
-    expect(text).toContain("count=2");
+    expect(text).toContain("read src/a.ts");
     expect(text).toContain("output line 0");
     expect(text).toContain(`output line ${TRANSCRIPT_PREVIEW_LINES - 1}`);
     expect(text).not.toContain(`output line ${TRANSCRIPT_PREVIEW_LINES}`);
-    expect(text).toContain("... (5 more lines, o to expand)");
+    expect(text).toContain("... (12 more lines, o to expand)");
     expect(log).toContain("toolSuccessBg");
-    expect(log).toContain("toolPendingBg");
+    expect(log).not.toContain("toolPendingBg");
     expect(log).toContain("userMessageBg");
 
     expect(view.setStyle({ showThinking: true })).toBe(true);
@@ -247,7 +247,7 @@ describe("TranscriptView", () => {
     const view = new TranscriptView(data, { theme: makeTheme(log) });
     const collapsed = renderText(view, 80, 20);
     expect(collapsed).toContain("big");
-    expect(collapsed).toContain('prompt="');
+    expect(collapsed).toContain("prompt=");
     expect(collapsed).toContain("...");
     expect(collapsed).not.toContain("x".repeat(220));
     expect(collapsed).toContain("(no result recorded)");
@@ -340,6 +340,147 @@ describe("TranscriptView", () => {
     expect(log).toContain("toolSuccessBg");
     expect(log).toContain("toolErrorBg");
     expect(log).toContain("error");
+  });
+
+  it("renders pi-style one-line calls for every built-in and generic tool", () => {
+    const data = makeData([
+      assistantEntry(
+        "a1",
+        [
+          {
+            type: "toolCall",
+            id: "c1",
+            name: "bash",
+            arguments: { command: "npm test", timeout: 30 },
+          },
+          {
+            type: "toolCall",
+            id: "c2",
+            name: "read",
+            arguments: { file_path: "src/a.ts", offset: 2, limit: 5 },
+          },
+          {
+            type: "toolCall",
+            id: "c3",
+            name: "write",
+            arguments: { path: "src/b.ts", content: "a\nb\n" },
+          },
+          {
+            type: "toolCall",
+            id: "c4",
+            name: "edit",
+            arguments: { path: "src/c.ts", edits: [{}, {}, {}] },
+          },
+          {
+            type: "toolCall",
+            id: "c5",
+            name: "grep",
+            arguments: { pattern: "TODO", path: "src", glob: "*.ts", limit: 5 },
+          },
+          {
+            type: "toolCall",
+            id: "c6",
+            name: "find",
+            arguments: { pattern: "*.md", path: "docs", limit: 10 },
+          },
+          { type: "toolCall", id: "c7", name: "ls", arguments: { path: "src" } },
+          { type: "toolCall", id: "c8", name: "dream_read_doc", arguments: { path: "README.md" } },
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const text = renderText(new TranscriptView(data, { theme: makeTheme() }), 240, 200);
+    expect(text).toContain("Dream model action · $ npm test (timeout 30s)");
+    expect(text).toContain("Dream model action · read src/a.ts:3-7");
+    expect(text).toContain("Dream model action · write src/b.ts (2 lines)");
+    expect(text).toContain("Dream model action · edit src/c.ts (3 edits)");
+    expect(text).toContain("Dream model action · grep /TODO/ in src (*.ts) limit 5");
+    expect(text).toContain("Dream model action · find *.md in docs (limit 10)");
+    expect(text).toContain("Dream model action · ls src");
+    expect(text).toContain('Dream model action · dream_read_doc path="README.md"');
+    expect(text).toContain("(no result recorded)");
+  });
+
+  it("sanitizes control characters out of tool arguments", () => {
+    const data = makeData([
+      assistantEntry(
+        "a1",
+        [
+          {
+            type: "toolCall",
+            id: "c1",
+            name: "bash",
+            arguments: { command: "\u001b[31mecho hi\u001b[0m" },
+          },
+        ],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const text = renderText(new TranscriptView(data, { theme: makeTheme() }), 100, 40);
+    expect(text).toContain("$ echo hi");
+    expect(text).not.toContain("\u001b");
+  });
+
+  it("folds consecutive call-only assistant units into one run and expands every call on o", () => {
+    const data = makeData([
+      assistantEntry(
+        "a1",
+        [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "src/a.ts" } }],
+        { stopReason: "toolUse" },
+      ),
+      assistantEntry(
+        "a2",
+        [{ type: "toolCall", id: "c2", name: "grep", arguments: { pattern: "x", path: "src" } }],
+        { stopReason: "toolUse" },
+      ),
+      assistantEntry(
+        "a3",
+        [{ type: "toolCall", id: "c3", name: "ls", arguments: { path: "src" } }],
+        { stopReason: "toolUse" },
+      ),
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme() });
+    const collapsed = renderText(view, 120, 60);
+    expect(collapsed).toContain("Dream model action · 3 tools (read, grep, ls)");
+    expect(collapsed).not.toContain("read src/a.ts");
+
+    view.setStyle({ expanded: true });
+    const expanded = renderText(view, 120, 80);
+    expect(expanded).not.toContain("3 tools (");
+    expect(expanded).toContain("read src/a.ts");
+    expect(expanded).toContain("grep /x/ in src");
+    expect(expanded).toContain("ls src");
+  });
+
+  it("shows a muted duration and a three-line result preview without empty background padding", () => {
+    const toolBgRows: string[] = [];
+    const theme = {
+      fg: (_color: string, text: string) => text,
+      bg: (color: string, text: string) => {
+        if (color.startsWith("tool")) toolBgRows.push(text);
+        return text;
+      },
+      bold: (text: string) => text,
+      italic: (text: string) => text,
+      underline: (text: string) => text,
+      strikethrough: (text: string) => text,
+    } as unknown as Theme;
+    const output = Array.from({ length: 8 }, (_, index) => `line ${index}`).join("\n");
+    const data = makeData([
+      assistantEntry(
+        "a1",
+        [{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "make" } }],
+        { stopReason: "toolUse" },
+      ),
+      toolResultEntry("t1", "c1", "bash", output, { durationMs: 1250 }),
+    ]);
+    const text = renderText(new TranscriptView(data, { theme }), 100, 60);
+    expect(text).toContain("1.3s");
+    expect(text).toContain("line 0");
+    expect(text).toContain("line 2");
+    expect(text).not.toContain("line 3");
+    expect(text).toContain("... (5 more lines, o to expand)");
+    expect(toolBgRows.every((row) => row.trim() !== "")).toBe(true);
   });
 
   it("marks dream prompts and quoted memory-data as input rather than model actions", () => {

@@ -9,6 +9,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import { homedir } from "node:os";
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import {
   type DefaultTextStyle,
@@ -22,7 +23,7 @@ import {
 import type { DreamViewBlock, DreamViewMessage, DreamViewProjectData } from "../dream-view.js";
 
 /** Number of tool output lines shown before the expand hint (pi's fallback). */
-export const TRANSCRIPT_PREVIEW_LINES = 10;
+export const TRANSCRIPT_PREVIEW_LINES = 3;
 /** Character budget for collapsed tool call arguments (pi's fallback). */
 export const TRANSCRIPT_COLLAPSED_ARGS_CHARS = 100;
 /** Long message text above these bounds renders a short preview by default. */
@@ -334,6 +335,63 @@ function blockFallbackText(block: DreamViewBlock): string {
   return block.json;
 }
 
+/** Strip terminal sequences and control characters from untrusted call arguments. */
+function sanitizeCallText(text: string): string {
+  return (
+    stripTerminalSequences(text)
+      .replace(/\r/g, "")
+      // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point
+      .replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "")
+      .replace(/\t/g, "   ")
+  );
+}
+
+/** A string argument as plain text, an absent one as "", anything else as invalid. */
+function argText(value: unknown): string | null {
+  if (typeof value === "string") return sanitizeCallText(value);
+  if (value === null || value === undefined) return "";
+  return null;
+}
+
+function shownArg(value: unknown): string {
+  return sanitizeCallText(String(value));
+}
+
+function pairValue(value: unknown): string {
+  return sanitizeCallText(JSON.stringify(value) ?? String(value));
+}
+
+/** Compact tool duration shapes: `340ms`, `1.2s`, `2m 5s`. */
+export function formatToolDuration(ms: number): string | undefined {
+  if (!Number.isFinite(ms) || ms < 0) return undefined;
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remainder = Math.round(seconds % 60);
+  if (minutes < 60) return `${minutes}m ${remainder}s`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function parseLineNumber(value: unknown): number | undefined {
+  if (typeof value === "string" && value.trim() !== "") value = Number(value);
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+/** Count the content lines a written payload contributes (pi trims trailing blanks). */
+function contentLineCount(text: string): number {
+  const lines = text.split("\n");
+  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+  return lines.length;
+}
+
+/** A folded run of consecutive call-only assistant units. */
+interface CallRun {
+  readonly start: number;
+  readonly end: number;
+  readonly calls: readonly { readonly name: string }[];
+}
+
 /**
  * Virtualized, cached transcript renderer with a line cursor. Rendering only
  * measures the units until the viewport is full; scrolling lazily measures
@@ -345,6 +403,7 @@ export class TranscriptView {
   private headerLines: readonly string[] = [];
   private readonly markdownTheme: MarkdownTheme;
   private readonly cache = new Map<string, readonly string[]>();
+  private readonly runByIndex = new Map<number, CallRun>();
   private cacheWidth = 0;
   private cursorUnit = 0;
   private cursorLine = 0;
@@ -360,6 +419,7 @@ export class TranscriptView {
     this.style = { ...DEFAULT_TRANSCRIPT_STYLE, ...options.style };
     this.model = buildTranscriptModel(data, this.headerLines);
     this.markdownTheme = this.createMarkdownTheme();
+    this.prepareRuns();
   }
 
   get styleOptions(): TranscriptStyleOptions {
@@ -414,6 +474,7 @@ export class TranscriptView {
 
   private rebuildModel(): void {
     this.model = buildTranscriptModel(this.data, this.headerLines);
+    this.prepareRuns();
   }
 
   setStyle(patch: Partial<TranscriptStyleOptions>): boolean {
@@ -427,11 +488,69 @@ export class TranscriptView {
     }
     this.style = next;
     this.cache.clear();
+    this.prepareRuns();
+    const run = this.runByIndex.get(this.cursorUnit);
+    if (run !== undefined) {
+      this.cursorUnit = run.start;
+      this.cursorLine = 0;
+    }
     return true;
   }
 
   invalidate(): void {
     this.cache.clear();
+  }
+
+  /** Whether a unit is only tool calls, with no text and no visible thinking. */
+  private isCallOnlyUnit(unit: TranscriptUnit | undefined): boolean {
+    if (unit === undefined || unit.kind !== "assistant" || unit.message === undefined) return false;
+    if (unit.message.stopReason === "length") return false;
+    let hasCall = false;
+    for (const block of unit.message.blocks) {
+      if (block.type === "toolCall") {
+        hasCall = true;
+        continue;
+      }
+      if (block.type === "text") {
+        if (block.text.trim() !== "") return false;
+        continue;
+      }
+      if (block.type === "thinking") {
+        if (this.style.showThinking && block.thinking.trim() !== "") return false;
+        continue;
+      }
+      return false;
+    }
+    return hasCall;
+  }
+
+  /** Precompute runs of consecutive call-only assistant units the collapsed view folds. */
+  private prepareRuns(): void {
+    this.runByIndex.clear();
+    if (this.style.expanded) return;
+    const units = this.model.units;
+    let index = 0;
+    while (index < units.length) {
+      if (!this.isCallOnlyUnit(units[index])) {
+        index += 1;
+        continue;
+      }
+      let end = index + 1;
+      while (end < units.length && this.isCallOnlyUnit(units[end])) end += 1;
+      if (end - index >= 2) {
+        const calls: { name: string }[] = [];
+        for (let cursor = index; cursor < end; cursor += 1) {
+          const message = units[cursor]?.message;
+          if (message === undefined) continue;
+          for (const block of message.blocks) {
+            if (block.type === "toolCall") calls.push({ name: block.name });
+          }
+        }
+        const run: CallRun = { start: index, end, calls };
+        for (let cursor = index; cursor < end; cursor += 1) this.runByIndex.set(cursor, run);
+      }
+      index = end;
+    }
   }
 
   render(width: number, height: number): readonly string[] {
@@ -498,7 +617,7 @@ export class TranscriptView {
       this.cursorLine = 0;
       return;
     }
-    const lines = this.unitLines(unit, width);
+    const lines = this.unitLines(this.cursorUnit, width);
     if (lines.length === 0) {
       this.cursorLine = 0;
       return;
@@ -513,7 +632,7 @@ export class TranscriptView {
     while (remaining > 0 && this.cursorUnit < units.length) {
       const unit = units[this.cursorUnit];
       if (unit === undefined) break;
-      const length = this.unitLines(unit, width).length;
+      const length = this.unitLines(this.cursorUnit, width).length;
       const available = length - this.cursorLine;
       if (available <= 0) {
         this.cursorUnit += 1;
@@ -550,8 +669,8 @@ export class TranscriptView {
         this.cursorLine = 0;
       }
       this.cursorUnit -= 1;
-      const unit = units[this.cursorUnit];
-      const length = unit === undefined ? 0 : this.unitLines(unit, width).length;
+      const length =
+        this.cursorUnit >= units.length ? 0 : this.unitLines(this.cursorUnit, width).length;
       this.cursorLine = length;
       if (length === 0) continue;
     }
@@ -563,9 +682,8 @@ export class TranscriptView {
     let index = this.cursorUnit;
     let line = this.cursorLine;
     while (rows.length < height && index < units.length) {
-      const unit = units[index];
-      if (unit === undefined) break;
-      const lines = this.unitLines(unit, width);
+      if (index >= units.length) break;
+      const lines = this.unitLines(index, width);
       if (lines.length === 0 || line >= lines.length) {
         index += 1;
         line = 0;
@@ -597,8 +715,21 @@ export class TranscriptView {
     }
   }
 
-  private unitLines(unit: TranscriptUnit, width: number): readonly string[] {
+  private unitLines(index: number, width: number): readonly string[] {
     const safeWidth = Math.max(1, Math.floor(width));
+    const unit = this.model.units[index];
+    if (unit === undefined) return [];
+    const run = this.runByIndex.get(index);
+    if (run !== undefined) {
+      if (run.start !== index) return [];
+      const key = `run|${run.calls.map((call) => call.name).join(",")}|${safeWidth}`;
+      const cached = this.cache.get(key);
+      if (cached !== undefined) return cached;
+      const lines = this.renderCallRun(run, safeWidth);
+      if (this.cache.size >= MAX_CACHE_ENTRIES) this.cache.clear();
+      this.cache.set(key, lines);
+      return lines;
+    }
     const key = this.unitCacheKey(unit, safeWidth);
     const cached = this.cache.get(key);
     if (cached !== undefined) return cached;
@@ -783,13 +914,28 @@ export class TranscriptView {
     return out;
   }
 
-  private renderPromptBanner(label: string, width: number): string[] {
+  private renderPromptBlock(label: string, body: string, width: number): string[] {
     const theme = this.options.theme;
     const safeWidth = Math.max(1, Math.floor(width));
-    const styled = theme.fg("customMessageLabel", label);
-    const clipped = truncateToWidth(` ${theme.bold(styled)}`, safeWidth, "…", false);
-    const padded = clipped + " ".repeat(Math.max(0, safeWidth - visibleWidth(clipped)));
-    return [theme.bg("customMessageBg", padded)];
+    const inner: string[] = [` ${theme.bold(theme.fg("customMessageLabel", label))}`];
+    if (body !== "") {
+      inner.push(
+        ...this.renderMarkdown(
+          body,
+          safeWidth,
+          1,
+          0,
+          {
+            color: (part) => theme.fg("customMessageText", part),
+            bgColor: (part) => theme.bg("customMessageBg", part),
+          },
+          true,
+        ),
+      );
+    }
+    const fill = theme.bg("customMessageBg", " ".repeat(safeWidth));
+    const rows = inner.map((line) => theme.bg("customMessageBg", this.padLine(line, safeWidth)));
+    return [fill, ...rows, fill];
   }
 
   private renderQuoted(label: string, text: string, width: number): string[] {
@@ -833,24 +979,15 @@ export class TranscriptView {
       const prompt = splitDreamPrompt(text);
       if (prompt.data !== undefined || text.trimStart().startsWith(ROUND_REQUEST_OPEN)) {
         out.push("");
-        out.push(...this.renderPromptBanner("Dream prompt · input (not a model action)", width));
-        if (prompt.instructions.trim() !== "") {
-          out.push(
-            ...this.renderMarkdown(
-              prompt.instructions.trim(),
-              width,
-              1,
-              1,
-              {
-                color: (part) => theme.fg("customMessageText", part),
-                bgColor: (part) => theme.bg("customMessageBg", part),
-              },
-              true,
-            ),
-          );
-        }
+        out.push(
+          ...this.renderPromptBlock(
+            "Dream prompt · input (not a model action)",
+            prompt.instructions.trim(),
+            width,
+          ),
+        );
+        out.push("");
         if (prompt.data !== undefined) {
-          out.push("");
           out.push(
             ...this.renderQuoted(
               prompt.dataTag === "run-header"
@@ -883,27 +1020,46 @@ export class TranscriptView {
     return out;
   }
 
+  private renderCallRun(run: CallRun, width: number): string[] {
+    const theme = this.options.theme;
+    const names = [...new Set(run.calls.map((call) => sanitizeCallText(call.name)))];
+    const text = theme.bold(
+      ` Dream model action · ${run.calls.length} tools (${names.join(", ")}) `,
+    );
+    return ["", this.paintBgRow(text, "toolPendingBg", width)];
+  }
+
   private renderAssistant(unit: TranscriptUnit, width: number): string[] {
     const message = unit.message;
     if (message === undefined) return [];
     const theme = this.options.theme;
     const out: string[] = [];
     if (this.style.showInfo) out.push("", this.infoLine(unit, width));
-    let needsSpacer = !this.style.showInfo;
-    if (unit.kind === "assistant") {
+    const blocks = message.blocks;
+    const hasToolCalls = blocks.some((block) => block.type === "toolCall");
+    const hasVisibleText = blocks.some(
+      (block) =>
+        (block.type === "text" && block.text.trim() !== "") ||
+        (block.type === "thinking" && this.style.showThinking && block.thinking.trim() !== "") ||
+        block.type === "image" ||
+        block.type === "other",
+    );
+    const showsStopLine =
+      message.stopReason === "length" ||
+      (!hasToolCalls && (message.stopReason === "aborted" || message.stopReason === "error"));
+    if (unit.kind === "assistant" && (hasVisibleText || showsStopLine)) {
       out.push("");
       out.push(...this.wrap(` ${theme.bold(theme.fg("accent", "Dream model"))}`, width));
-      needsSpacer = false;
+    } else if (unit.kind === "assistant") {
+      out.push("");
     }
+    let needsSpacer = false;
     const addVisible = (lines: string[]): void => {
       if (lines.length === 0) return;
-      if (needsSpacer) {
-        out.push("");
-        needsSpacer = false;
-      }
+      if (needsSpacer && out.length > 0 && out[out.length - 1] !== "") out.push("");
+      needsSpacer = false;
       out.push(...lines);
     };
-    const blocks = message.blocks;
     for (let index = 0; index < blocks.length; index += 1) {
       const block = blocks[index];
       if (block === undefined) continue;
@@ -950,7 +1106,6 @@ export class TranscriptView {
         needsSpacer = true;
       }
     }
-    const hasToolCalls = blocks.some((block) => block.type === "toolCall");
     if (message.stopReason === "length") {
       out.push("");
       out.push(
@@ -976,8 +1131,8 @@ export class TranscriptView {
     }
     for (const block of blocks) {
       if (block.type !== "toolCall") continue;
-      out.push("");
       const result = block.id === undefined ? undefined : unit.toolResults?.get(block.id);
+      if (out.length > 0 && out[out.length - 1] !== "") out.push("");
       out.push(...this.renderToolCall(block.name, block.arguments, result, width));
     }
     return out;
@@ -1010,16 +1165,24 @@ export class TranscriptView {
     if (message === undefined) return [];
     const out: string[] = [];
     if (this.style.showInfo) out.push("", this.infoLine(unit, width));
-    out.push("");
     const name = message.toolName ?? "toolResult";
     const output = this.toolResultText(message);
+    const rows: string[] = [this.toolResultHeader(name, message.isError === true)];
+    if (output !== "") {
+      const lines = output.split("\n");
+      const shown = this.style.expanded ? lines : lines.slice(0, TRANSCRIPT_PREVIEW_LINES);
+      for (const line of shown) rows.push(this.options.theme.fg("toolOutput", line));
+      const remaining = lines.length - shown.length;
+      if (remaining > 0) {
+        rows.push(this.muted(`... (${remaining} more lines, o to expand)`));
+      }
+    }
+    out.push("");
     out.push(
-      ...this.renderToolBox(
-        [this.toolResultHeader(name, message.isError === true)],
-        output === "" ? [] : output.split("\n"),
+      ...this.renderToolBlock(
+        rows,
         width,
         message.isError === true ? "toolErrorBg" : "toolSuccessBg",
-        { preview: true },
       ),
     );
     return out;
@@ -1054,113 +1217,231 @@ export class TranscriptView {
     result: DreamViewMessage | undefined,
     width: number,
   ): string[] {
-    const out: string[] = [];
-    out.push(
-      ...this.renderToolBox(
-        this.formatToolActionHeader(name, args),
-        [],
-        width,
-        "toolPendingBg",
-        result === undefined ? { note: "(no result recorded)" } : {},
-      ),
+    const theme = this.options.theme;
+    const bgToken: "toolPendingBg" | "toolSuccessBg" | "toolErrorBg" =
+      result === undefined
+        ? "toolPendingBg"
+        : result.isError === true
+          ? "toolErrorBg"
+          : "toolSuccessBg";
+    const rows: string[] = [];
+    const duration =
+      result?.durationMs === undefined ? undefined : formatToolDuration(result.durationMs);
+    rows.push(
+      `${theme.fg("toolTitle", theme.bold("Dream model action · "))}${this.formatCallLine(
+        name,
+        args,
+        this.style.expanded,
+      )}${duration === undefined ? "" : `  ${this.muted(duration)}`}`,
     );
-    if (result !== undefined) {
+    if (this.style.expanded) rows.push(...this.expandedArgumentLines(args));
+    if (result === undefined) {
+      rows.push(this.muted("(no result recorded)"));
+    } else {
+      rows.push(this.toolResultHeader(result.toolName ?? name, result.isError === true));
       const output = this.toolResultText(result);
-      out.push("");
-      out.push(
-        ...this.renderToolBox(
-          [this.toolResultHeader(result.toolName ?? name, result.isError === true)],
-          output === "" ? [] : output.split("\n"),
-          width,
-          result.isError === true ? "toolErrorBg" : "toolSuccessBg",
-          { preview: true },
-        ),
-      );
+      if (output !== "") {
+        const lines = output.split("\n");
+        const shown = this.style.expanded ? lines : lines.slice(0, TRANSCRIPT_PREVIEW_LINES);
+        for (const line of shown) rows.push(theme.fg("toolOutput", line));
+        const remaining = lines.length - shown.length;
+        if (remaining > 0) {
+          rows.push(this.muted(`... (${remaining} more lines, o to expand)`));
+        }
+      }
     }
-    return out;
+    return this.renderToolBlock(rows, width, bgToken);
   }
 
-  private formatToolActionHeader(name: string, args: unknown): string[] {
+  /** One pi-style call line for the given tool arguments. */
+  private formatCallLine(name: string, args: unknown, expanded: boolean): string {
     const theme = this.options.theme;
-    const title = theme.fg(
-      "toolTitle",
-      theme.bold(`Dream model action · ${name === "" ? "tool" : name}`),
-    );
-    if (args === null || args === undefined) return [title];
+    const tool = (word: string): string =>
+      theme.fg("toolTitle", theme.bold(sanitizeCallText(word)));
+    const toolName = sanitizeCallText(name === "" ? "tool" : name);
+    if (args === null || args === undefined) return tool(toolName);
+    const record =
+      typeof args === "object" && !Array.isArray(args)
+        ? (args as Record<string, unknown>)
+        : undefined;
+    if (toolName === "bash" || toolName === "powershell") {
+      const prompt = toolName === "bash" ? "$" : "PS>";
+      const command = argText(record?.command);
+      const display = command === null ? this.invalidArg() : command !== "" ? command : "...";
+      const timeout = record?.timeout;
+      const suffix =
+        timeout === undefined || timeout === null || timeout === false
+          ? ""
+          : this.muted(` (timeout ${shownArg(timeout)}s)`);
+      return theme.fg("toolTitle", theme.bold(`${prompt} ${display}`)) + suffix;
+    }
+    if (toolName === "read") {
+      const range = this.formatReadRange(record?.offset, record?.limit);
+      return `${tool("read")} ${this.pathText(record?.file_path ?? record?.path)}${
+        range === "" ? "" : theme.fg("warning", range)
+      }`;
+    }
+    if (toolName === "write") {
+      const content = argText(record?.content);
+      const count = content === null || content === "" ? undefined : contentLineCount(content);
+      return `${tool("write")} ${this.pathText(record?.file_path ?? record?.path)}${
+        count === undefined ? "" : this.muted(` (${count} ${count === 1 ? "line" : "lines"})`)
+      }`;
+    }
+    if (toolName === "edit") {
+      const edits = record?.edits;
+      const count =
+        Array.isArray(edits) && edits.length > 0
+          ? edits.length
+          : typeof record?.oldText === "string" && typeof record?.newText === "string"
+            ? 1
+            : undefined;
+      return `${tool("edit")} ${this.pathText(record?.file_path ?? record?.path)}${
+        count === undefined ? "" : this.muted(` (${count} ${count === 1 ? "edit" : "edits"})`)
+      }`;
+    }
+    if (toolName === "grep") {
+      const pattern = argText(record?.pattern);
+      const glob = argText(record?.glob);
+      const limit = record?.limit;
+      let text = `${tool("grep")} ${
+        pattern === null ? this.invalidArg() : theme.fg("accent", `/${pattern}/`)
+      }`;
+      text += theme.fg("toolOutput", ` in ${this.searchPath(record?.path)}`);
+      if (glob) text += theme.fg("toolOutput", ` (${glob})`);
+      if (limit !== undefined && limit !== null) {
+        text += theme.fg("toolOutput", ` limit ${shownArg(limit)}`);
+      }
+      return text;
+    }
+    if (toolName === "find") {
+      const pattern = argText(record?.pattern);
+      let text = `${tool("find")} ${
+        pattern === null ? this.invalidArg() : theme.fg("accent", pattern)
+      }`;
+      text += theme.fg("toolOutput", ` in ${this.searchPath(record?.path)}`);
+      const limit = record?.limit;
+      if (limit !== undefined && limit !== null) {
+        text += theme.fg("toolOutput", ` (limit ${shownArg(limit)})`);
+      }
+      return text;
+    }
+    if (toolName === "ls") {
+      const limit = record?.limit;
+      return `${tool("ls")} ${this.pathText(record?.path, ".")}${
+        limit === undefined || limit === null
+          ? ""
+          : theme.fg("toolOutput", ` (limit ${shownArg(limit)})`)
+      }`;
+    }
+    if (toolName === "codemode") return tool("codemode");
+    return this.genericCallLine(toolName, args, expanded);
+  }
+
+  private genericCallLine(name: string, args: unknown, expanded: boolean): string {
+    const theme = this.options.theme;
+    const entries: [string, unknown][] =
+      typeof args === "object" && args !== null && !Array.isArray(args)
+        ? Object.entries(args as Record<string, unknown>)
+        : args == null
+          ? []
+          : [["args", args]];
+    const tool = theme.fg("toolTitle", theme.bold(sanitizeCallText(name)));
+    if (entries.length === 0) return tool;
+    const pairs = entries
+      .map(([key, value]) => `${sanitizeCallText(key)}=${pairValue(value)}`)
+      .join(" ");
+    const preview =
+      !expanded && pairs.length > TRANSCRIPT_COLLAPSED_ARGS_CHARS
+        ? `${pairs.slice(0, TRANSCRIPT_COLLAPSED_ARGS_CHARS - 3)}...`
+        : pairs;
+    return `${tool} ${this.muted(preview)}`;
+  }
+
+  private formatReadRange(offset: unknown, limit: unknown): string {
+    const start = parseLineNumber(offset);
+    if (start === undefined) return "";
+    const count = parseLineNumber(limit);
+    if (count === undefined) return `:${start + 1}`;
+    return `:${start + 1}-${start + count}`;
+  }
+
+  private pathText(value: unknown, emptyFallback?: string): string {
+    const theme = this.options.theme;
+    const raw = argText(value);
+    if (raw === null) return this.invalidArg();
+    const text = raw || emptyFallback;
+    if (!text) return theme.fg("toolOutput", "...");
+    return theme.fg("accent", this.shortenHome(text));
+  }
+
+  private searchPath(value: unknown): string {
+    const raw = argText(value);
+    if (raw === null) return this.invalidArg();
+    return this.shortenHome(raw || ".");
+  }
+
+  private shortenHome(path: string): string {
+    const home = homedir();
+    return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
+  }
+
+  private invalidArg(): string {
+    return this.options.theme.fg("error", "[invalid arg]");
+  }
+
+  private expandedArgumentLines(args: unknown): string[] {
+    if (args === null || args === undefined) return [];
     const entries: [string, unknown][] =
       typeof args === "object" && !Array.isArray(args)
         ? Object.entries(args as Record<string, unknown>)
         : [["args", args]];
-    if (entries.length === 0) return [title];
-    if (this.style.expanded) {
-      const lines = [title];
-      for (const [key, value] of entries) {
-        const text =
-          typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
-        const clean = text.replace(/\t/g, "   ").replace(/\r/g, "");
-        const valueLines = clean.split("\n");
-        lines.push(this.muted(`  ${key}: ${valueLines[0] ?? ""}`));
-        for (const continuation of valueLines.slice(1)) {
-          lines.push(this.muted(`    ${continuation}`));
-        }
+    const lines: string[] = [];
+    for (const [key, value] of entries) {
+      const text =
+        typeof value === "string" ? value : (JSON.stringify(value, null, 2) ?? String(value));
+      const clean = sanitizeCallText(text);
+      const valueLines = clean.split("\n");
+      lines.push(this.muted(`  ${sanitizeCallText(key)}: ${valueLines[0] ?? ""}`));
+      for (const continuation of valueLines.slice(1)) {
+        lines.push(this.muted(`    ${continuation}`));
       }
-      return lines;
     }
-    const pairs = entries
-      .map(([key, value]) => `${key}=${JSON.stringify(value) ?? String(value)}`)
-      .join(" ");
-    const preview =
-      pairs.length > TRANSCRIPT_COLLAPSED_ARGS_CHARS
-        ? `${pairs.slice(0, TRANSCRIPT_COLLAPSED_ARGS_CHARS - 3)}...`
-        : pairs;
-    return [`${title} ${this.muted(preview)}`];
+    return lines;
   }
 
-  private renderToolBox(
-    headerLines: readonly string[],
-    lines: readonly string[],
-    width: number,
+  /** Wrap text and paint every row full width on a call status background. */
+  private paintBgRows(
+    text: string,
     bgToken: "toolPendingBg" | "toolSuccessBg" | "toolErrorBg",
-    options: { preview?: boolean; note?: string } = {},
+    width: number,
   ): string[] {
     const theme = this.options.theme;
-    const bg = (text: string): string => theme.bg(bgToken, text);
     const safeWidth = Math.max(1, Math.floor(width));
-    const contentWidth = Math.max(1, safeWidth - 2);
-    const body: string[] = [];
-    for (const line of headerLines) body.push(...this.wrap(line, contentWidth));
-    if (options.note !== undefined && options.note !== "") {
-      body.push(...this.wrap(this.muted(options.note), contentWidth));
-    }
-    if (lines.length > 0) {
-      const shown =
-        options.preview === true && !this.style.expanded
-          ? lines.slice(0, TRANSCRIPT_PREVIEW_LINES)
-          : lines;
-      for (const line of shown) {
-        body.push(...this.wrap(theme.fg("toolOutput", line), contentWidth));
-      }
-      const remaining = lines.length - shown.length;
-      if (remaining > 0) {
-        body.push(
-          ...this.wrap(this.muted(`... (${remaining} more lines, o to expand)`), contentWidth),
-        );
-      }
-    }
-    const box: string[] = [this.toolBoxLine("", safeWidth, bg)];
-    for (const line of body) box.push(this.toolBoxLine(line, safeWidth, bg));
-    box.push(this.toolBoxLine("", safeWidth, bg));
-    return box;
+    const innerWidth = Math.max(1, safeWidth - 2);
+    const wrapped = wrapTextWithAnsi(text, innerWidth);
+    return wrapped.map((line) => {
+      const padding = " ".repeat(Math.max(0, safeWidth - 1 - visibleWidth(line)));
+      return theme.bg(bgToken, this.padLine(` ${line}${padding}`, safeWidth));
+    });
   }
 
-  private toolBoxLine(content: string, width: number, bg: (text: string) => string): string {
-    const safeWidth = Math.max(1, width);
-    const contentWidth = Math.max(1, safeWidth - 2);
-    const clipped = truncateToWidth(content, contentWidth, "…", false);
-    const padding = " ".repeat(Math.max(0, safeWidth - 1 - visibleWidth(clipped)));
-    const padded = ` ${clipped}${padding}`;
-    return bg(this.padLine(padded, safeWidth));
+  private paintBgRow(
+    text: string,
+    bgToken: "toolPendingBg" | "toolSuccessBg" | "toolErrorBg",
+    width: number,
+  ): string {
+    return this.paintBgRows(text, bgToken, width)[0] ?? "";
   }
+
+  private renderToolBlock(
+    rows: readonly string[],
+    width: number,
+    bgToken: "toolPendingBg" | "toolSuccessBg" | "toolErrorBg",
+  ): string[] {
+    return rows.flatMap((row) => this.paintBgRows(row, bgToken, width));
+  }
+
   private renderReset(unit: TranscriptUnit, width: number): string[] {
     const safeWidth = Math.max(1, width);
     const head = unit.head === undefined ? "" : ` · head #${unit.head}`;
