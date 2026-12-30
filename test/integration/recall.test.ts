@@ -50,7 +50,7 @@ async function setup(options: SetupOptions = {}): Promise<{
   if (options.recall !== undefined) values.recall = options.recall;
   const { agentDir } = await seedUserConfig(root, values);
   const fake = createFakePi();
-  piDualMemExtension(fake.api, { agentDir, cwd: root });
+  piDualMemExtension(fake.api, { agentDir, cwd: root, recallTimeoutMs: 30_000 });
   return { root: realRoot, dataDir, fake };
 }
 

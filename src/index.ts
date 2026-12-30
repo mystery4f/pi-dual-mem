@@ -122,6 +122,8 @@ export interface ExtensionOptions {
   readonly coordinatorRetryMs?: number;
   /** Override the shared dream-state poll interval for tests. */
   readonly dreamStatePollMs?: number;
+  /** Override the recall build timeout for tests. */
+  readonly recallTimeoutMs?: number;
 }
 
 export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionOptions = {}): void {
@@ -683,6 +685,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
         projectKey: active.projectKey ?? "",
         activeDomains,
         query,
+        timeoutMs: options.recallTimeoutMs,
       }).catch(() => undefined);
       recallCache = { key, promise };
     }

@@ -153,7 +153,7 @@ Pure refactor. Behaviour, registered names and `ExtensionOptions` do not change.
 Rules:
 
 - The factory only builds and registers. No action method (`pi.getSettings()`, `pi.appendEntry`, `pi.setActiveTools`, `ctx.ui.setStatus`) runs before `session_start`. The 2026-12-12 load failure came from one such call, and `test/integration/loader.test.ts` guards it.
-- `ExtensionOptions` (13 readonly fields in `src/index.ts`) stays as it is; it is the seam every integration test uses through `test/support/fake-pi.ts`.
+- `ExtensionOptions` (14 readonly fields in `src/index.ts`) stays as it is; it is the seam every integration test uses through `test/support/fake-pi.ts`.
 - Flat modules under `src/`, as the repository already does. No new directory.
 
 Target shape; names are proposals and line ranges are approximate:

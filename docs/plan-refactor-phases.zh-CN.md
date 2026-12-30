@@ -153,7 +153,7 @@
 规则：
 
 - 工厂函数只负责构建和注册。`session_start` 之前不跑任何动作方法（`pi.getSettings()`、`pi.appendEntry`、`pi.setActiveTools`、`ctx.ui.setStatus`）。2026-12-12 那次加载失败就出在一次这样的调用上，由 `test/integration/loader.test.ts` 守着。
-- `ExtensionOptions`（`src/index.ts` 里 13 个 readonly 字段）原样保留；它是每个集成测试经由 `test/support/fake-pi.ts` 使用的接缝。
+- `ExtensionOptions`（`src/index.ts` 里 14 个 readonly 字段）原样保留；它是每个集成测试经由 `test/support/fake-pi.ts` 使用的接缝。
 - `src/` 下的平铺模块，沿用仓库现在的做法。不新增目录。
 
 目标形状；名字是提议，行号范围是约数：
