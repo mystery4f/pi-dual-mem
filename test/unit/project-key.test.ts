@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -18,6 +18,30 @@ async function initRepo(dir: string, remotes: Record<string, string>): Promise<v
   for (const [name, url] of Object.entries(remotes)) {
     await execFileAsync("git", ["-C", dir, "remote", "add", name, url], { windowsHide: true });
   }
+}
+
+async function commitRepo(repo: string): Promise<void> {
+  await writeFile(join(repo, "seed.txt"), "seed\n", "utf8");
+  await execFileAsync("git", ["-C", repo, "add", "."], { windowsHide: true });
+  await execFileAsync(
+    "git",
+    [
+      "-C",
+      repo,
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "user.name=test",
+      "commit",
+      "-qm",
+      "init",
+    ],
+    { windowsHide: true },
+  );
+}
+
+function toSlash(path: string): string {
+  return path.replace(/\\/g, "/");
 }
 
 describe("normalizeRemoteUrl", () => {
@@ -148,6 +172,75 @@ describe("resolveProjectIdentity", () => {
       expect(identity.source).toBe("remote");
       expect(identity.remoteName).toBe("fork");
       expect(identity.key).toBe("github.com/mystery4f/FlClash");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("resolveProjectIdentity worktree sharing", () => {
+  it("gives a main checkout and its subdirectory one local key", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      const repo = join(dir, "repo");
+      await initRepo(repo, {});
+      const sub = join(repo, "nested", "deep");
+      await mkdir(sub, { recursive: true });
+      const rootIdentity = await resolveProjectIdentity(repo);
+      const subIdentity = await resolveProjectIdentity(sub);
+      const absolute = toSlash(await realpath(repo)).replace(/^\/+/, "");
+      expect(rootIdentity.source).toBe("local");
+      expect(rootIdentity.key).toBe(`local/${absolute}`);
+      expect(subIdentity.key).toBe(rootIdentity.key);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("gives a linked worktree and its subdirectory the main checkout key", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      const repo = join(dir, "repo");
+      await initRepo(repo, {});
+      await commitRepo(repo);
+      const worktree = join(dir, "worktree");
+      await execFileAsync("git", ["-C", repo, "worktree", "add", "-q", worktree, "-b", "side"], {
+        windowsHide: true,
+      });
+      const worktreeSub = join(worktree, "nested");
+      await mkdir(worktreeSub, { recursive: true });
+      const mainIdentity = await resolveProjectIdentity(repo);
+      const worktreeIdentity = await resolveProjectIdentity(worktree);
+      const worktreeSubIdentity = await resolveProjectIdentity(worktreeSub);
+      expect(worktreeIdentity.source).toBe("local");
+      expect(worktreeIdentity.key).toBe(mainIdentity.key);
+      expect(worktreeSubIdentity.key).toBe(mainIdentity.key);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("resolves a bare repository's worktree to the bare repository's local key", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "pi-dual-mem-key-"));
+    try {
+      const bare = join(dir, "bare.git");
+      await execFileAsync("git", ["init", "-q", "--bare", bare], { windowsHide: true });
+      const seed = join(dir, "seed");
+      await execFileAsync("git", ["clone", "-q", bare, seed], { windowsHide: true });
+      await commitRepo(seed);
+      await execFileAsync("git", ["-C", seed, "push", "-q", "origin", "HEAD:refs/heads/main"], {
+        windowsHide: true,
+      });
+      const worktree = join(dir, "bare-worktree");
+      await execFileAsync("git", ["-C", bare, "worktree", "add", "-q", worktree, "main"], {
+        windowsHide: true,
+      });
+      const worktreeIdentity = await resolveProjectIdentity(worktree);
+      const bareIdentity = await resolveProjectIdentity(bare);
+      expect(worktreeIdentity.source).toBe("local");
+      expect(bareIdentity.source).toBe("local");
+      expect(worktreeIdentity.key.startsWith("local/")).toBe(true);
+      expect(worktreeIdentity.key).toBe(bareIdentity.key);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

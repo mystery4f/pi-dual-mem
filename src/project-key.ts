@@ -10,7 +10,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
@@ -59,6 +59,9 @@ export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdenti
     root = stdout.trim();
     if (root === "") throw new Error("empty git root");
   } catch {
+    const sharedRoot = await sharedRootFromCommonDir(cwd);
+    if (sharedRoot !== undefined)
+      return { key: localKey(sharedRoot), root: sharedRoot, source: "local" };
     const absolute = await realpath(cwd).catch(() => resolve(cwd));
     return { key: localKey(absolute), root: absolute, source: "local" };
   }
@@ -75,7 +78,33 @@ export async function resolveProjectIdentity(cwd: string): Promise<ProjectIdenti
       remoteUrl: remote.url,
     };
   }
-  return { key: localKey(root), root, source: "local" };
+  // No usable remote: share one key across every worktree through the git
+  // common directory, so memory stores, captures and the dream lock are shared.
+  // Falls back to the toplevel on a git too old for `--path-format=absolute`.
+  const sharedRoot = (await sharedRootFromCommonDir(root)) ?? root;
+  return { key: localKey(sharedRoot), root: sharedRoot, source: "local" };
+}
+
+/**
+ * Resolve the shared repository root from the git common directory so all
+ * worktrees of one repository map to a single project key. A directory named
+ * `.git` gives its parent as the root; any other name is a bare repository,
+ * itself the root. Returns undefined when git lacks `--path-format=absolute`
+ * or the call fails, letting the caller keep the toplevel fallback.
+ */
+async function sharedRootFromCommonDir(dir: string): Promise<string | undefined> {
+  try {
+    const { stdout } = await execFileAsync(
+      "git",
+      ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+      { windowsHide: true },
+    );
+    const commonDir = stdout.trim();
+    if (commonDir === "") return undefined;
+    return basename(commonDir) === ".git" ? dirname(commonDir) : commonDir;
+  } catch {
+    return undefined;
+  }
 }
 
 async function readRemotes(root: string): Promise<RemoteEntry[]> {
