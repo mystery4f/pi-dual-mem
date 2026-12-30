@@ -236,6 +236,15 @@ export class DreamViewPanel implements Component {
     }
     if (data === "G" || data === "end" || data === "\x1b[F" || data === "\x1b[4~") {
       if (view.scrollToEnd()) this.requestRender();
+      return;
+    }
+    if (data === "n") {
+      if (view.jumpToNextPrompt()) this.requestRender();
+      return;
+    }
+    if (data === "p") {
+      if (view.jumpToPreviousPrompt()) this.requestRender();
+      return;
     }
   }
 
@@ -393,8 +402,8 @@ export class DreamViewPanel implements Component {
     const pos = view.position;
     const style = view.styleOptions;
     const onOff = (value: boolean): string => (value ? "on" : "off");
-    const rightShort = muted("↑↓ scroll · g/G top/bottom · PgUp/PgDn · Esc close");
-    const rightWide = muted("↑↓ scroll · g/G top/bottom · PgUp/PgDn · ←/b projects · Esc close");
+    const rightShort = muted("↑↓ scroll · n/p prompt · g/G · PgUp/PgDn · Esc close");
+    const rightWide = muted("↑↓ scroll · n/p prompt · g/G · PgUp/PgDn · ←/b projects · Esc close");
     const current = Math.max(0, Math.min(pos.message, pos.messageCount));
     const pct = pos.messageCount === 0 ? 100 : Math.round((current / pos.messageCount) * 100);
     const count = muted(`(${current}/${pos.messageCount} · ${pct}%)`);
@@ -427,7 +436,7 @@ export class DreamViewPanel implements Component {
         ? "Session info"
         : `#${pos.entryId} ${pos.entryKind ?? ""} · message ${pos.message}/${pos.messageCount}`;
     const first = truncateToWidth(
-      muted(`${where} · ↑↓ scroll · PgUp/PgDn page · g/G top/end`),
+      muted(`${where} · ↑↓ n/p prompt · PgUp/PgDn · g/G`),
       contentWidth,
       "…",
       false,

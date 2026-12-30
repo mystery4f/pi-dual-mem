@@ -604,6 +604,42 @@ export class TranscriptView {
     return this.cursorUnit !== beforeUnit || this.cursorLine !== beforeLine;
   }
 
+  /** Jump the viewport top to the next dream prompt unit after the current one. */
+  jumpToNextPrompt(): boolean {
+    return this.jumpToPrompt(1);
+  }
+
+  /** Jump the viewport top to the previous dream prompt unit before the current one. */
+  jumpToPreviousPrompt(): boolean {
+    return this.jumpToPrompt(-1);
+  }
+
+  private jumpToPrompt(direction: 1 | -1): boolean {
+    const units = this.model.units;
+    if (units.length === 0) return false;
+    let target = -1;
+    if (direction > 0) {
+      for (let index = Math.max(0, this.cursorUnit + 1); index < units.length; index += 1) {
+        if (units[index]?.kind === "user") {
+          target = index;
+          break;
+        }
+      }
+    } else {
+      for (let index = Math.min(units.length - 1, this.cursorUnit - 1); index >= 0; index -= 1) {
+        if (units[index]?.kind === "user") {
+          target = index;
+          break;
+        }
+      }
+    }
+    if (target < 0) return false;
+    this.cursorUnit = target;
+    this.cursorLine = 0;
+    this.clampCursor(this.lastWidth);
+    return true;
+  }
+
   private clampCursor(width: number): void {
     const units = this.model.units;
     if (units.length === 0) {

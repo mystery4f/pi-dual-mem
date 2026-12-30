@@ -764,6 +764,122 @@ describe("TranscriptView", () => {
     expect(view.scrollToStart()).toBe(false);
   });
 
+  it("jumps to the next and previous dream prompts without wrapping or targeting the header", () => {
+    const prompt = (text: string): string =>
+      `${text}\nline a\nline b\n<memory-data>\n${text} data\n</memory-data>`;
+    const data = makeData([
+      userEntry("u1", prompt("Prompt one")),
+      assistantEntry("a1", [{ type: "text", text: "Reply one\nline a\nline b" }]),
+      userEntry("u2", prompt("Prompt two")),
+      assistantEntry("a2", [{ type: "text", text: "Reply two\nline a\nline b" }]),
+      userEntry("u3", prompt("Prompt three")),
+    ]);
+    const view = new TranscriptView(data, {
+      theme: makeTheme(),
+      headerLines: ["Project: github.com/org/alpha"],
+    });
+    view.render(80, 4);
+    // units: 0 header, 1 user, 2 assistant, 3 user, 4 assistant, 5 user
+    expect(view.position).toMatchObject({ unit: 0, message: 0, messageCount: 5 });
+    expect(view.jumpToPreviousPrompt()).toBe(false);
+    expect(view.position.unit).toBe(0);
+
+    expect(view.jumpToNextPrompt()).toBe(true);
+    expect(view.position).toMatchObject({ unit: 1, message: 1 });
+    const first = view.render(80, 4).join("\n");
+    expect(first).toContain("Dream prompt · input (not a model action)");
+    expect(first).toContain("Prompt one");
+
+    expect(view.jumpToNextPrompt()).toBe(true);
+    expect(view.position).toMatchObject({ unit: 3, message: 3 });
+    const second = view.render(80, 4).join("\n");
+    expect(second).toContain("Dream prompt · input (not a model action)");
+    expect(second).toContain("Prompt two");
+
+    expect(view.jumpToNextPrompt()).toBe(true);
+    expect(view.position).toMatchObject({ unit: 5, message: 5 });
+    expect(view.render(80, 4).join("\n")).toContain("Prompt three");
+    const atLast = view.position;
+    expect(view.jumpToNextPrompt()).toBe(false);
+    expect(view.position).toEqual(atLast);
+
+    expect(view.jumpToPreviousPrompt()).toBe(true);
+    expect(view.position.unit).toBe(3);
+    expect(view.jumpToPreviousPrompt()).toBe(true);
+    expect(view.position.unit).toBe(1);
+    expect(view.jumpToPreviousPrompt()).toBe(false);
+    expect(view.position.unit).toBe(1);
+  });
+
+  it("jumps across folded call runs and tool blocks and resets the cursor line", () => {
+    const prompt = (text: string): string =>
+      `${text}\nline a\nline b\nline c\n<memory-data>\n${text} data\n</memory-data>`;
+    const data = makeData([
+      userEntry("u1", prompt("First prompt")),
+      assistantEntry(
+        "a1",
+        [{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } }],
+        { stopReason: "toolUse" },
+      ),
+      assistantEntry(
+        "a2",
+        [{ type: "toolCall", id: "c2", name: "grep", arguments: { pattern: "x" } }],
+        { stopReason: "toolUse" },
+      ),
+      userEntry("u2", prompt("Second prompt")),
+      assistantEntry("a3", [{ type: "text", text: "Reply text\nline a\nline b" }]),
+      toolResultEntry("t1", "orphan", "bash", "orphan output"),
+      userEntry("u3", prompt("Third prompt")),
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme() });
+    const top = renderText(view, 80, 60);
+    expect(top).toContain("Dream model action · 2 tools (read, grep)");
+    expect(view.position).toMatchObject({ unit: 0, message: 1, messageCount: 7 });
+
+    // Move the cursor into the middle of the first prompt; next still takes the following prompt.
+    view.render(80, 4);
+    expect(view.scrollBy(3)).toBe(true);
+    expect(view.position.unit).toBe(0);
+    expect(view.jumpToNextPrompt()).toBe(true);
+    expect(view.position).toMatchObject({ unit: 3, message: 4 });
+    const second = view.render(80, 4).join("\n");
+    expect(second).toContain("Dream prompt · input (not a model action)");
+    expect(second).toContain("Second prompt");
+
+    // Middle of the second prompt: previous skips the current prompt and lands on the first.
+    expect(view.scrollBy(3)).toBe(true);
+    expect(view.position.unit).toBe(3);
+    expect(view.jumpToPreviousPrompt()).toBe(true);
+    expect(view.position).toMatchObject({ unit: 0, message: 1 });
+    const first = view.render(80, 4).join("\n");
+    expect(first).toContain("Dream prompt · input (not a model action)");
+    expect(first).toContain("First prompt");
+
+    expect(view.jumpToNextPrompt()).toBe(true);
+    expect(view.position.unit).toBe(3);
+    expect(view.jumpToNextPrompt()).toBe(true);
+    expect(view.position).toMatchObject({ unit: 6, message: 7 });
+    expect(view.jumpToNextPrompt()).toBe(false);
+    expect(view.position.unit).toBe(6);
+  });
+
+  it("returns false and leaves the cursor alone when a transcript has no prompts", () => {
+    const data = makeData([
+      assistantEntry("a1", [{ type: "text", text: "Reply text" }]),
+      { id: "r1", kind: "pi.reset", text: "Conversation reset (head #42)", messages: [], head: 42 },
+    ]);
+    const view = new TranscriptView(data, { theme: makeTheme() });
+    view.render(80, 2);
+    const before = view.position;
+    expect(view.jumpToNextPrompt()).toBe(false);
+    expect(view.jumpToPreviousPrompt()).toBe(false);
+    expect(view.position).toEqual(before);
+
+    const empty = new TranscriptView(makeData([]), { theme: makeTheme() });
+    expect(empty.jumpToNextPrompt()).toBe(false);
+    expect(empty.jumpToPreviousPrompt()).toBe(false);
+  });
+
   it("reuses cached unit rendering across renders and live updates", () => {
     const log: string[] = [];
     const entries = Array.from({ length: 12 }, (_, index) =>
