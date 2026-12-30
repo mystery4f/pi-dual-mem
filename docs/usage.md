@@ -161,9 +161,9 @@ Commands:
 | `/dual-mem dream-retry` | Retry the last failed round. |
 | `/dual-mem dream-reset` | Reset the dream session for the current project. |
 | `/dual-mem dream-view [full\|light]` | Print or open a dream transcript (read-only); omitting the mode shows the latest active mode. |
+| `/dual-mem dream-stats` | Read the 7-day dream run summary with per-mode cost averages (`full` and `light`). |
 
 Inside the viewer, each tool call is one background block: a pi-style one-line call (`read src/a.ts:3-7`, `$ npm test`), the result label and a three-line output preview. `o` expands arguments, output and folded tool-call runs; `t` and `i` toggle thinking and info labels. The footer shows the scroll position and the active toggles.
-| `/dual-mem dream-stats` | Read the 7-day dream run summary with per-mode cost averages (`full` and `light`). |
 
 Scheduling: `dream.nightly` runs once a night in a silent window; a missed slot (session closed at the slot, or late by more than five minutes) is caught up once on the next scheduling tick (including session start) when it still passes the overlap, budget and freshness gates. `dream.sessionEnd` runs shortly after a session ends, debounced and rate-limited. Both are off by default. Runs are coordinated per project so only one runs at a time, and a run that has nothing new to look at, an overlapping run, or a budget limit ends without consuming a model call where possible.
 
