@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CaptureStore } from "../../src/capture-store.js";
+import { type CaptureReadPosition, CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
 import { type DreamProgress, runDream } from "../../src/dream-run.js";
@@ -40,7 +40,12 @@ class HangingScanCaptureStore extends CaptureStore {
     });
   }
 
-  override async scanSnapshot(projectKey: string, signal?: AbortSignal) {
+  override async scanSnapshot(
+    projectKey: string,
+    signal?: AbortSignal,
+    window?: number,
+    after?: CaptureReadPosition,
+  ) {
     this.resolveStarted?.();
     await new Promise<void>((_resolve, reject) => {
       if (signal?.aborted) {
@@ -49,7 +54,7 @@ class HangingScanCaptureStore extends CaptureStore {
       }
       signal?.addEventListener("abort", () => reject(abortError()), { once: true });
     });
-    return super.scanSnapshot(projectKey, signal);
+    return super.scanSnapshot(projectKey, signal, window, after);
   }
 }
 

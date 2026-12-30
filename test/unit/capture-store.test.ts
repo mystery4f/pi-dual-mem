@@ -14,7 +14,12 @@ import {
   captureToolPath,
   captureToolTarget,
 } from "../../src/capture-observation.js";
-import { CAPTURE_LOCK_STALE_MS, CAPTURE_WINDOW, CaptureStore } from "../../src/capture-store.js";
+import {
+  CAPTURE_LOCK_STALE_MS,
+  CAPTURE_RETENTION_MS,
+  CAPTURE_WINDOW,
+  CaptureStore,
+} from "../../src/capture-store.js";
 
 const roots: string[] = [];
 const project: CaptureProject = {
@@ -255,6 +260,92 @@ describe("capture store", () => {
     expect(snapshot.records).toHaveLength(5);
     expect(snapshot.records[0]?.id).toBe("rec-003");
     expect(await store.counts("project-key", 5)).toEqual({ active: 8, outsideWindow: 3 });
+  });
+
+  it("scans only active records after a read position, including when the cursor record was archived", async () => {
+    const { store } = await setup();
+    const recordsDir = store.recordsDir("project-key");
+    await mkdir(recordsDir, { recursive: true });
+    for (let index = 0; index < 5; index += 1) {
+      const id = `rec-${String(index).padStart(3, "0")}`;
+      await writeFile(
+        join(recordsDir, `${id}.json`),
+        JSON.stringify({
+          v: 1,
+          id,
+          projectKey: "project-key",
+          root: "/repo",
+          cwd: "/repo",
+          sessionId: "session-1",
+          createdAt: `2026-12-17T01:00:0${index}.000Z`,
+          kind: "user",
+          text: `message ${index}`,
+        }),
+        "utf8",
+      );
+    }
+    const after = await store.scanSnapshot("project-key", undefined, CAPTURE_WINDOW, {
+      id: "rec-001",
+      createdAt: "2026-12-17T01:00:01.000Z",
+    });
+    expect(after.records.map((record) => record.id)).toEqual(["rec-002", "rec-003", "rec-004"]);
+    expect(after.total).toBe(5);
+    expect(after.outsideWindow).toBe(0);
+
+    const capped = await store.scanSnapshot("project-key", undefined, 2, {
+      id: "rec-001",
+      createdAt: "2026-12-17T01:00:01.000Z",
+    });
+    expect(capped.records.map((record) => record.id)).toEqual(["rec-003", "rec-004"]);
+    expect(capped.outsideWindow).toBe(1);
+
+    await store.archive("project-key", ["rec-001"]);
+    const legacyArchived = await store.scanSnapshot("project-key", undefined, CAPTURE_WINDOW, {
+      id: "rec-001",
+    });
+    expect(legacyArchived.records.map((record) => record.id)).toEqual([
+      "rec-002",
+      "rec-003",
+      "rec-004",
+    ]);
+  });
+
+  it("archives only active captures older than the fixed retention window", async () => {
+    const { store } = await setup();
+    const recordsDir = store.recordsDir("project-key");
+    await mkdir(recordsDir, { recursive: true });
+    const recentAt = "2026-12-20T00:00:00.000Z";
+    const oldAt = "2026-11-01T00:00:00.000Z";
+    for (const [id, createdAt] of [
+      ["rec-old", oldAt],
+      ["rec-recent", recentAt],
+    ] as const) {
+      await writeFile(
+        join(recordsDir, `${id}.json`),
+        JSON.stringify({
+          v: 1,
+          id,
+          projectKey: "project-key",
+          root: "/repo",
+          cwd: "/repo",
+          sessionId: "session-1",
+          createdAt,
+          kind: "user",
+          text: `message ${id}`,
+        }),
+        "utf8",
+      );
+    }
+    const now = new Date(Date.parse(recentAt) + CAPTURE_RETENTION_MS);
+    const result = await store.archiveExpired("project-key", now);
+    expect(result).toEqual({ moved: ["rec-old"], failed: [] });
+    expect((await store.readActive("project-key")).records.map((record) => record.id)).toEqual([
+      "rec-recent",
+    ]);
+    expect((await store.readHistory("project-key")).records.map((record) => record.id)).toEqual([
+      "rec-old",
+      "rec-recent",
+    ]);
   });
 
   it("acquires and releases the project dream lock", async () => {

@@ -1,7 +1,8 @@
 /**
  * Persistent per-project T0 capture buffer. Each record is one JSON file under
- * `<dataDir>/captures/<encodedProjectKey>/records/`; consumed records move to
- * `archive/`. The store is shared by capture hooks and the manual dream cycle.
+ * `<dataDir>/captures/<encodedProjectKey>/records/`; records older than the
+ * retention window move to `archive/`. The store is shared by capture hooks and
+ * the manual dream cycle.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
@@ -30,6 +31,8 @@ export const CAPTURE_WINDOW = DEFAULT_CAPTURE_WINDOW;
 export const CANDIDATE_SUMMARY_WINDOW = DEFAULT_CANDIDATE_SUMMARY_WINDOW;
 export const CAPTURE_MAX_ACTIVE_PER_PROJECT = 10_000;
 export const CAPTURE_DEDUPE_WINDOW_MS = 10_000;
+/** Fixed retention window for active captures; older records are archived by cleanup. */
+export const CAPTURE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 export const CAPTURE_LOCK_STALE_MS = 600_000;
 export const CAPTURE_LOCK_HEARTBEAT_MS = 30_000;
 
@@ -151,6 +154,12 @@ function throwIfAborted(signal?: AbortSignal): void {
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === "AbortError";
 }
+/** Last capture read by one dream mode; the scan window starts after it. */
+export interface CaptureReadPosition {
+  readonly id: string;
+  readonly createdAt?: string;
+}
+
 export interface CaptureRecord {
   readonly v: 1;
   readonly id: string;
@@ -432,11 +441,16 @@ export class CaptureStore {
     return { records, unreadable: active.unreadable + archived.unreadable };
   }
 
-  /** Latest window active records as the consumable scan window; defaults to CAPTURE_WINDOW. */
+  /**
+   * Latest scan window of active records after an optional read position. Without
+   * a position the window takes the latest active records; with one it only takes
+   * records that follow that position, still capped at `window`.
+   */
   async scanSnapshot(
     projectKey: string,
     signal?: AbortSignal,
     window: number = CAPTURE_WINDOW,
+    after?: CaptureReadPosition,
   ): Promise<{
     total: number;
     outsideWindow: number;
@@ -446,13 +460,46 @@ export class CaptureStore {
     const active = await this.readActive(projectKey, signal);
     throwIfAborted(signal);
     const total = active.records.length;
-    const records = total > window ? active.records.slice(-window) : active.records;
+    const unread =
+      after === undefined
+        ? active.records
+        : await this.recordsAfter(projectKey, active.records, after, signal);
+    const records = unread.length > window ? unread.slice(-window) : unread;
     return {
       total,
-      outsideWindow: Math.max(0, total - records.length),
+      outsideWindow: Math.max(0, unread.length - records.length),
       unreadable: active.unreadable,
       records,
     };
+  }
+
+  private async recordsAfter(
+    projectKey: string,
+    activeRecords: readonly CaptureRecord[],
+    after: CaptureReadPosition,
+    signal?: AbortSignal,
+  ): Promise<CaptureRecord[]> {
+    const explicitAt =
+      after.createdAt !== undefined && after.createdAt !== "" ? after.createdAt : undefined;
+    const knownAt =
+      explicitAt ??
+      activeRecords.find((record) => record.id === after.id)?.createdAt ??
+      (await this.findArchivedCreatedAt(projectKey, after.id, signal));
+    return activeRecords.filter((record) => {
+      if (knownAt === undefined) return record.id.localeCompare(after.id) > 0;
+      const byTime = record.createdAt.localeCompare(knownAt);
+      return byTime > 0 || (byTime === 0 && record.id.localeCompare(after.id) > 0);
+    });
+  }
+
+  private async findArchivedCreatedAt(
+    projectKey: string,
+    id: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined> {
+    const archived = await this.readDir(this.archiveDir(projectKey), signal);
+    throwIfAborted(signal);
+    return archived.records.find((record) => record.id === id)?.createdAt;
   }
 
   async counts(
@@ -915,6 +962,27 @@ export class CaptureStore {
     } finally {
       await lock.release();
     }
+  }
+
+  /** Move active captures older than CAPTURE_RETENTION_MS into the archive. */
+  async archiveExpired(
+    projectKey: string,
+    now: Date | number = Date.now(),
+    signal?: AbortSignal,
+  ): Promise<{ moved: string[]; failed: string[] }> {
+    throwIfAborted(signal);
+    const nowMs = now instanceof Date ? now.getTime() : now;
+    const cutoff = nowMs - CAPTURE_RETENTION_MS;
+    const active = await this.readActive(projectKey, signal);
+    throwIfAborted(signal);
+    const expired = active.records
+      .filter((record) => {
+        const createdAt = Date.parse(record.createdAt);
+        return Number.isFinite(createdAt) && createdAt < cutoff;
+      })
+      .map((record) => record.id);
+    if (expired.length === 0) return { moved: [], failed: [] };
+    return this.archive(projectKey, expired, signal);
   }
 
   async archive(

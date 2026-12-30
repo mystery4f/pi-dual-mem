@@ -312,7 +312,7 @@ Run `git --no-pager status -sb` before editing files.
 布局和所有权：
 
 - `records/<id>.json`：由 `src/index.ts` 中的 capture 钩子和 `src/capture-store.ts` 中的 `CaptureStore` 写入的活动 capture 记录。
-- `archive/<id>.json`：成功 dream 运行后移动到这里的历史记录。
+- `archive/<id>.json`：由保留期清理或旧版归档回收移动到这里的历史记录。
 - `dream.lock`：每个项目的 dream 租约锁文件，保存 `{ v: 2, token, pid, hostname, sessionId, startedAt }`；持有者每 30 秒刷新一次 mtime。
 
 记录格式 `CaptureRecord`（`v: 1`、`id`、`projectKey`、`root`、`cwd`、`sessionId`、`createdAt`、`kind`，以及按 kind 的字段）：
@@ -338,7 +338,8 @@ Run `git --no-pager status -sb` before editing files.
 生命周期和失败行为：
 
 - 写入按会话在进程内串行，先写 `<path>.tmp-<pid>-<time>`，再原子重命名为 `<id>.json`；一个活动项目最多 10,000 条记录。去重窗口按会话/kind 为 10 秒；用户/助手文本会脱敏并做注入扫描（正文不截断）；工具记录的 path（240 字符）、error（400 字符）与旧 target 字段在截断前脱敏并压成单行；命中注入规则的文本会被跳过而不是存储；capture 失败在钩子调用方每个会话最多警告一次。
-- `archive()` 原子地把选中的活动文件重命名到 `archive/`；源缺失但目标已存在视为已移动（幂等重试）。移动失败的文件留在活动区。归档文件没有自动保留或清理；删除活动记录会丢失未消费的观察，删除归档记录会改变以后提供给 dream 的历史。
+- 读取忽略缺失目录；损坏或无效的 JSON 文件计入 `unreadable` 并留在磁盘上。`scanSnapshot()` 读取最近的 `capture.window` 条活动记录（默认 120），提供模式读取位置时只取该位置之后的活动记录，`outsideWindow` 为窗口之外尚未读取的记录数；`readHistory()` 读取活动区加归档区，按 id 去重并按时间排序，供 dream 上下文使用。dream 提示词汇总最近的 `dream.candidateSummaryWindow` 条临时候选（默认 120）。
+- `archive()` 原子地把选中的活动文件重命名到 `archive/`；源缺失但目标已存在视为已移动（幂等重试）。移动失败的文件留在活动区。`archiveExpired()` 把早于固定 30 天 `CAPTURE_RETENTION_MS` 窗口的活动记录移入 `archive/`，在每次 dream 扫描前运行；读取 capture 不会归档记录，每个 dream 模式各自在 checkpoint 中记录读取位置。归档文件没有自动保留或清理；删除活动记录会丢失活动观察，删除归档记录会改变以后提供给 dream 的历史。
 
 ### T1 临时候选：`<dataDir>/provisional/<encoded-key>/`
 
@@ -392,9 +393,9 @@ Run `git --no-pager status -sb` before editing files.
 - 写 Markdown 报告 `<dataDir>/dreams/<timestamp>.md`，包含宿主生成的摘要/头部、确定性发现、模型报告和候选说明；文件名时间戳是 UTC，`:` 和 `.` 替换为 `-`；
 - 在共享扫描器之后，把接受的候选保存到 `provisional/<encoded-key>/active/`，把不安全的候选保存到 `quarantine/`；
 - 更新 pi-durable 项目 session 文档中的 checkpoint；
-- 把实际消费的扫描记录从 `records/` 移动到 `archive/`，并从 checkpoint 的 `pendingArchive` 中清除成功处理的归档 id。
+- 在该模式的项目 checkpoint 中推进 capture 读取位置（最近扫描的记录）；扫描过的记录留在 `records/`，直到保留期清理将其移入 `archive/`；旧版 `pendingArchive` id 由恢复流程处理并清除。
 
-报告通过临时文件 + 重命名原子写入；如果报告写入失败，运行返回 `ok: false`、发出警告，并在更新 checkpoint 或消费归档之前停止，把 capture 留在活动区供下次尝试。报告是面向用户的历史，不会作为 dream 输入读回。它们会累积且没有自动清理；旧报告可以手动归档或删除，不影响条目或 checkpoint。
+报告通过临时文件 + 重命名原子写入；如果报告写入失败，运行返回 `ok: false`、发出警告，并在更新 checkpoint 之前停止，把 capture 留在活动区供下次尝试。报告是面向用户的历史，不会作为 dream 输入读回。它们会累积且没有自动清理；旧报告可以手动归档或删除，不影响条目或 checkpoint。
 
 Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存在项目 pi-durable session 文档）：
 
@@ -406,6 +407,10 @@ Checkpoint 格式（`DreamCheckpoint`，JSON 2 空格缩进，保存在项目 pi
   "lastSuccessAt": "2026-12-17T10:00:00.000Z",
   "lastScannedIds": ["20261217T100000123Z-6ce9053f"],
   "pendingArchive": [],
+  "captureCursor": {
+    "id": "20261217T100000123Z-6ce9053f",
+    "createdAt": "2026-12-17T10:00:00.000Z"
+  },
   "updatedAt": "2026-12-17T10:00:01.000Z"
 }
 ```
@@ -454,7 +459,7 @@ captures/records（T0）──► dream 运行 + 历史 + checkpoint
                              ├─► dreams/requests/<project>.json（合并手动 dream 请求）
                              ├─► dreams/session-end/<project>.json（会话结束触发状态）
                              ├─► dream-durable/<project>/（pi-durable conversation + checkpoint；唯一 dream 运行时）
-                             └─► captures/archive/<id>.json（已消费）
+                             └─► captures/archive/<id>.json（保留期清理）
                                       │
 provisional 候选/bundle + /dual-mem pending ──► entries/<slug>.md + provenance + changes + usage
                                       ├─► reviews/<key>/pending|history/<id>.json（ReviewItem v2 决定审计）

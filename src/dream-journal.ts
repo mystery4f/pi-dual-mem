@@ -5,6 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
+import type { CaptureReadPosition } from "./capture-store.js";
 import { truncate as truncateText } from "./display-text.js";
 import type { DreamRunMode } from "./dream-mode.js";
 import { parseDreamRunMode } from "./dream-mode.js";
@@ -22,6 +23,8 @@ export interface DreamCheckpoint {
   readonly lastSuccessAt?: string;
   readonly lastScannedIds: readonly string[];
   readonly pendingArchive: readonly string[];
+  /** Last capture read by a completed run of this mode; the next window starts after it. */
+  readonly captureCursor?: CaptureReadPosition;
   readonly updatedAt: string;
   /** Capture ids attempted by the last terminal run; failed retries reuse this cursor. */
   readonly lastAttemptCaptureIds?: readonly string[];
@@ -83,6 +86,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function normalizeCaptureCursor(
+  raw: unknown,
+  lastScannedIds: readonly string[],
+): CaptureReadPosition | undefined {
+  if (isRecord(raw) && typeof raw.id === "string" && raw.id !== "") {
+    return {
+      id: raw.id,
+      ...(typeof raw.createdAt === "string" && raw.createdAt !== ""
+        ? { createdAt: raw.createdAt }
+        : {}),
+    };
+  }
+  const legacyId = [...lastScannedIds].reverse().find((id) => id !== "");
+  return legacyId === undefined ? undefined : { id: legacyId };
+}
+
 export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamCheckpoint {
   const now = new Date().toISOString();
   if (!isRecord(raw)) {
@@ -101,13 +120,16 @@ export function normalizeCheckpoint(raw: unknown, projectKey: string): DreamChec
     typeof raw.rounds === "number" && Number.isInteger(raw.rounds) && raw.rounds >= 0
       ? raw.rounds
       : 0;
+  const lastScannedIds = strings(raw.lastScannedIds);
+  const captureCursor = normalizeCaptureCursor(raw.captureCursor, lastScannedIds);
   return {
     version: 1,
     projectKey,
     rounds,
     ...(typeof raw.lastSuccessAt === "string" ? { lastSuccessAt: raw.lastSuccessAt } : {}),
-    lastScannedIds: strings(raw.lastScannedIds),
+    lastScannedIds,
     pendingArchive: [...new Set(strings(raw.pendingArchive))],
+    ...(captureCursor === undefined ? {} : { captureCursor }),
     ...(Array.isArray(raw.lastAttemptCaptureIds)
       ? { lastAttemptCaptureIds: strings(raw.lastAttemptCaptureIds) }
       : {}),

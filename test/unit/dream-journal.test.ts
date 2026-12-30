@@ -618,23 +618,6 @@ describe("runDream journal updates", () => {
     ).rejects.toThrow("checkpoint disk full");
     expect(rawJournal.get(PROJECT_KEY)).toBe(before);
     expect(saves).toBe(0);
-
-    const archiveEnv = await setup();
-    await addActive(archiveEnv.captureStore, "rec-1");
-    vi.spyOn(archiveEnv.captureStore, "archive").mockRejectedValue(new Error("archive disk full"));
-    await expect(
-      archiveEnv.run({
-        journalStore,
-        captureStore: archiveEnv.captureStore,
-        executor: {
-          async run() {
-            return { report: "done", proposals: [] };
-          },
-        },
-      }),
-    ).rejects.toThrow("archive disk full");
-    expect(rawJournal.get(PROJECT_KEY)).toBe(before);
-    expect(saves).toBe(0);
   });
 
   it("records recovery-only completion without replacing the previous last success", async () => {

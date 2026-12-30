@@ -45,6 +45,7 @@ const checkpoint: DreamCheckpoint = {
   lastSuccessAt: "2026-12-17T00:00:00.000Z",
   lastScannedIds: ["cap-1"],
   pendingArchive: [],
+  captureCursor: { id: "cap-1" },
   updatedAt: "2026-12-17T01:00:00.000Z",
 };
 

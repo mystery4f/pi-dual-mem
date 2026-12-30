@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
 import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
+import type { DreamCheckpoint } from "../../src/dream-journal.js";
 import { buildDreamPrompt } from "../../src/dream-prompt.js";
 import { runDream } from "../../src/dream-run.js";
 import { readDreamRunRecords } from "../../src/dream-run-records.js";
@@ -27,7 +28,7 @@ afterEach(async () => {
   roots.length = 0;
 });
 
-function recordText(id: string): string {
+function recordText(id: string, createdAt = "2026-12-20T00:00:00.000Z"): string {
   return JSON.stringify({
     v: 1,
     id,
@@ -35,15 +36,23 @@ function recordText(id: string): string {
     root: "/tmp/guard-project",
     cwd: "/tmp/guard-project",
     sessionId: "session-1",
-    createdAt: "2026-12-20T00:00:00.000Z",
+    createdAt,
     kind: "user",
     text: `message ${id}`,
   });
 }
 
-async function addActive(captureStore: CaptureStore, id: string): Promise<void> {
+async function addActive(
+  captureStore: CaptureStore,
+  id: string,
+  createdAt?: string,
+): Promise<void> {
   await mkdir(captureStore.recordsDir(PROJECT_KEY), { recursive: true });
-  await writeFile(join(captureStore.recordsDir(PROJECT_KEY), `${id}.json`), recordText(id), "utf8");
+  await writeFile(
+    join(captureStore.recordsDir(PROJECT_KEY), `${id}.json`),
+    recordText(id, createdAt),
+    "utf8",
+  );
 }
 
 async function setup(options: { dailyCallLimit?: number } = {}) {
@@ -133,7 +142,7 @@ describe("dream model-call guard", () => {
       outcome: "completed",
       candidatesProduced: 0,
       scanned: 1,
-      consumed: 1,
+      consumed: 0,
     });
     expect(records[0]).not.toHaveProperty("reportPath");
     const reports = (await readdir(join(env.dataDir, "dreams")).catch(() => [])).filter((name) =>
@@ -149,7 +158,7 @@ describe("dream model-call guard", () => {
     const firstResult = await env.run({ executor: first.executor });
     expect(first.calls()).toBe(1);
     expect(firstResult.ok).toBe(true);
-    expect(firstResult.consumed).toBe(1);
+    expect(firstResult.consumed).toBe(0);
 
     const second = countingExecutor();
     const secondResult = await env.run({ executor: second.executor });
@@ -157,8 +166,10 @@ describe("dream model-call guard", () => {
     expect(secondResult.ok).toBe(true);
     expect(secondResult.skipReason).toContain("empty");
     expect(secondResult.consumed).toBe(0);
-    const archived = await env.captureStore.readHistory(PROJECT_KEY);
-    expect(archived.records.filter((record) => record.id === "rec-1")).toHaveLength(1);
+    const active = await env.captureStore.readActive(PROJECT_KEY);
+    expect(active.records.map((record) => record.id)).toEqual(["rec-1"]);
+    const archivedNames = await readdir(env.captureStore.archiveDir(PROJECT_KEY)).catch(() => []);
+    expect(archivedNames).toEqual([]);
     const records = await readDreamRunRecords(env.dataDir);
     expect(records.map((record) => record.outcome).sort()).toEqual(["completed", "skipped"]);
   });
@@ -189,10 +200,123 @@ describe("dream model-call guard", () => {
     const nextResult = await env.run({ executor: next.executor });
     expect(next.calls()).toBe(1);
     expect(nextResult.ok).toBe(true);
-    expect(nextResult.consumed).toBe(2);
-    const history = await env.captureStore.readHistory(PROJECT_KEY);
-    expect(history.records.filter((record) => record.id === "rec-1")).toHaveLength(1);
-    expect(history.records.filter((record) => record.id === "rec-2")).toHaveLength(1);
+    expect(nextResult.consumed).toBe(0);
+    expect(nextResult.scanned).toBe(2);
+    const active = await env.captureStore.readActive(PROJECT_KEY);
+    expect(active.records.map((record) => record.id)).toEqual(["rec-1", "rec-2"]);
+  });
+
+  it("keeps active captures across modes with independent read positions", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const windows: Array<{ mode?: string; ids: string[] }> = [];
+    const executor = {
+      async run(input: DreamRunInput) {
+        windows.push({ mode: input.mode, ids: input.window.map((record) => record.id) });
+        return { report: "done", proposals: [] };
+      },
+    };
+    const firstFull = await env.run({ executor });
+    expect(firstFull.ok).toBe(true);
+    expect(windows[0]).toEqual({ mode: "full", ids: ["rec-1"] });
+    expect(
+      (await env.captureStore.readActive(PROJECT_KEY)).records.map((record) => record.id),
+    ).toEqual(["rec-1"]);
+    expect(await readdir(env.captureStore.archiveDir(PROJECT_KEY)).catch(() => [])).toEqual([]);
+
+    await addActive(env.captureStore, "rec-2");
+    const firstLight = await env.run({ mode: "light", executor });
+    expect(firstLight.ok).toBe(true);
+    expect(windows[1]).toEqual({ mode: "light", ids: ["rec-1", "rec-2"] });
+
+    await addActive(env.captureStore, "rec-3");
+    const secondFull = await env.run({ executor });
+    expect(secondFull.ok).toBe(true);
+    expect(windows[2]).toEqual({ mode: "full", ids: ["rec-2", "rec-3"] });
+
+    const secondLight = await env.run({ mode: "light", executor });
+    expect(secondLight.ok).toBe(true);
+    expect(windows[3]).toEqual({ mode: "light", ids: ["rec-3"] });
+
+    const last = windows.length;
+    const repeatLight = await env.run({ mode: "light", executor });
+    expect(repeatLight.ok).toBe(true);
+    expect(windows).toHaveLength(last);
+    expect(repeatLight.skipReason).toContain("empty");
+    const records = await readDreamRunRecords(env.dataDir);
+    expect(
+      records.find((record) => record.outcome === "skipped" && record.mode === "light"),
+    ).toMatchObject({ outcome: "skipped", mode: "light", scanned: 0 });
+    expect(
+      (await env.captureStore.readActive(PROJECT_KEY)).records.map((record) => record.id),
+    ).toEqual(["rec-1", "rec-2", "rec-3"]);
+  });
+
+  it("archives active captures older than the retention window before scanning", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-old", "2026-11-01T00:00:00.000Z");
+    await addActive(env.captureStore, "rec-new");
+    const seen: string[][] = [];
+    const result = await env.run({
+      executor: {
+        async run(input: DreamRunInput) {
+          seen.push(input.window.map((record) => record.id));
+          return { report: "done", proposals: [] };
+        },
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([["rec-new"]]);
+    expect(
+      (await env.captureStore.readActive(PROJECT_KEY)).records.map((record) => record.id),
+    ).toEqual(["rec-new"]);
+    expect(
+      (await env.captureStore.readHistory(PROJECT_KEY)).records.map((record) => record.id),
+    ).toEqual(["rec-old", "rec-new"]);
+  });
+
+  it("derives a mode's read position from a legacy checkpoint without resetting it", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    await addActive(env.captureStore, "rec-2");
+    const legacy: DreamCheckpoint = {
+      version: 1,
+      projectKey: PROJECT_KEY,
+      rounds: 2,
+      lastScannedIds: ["rec-1"],
+      pendingArchive: [],
+      updatedAt: "2026-12-20T00:00:00.000Z",
+    };
+    await env.checkpointStore.save(PROJECT_KEY, legacy, "full");
+    const seen: string[][] = [];
+    const result = await env.run({
+      mode: "full",
+      executor: {
+        async run(input: DreamRunInput) {
+          seen.push(input.window.map((record) => record.id));
+          return { report: "done", proposals: [] };
+        },
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(seen).toEqual([["rec-2"]]);
+    const saved = await env.checkpointStore.load(PROJECT_KEY, "full");
+    expect(saved.captureCursor).toEqual({
+      id: "rec-2",
+      createdAt: "2026-12-20T00:00:00.000Z",
+    });
+
+    const lightSeen: string[][] = [];
+    await env.run({
+      mode: "light",
+      executor: {
+        async run(input: DreamRunInput) {
+          lightSeen.push(input.window.map((record) => record.id));
+          return { report: "done", proposals: [] };
+        },
+      },
+    });
+    expect(lightSeen).toEqual([["rec-1", "rec-2"]]);
   });
 
   it("skips over the daily call limit with the reason in the run record", async () => {
