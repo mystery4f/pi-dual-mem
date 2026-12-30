@@ -120,3 +120,4 @@
 - [pre-commit 钩子验工作树而非索引，拆提交必撞未跟踪拒绝](pre-commit-cannot-verify-split-commits.md)
 - [Profile library describes the person, not operational workflow](profile-library-describes-person-not-workflow.md)
 - [提示词注入类改动只认线路证据](prompt-injection-verify-on-the-wire.md)
+- [只读评审子代理缺 shell 时，任务里要给 diff 与验收原文](reviewer-subagent-no-shell-blind-diff.md)

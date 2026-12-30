@@ -2,5 +2,6 @@
 
 ## 2026-12-30
 
+- **retro**: {"category":"devops","slug":"reviewer-subagent-no-shell-blind-diff","title":"只读评审子代理缺 shell 时，任务里要给 diff 与验收原文"}
 - **observe**: {"relevance":"medium","slug":"obs-2026-12-30-dream-窗口截断导致信号闸门永远跳过-双轨游标","title":"dream 窗口截断导致信号闸门永远跳过（双轨游标）"}
 - **observe**: {"relevance":"high","slug":"obs-2026-12-30-subagent-machine-local-被拒的根因是-defaultextensions-注入-不是-worker","title":"subagent machine local 被拒的根因是 defaultExtensions 注入，不是 worker frontmatter"}
