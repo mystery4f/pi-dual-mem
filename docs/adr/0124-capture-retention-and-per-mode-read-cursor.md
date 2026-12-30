@@ -32,12 +32,13 @@ operation, not a consequence of reading.
   `lastScannedIds` entry, so upgrading an existing checkpoint does not reset either
   mode's read position. Legacy `pendingArchive` recovery still runs once before
   scanning and is unchanged.
-- `scanSnapshot(projectKey, signal?, window?, after?)` returns the latest
-  `capture.window` active records that follow the mode cursor. When a cursor has no
-  persisted `createdAt` (a legacy checkpoint), its `createdAt` is resolved from the
-  active records or archive by id, with an id-order fallback when the cursor record
-  no longer exists. `total` stays the active record count and `outsideWindow` counts
-  unread records beyond the returned window.
+- `scanSnapshot(projectKey, signal?, window?, after?)` returns the earliest
+  `capture.window` active records that follow the mode cursor, so a backlog larger
+  than the window drains over successive runs instead of skipping older records.
+  When a cursor has no persisted `createdAt` (a legacy checkpoint), its `createdAt`
+  is resolved from the active records or archive by id, with an id-order fallback
+  when the cursor record no longer exists. `total` stays the active record count and
+  `outsideWindow` counts unread records beyond the returned window.
 - Because nothing is consumed by reading, completed run records and notices report
   `consumed: 0` and keep `remaining` as the active record count. `lastScannedIds`
   continues to record the ids scanned by the last run.
@@ -68,4 +69,4 @@ operation, not a consequence of reading.
 - Existing tests that expected a completed run to archive scanned captures are
   updated to assert they remain active; new unit coverage exercises cursor windows,
   archive resolution, retention cleanup, independent mode positions, and legacy
-  checkpoint migration.
+  checkpoint migration, backlog draining across runs, and explicit-request runs keeping the cursor.

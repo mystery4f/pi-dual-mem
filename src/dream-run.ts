@@ -842,7 +842,7 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
     scanned: 0,
     outsideWindow: snapshot.outsideWindow,
     consumed: 0,
-    remaining: 0,
+    remaining: snapshot.total,
     queued: 0,
     duplicates: 0,
     refusedCollision: 0,
@@ -890,7 +890,7 @@ async function completeRecoveryRun(session: DreamRunSession): Promise<DreamRunRe
     scanned: 0,
     outsideWindow: snapshot.outsideWindow,
     consumed: 0,
-    remaining: 0,
+    remaining: snapshot.total,
     unreadable: snapshot.unreadable,
     warnings,
   });
@@ -1130,6 +1130,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
   const { options, ctx, config, signal, notify } = session;
   const { recorder, checkpointStore, checkpoint: preparedCheckpoint } = requireRecorder(session);
   const roundRequest = recorder.roundRequest;
+  const hasRoundRequest = roundRequest !== undefined && roundRequest.trim() !== "";
   let checkpoint = preparedCheckpoint;
   const captureStore = session.captureStore;
   const captureWindow = session.captureWindow;
@@ -1183,7 +1184,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     libraryEntryCount === 0 &&
     windowCaptureIds.length === 0 &&
     candidateKeys.length === 0 &&
-    (roundRequest === undefined || roundRequest.trim() === "")
+    !hasRoundRequest
   ) {
     return skipGuardRun(session, {
       reason: "empty",
@@ -1533,7 +1534,7 @@ export async function executeRun(session: DreamRunSession): Promise<DreamRunRepo
     rounds: checkpoint.rounds + 1,
     lastSuccessAt: timestamp,
     lastScannedIds: scanIds,
-    ...(lastReadRecord === undefined
+    ...(lastReadRecord === undefined || hasRoundRequest
       ? {}
       : { captureCursor: { id: lastReadRecord.id, createdAt: lastReadRecord.createdAt } }),
     lastAttemptCaptureIds: scanIds,

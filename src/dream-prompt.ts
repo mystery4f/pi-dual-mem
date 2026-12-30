@@ -286,7 +286,8 @@ export function describeScanWindow(
   const last = ordered[ordered.length - 1];
   const firstLabel = first === undefined ? "unknown" : `${first.createdAt} [${first.id}]`;
   const lastLabel = last === undefined ? "unknown" : `${last.createdAt} [${last.id}]`;
-  return `latest ${ordered.length} active T0 records (limit ${windowLimit}; sorted by createdAt then id), from ${firstLabel} to ${lastLabel}; outsideWindow=${outsideWindow}`;
+  const windowLabel = outsideWindow > 0 ? "earliest" : "latest";
+  return `${windowLabel} ${ordered.length} active T0 records (limit ${windowLimit}; sorted by createdAt then id), from ${firstLabel} to ${lastLabel}; outsideWindow=${outsideWindow}`;
 }
 
 /**

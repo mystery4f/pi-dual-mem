@@ -197,7 +197,7 @@ describe("capture store", () => {
     expect(records.find((item) => item.tool?.path === "/repo/a.ts")?.tool?.target).toBeUndefined();
   });
 
-  it("keeps archived records in history while the scan window covers only the latest active records", async () => {
+  it("drains a backlog larger than the window over successive runs and keeps archived records in history", async () => {
     const { store } = await setup();
     await mkdir(store.recordsDir("project-key"), { recursive: true });
     for (let index = 0; index < CAPTURE_WINDOW + 5; index += 1) {
@@ -218,15 +218,25 @@ describe("capture store", () => {
         "utf8",
       );
     }
-    const snapshot = await store.scanSnapshot("project-key");
-    expect(snapshot.total).toBe(CAPTURE_WINDOW + 5);
-    expect(snapshot.outsideWindow).toBe(5);
-    expect(snapshot.records).toHaveLength(CAPTURE_WINDOW);
-    expect(snapshot.records[0]?.id).toBe("rec-005");
+    const first = await store.scanSnapshot("project-key");
+    expect(first.total).toBe(CAPTURE_WINDOW + 5);
+    expect(first.outsideWindow).toBe(5);
+    expect(first.records).toHaveLength(CAPTURE_WINDOW);
+    expect(first.records[0]?.id).toBe("rec-000");
+    const last = first.records.at(-1);
+    expect(last?.id).toBe(`rec-${String(CAPTURE_WINDOW - 1).padStart(3, "0")}`);
+
+    const second = await store.scanSnapshot("project-key", undefined, CAPTURE_WINDOW, {
+      id: last?.id ?? "",
+      createdAt: last?.createdAt ?? "",
+    });
+    expect(second.outsideWindow).toBe(0);
+    expect(second.records.map((record) => record.id)).toEqual(
+      [0, 1, 2, 3, 4].map((offset) => `rec-${String(CAPTURE_WINDOW + offset).padStart(3, "0")}`),
+    );
 
     const archived = await store.archive("project-key", ["rec-005", "rec-006"]);
     expect(archived).toEqual({ moved: ["rec-005", "rec-006"], failed: [] });
-    expect((await store.scanSnapshot("project-key")).records[0]?.id).toBe("rec-003");
     const history = await store.readHistory("project-key");
     expect(history.records).toHaveLength(CAPTURE_WINDOW + 5);
     expect(history.records[0]?.id).toBe("rec-000");
@@ -258,7 +268,7 @@ describe("capture store", () => {
     expect(snapshot.total).toBe(8);
     expect(snapshot.outsideWindow).toBe(3);
     expect(snapshot.records).toHaveLength(5);
-    expect(snapshot.records[0]?.id).toBe("rec-003");
+    expect(snapshot.records[0]?.id).toBe("rec-000");
     expect(await store.counts("project-key", 5)).toEqual({ active: 8, outsideWindow: 3 });
   });
 
@@ -296,7 +306,7 @@ describe("capture store", () => {
       id: "rec-001",
       createdAt: "2026-12-17T01:00:01.000Z",
     });
-    expect(capped.records.map((record) => record.id)).toEqual(["rec-003", "rec-004"]);
+    expect(capped.records.map((record) => record.id)).toEqual(["rec-002", "rec-003"]);
     expect(capped.outsideWindow).toBe(1);
 
     await store.archive("project-key", ["rec-001"]);

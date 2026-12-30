@@ -442,9 +442,11 @@ export class CaptureStore {
   }
 
   /**
-   * Latest scan window of active records after an optional read position. Without
-   * a position the window takes the latest active records; with one it only takes
-   * records that follow that position, still capped at `window`.
+  /**
+   * Earliest unread scan window of active records after an optional read position.
+   * Without a position the window starts at the oldest active records; with one it
+   * starts at the records that follow that position, still capped at `window`, so a
+   * backlog drains over successive runs instead of dropping older unread records.
    */
   async scanSnapshot(
     projectKey: string,
@@ -464,7 +466,7 @@ export class CaptureStore {
       after === undefined
         ? active.records
         : await this.recordsAfter(projectKey, active.records, after, signal);
-    const records = unread.length > window ? unread.slice(-window) : unread;
+    const records = unread.length > window ? unread.slice(0, window) : unread;
     return {
       total,
       outsideWindow: Math.max(0, unread.length - records.length),

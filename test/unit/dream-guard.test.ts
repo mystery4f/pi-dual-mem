@@ -55,7 +55,7 @@ async function addActive(
   );
 }
 
-async function setup(options: { dailyCallLimit?: number } = {}) {
+async function setup(options: { dailyCallLimit?: number; captureWindow?: number } = {}) {
   const root = await mkdtemp(join(tmpdir(), "pi-dual-mem-dream-guard-"));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -75,6 +75,7 @@ async function setup(options: { dailyCallLimit?: number } = {}) {
     ...(options.dailyCallLimit === undefined
       ? {}
       : { dream: { dailyCallLimit: options.dailyCallLimit } }),
+    ...(options.captureWindow === undefined ? {} : { capture: { window: options.captureWindow } }),
   });
   const run = (overrides: Partial<Parameters<typeof runDream>[0]> = {}) =>
     runDream({
@@ -233,10 +234,13 @@ describe("dream model-call guard", () => {
     const secondFull = await env.run({ executor });
     expect(secondFull.ok).toBe(true);
     expect(windows[2]).toEqual({ mode: "full", ids: ["rec-2", "rec-3"] });
+    expect((await env.checkpointStore.load(PROJECT_KEY, "full")).captureCursor?.id).toBe("rec-3");
+    expect((await env.checkpointStore.load(PROJECT_KEY, "light")).captureCursor?.id).toBe("rec-2");
 
     const secondLight = await env.run({ mode: "light", executor });
     expect(secondLight.ok).toBe(true);
     expect(windows[3]).toEqual({ mode: "light", ids: ["rec-3"] });
+    expect((await env.checkpointStore.load(PROJECT_KEY, "light")).captureCursor?.id).toBe("rec-3");
 
     const last = windows.length;
     const repeatLight = await env.run({ mode: "light", executor });
@@ -428,5 +432,55 @@ describe("dream model-call guard", () => {
     expect(failed.ok).toBe(false);
     records = await readDreamRunRecords(env.dataDir);
     expect(records.find((record) => record.outcome === "failed")).toMatchObject({ cost });
+  });
+
+  it("drains an unread capture backlog across runs instead of dropping the oldest records", async () => {
+    const env = await setup({ captureWindow: 1 });
+    await addActive(env.captureStore, "rec-1");
+    await addActive(env.captureStore, "rec-2");
+    const seen: string[][] = [];
+    const executor = {
+      async run(input: DreamRunInput) {
+        seen.push(input.window.map((record) => record.id));
+        return { report: "done", proposals: [] };
+      },
+    };
+    const first = await env.run({ executor });
+    expect(first.ok).toBe(true);
+    expect(first.scanned).toBe(1);
+    const second = await env.run({ executor });
+    expect(second.ok).toBe(true);
+    expect(second.scanned).toBe(1);
+    expect(seen).toEqual([["rec-1"], ["rec-2"]]);
+  });
+
+  it("keeps the previous read position when a run carries a round request", async () => {
+    const env = await setup();
+    await addActive(env.captureStore, "rec-1");
+    const executor = {
+      async run() {
+        return { report: "done", proposals: [] };
+      },
+    };
+    await env.run({ executor });
+    expect((await env.checkpointStore.load(PROJECT_KEY, "full")).captureCursor?.id).toBe("rec-1");
+    await addActive(env.captureStore, "rec-2");
+    const requested = await env.run({ request: "focus on auth", executor });
+    expect(requested.ok).toBe(true);
+    expect((await env.checkpointStore.load(PROJECT_KEY, "full")).captureCursor?.id).toBe("rec-1");
+
+    await addActive(env.captureStore, "rec-3");
+    const seen: string[][] = [];
+    const next = await env.run({
+      executor: {
+        async run(input: DreamRunInput) {
+          seen.push(input.window.map((record) => record.id));
+          return { report: "done", proposals: [] };
+        },
+      },
+    });
+    expect(next.ok).toBe(true);
+    expect(seen).toEqual([["rec-2", "rec-3"]]);
+    expect((await env.checkpointStore.load(PROJECT_KEY, "full")).captureCursor?.id).toBe("rec-3");
   });
 });
