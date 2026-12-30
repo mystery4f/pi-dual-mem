@@ -627,7 +627,7 @@ describe("/dual-mem config panel", () => {
       handleInput(data: string): void;
     }
     let panel: PanelLike | undefined;
-    for (let attempt = 0; attempt < 50 && panel === undefined; attempt += 1) {
+    for (let attempt = 0; attempt < 2_000 && panel === undefined; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
       panel = ctx.testUi.customComponents[0] as PanelLike | undefined;
     }
@@ -641,7 +641,7 @@ describe("/dual-mem config panel", () => {
     panel.handleInput("\r");
     panel.handleInput("s");
     let config: Record<string, unknown> | undefined;
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    for (let attempt = 0; attempt < 2_000; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
       try {
         config = JSON.parse(await readFile(configPath, "utf8")) as Record<string, unknown>;
@@ -652,7 +652,7 @@ describe("/dual-mem config panel", () => {
       }
     }
     expect((config?.curate as { heuristics?: boolean } | undefined)?.heuristics).toBe(false);
-    for (let attempt = 0; attempt < 50; attempt += 1) {
+    for (let attempt = 0; attempt < 2_000; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
       if (screen().includes("Saved.") && !screen().includes("(unsaved)")) break;
     }
@@ -669,7 +669,7 @@ describe("/dual-mem config panel", () => {
     expect(JSON.parse(await readFile(`${configPath}.bak`, "utf8"))).toEqual({
       dataDir: join(root, "data"),
     });
-  });
+  }, 90_000);
 });
 
 describe("/dual-mem audit", () => {

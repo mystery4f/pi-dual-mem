@@ -22,7 +22,7 @@ links: [pending]
 - [x] 轻活和重活各记自己的读取进度 {#dream-per-mode-cursor}
   tech: src/dream-state.ts, src/dream-run.ts, src/dream-run-records.ts
   from: agent
-- [ ] 会话结束先筛疑似能记的信号，筛不出不调模型 {#dream-session-end-gate}
+- [x] 会话结束先筛疑似能记的信号，筛不出不调模型 {#dream-session-end-gate}
   tech: src/dream-session-end.ts, src/curate.ts
   from: agent
 - [x] 空手只留一行运行统计，不写报告文件 {#dream-empty-no-report}

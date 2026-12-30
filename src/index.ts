@@ -28,12 +28,16 @@ import { DomainStores } from "./domain-stores.js";
 import { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
 import { createDreamControl } from "./dream-control.js";
 import { DREAM_COORDINATOR_TTL_MS, DreamCoordinatorStore } from "./dream-coordinator.js";
-import type { openDurableDreamRuntime } from "./dream-durable.js";
+import { type openDurableDreamRuntime, readDurableDreamCheckpoint } from "./dream-durable.js";
 import type { DreamJournalEntry } from "./dream-journal.js";
 import { analyzeDreamInputs, NightlyScheduleStore } from "./dream-nightly.js";
 import { type DreamProgress, executeProvisionalCandidate } from "./dream-run.js";
 import { createDreamRuntime } from "./dream-runtime.js";
-import { computeSessionEndActivityKey, SessionEndDreamStateStore } from "./dream-session-end.js";
+import {
+  computeSessionEndActivityKey,
+  readSessionEndSignal as readSessionEndSignalFromCaptures,
+  SessionEndDreamStateStore,
+} from "./dream-session-end.js";
 import {
   DREAM_PROJECT_STATE_TTL_MS,
   DreamManualRequestStore,
@@ -52,6 +56,7 @@ import { findLegacyMemoryTools, legacyMemoryWarning } from "./legacy-memory.js";
 import { PROFILE_DOCUMENT_NAME } from "./library-descriptions.js";
 import { PendingWrites } from "./pending.js";
 import { PendingReviewService } from "./pending-review.js";
+import { encodeProjectKey } from "./project-key.js";
 import { ProvenanceStore } from "./provenance.js";
 import { QuarantineStore } from "./quarantine.js";
 import {
@@ -502,6 +507,20 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       captureCount: captureIds.length,
     };
   };
+  const readSessionEndSignal = async (_ctx: ExtensionContext, projectKey: string) => {
+    const active = ensureConfig();
+    const directory = join(active.dataDir, "dream-durable", encodeProjectKey(projectKey));
+    const checkpoint = await readDurableDreamCheckpoint(directory, projectKey, "light").catch(
+      () => undefined,
+    );
+    return readSessionEndSignalFromCaptures({
+      captureStore,
+      config: active,
+      projectKey,
+      ...(checkpoint?.captureCursor === undefined ? {} : { cursor: checkpoint.captureCursor }),
+      ...(sessionDomains === undefined ? {} : { sessionDomains }),
+    }).catch(() => undefined);
+  };
   const resolveCurrentProject = async (ctx: ExtensionContext) => {
     const active = ensureConfig();
     const project = await resolveCaptureProject(ctx.cwd, {
@@ -550,6 +569,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     resolveCurrentProject,
     readNightlyStats,
     readSessionEndActivity,
+    readSessionEndSignal,
     trackBackground,
     onSchedulerError: (error) => {
       debugLogger.log("dream", "nightly_scheduler_error", {

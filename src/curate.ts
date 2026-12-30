@@ -314,6 +314,14 @@ export function analyzeUserPrompt(options: AnalyzePromptOptions): CurateProposal
   return undefined;
 }
 
+/** True when any sentence in the prompt matches the deterministic curation heuristic. */
+export function hasCurateHint(
+  prompt: string,
+  options: Pick<AnalyzePromptOptions, "activeDomains" | "definedDomains">,
+): boolean {
+  return analyzeUserPrompt({ prompt, ...options }) !== undefined;
+}
+
 function fieldMatches(left: string, right: string): boolean {
   const a = normalizeEntryNameKey(left);
   const b = normalizeEntryNameKey(right);

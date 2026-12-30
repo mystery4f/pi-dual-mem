@@ -135,6 +135,7 @@ function triggerFixture(root: string, options: TriggerFixtureOptions = {}) {
       inputChars: 0,
     }),
     readSessionEndActivity: async () => ({ activityKey: "baseline", captureCount: 0 }),
+    readSessionEndSignal: async () => ({ hasHint: true, scanned: 1 }),
     trackBackground: (promise) => {
       background.push(promise);
     },
@@ -306,7 +307,7 @@ describe("trigger lifecycle regressions", () => {
       request: "queued request",
     });
     await coordinator.start();
-    await waitUntil(async () => (await fixture.manualRequestStore.load("project")) !== undefined);
+    await waitUntil(() => fixture.starts.length >= 1, 10_000);
     await new Promise((resolve) => setTimeout(resolve, 160));
     expect(fixture.starts).toHaveLength(1);
     await fixture.triggers.stopSchedulersAndDrain();

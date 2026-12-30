@@ -2,22 +2,29 @@
  * Session-end dream trigger: any session records shared project activity when
  * it settles; the project coordinator owns the single debounce timer and
  * enqueues a coalesced rerun request once the project-wide quiet window and
- * minimum interval have passed. The dispatcher owns the actual run and outcome.
+ * minimum interval have passed. Before enqueueing, the scheduler runs the
+ * deterministic memory-signal heuristic over the captures the light mode has
+ * not read and records a `no-signal` skip when it finds no hint. The dispatcher
+ * owns the actual run and outcome.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { DualMemConfig } from "./config.js";
+import type { CaptureReadPosition, CaptureRecord, CaptureStore } from "./capture-store.js";
+import { DEFAULT_CAPTURE_WINDOW, DEFAULT_CURATE_HEURISTICS, type DualMemConfig } from "./config.js";
+import { hasCurateHint } from "./curate.js";
 import type {
   DreamProjectActivity,
   DreamProjectActivityStore,
   DreamRerunRequestStore,
 } from "./dream-activity.js";
+import { writeDreamRunRecord, zeroDreamRunCost } from "./dream-run-records.js";
 import type { DreamLockedResult } from "./dream-runtime.js";
 import { encodeProjectKey } from "./project-key.js";
 import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
+import { resolveActiveDomains } from "./session-domains.js";
 
 export const DREAM_SESSION_END_DEBOUNCE_MS = 30_000;
 export const DREAM_SESSION_END_MIN_INTERVAL_MS = 10 * 60_000;
@@ -139,6 +146,68 @@ export function planSessionEndTick(input: SessionEndTickInput): SessionEndTickPl
   return { action: "enqueue", activityKey: input.marker.activityKey };
 }
 
+/** Run-stats reason recorded when unread captures carry no deterministic memory hint. */
+export const SESSION_END_NO_SIGNAL_REASON = "no-signal";
+
+export interface SessionEndSignal {
+  /** True when at least one unread user capture matches the curation heuristic. */
+  readonly hasHint: boolean;
+  /** Number of unread captures the heuristic examined. */
+  readonly scanned: number;
+}
+
+export interface SessionEndSignalDomains {
+  readonly activeDomains: readonly string[];
+  readonly definedDomains: readonly string[];
+}
+
+/** Pure gate: does any unread user capture carry a deterministic memory hint? */
+export function hasSessionEndHint(
+  records: readonly CaptureRecord[],
+  domains: SessionEndSignalDomains,
+): boolean {
+  return records.some(
+    (record) =>
+      record.kind === "user" && record.text !== undefined && hasCurateHint(record.text, domains),
+  );
+}
+
+export interface SessionEndSignalReaderOptions {
+  readonly captureStore: CaptureStore;
+  readonly config: DualMemConfig;
+  readonly projectKey: string;
+  /** Light mode read position; captures at or before it were already processed. */
+  readonly cursor?: CaptureReadPosition;
+  readonly sessionDomains?: readonly string[];
+}
+
+/**
+ * Run the sentence heuristic over the captures the light mode has not read yet.
+ * Fails open to enqueue when the heuristic is disabled, when unread records sit
+ * outside the scan window, or when the capture store cannot be read.
+ */
+export async function readSessionEndSignal(
+  options: SessionEndSignalReaderOptions,
+): Promise<SessionEndSignal> {
+  if (!(options.config.curate?.heuristics ?? DEFAULT_CURATE_HEURISTICS)) {
+    return { hasHint: true, scanned: 0 };
+  }
+  const snapshot = await options.captureStore.scanSnapshot(
+    options.projectKey,
+    undefined,
+    options.config.capture?.window ?? DEFAULT_CAPTURE_WINDOW,
+    options.cursor,
+  );
+  const scanned = snapshot.records.length;
+  if (snapshot.outsideWindow > 0) return { hasHint: true, scanned };
+  const activeDomains = resolveActiveDomains(options.config, options.sessionDomains);
+  const definedDomains = Object.keys(options.config.domainDefinitions);
+  return {
+    hasHint: hasSessionEndHint(snapshot.records, { activeDomains, definedDomains }),
+    scanned,
+  };
+}
+
 export class SessionEndDreamStateStore {
   private dataDir: string;
 
@@ -197,6 +266,15 @@ export interface SessionEndDreamSchedulerOptions {
     ctx: ExtensionContext,
     projectKey: string,
   ) => Promise<{ activityKey: string; captureCount?: number }>;
+  /**
+   * Deterministic memory-signal probe run before a session-end enqueue. A
+   * result with `hasHint: false` records a `no-signal` skip instead of
+   * enqueueing; undefined (or a thrown error) keeps the old enqueue behavior.
+   */
+  readonly readSignal?: (
+    ctx: ExtensionContext,
+    projectKey: string,
+  ) => Promise<SessionEndSignal | undefined>;
   readonly canWriteState?: () => boolean;
   readonly onTrigger?: () => void;
   readonly now?: () => Date;
@@ -460,6 +538,32 @@ export class SessionEndDreamScheduler {
           this.lastEnqueuedActivityKey === marker.activityKey &&
           this.lastEnqueuedAttemptAt === state.lastAttemptAt;
         if (!alreadyEnqueued) {
+          const probe = this.options.readSignal;
+          const signal =
+            probe === undefined
+              ? undefined
+              : await probe(ctx, project.projectKey).catch(() => undefined);
+          if (signal !== undefined && !signal.hasHint) {
+            await this.options.store.save(project.projectKey, {
+              ...state,
+              lastActivityKey: marker.activityKey,
+            });
+            await writeDreamRunRecord(config.dataDir, {
+              at: now.toISOString(),
+              projectKey: project.projectKey,
+              outcome: "skipped",
+              modelCalls: 0,
+              cost: zeroDreamRunCost(),
+              reason: SESSION_END_NO_SIGNAL_REASON,
+              scanned: signal.scanned,
+              consumed: 0,
+              mode: "light",
+            });
+            this.lastEnqueuedActivityKey = undefined;
+            this.lastEnqueuedAttemptAt = undefined;
+            this.resetPollBackoff();
+            return this.pollMs();
+          }
           await this.options.rerunStore.enqueue({
             projectKey: project.projectKey,
             sessionId: sessionIdOf(ctx),
