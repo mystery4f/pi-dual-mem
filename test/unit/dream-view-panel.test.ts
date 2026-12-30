@@ -153,7 +153,9 @@ describe("DreamViewPanel", () => {
     expect(panel.currentMode).toBe("detail");
     expect(panel.render(80).join("\n")).toContain("Loading transcript…");
     await flush();
-    const text = panel.render(80).join("\n");
+    const rows = panel.render(80);
+    const text = rows.join("\n");
+    expect(rows.some((row) => /^│ ─+ │$/.test(row))).toBe(true);
     expect(text).toContain("Dream transcript — github.com__org__alpha");
     expect(text).toContain("Project: github.com/org/alpha");
     expect(text).toContain("Checkpoints (2)");
@@ -167,16 +169,16 @@ describe("DreamViewPanel", () => {
     expect(text).not.toContain("weigh the evidence");
     expect(text).toContain("Thinking...");
     expect(text).toContain("↑↓ scroll");
-    expect(text).toContain("←/b projects");
+    expect(text).toMatch(/\(\d+\/\d+ · \d+%\)/);
     expect(text).toContain("Esc close");
 
     panel.handleInput("t");
-    const thinking = panel.render(80).join("\n");
+    const thinking = panel.render(120).join("\n");
     expect(thinking).toContain("weigh the evidence");
     expect(thinking).toContain("thinking:on");
 
     panel.handleInput("i");
-    const info = panel.render(80).join("\n");
+    const info = panel.render(120).join("\n");
     expect(info).toContain("#1 pi.user · 2026-12-19 10:30");
     expect(info).toContain("#2 pi.assistant · 2026-12-19 10:31");
     expect(info).toContain("info:on");

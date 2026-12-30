@@ -369,6 +369,7 @@ export class DreamViewPanel implements Component {
     }
     const progressLines = this.progressLines(data);
     if (progressLines.length > 0) body.push(...progressLines, "");
+    body.push(muted("─".repeat(contentWidth)));
     let view = this.transcript;
     if (view === undefined) {
       this.syncTranscript(data);
@@ -380,6 +381,7 @@ export class DreamViewPanel implements Component {
     if (view.position.messageCount === 0) {
       body.push(muted("No conversation entries."));
     }
+    body.push(muted("─".repeat(contentWidth)));
     body.push(...this.footerLines(view, contentWidth));
     return body;
   }
@@ -388,12 +390,28 @@ export class DreamViewPanel implements Component {
     const theme = this.options.theme;
     const muted = (text: string): string => theme.fg("muted", text);
     const pos = view.position;
+    const style = view.styleOptions;
+    const onOff = (value: boolean): string => (value ? "on" : "off");
+    const right = muted("↑↓ scroll · g/G top/bottom · PgUp/PgDn · Esc close");
+    const current = Math.max(0, Math.min(pos.message, pos.messageCount));
+    const pct = pos.messageCount === 0 ? 100 : Math.round((current / pos.messageCount) * 100);
+    const count = muted(`(${current}/${pos.messageCount} · ${pct}%)`);
+    const actions = muted(
+      `t thinking:${onOff(style.showThinking)} · o expand:${onOff(style.expanded)} · i info:${onOff(style.showInfo)}`,
+    );
+    const sep = muted(" · ");
+    const candidates = [[count, actions].join(sep), count, actions];
+    const fits = (left: string): boolean =>
+      visibleWidth(left) + 1 + visibleWidth(right) <= contentWidth;
+    const left = candidates.find(fits);
+    if (left !== undefined) {
+      const gap = Math.max(1, contentWidth - visibleWidth(left) - visibleWidth(right));
+      return [left + " ".repeat(gap) + right];
+    }
     const where =
       pos.entryId === undefined
         ? "Session info"
         : `#${pos.entryId} ${pos.entryKind ?? ""} · message ${pos.message}/${pos.messageCount}`;
-    const style = view.styleOptions;
-    const onOff = (value: boolean): string => (value ? "on" : "off");
     const first = truncateToWidth(
       muted(`${where} · ↑↓ scroll · PgUp/PgDn page · g/G top/end`),
       contentWidth,
