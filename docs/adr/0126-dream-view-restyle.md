@@ -15,6 +15,7 @@ The reference viewer in `pi-subagents-lite` shows a denser pi-native shape: one 
 - Add a dim separator inside the panel frame after the header and before the footer, and make the footer one row with a scroll readout `<current>/<total> · <pct>%`, the `t`/`o`/`i` toggles on the left and the navigation hints on the right. The widest left variant that fits is used; narrow widths keep the two-line fallback and all existing key bindings.
 - Terminal sanitization for call arguments, call lines and tool output uses `sanitizeTerminalText` exported from `src/display-text.ts`: it strips CSI, DEC private-mode and OSC/DCS string sequences and removes control, bidi and interlinear annotation characters instead of replacing them with spaces. This supersedes ADR-0096's `replaceControlCharacters` behaviour for dream-view; `sanitizeDisplayText` keeps its existing behaviour for the other surfaces.
 - Keep the read-only guarantee, theme-token rendering, width safety, lazy per-unit render cache and scroll cursor semantics.
+- Add `n` and `p` to jump the viewport top to the next and previous dream prompt unit (`Dream prompt · input`), without wrapping and never targeting the synthetic session header.
 
 ## Rejected options
 
@@ -27,4 +28,4 @@ The reference viewer in `pi-subagents-lite` shows a denser pi-native shape: one 
 
 - A read call drops from about eight rows to four, and repeated calls fold into one row until expanded.
 - ADR-0064's actor and data labels remain; only its tool-box geometry is superseded.
-- Tests cover pi-style call lines for every built-in and generic tool, sanitization, three-line previews, durations, run folding and the panel footer readout.
+- Tests cover pi-style call lines for every built-in and generic tool, sanitization, three-line previews, durations, run folding, prompt jumps and the panel footer readout.
