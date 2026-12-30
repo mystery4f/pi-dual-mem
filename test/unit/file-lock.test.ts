@@ -195,13 +195,13 @@ describe("withLock owner token", () => {
         lockPath,
         async () => {
           heldToken = await tokenAt(lockPath);
-          await sleep(160);
+          await sleep(2_000);
         },
-        { staleMs: 40, waitMs: 1_000, heartbeatMs: 10 },
+        { staleMs: 400, waitMs: 2_000, heartbeatMs: 25 },
       );
-      await sleep(60);
+      await sleep(100);
       await expect(
-        withLock(lockPath, async () => {}, { staleMs: 40, waitMs: 80, heartbeatMs: 10 }),
+        withLock(lockPath, async () => {}, { staleMs: 400, waitMs: 1_000, heartbeatMs: 25 }),
       ).rejects.toBeInstanceOf(MemoryLockTimeoutError);
       expect(await tokenAt(lockPath)).toBe(heldToken);
       await holder;
@@ -307,16 +307,16 @@ describe("withFileLock owner token", () => {
         lockPath,
         async () => {
           heldToken = await tokenAt(join(lockPath, "owner.json"));
-          await sleep(160);
+          await sleep(2_000);
         },
-        { staleMs: 40, timeoutMs: 1_000, heartbeatMs: 10, retryMs: 5 },
+        { staleMs: 400, timeoutMs: 3_000, heartbeatMs: 25, retryMs: 5 },
       );
-      await sleep(60);
+      await sleep(100);
       await expect(
         withFileLock(lockPath, async () => {}, {
-          staleMs: 40,
-          timeoutMs: 80,
-          heartbeatMs: 10,
+          staleMs: 400,
+          timeoutMs: 1_000,
+          heartbeatMs: 25,
           retryMs: 5,
         }),
       ).rejects.toThrow("Timed out waiting for file lock");

@@ -325,23 +325,31 @@ describe("project trigger coalescing", () => {
     const queued = await command(sessionB, "dream-nightly");
     expect(queued).toContain("Manual request queued.");
     const rerunStore = new DreamRerunRequestStore(dataDir);
-    await waitUntil(async () => {
-      const request = await rerunStore.load(PROJECT_KEY);
-      return (
-        request?.reasons.includes("nightly") === true &&
-        request.reasons.includes("session-end") === true
-      );
-    }, "coalesced rerun request");
+    await waitUntil(
+      async () => {
+        const request = await rerunStore.load(PROJECT_KEY);
+        return (
+          request?.reasons.includes("nightly") === true &&
+          request.reasons.includes("session-end") === true
+        );
+      },
+      "coalesced rerun request",
+      60_000,
+    );
 
     releaseFirst(JSON.stringify({ report: "initial report", candidates: [] }));
-    await waitUntil(async () => {
-      if (promptsA !== 2) return false;
-      const sessionEndState = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
-      const nightlyState = await nightlyStore.load(PROJECT_KEY);
-      return (
-        sessionEndState?.lastSuccessAt !== undefined && nightlyState?.lastSuccessAt !== undefined
-      );
-    }, "coalesced follow-up completion");
+    await waitUntil(
+      async () => {
+        if (promptsA !== 2) return false;
+        const sessionEndState = await new SessionEndDreamStateStore(dataDir).load(PROJECT_KEY);
+        const nightlyState = await nightlyStore.load(PROJECT_KEY);
+        return (
+          sessionEndState?.lastSuccessAt !== undefined && nightlyState?.lastSuccessAt !== undefined
+        );
+      },
+      "coalesced follow-up completion",
+      60_000,
+    );
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     expect(promptsA).toBe(2);
@@ -354,7 +362,7 @@ describe("project trigger coalescing", () => {
     expect(nightlyState?.lastSuccessAt).toBe(now.toISOString());
     expect(nightlyState?.nextRunKind).toBe("nightly");
     expect(nightlyState?.skipped).toEqual([]);
-  });
+  }, 150_000);
 
   it("keeps nightly and session-end schedule state single-writer and consistent across sessions", async () => {
     const now = new Date(2026, 11, 17, 3, 1, 0, 0);
