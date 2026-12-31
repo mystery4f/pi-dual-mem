@@ -12,6 +12,7 @@
 - [git push 失败：gh credential helper 指向旧 mise 路径](git-push-gh-credential-helper-stale-path.md)
 - [grep 非唯一命中当锚点会改错行](hashline-grep-duplicate-hit-wrong-line.md)
 - [hashline 大范围 replace 会静默吞掉相邻块](hashline-wide-replace-deletes-neighbors.md)
+- [Immutable snapshot transitions: lazy fallback and fresh empty values](immutable-snapshot-transitions-lazy-fallback-and-factory.md)
 - [发 intercom 前先看目标会话的上下文占用](intercom-check-target-context-first.md)
 - [旧记忆迁移靠逐库提炼而不是脚本导入](legacy-memory-migration-curate.md)
 - [仓库内 .llm-wiki 是跟踪内容，不是噪声，要随任务提交](llm-wiki-in-repo-is-committed-content.md)
