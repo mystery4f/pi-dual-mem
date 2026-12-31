@@ -8,8 +8,9 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { mkdir, readFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { atomicWrite, withFileLock } from "./file-lock.js";
+import { encodeProjectKey } from "./project-key.js";
 
 /** Validate one decoded sidecar body; returning undefined rejects the file as absent. */
 export type SidecarParser<T> = (value: unknown) => T | undefined;
@@ -97,4 +98,59 @@ export async function readSidecarFamily<T>(
     if (latest === undefined || prefer(value, latest)) latest = value;
   }
   return latest;
+}
+
+/**
+ * Shell for one project-scoped sidecar family: every store under
+ * `<dataDir>/<segments>/` shares the directory, path and load/save/update
+ * plumbing and keeps only its parser, file name and domain transitions.
+ */
+export class ProjectSidecarStore<T> {
+  protected dataDir: string;
+  private readonly segments: readonly string[];
+  private readonly parse: (value: unknown, projectKey: string) => T | undefined;
+
+  constructor(
+    dataDir: string,
+    segments: readonly string[],
+    parse: (value: unknown, projectKey: string) => T | undefined,
+  ) {
+    this.dataDir = dataDir;
+    this.segments = segments;
+    this.parse = parse;
+  }
+
+  configure(dataDir: string): void {
+    this.dataDir = dataDir;
+  }
+
+  pathFor(projectKey: string): string {
+    return this.encodedPath(encodeProjectKey(projectKey));
+  }
+
+  /** Path for one already-encoded project key. */
+  protected encodedPath(encodedProjectKey: string): string {
+    return join(this.dataDir, ...this.segments, this.fileName(encodedProjectKey));
+  }
+
+  /** File name inside the family directory; host-scoped families override this. */
+  protected fileName(encodedProjectKey: string): string {
+    return `${encodedProjectKey}.json`;
+  }
+
+  async load(projectKey: string): Promise<T | undefined> {
+    return readSidecar(this.pathFor(projectKey), (value) => this.parse(value, projectKey));
+  }
+
+  async save(projectKey: string, value: T): Promise<void> {
+    await writeSidecar(this.pathFor(projectKey), value);
+  }
+
+  async update(projectKey: string, updater: (current: T | undefined) => T): Promise<T> {
+    return updateSidecar(
+      this.pathFor(projectKey),
+      (value) => this.parse(value, projectKey),
+      updater,
+    );
+  }
 }

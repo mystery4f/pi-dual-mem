@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import { hostScopedName, listHostScopedFiles } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
-import { readSidecarFamily, updateSidecar } from "./project-sidecar.js";
+import { ProjectSidecarStore, readSidecarFamily, updateSidecar } from "./project-sidecar.js";
 import { DreamTriggerRequestStore, type TriggerRequestAdapter } from "./trigger-request-store.js";
 
 export const DREAM_PROJECT_ACTIVITY_VERSION = 1 as const;
@@ -94,28 +94,17 @@ export function dreamActivitySignature(
   ].join("|");
 }
 
-export class DreamProjectActivityStore {
-  private dataDir: string;
-
+export class DreamProjectActivityStore extends ProjectSidecarStore<DreamProjectActivity> {
   constructor(dataDir: string) {
-    this.dataDir = dataDir;
+    super(dataDir, ["dreams", "activity"], parseActivity);
   }
 
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return join(
-      this.dataDir,
-      "dreams",
-      "activity",
-      hostScopedName(encodeProjectKey(projectKey), ".json"),
-    );
+  protected override fileName(encodedProjectKey: string): string {
+    return hostScopedName(encodedProjectKey, ".json");
   }
 
   /** Merge all hosts' markers for the project and keep the newest one. */
-  async load(projectKey: string): Promise<DreamProjectActivity | undefined> {
+  override async load(projectKey: string): Promise<DreamProjectActivity | undefined> {
     const dir = join(this.dataDir, "dreams", "activity");
     const paths = await listHostScopedFiles(dir, encodeProjectKey(projectKey), ".json");
     return readSidecarFamily(paths, (value) => parseActivity(value, projectKey), isNewerActivity);

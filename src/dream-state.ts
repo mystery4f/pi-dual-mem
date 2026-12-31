@@ -11,7 +11,7 @@ import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
 import type { DreamProgress, DreamProgressCounts, DreamProgressStage } from "./dream-run.js";
 import { renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey, projectPath } from "./project-key.js";
-import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
+import { ProjectSidecarStore, readSidecar } from "./project-sidecar.js";
 import { DreamTriggerRequestStore, type TriggerRequestAdapter } from "./trigger-request-store.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
@@ -250,36 +250,19 @@ function parseState(value: unknown, projectKey: string): DreamProjectState | und
   };
 }
 
-export class DreamProjectStateStore {
-  private dataDir: string;
-
+export class DreamProjectStateStore extends ProjectSidecarStore<DreamProjectState> {
   constructor(dataDir: string) {
-    this.dataDir = dataDir;
+    super(dataDir, ["dreams", "state"], parseState);
   }
 
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return this.pathForEncoded(encodeProjectKey(projectKey));
-  }
-
-  private pathForEncoded(encodedProjectKey: string): string {
-    return projectPath(this.dataDir, ["dreams", "state"], encodedProjectKey);
-  }
   /** Directory holding every project's shared state file. */
   stateDir(): string {
     return join(this.dataDir, "dreams", "state");
   }
 
-  async load(projectKey: string): Promise<DreamProjectState | undefined> {
-    return readSidecar(this.pathFor(projectKey), (value) => parseState(value, projectKey));
-  }
-
   /** Load state by its encoded file name when the caller only knows the bucket directory. */
   async loadEncoded(encodedProjectKey: string): Promise<DreamProjectState | undefined> {
-    return readSidecar(this.pathForEncoded(encodedProjectKey), (value) => {
+    return readSidecar(this.encodedPath(encodedProjectKey), (value) => {
       if (!isRecord(value) || typeof value.projectKey !== "string") return undefined;
       if (encodeProjectKey(value.projectKey) !== encodedProjectKey) return undefined;
       return parseState(value, value.projectKey);
@@ -290,16 +273,12 @@ export class DreamProjectStateStore {
     projectKey: string,
     active: DreamProjectActiveState,
   ): Promise<DreamProjectState> {
-    return updateSidecar(
-      this.pathFor(projectKey),
-      (value) => parseState(value, projectKey),
-      (current) => ({
-        version: DREAM_PROJECT_STATE_VERSION,
-        projectKey,
-        active,
-        ...(current?.last === undefined ? {} : { last: current.last }),
-      }),
-    );
+    return this.update(projectKey, (current) => ({
+      version: DREAM_PROJECT_STATE_VERSION,
+      projectKey,
+      active,
+      ...(current?.last === undefined ? {} : { last: current.last }),
+    }));
   }
 
   async finish(
@@ -312,20 +291,12 @@ export class DreamProjectStateStore {
       projectKey,
       last,
     };
-    return updateSidecar(
-      this.pathFor(projectKey),
-      (value) => parseState(value, projectKey),
-      (current) => {
-        if (
-          runId !== undefined &&
-          current?.active !== undefined &&
-          current.active.runId !== runId
-        ) {
-          return current;
-        }
-        return state;
-      },
-    );
+    return this.update(projectKey, (current) => {
+      if (runId !== undefined && current?.active !== undefined && current.active.runId !== runId) {
+        return current;
+      }
+      return state;
+    });
   }
   /**
    * Persist a stale active run as an interrupted last record. Fresh or absent
@@ -365,7 +336,7 @@ export class DreamProjectStateStore {
       projectKey,
       last,
     };
-    await writeSidecar(this.pathFor(projectKey), state);
+    await this.save(projectKey, state);
     return state;
   }
 }

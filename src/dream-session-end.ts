@@ -10,7 +10,6 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { CaptureReadPosition, CaptureRecord, CaptureStore } from "./capture-store.js";
 import { DEFAULT_CAPTURE_WINDOW, DEFAULT_CURATE_HEURISTICS, type DualMemConfig } from "./config.js";
@@ -22,8 +21,7 @@ import type {
 } from "./dream-activity.js";
 import { writeDreamRunRecord, zeroDreamRunCost } from "./dream-run-records.js";
 import type { DreamLockedResult } from "./dream-runtime.js";
-import { encodeProjectKey } from "./project-key.js";
-import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
+import { ProjectSidecarStore } from "./project-sidecar.js";
 import { resolveActiveDomains } from "./session-domains.js";
 
 export const DREAM_SESSION_END_DEBOUNCE_MS = 30_000;
@@ -208,34 +206,9 @@ export async function readSessionEndSignal(
   };
 }
 
-export class SessionEndDreamStateStore {
-  private dataDir: string;
-
+export class SessionEndDreamStateStore extends ProjectSidecarStore<SessionEndDreamState> {
   constructor(dataDir: string) {
-    this.dataDir = dataDir;
-  }
-
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "session-end", `${encodeProjectKey(projectKey)}.json`);
-  }
-
-  async load(projectKey: string): Promise<SessionEndDreamState | undefined> {
-    return readSidecar(this.pathFor(projectKey), parseSessionEndState);
-  }
-
-  async save(projectKey: string, state: SessionEndDreamState): Promise<void> {
-    await writeSidecar(this.pathFor(projectKey), state);
-  }
-
-  async update(
-    projectKey: string,
-    updater: (current: SessionEndDreamState | undefined) => SessionEndDreamState,
-  ): Promise<SessionEndDreamState> {
-    return updateSidecar(this.pathFor(projectKey), parseSessionEndState, updater);
+    super(dataDir, ["dreams", "session-end"], parseSessionEndState);
   }
 }
 

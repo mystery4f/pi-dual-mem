@@ -7,12 +7,10 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { createHash } from "node:crypto";
-import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { DualMemConfig } from "./config.js";
 import type { DreamRerunRequestStore } from "./dream-activity.js";
-import { encodeProjectKey } from "./project-key.js";
-import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
+import { ProjectSidecarStore } from "./project-sidecar.js";
 
 function sessionIdOf(ctx: ExtensionContext): string {
   try {
@@ -398,34 +396,9 @@ export function analyzeDreamInputs(
   return { fingerprint, entryCount, captureCount: normalizedCaptures.length, inputChars };
 }
 
-export class NightlyScheduleStore {
-  private dataDir: string;
-
+export class NightlyScheduleStore extends ProjectSidecarStore<NightlyScheduleState> {
   constructor(dataDir: string) {
-    this.dataDir = dataDir;
-  }
-
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "schedule", `${encodeProjectKey(projectKey)}.json`);
-  }
-
-  async load(projectKey: string): Promise<NightlyScheduleState | undefined> {
-    return readSidecar(this.pathFor(projectKey), parseNightlyScheduleState);
-  }
-
-  async save(projectKey: string, state: NightlyScheduleState): Promise<void> {
-    await writeSidecar(this.pathFor(projectKey), state);
-  }
-
-  async update(
-    projectKey: string,
-    updater: (current: NightlyScheduleState | undefined) => NightlyScheduleState,
-  ): Promise<NightlyScheduleState> {
-    return updateSidecar(this.pathFor(projectKey), parseNightlyScheduleState, updater);
+    super(dataDir, ["dreams", "schedule"], parseNightlyScheduleState);
   }
 }
 
