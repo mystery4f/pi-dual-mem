@@ -75,24 +75,28 @@ describe("dream scan cancellation", () => {
     } as unknown as ExtensionContext;
     const domainStores = { resolveAll: async () => [] } as unknown as DomainStores;
 
-    const pending = runDream({
-      ctx,
-      config: resolveConfig({ dataDir }),
-      projectKey: "cancel-project",
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      pendingWrites: new PendingWrites(),
-      executor: scriptedDreamExecutor(() => {
-        providerCalls += 1;
-        return "{}";
-      }),
-      checkpointStore: memoryDreamCheckpointStore(),
-      modelLabel: "test/test",
-      signal: controller.signal,
-      onProgress: (value) => progress.push(value),
-      onNotice: (message, type) => notices.push({ message, type }),
-    });
+    const pending = runDream(
+      {
+        domainStores,
+        captureStore,
+        pendingWrites: new PendingWrites(),
+        executor: scriptedDreamExecutor(() => {
+          providerCalls += 1;
+          return "{}";
+        }),
+        checkpointStore: memoryDreamCheckpointStore(),
+      },
+      {
+        ctx,
+        config: resolveConfig({ dataDir }),
+        projectKey: "cancel-project",
+        projectRoot: root,
+        modelLabel: "test/test",
+        signal: controller.signal,
+        onProgress: (value) => progress.push(value),
+        onNotice: (message, type) => notices.push({ message, type }),
+      },
+    );
 
     await captureStore.scanStarted;
     controller.abort();
@@ -144,25 +148,29 @@ describe("dream scan cancellation", () => {
     } as unknown as ExtensionContext;
     const domainStores = { resolveAll: async () => [] } as unknown as DomainStores;
 
-    const report = await runDream({
-      ctx,
-      config: resolveConfig({ dataDir }),
-      projectKey: "post-model-project",
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      pendingWrites: new PendingWrites(),
-      checkpointStore: memoryDreamCheckpointStore(),
-      executor: {
-        async run() {
-          controller.abort();
-          return { report: "aborted after model", proposals: [] };
+    const report = await runDream(
+      {
+        domainStores,
+        captureStore,
+        pendingWrites: new PendingWrites(),
+        checkpointStore: memoryDreamCheckpointStore(),
+        executor: {
+          async run() {
+            controller.abort();
+            return { report: "aborted after model", proposals: [] };
+          },
         },
       },
-      modelLabel: "test/test",
-      signal: controller.signal,
-      onProgress: (value) => progress.push(value),
-    });
+      {
+        ctx,
+        config: resolveConfig({ dataDir }),
+        projectKey: "post-model-project",
+        projectRoot: root,
+        modelLabel: "test/test",
+        signal: controller.signal,
+        onProgress: (value) => progress.push(value),
+      },
+    );
 
     expect(report.ok).toBe(false);
     expect(report.cancelled).toBe(true);

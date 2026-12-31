@@ -156,26 +156,30 @@ describe("dream concurrency", () => {
     const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const entered = deferred();
     const gate = deferred();
-    const dream = runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      reviewStore,
-      pendingWrites,
-      executor: {
-        async run() {
-          entered.resolve();
-          await gate.promise;
-          return { report: "Candidate.", proposals: [proposal] };
+    const dream = runDream(
+      {
+        domainStores,
+        captureStore,
+        reviewStore,
+        pendingWrites,
+        executor: {
+          async run() {
+            entered.resolve();
+            await gate.promise;
+            return { report: "Candidate.", proposals: [proposal] };
+          },
         },
+        checkpointStore: memoryDreamCheckpointStore(),
       },
-      checkpointStore: memoryDreamCheckpointStore(),
-      modelLabel: "test/test",
-      onNotice: () => undefined,
-    });
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/test",
+        onNotice: () => undefined,
+      },
+    );
     await entered.promise;
     const confirmed = await reviewStore.recordDecision(PROJECT_KEY, saved.id, {
       outcome: "confirmed",
@@ -198,26 +202,30 @@ describe("dream concurrency", () => {
     const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
     const entered = deferred();
     const gate = deferred();
-    const dream = runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      reviewStore,
-      pendingWrites,
-      executor: {
-        async run() {
-          entered.resolve();
-          await gate.promise;
-          return { report: "Candidate.", proposals: [proposal] };
+    const dream = runDream(
+      {
+        domainStores,
+        captureStore,
+        reviewStore,
+        pendingWrites,
+        executor: {
+          async run() {
+            entered.resolve();
+            await gate.promise;
+            return { report: "Candidate.", proposals: [proposal] };
+          },
         },
+        checkpointStore: memoryDreamCheckpointStore(),
       },
-      checkpointStore: memoryDreamCheckpointStore(),
-      modelLabel: "test/test",
-      onNotice: () => undefined,
-    });
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/test",
+        onNotice: () => undefined,
+      },
+    );
     await entered.promise;
     const refused = await reviewStore.recordDecision(PROJECT_KEY, saved.id, {
       outcome: "rejected",
@@ -242,24 +250,28 @@ describe("dream concurrency", () => {
     const captureStore = new GatedScanCaptureStore(dataDir);
     await addActiveCapture(captureStore, root, "gated-scan-capture");
     const saved = await reviewStore.saveCandidate(PROJECT_KEY, proposal);
-    const dream = runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      reviewStore,
-      pendingWrites,
-      executor: {
-        async run() {
-          return { report: "Candidate.", proposals: [proposal] };
+    const dream = runDream(
+      {
+        domainStores,
+        captureStore,
+        reviewStore,
+        pendingWrites,
+        executor: {
+          async run() {
+            return { report: "Candidate.", proposals: [proposal] };
+          },
         },
+        checkpointStore: memoryDreamCheckpointStore(),
       },
-      checkpointStore: memoryDreamCheckpointStore(),
-      modelLabel: "test/test",
-      onNotice: () => undefined,
-    });
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/test",
+        onNotice: () => undefined,
+      },
+    );
     await captureStore.scanStarted;
     const confirmed = await reviewStore.recordDecision(PROJECT_KEY, saved.id, {
       outcome: "confirmed",
@@ -281,24 +293,28 @@ describe("dream concurrency", () => {
     const { root, dataDir, captureStore, pendingWrites, ctx, config } = await setup();
     const reviewStore = new RefusingSaveReviewStore(dataDir);
     await addActiveCapture(captureStore, root, "refusing-save-capture");
-    const report = await runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      reviewStore,
-      pendingWrites,
-      executor: {
-        async run() {
-          return { report: "Candidate.", proposals: [proposal] };
+    const report = await runDream(
+      {
+        domainStores,
+        captureStore,
+        reviewStore,
+        pendingWrites,
+        executor: {
+          async run() {
+            return { report: "Candidate.", proposals: [proposal] };
+          },
         },
+        checkpointStore: memoryDreamCheckpointStore(),
       },
-      checkpointStore: memoryDreamCheckpointStore(),
-      modelLabel: "test/test",
-      onNotice: () => undefined,
-    });
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/test",
+        onNotice: () => undefined,
+      },
+    );
 
     expect(report.ok).toBe(true);
     expect(report.queued).toBe(0);

@@ -24,7 +24,7 @@ import {
   normalizeDreamJournal,
   truncateJournalText,
 } from "../../src/dream-journal.js";
-import { runDream } from "../../src/dream-run.js";
+import { type DreamRunOptions, runDream } from "../../src/dream-run.js";
 import { DreamExecutorError } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
 import { WorkModeFeedbackStore } from "../../src/work-mode-feedback.js";
@@ -111,20 +111,25 @@ async function setup() {
     resolve: async () => ({ ok: true, value: { store: {} } }),
   } as unknown as DomainStores;
   const config = resolveConfig({ dataDir });
-  const run = (overrides: Partial<Parameters<typeof runDream>[0]> = {}) =>
-    runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      checkpointStore,
-      journalStore,
-      pendingWrites,
-      modelLabel: "test/model",
-      ...overrides,
-    });
+  const run = (overrides: Partial<DreamRunOptions> = {}) =>
+    runDream(
+      {
+        domainStores,
+        captureStore,
+        checkpointStore,
+        journalStore,
+        pendingWrites,
+        ...overrides,
+      },
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/model",
+        ...overrides,
+      },
+    );
   return {
     root,
     dataDir,

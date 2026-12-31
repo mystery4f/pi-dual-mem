@@ -163,12 +163,11 @@ export interface DreamRunRuntime {
   close?(): Promise<void>;
 }
 
-export interface DreamRunOptions {
-  readonly ctx: ExtensionContext;
-  readonly config: DualMemConfig;
-  readonly sessionDomains?: readonly string[];
-  readonly projectKey: string;
-  readonly projectRoot: string;
+/**
+ * Long-lived services one dream run draws on: stores, executor and clock.
+ * Assembled once per session and shared with the dream runtime.
+ */
+export interface DreamServices {
   /** Pi agent directory whose user instruction files are searchable docs. */
   readonly agentDir?: string;
   readonly domainStores: DomainStores;
@@ -177,13 +176,28 @@ export interface DreamRunOptions {
   readonly checkpointStore?: DreamCheckpointStore;
   readonly executor?: DreamExecutor;
   readonly contextWindow?: number;
-  /** Last finished dream state loaded before this run starts. */
-  readonly lastDream?: DreamLastRunSnapshot;
   readonly pendingWrites: PendingWrites;
   readonly changeLog?: ChangeLog;
   readonly provenance?: ProvenanceStore;
   readonly quarantine?: QuarantineStore;
   readonly usage?: UsageStore;
+  /** Cross-project work-mode feedback ledger; defaults to `<dataDir>/feedback/work-mode.jsonl`. */
+  readonly feedbackStore?: WorkModeFeedbackStore;
+  /** Per-project dream journal used to build the next run's bounded handoff. */
+  readonly journalStore?: DreamJournalStore;
+  /** Clock used for report timestamps, run records and the daily call cap. */
+  readonly now?: () => Date;
+}
+
+/** Per-run values: caller context, project identity, prompt text and callbacks. */
+export interface DreamRunParams {
+  readonly ctx: ExtensionContext;
+  readonly config: DualMemConfig;
+  readonly sessionDomains?: readonly string[];
+  readonly projectKey: string;
+  readonly projectRoot: string;
+  /** Last finished dream state loaded before this run starts. */
+  readonly lastDream?: DreamLastRunSnapshot;
   readonly modelLabel: string;
   readonly previousError?: string;
   readonly request?: string;
@@ -193,20 +207,17 @@ export interface DreamRunOptions {
   readonly onProgress?: (progress: DreamProgress) => void;
   /** Persist progress for a read-only observer (the durable runtime document). */
   readonly progressRecord?: DreamProgressRecord;
-  /** Per-project dream journal used to build the next run's bounded handoff. */
-  readonly journalStore?: DreamJournalStore;
   /** Open writable executor/runtime only after the dream lock and ownership check succeed. */
   readonly openRuntime?: () => Promise<DreamRunRuntime>;
   /** Verify the caller still owns the project dream coordinator before each write. */
   readonly assertOwnership?: () => Promise<void>;
   readonly signal?: AbortSignal;
-  /** Cross-project work-mode feedback ledger; defaults to `<dataDir>/feedback/work-mode.jsonl`. */
-  readonly feedbackStore?: WorkModeFeedbackStore;
-  /** Clock used for report timestamps, run records and the daily call cap. */
-  readonly now?: () => Date;
   /** Dream mode for this run; defaults to full. */
   readonly mode?: DreamRunMode;
 }
+
+/** Everything one run needs: the long-lived services plus the per-run values. */
+export type DreamRunOptions = DreamServices & DreamRunParams;
 
 export interface DreamCandidateOptions {
   readonly ctx: ExtensionContext;
@@ -1658,8 +1669,11 @@ function finalizeRun(session: DreamRunSession, error: unknown): DreamRunReport {
   });
 }
 
-export async function runDream(options: DreamRunOptions): Promise<DreamRunReport> {
-  const prepared = await prepareRun(options);
+export async function runDream(
+  services: DreamServices,
+  params: DreamRunParams,
+): Promise<DreamRunReport> {
+  const prepared = await prepareRun({ ...services, ...params });
   if (prepared.session === undefined) {
     return (
       prepared.report ??

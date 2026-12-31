@@ -109,19 +109,24 @@ async function setup() {
   } as unknown as DomainStores;
   const config = resolveConfig({ dataDir });
   const run = (overrides: Partial<DreamRunOptions> = {}) =>
-    runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      checkpointStore,
-      pendingWrites,
-      executor: makeExecutor(),
-      modelLabel: "test/test",
-      ...overrides,
-    });
+    runDream(
+      {
+        domainStores,
+        captureStore,
+        checkpointStore,
+        pendingWrites,
+        executor: makeExecutor(),
+        ...overrides,
+      },
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/test",
+        ...overrides,
+      },
+    );
   return { root, dataDir, captureStore, checkpointStore, pendingWrites, domainStores, config, run };
 }
 

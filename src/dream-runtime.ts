@@ -7,26 +7,23 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { CaptureStore } from "./capture-store.js";
-import type { ChangeLog } from "./changes.js";
 import { type DreamModelConfig, type DualMemConfig, userConfigPath } from "./config.js";
-import type { DomainStores } from "./domain-stores.js";
 import type { DreamToolState } from "./dream/tool-state.js";
 import { createDurableDreamModels, openDurableDreamRuntime } from "./dream-durable.js";
 import type { DreamRunMode } from "./dream-mode.js";
 import { createBundleDreamProposalService } from "./dream-proposals.js";
-import { type DreamProgress, type DreamRunRuntime, runDream } from "./dream-run.js";
+import {
+  type DreamProgress,
+  type DreamRunRuntime,
+  type DreamServices,
+  runDream,
+} from "./dream-run.js";
 import type { DreamProjectOutcome, DreamProjectStateStore } from "./dream-state.js";
 import { createDreamToolExtension } from "./dream-tools.js";
 import type { LeaderGate } from "./dream-triggers.js";
-import type { PendingWrites } from "./pending.js";
 import { encodeProjectKey } from "./project-key.js";
-import type { ProvenanceStore } from "./provenance.js";
-import type { QuarantineStore } from "./quarantine.js";
-import type { ReviewStore } from "./review-store.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import type { ActiveDreamRun, SharedDreamState } from "./shared-dream-state.js";
-import type { UsageStore } from "./usage.js";
 
 export interface DreamLockedResult {
   ok: boolean;
@@ -51,26 +48,17 @@ export interface DreamLockedInput {
   readonly mode?: DreamRunMode;
 }
 
-export interface DreamRuntimeDeps {
+export interface DreamRuntimeDeps extends DreamServices {
   readonly agentDir: string;
   readonly openDreamRuntime?: typeof openDurableDreamRuntime;
   readonly gate: LeaderGate;
   readonly sharedState: SharedDreamState;
   readonly projectStateStore: DreamProjectStateStore;
-  readonly captureStore: CaptureStore;
-  readonly reviewStore: ReviewStore;
-  readonly pendingWrites: PendingWrites;
-  readonly changeLog: ChangeLog;
-  readonly provenance: ProvenanceStore;
-  readonly quarantine: QuarantineStore;
-  readonly usage: UsageStore;
-  readonly domainStores: DomainStores;
   readonly refreshStatus: (ctx: ExtensionContext) => Promise<void>;
   readonly showProgress: (ctx: ExtensionContext, progress: DreamProgress) => void;
   readonly clearProgress: (ctx: ExtensionContext) => void;
   readonly now: () => Date;
 }
-
 export type StartedDream =
   | { readonly started: false; readonly result: DreamLockedResult }
   | { readonly started: true; readonly promise: Promise<DreamLockedResult> };
@@ -196,24 +184,14 @@ export function createDreamRuntime(deps: DreamRuntimeDeps): DreamRuntime {
       deps.sharedState.cached(input.projectKey) ??
       (await deps.projectStateStore.load(input.projectKey).catch(() => undefined));
     try {
-      const report = await runDream({
+      const report = await runDream(deps, {
         ctx,
         config: input.config,
         ...(input.sessionDomains === undefined ? {} : { sessionDomains: input.sessionDomains }),
         projectKey: input.projectKey,
         projectRoot: input.projectRoot,
-        agentDir: deps.agentDir,
-        domainStores: deps.domainStores,
-        captureStore: deps.captureStore,
-        reviewStore: deps.reviewStore,
-        pendingWrites: deps.pendingWrites,
-        changeLog: deps.changeLog,
-        provenance: deps.provenance,
-        quarantine: deps.quarantine,
-        usage: deps.usage,
         modelLabel: `${model.provider}/${model.id}`,
         mode: input.mode ?? "full",
-        now: deps.now,
         ...(input.previousError === undefined ? {} : { previousError: input.previousError }),
         ...(input.request === undefined ? {} : { request: input.request }),
         ...(lastDreamState?.last === undefined ? {} : { lastDream: lastDreamState.last }),

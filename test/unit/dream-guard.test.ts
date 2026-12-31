@@ -13,7 +13,7 @@ import { resolveConfig } from "../../src/config.js";
 import type { DomainStores } from "../../src/domain-stores.js";
 import type { DreamCheckpoint } from "../../src/dream-journal.js";
 import { buildDreamPrompt } from "../../src/dream-prompt.js";
-import { runDream } from "../../src/dream-run.js";
+import { type DreamRunOptions, runDream } from "../../src/dream-run.js";
 import { readDreamRunRecords } from "../../src/dream-run-records.js";
 import { DreamExecutorError, type DreamRunInput } from "../../src/dream-validation.js";
 import { PendingWrites } from "../../src/pending.js";
@@ -77,20 +77,25 @@ async function setup(options: { dailyCallLimit?: number; captureWindow?: number 
       : { dream: { dailyCallLimit: options.dailyCallLimit } }),
     ...(options.captureWindow === undefined ? {} : { capture: { window: options.captureWindow } }),
   });
-  const run = (overrides: Partial<Parameters<typeof runDream>[0]> = {}) =>
-    runDream({
-      ctx,
-      config,
-      projectKey: PROJECT_KEY,
-      projectRoot: root,
-      domainStores,
-      captureStore,
-      checkpointStore,
-      pendingWrites: new PendingWrites(),
-      modelLabel: "test/model",
-      now: () => NOW,
-      ...overrides,
-    });
+  const run = (overrides: Partial<DreamRunOptions> = {}) =>
+    runDream(
+      {
+        domainStores,
+        captureStore,
+        checkpointStore,
+        pendingWrites: new PendingWrites(),
+        now: () => NOW,
+        ...overrides,
+      },
+      {
+        ctx,
+        config,
+        projectKey: PROJECT_KEY,
+        projectRoot: root,
+        modelLabel: "test/model",
+        ...overrides,
+      },
+    );
   return { root, dataDir, captureStore, checkpointStore, run };
 }
 
