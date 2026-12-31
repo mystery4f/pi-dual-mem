@@ -52,3 +52,8 @@ A non-trivial change needs an independent review before it is pushed or its issu
 - Fix every blocking finding, add a regression test when the finding is behavioural, and re-run `npm run verify`.
 - Record the reviewer, commit range, findings and resolution in the issue or handoff.
 - A docs-only or typo-only change may skip the gate; state the reason in the commit or handoff.
+
+## Development
+
+- A `npm run check` failure naming files outside the change means `node_modules` is incomplete (a partial install leaves about 50 packages instead of 170+): run `git checkout -- package-lock.json && npm ci` and re-run; never chase those errors.
+- The pre-commit hook runs `npm run verify` for about 90 seconds, so a `git commit` call needs a timeout of 180 seconds or more, and new files must be staged with `git add` — `git add -N` only makes them visible to `git diff`.
