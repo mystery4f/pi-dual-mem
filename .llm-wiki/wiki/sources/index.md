@@ -131,3 +131,4 @@
 - [提示词注入类改动只认线路证据](prompt-injection-verify-on-the-wire.md)
 - [只读评审子代理缺 shell 时，任务里要给 diff 与验收原文](reviewer-subagent-no-shell-blind-diff.md)
 - [子代理 resume 报 Freepi 账号不匹配](subagent-resume-freepi-account-mismatch.md)
+- [verify 耗时随平台差一个数量级：Linux 5s，Windows 最高 180s](verify-duration-windows-vs-linux.md)
