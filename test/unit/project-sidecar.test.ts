@@ -8,7 +8,9 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { encodeProjectKey } from "../../src/project-key.js";
 import {
+  ProjectSidecarStore,
   readSidecar,
   readSidecarFamily,
   updateSidecar,
@@ -149,5 +151,58 @@ describe("project sidecar", () => {
     expect(next).toEqual({ version: 1, count: 6 });
     expect(await readSidecar(local, parseCounter)).toEqual({ version: 1, count: 6 });
     expect(await readSidecar(remote, parseCounter)).toEqual({ version: 1, count: 5 });
+  });
+});
+
+describe("ProjectSidecarStore", () => {
+  it("loads, saves and updates one project file under its segment path", async () => {
+    const root = await makeRoot();
+    const store = new ProjectSidecarStore(root, ["dreams", "state"], parseCounter);
+    expect(store.pathFor("project-a")).toBe(
+      join(root, "dreams", "state", `${encodeProjectKey("project-a")}.json`),
+    );
+    expect(await store.load("project-a")).toBeUndefined();
+
+    await store.save("project-a", { version: 1, count: 3 });
+    expect(await store.load("project-a")).toEqual({ version: 1, count: 3 });
+
+    const next = await store.update("project-a", increment);
+    expect(next).toEqual({ version: 1, count: 4 });
+    expect(await store.load("project-a")).toEqual({ version: 1, count: 4 });
+    expect(await readdir(join(root, "dreams", "state"))).toEqual([
+      `${encodeProjectKey("project-a")}.json`,
+    ]);
+  });
+
+  it("follows configure and lets a host-scoped store override the file name", async () => {
+    const first = await makeRoot();
+    const second = await makeRoot();
+    const store = new ProjectSidecarStore(first, ["dreams", "activity"], parseCounter);
+    await store.save("project-a", { version: 1, count: 1 });
+    store.configure(second);
+    expect(await store.load("project-a")).toBeUndefined();
+    await store.save("project-a", { version: 1, count: 2 });
+    expect(await store.load("project-a")).toEqual({ version: 1, count: 2 });
+
+    const hostScoped = new (class extends ProjectSidecarStore<Counter> {
+      protected override fileName(encodedProjectKey: string): string {
+        return `${encodedProjectKey}.host.json`;
+      }
+    })(second, ["dreams", "activity"], parseCounter);
+    expect(hostScoped.pathFor("project-a")).toBe(
+      join(second, "dreams", "activity", `${encodeProjectKey("project-a")}.host.json`),
+    );
+    await hostScoped.save("project-a", { version: 1, count: 7 });
+    expect(await hostScoped.load("project-a")).toEqual({ version: 1, count: 7 });
+    expect(await store.load("project-a")).toEqual({ version: 1, count: 2 });
+  });
+
+  it("reads a damaged file as absent instead of throwing", async () => {
+    const root = await makeRoot();
+    const store = new ProjectSidecarStore(root, ["dreams", "state"], parseCounter);
+    await mkdir(join(root, "dreams", "state"), { recursive: true });
+    await writeFile(store.pathFor("project-a"), "{broken", "utf8");
+    expect(await store.load("project-a")).toBeUndefined();
+    expect(await store.update("project-a", increment)).toEqual({ version: 1, count: 1 });
   });
 });

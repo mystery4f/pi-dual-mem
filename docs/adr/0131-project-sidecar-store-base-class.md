@@ -22,6 +22,6 @@ ADR-0090 put the read/write plumbing of project sidecar JSON files into one modu
 ## Consequences
 
 - Each store is its domain transitions plus a constructor; the parser, path and read/write plumbing live in one place.
-- The base class adds `save` and `update` to every store's public surface; `DreamProjectActivityStore.recordSettled` still calls `updateSidecar` with a family `read` option, because that read merges hosts and the base `update` reads one path.
+- The base class adds `save` and `update` to every store's public surface; `DreamProjectActivityStore` overrides `update` to read the whole host family first, because the base `update` reads one path and would ignore another host's newer marker.
 - A new project sidecar store only needs segments, a parser and its transitions.
-- `test/unit/project-sidecar.test.ts` and the existing store tests pass unchanged; no observable behaviour changes.
+- `test/unit/project-sidecar.test.ts` gains direct cases for the base class (path, load/save/update, `configure`, `fileName` override, damaged file); the existing store tests pass unchanged and no observable behaviour changes.

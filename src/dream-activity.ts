@@ -110,32 +110,41 @@ export class DreamProjectActivityStore extends ProjectSidecarStore<DreamProjectA
     return readSidecarFamily(paths, (value) => parseActivity(value, projectKey), isNewerActivity);
   }
 
-  async recordSettled(options: RecordSettledOptions): Promise<DreamProjectActivity> {
-    const path = this.pathFor(options.projectKey);
+  /**
+   * Activity reads merge every host, so an update must see the family before
+   * writing its own file; the single-path base update would ignore other hosts.
+   */
+  override async update(
+    projectKey: string,
+    updater: (current: DreamProjectActivity | undefined) => DreamProjectActivity,
+  ): Promise<DreamProjectActivity> {
     return updateSidecar(
-      path,
-      (value) => parseActivity(value, options.projectKey),
-      (current) => {
-        const now = options.now ?? (() => new Date());
-        const settledDate = now();
-        const settledAt = settledDate.toISOString();
-        const settledAtMs = settledDate.getTime();
-        const keepPrevious =
-          current !== undefined && Date.parse(current.lastSettleAt) > settledAtMs;
-        return {
-          version: DREAM_PROJECT_ACTIVITY_VERSION,
-          projectKey: options.projectKey,
-          revision: (current?.revision ?? 0) + 1,
-          lastSettleAt: keepPrevious ? current.lastSettleAt : settledAt,
-          lastSettleSessionId: options.sessionId,
-          activityKey: options.activityKey,
-          captureCount: options.captureCount,
-          observedAtMs: keepPrevious ? current.observedAtMs : (options.observedAtMs ?? Date.now()),
-          updatedAt: settledAt,
-        };
-      },
-      { read: () => this.load(options.projectKey) },
+      this.pathFor(projectKey),
+      (value) => parseActivity(value, projectKey),
+      updater,
+      { read: () => this.load(projectKey) },
     );
+  }
+
+  async recordSettled(options: RecordSettledOptions): Promise<DreamProjectActivity> {
+    return this.update(options.projectKey, (current) => {
+      const now = options.now ?? (() => new Date());
+      const settledDate = now();
+      const settledAt = settledDate.toISOString();
+      const settledAtMs = settledDate.getTime();
+      const keepPrevious = current !== undefined && Date.parse(current.lastSettleAt) > settledAtMs;
+      return {
+        version: DREAM_PROJECT_ACTIVITY_VERSION,
+        projectKey: options.projectKey,
+        revision: (current?.revision ?? 0) + 1,
+        lastSettleAt: keepPrevious ? current.lastSettleAt : settledAt,
+        lastSettleSessionId: options.sessionId,
+        activityKey: options.activityKey,
+        captureCount: options.captureCount,
+        observedAtMs: keepPrevious ? current.observedAtMs : (options.observedAtMs ?? Date.now()),
+        updatedAt: settledAt,
+      };
+    });
   }
 }
 
