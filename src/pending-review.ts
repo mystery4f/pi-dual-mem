@@ -53,6 +53,18 @@ import {
   createSharedPendingWrite,
   type ProvisionalCandidateExecutor,
 } from "./pending-reconcile.js";
+import {
+  EMPTY_PENDING_SNAPSHOT,
+  type PendingListing,
+  type PendingSnapshot,
+  pendingSummaryFromRead,
+  snapshotWithClearedListing,
+  snapshotWithListing,
+  snapshotWithListingError,
+  snapshotWithoutProject,
+  snapshotWithPoolFallback,
+  snapshotWithPoolRead,
+} from "./pending-snapshot.js";
 import type { ProvenanceStore } from "./provenance.js";
 import type { QuarantineStore } from "./quarantine.js";
 import type {
@@ -276,17 +288,6 @@ export async function readRecallPending(
   return collectPendingRead(config, projectKey);
 }
 
-function pendingSummaryFromRead(read: PendingQueueRead): PendingSummary {
-  return {
-    total: read.summary.total,
-    shared: read.summary.shared,
-    local: read.summary.local,
-    ...(read.summary.oldestPendingDays === undefined
-      ? {}
-      : { oldestDays: read.summary.oldestPendingDays }),
-  };
-}
-
 async function pendingSummaryFrom(
   config: DualMemConfig | undefined,
   projectKey: string | undefined,
@@ -450,12 +451,7 @@ export function formatPendingReviewDetails(items: readonly PendingReviewItem[]):
 export class PendingReviewService implements PendingReview {
   private ctx: ExtensionContext | undefined;
   private projectKey: string | undefined;
-  private listingItems: readonly PendingQueueItem[] = [];
-  private reviewItems: ReviewItem[] = [];
-  private conflicts: readonly ReviewConflict[] = [];
-  private listingLoaded = false;
-  private metaCache: PendingMeta | undefined;
-  private summaryCache: PendingSummary = { total: 0, shared: 0, local: 0 };
+  private snapshot: PendingSnapshot = EMPTY_PENDING_SNAPSHOT;
 
   constructor(private readonly deps: PendingReviewDeps) {}
 
@@ -502,8 +498,7 @@ export class PendingReviewService implements PendingReview {
     const projectKey = this.projectKey;
     if (projectKey === undefined) {
       const local = PendingQueue.localRead(this.deps.pendingWrites);
-      this.summaryCache = pendingSummaryFromRead(local);
-      if (!this.listingLoaded) this.listingItems = local.items;
+      this.snapshot = snapshotWithoutProject(this.snapshot, local);
       return;
     }
     try {
@@ -542,16 +537,18 @@ export class PendingReviewService implements PendingReview {
     try {
       const read = await this.queueFor(config).read(projectKey, {
         pendingWrites: this.deps.pendingWrites,
-        ...(this.listingLoaded ? { reviewItems: this.reviewItems } : {}),
+        ...(this.snapshot.listingLoaded ? { reviewItems: this.snapshot.reviewItems } : {}),
       });
-      this.summaryCache = pendingSummaryFromRead(read);
-      this.listingItems = this.listingLoaded
-        ? read.items
-        : PendingQueue.localRead(this.deps.pendingWrites).items;
+      this.snapshot = snapshotWithPoolRead(
+        this.snapshot,
+        read,
+        PendingQueue.localRead(this.deps.pendingWrites),
+      );
     } catch {
-      const local = PendingQueue.localRead(this.deps.pendingWrites);
-      this.summaryCache = pendingSummaryFromRead(local);
-      if (!this.listingLoaded || this.listingItems.length === 0) this.listingItems = local.items;
+      this.snapshot = snapshotWithPoolFallback(
+        this.snapshot,
+        PendingQueue.localRead(this.deps.pendingWrites),
+      );
     }
   }
 
@@ -561,16 +558,16 @@ export class PendingReviewService implements PendingReview {
         pendingReviewItemFromQueueItem,
       );
     }
-    const items = this.listingItems.map(pendingReviewItemFromQueueItem);
+    const items = this.snapshot.listingItems.map(pendingReviewItemFromQueueItem);
     return kind === undefined ? items : items.filter((item) => item.kind === kind);
   }
 
   meta(): PendingMeta | undefined {
-    return this.metaCache;
+    return this.snapshot.meta;
   }
 
   summary(): PendingSummary {
-    return this.summaryCache;
+    return this.snapshot.summary;
   }
 
   async confirm(id: string): Promise<PendingActionResult> {
@@ -588,11 +585,7 @@ export class PendingReviewService implements PendingReview {
   private async loadListing(): Promise<void> {
     const projectKey = this.projectKey;
     if (projectKey === undefined) {
-      this.listingItems = [];
-      this.reviewItems = [];
-      this.conflicts = [];
-      this.listingLoaded = false;
-      this.metaCache = undefined;
+      this.snapshot = snapshotWithClearedListing(this.snapshot);
       return;
     }
     const config = this.deps.getConfig();
@@ -627,21 +620,20 @@ export class PendingReviewService implements PendingReview {
         reviewItems,
       });
     } catch (error) {
-      this.listingItems = [];
-      this.reviewItems = [];
-      this.listingLoaded = true;
-      this.metaCache = { loadError: errorMessage(error) };
+      this.snapshot = snapshotWithListingError(this.snapshot, errorMessage(error));
       return;
     }
     let meta: PendingMeta | undefined = pendingQueueMeta(read.summary);
     if (reviewError !== undefined) {
       meta = { ...(meta ?? {}), loadError: reviewError };
     }
-    this.listingItems = read.items;
-    this.reviewItems = reviewItems;
-    this.conflicts = conflicts;
-    this.listingLoaded = true;
-    this.metaCache = meta;
+    const listing: PendingListing = {
+      items: read.items,
+      reviewItems,
+      conflicts,
+      meta,
+    };
+    this.snapshot = snapshotWithListing(this.snapshot, listing);
   }
 
   private transactionOptions(): BundleTransactionOptions | undefined {
@@ -673,14 +665,14 @@ export class PendingReviewService implements PendingReview {
       return { ok: false, message: "Pending review is unavailable." };
     }
     const known = this.deps.pendingWrites.list().find((item) => item.id === id);
-    const cachedReview = this.reviewItems.find((item) => item.id === id);
-    const cachedBundleItem = this.listingItems.find(
+    const cachedReview = this.snapshot.reviewItems.find((item) => item.id === id);
+    const cachedBundleItem = this.snapshot.listingItems.find(
       (item) => item.origin === "legacy-bundle" && item.id === id,
     );
     const cachedBundle =
       cachedBundleItem === undefined ? undefined : pendingBundleEntryFromQueue(cachedBundleItem);
     await this.reconcile(ctx);
-    if (this.conflicts.some((conflict) => conflict.id === id)) {
+    if (this.snapshot.conflicts.some((conflict) => conflict.id === id)) {
       if (action === "withdraw") {
         return {
           ok: false,
@@ -702,7 +694,7 @@ export class PendingReviewService implements PendingReview {
       if (action === "reject") return this.rejectPendingWrite(ctx, id, active, rejection);
       return this.withdrawPendingWrite(ctx, id, active);
     }
-    const invalidItem = this.listingItems.find(
+    const invalidItem = this.snapshot.listingItems.find(
       (item) => item.id === id && item.unreadable === true,
     );
     if (invalidItem !== undefined) {
