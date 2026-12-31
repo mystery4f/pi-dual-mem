@@ -18,28 +18,29 @@ export interface DreamControlContext {
   };
 }
 
-export interface DreamControlRunOptions {
+/** Module-private input shapes; callers derive one from `DreamControlDeps` when they need to name it. */
+interface DreamControlRunOptions {
   readonly request?: string;
   readonly mode?: DreamRunMode;
 }
 
-export interface DreamControlProjectOptions {
+interface DreamControlProjectOptions {
   readonly projectKey: string | undefined;
   readonly aliases: Readonly<Record<string, string>>;
 }
 
-export interface DreamControlProject {
+interface DreamControlProject {
   readonly projectKey: string;
 }
 
-export interface DreamControlProjectState {
+interface DreamControlProjectState {
   readonly active?: {
     readonly sessionId: string;
     readonly heartbeatAt: string;
   };
 }
 
-export interface DreamControlJournalEntry {
+interface DreamControlJournalEntry {
   readonly lastRun?: {
     readonly outcome: "completed" | "failed" | "skipped";
     readonly at?: string;
@@ -49,12 +50,12 @@ export interface DreamControlJournalEntry {
   };
 }
 
-export interface DreamControlConversation {
+interface DreamControlConversation {
   resetConversation?(): Promise<boolean>;
   close?(): Promise<void>;
 }
 
-export interface DreamControlRuntime<Ctx extends DreamControlContext> {
+interface DreamControlRuntime<Ctx extends DreamControlContext> {
   isRunning(): boolean;
   steer(projectKey: string, text: string): Promise<"steered" | "idle" | undefined>;
   open(
@@ -68,7 +69,7 @@ export interface DreamControlRuntime<Ctx extends DreamControlContext> {
   ): Promise<DreamControlConversation | undefined>;
 }
 
-export interface DreamControlTriggers<Ctx extends DreamControlContext> {
+interface DreamControlTriggers<Ctx extends DreamControlContext> {
   startManualDream(
     ctx: Ctx,
     runOptions?: {
@@ -82,7 +83,7 @@ export interface DreamControlTriggers<Ctx extends DreamControlContext> {
   hasPendingTrigger(projectKey: string): Promise<boolean>;
 }
 
-export type DreamControlDreamLockResult =
+type DreamControlDreamLockResult =
   | { readonly ok: true; release(): Promise<void> }
   | { readonly ok: false; readonly message: string; readonly contended?: boolean };
 

@@ -11,14 +11,17 @@ import { type DreamModelConfig, type DualMemConfig, resolveConfig } from "../../
 import {
   createDreamControl,
   type DreamControlContext,
-  type DreamControlConversation,
   type DreamControlDeps,
-  type DreamControlDreamLockResult,
-  type DreamControlJournalEntry,
-  type DreamControlProject,
-  type DreamControlProjectOptions,
-  type DreamControlProjectState,
 } from "../../src/dream-control.js";
+
+type Shape = DreamControlDeps<DreamControlContext>;
+type DreamControlProjectOptions = Parameters<Shape["resolveCaptureProject"]>[1];
+type DreamControlProject = NonNullable<Awaited<ReturnType<Shape["resolveCaptureProject"]>>>;
+type DreamControlJournalEntry = NonNullable<Awaited<ReturnType<Shape["loadJournal"]>>>;
+type ProjectStateStore = Shape["projectStateStore"];
+type DreamControlProjectState = NonNullable<Awaited<ReturnType<ProjectStateStore["load"]>>>;
+type DreamControlConversation = NonNullable<Awaited<ReturnType<Shape["runtime"]["open"]>>>;
+type DreamControlDreamLockResult = Awaited<ReturnType<Shape["acquireDreamLock"]>>;
 
 const DREAM_CONFIG = resolveConfig({
   dataDir: "/data",
