@@ -4,7 +4,8 @@
 # Why the gates: a gate protects only what someone remembers to run. In one day a
 # memory section failed to reach the model while the suite against the fake pi stayed green,
 # and the only probes that could see it lived in a scratch directory. `npm run verify` takes
-# about five seconds, so the check costs nothing at commit time.
+# about five seconds on Linux (up to three minutes on Windows), so the check
+# costs nothing at commit time on CI and needs a long timeout on Windows.
 #
 # Why the index instead of the working tree: the commit is what leaves this machine, and a
 # half-staged split can be broken while the working tree is green. `git write-tree` names

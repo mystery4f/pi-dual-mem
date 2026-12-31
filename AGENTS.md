@@ -56,4 +56,5 @@ A non-trivial change needs an independent review before it is pushed or its issu
 ## Development
 
 - A `npm run check` failure naming files outside the change means `node_modules` is incomplete (a partial install leaves about 50 packages instead of 170+): run `git checkout -- package-lock.json && npm ci` and re-run; never chase those errors.
-- The pre-commit hook runs `npm run verify` for about 90 seconds, so a `git commit` call needs a timeout of 180 seconds or more, and new files must be staged with `git add` — `git add -N` only makes them visible to `git diff`.
+- The pre-commit hook runs `npm run verify` against the staged tree — about 5 seconds on Linux, 75–180 seconds on this Windows machine — so on Windows a `git commit` call needs a timeout of 300 seconds, and new files must be staged with `git add` — `git add -N` only makes them visible to `git diff`.
+- Run a gate as `npm run verify > .tmp/verify.txt 2>&1; echo $?` and read the number — a `| tail`/`| head` pipeline reports the filter's exit code, not the gate's.
