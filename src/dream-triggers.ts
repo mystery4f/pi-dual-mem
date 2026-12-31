@@ -8,11 +8,8 @@
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { resolveCaptureProject } from "./capture-observation.js";
 import { type DualMemConfig, userConfigPath } from "./config.js";
-import type {
-  DreamProjectActivityStore,
-  DreamRerunRequest,
-  DreamRerunRequestStore,
-} from "./dream-activity.js";
+import type { DreamProjectActivityStore, DreamRerunRequestStore } from "./dream-activity.js";
+import { claimPendingTriggers } from "./dream-claim.js";
 import {
   DREAM_COORDINATOR_HEARTBEAT_MS,
   DREAM_COORDINATOR_RETRY_MS,
@@ -39,11 +36,7 @@ import {
   type SessionEndDreamStateStore,
   type SessionEndSignal,
 } from "./dream-session-end.js";
-import type {
-  DreamManualRequest,
-  DreamManualRequestStore,
-  DreamProjectStateStore,
-} from "./dream-state.js";
+import type { DreamManualRequestStore, DreamProjectStateStore } from "./dream-state.js";
 import { resolveActiveDomains } from "./session-domains.js";
 import type { SharedDreamState } from "./shared-dream-state.js";
 
@@ -171,18 +164,6 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
   const currentDate = (): Date => deps.now?.() ?? new Date();
   const gate = deps.gate;
   const resetProjects = new Set<string>();
-
-  const restoreTriggerClaims = async (
-    manualRequest: DreamManualRequest | undefined,
-    rerunRequest: DreamRerunRequest | undefined,
-  ): Promise<void> => {
-    if (manualRequest !== undefined) {
-      await deps.manualRequestStore.restore(manualRequest).catch(() => undefined);
-    }
-    if (rerunRequest !== undefined) {
-      await deps.rerunStore.restore(rerunRequest).catch(() => undefined);
-    }
-  };
 
   const applySessionEndTriggerOutcome = async (
     projectKey: string,
@@ -445,40 +426,37 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       return false;
     }
 
-    const manualRequest = plan.claims.manual
-      ? await deps.manualRequestStore.take(projectKey).catch(() => undefined)
-      : undefined;
-    const rerunRequest = plan.claims.rerun
-      ? await deps.rerunStore.take(projectKey).catch(() => undefined)
-      : undefined;
-    if (
-      (plan.claims.manual && manualRequest === undefined) ||
-      (plan.claims.rerun && rerunRequest === undefined)
-    ) {
-      await restoreTriggerClaims(manualRequest, rerunRequest);
-      return false;
-    }
-    if (isShuttingDown() || !gate.holdsLease(projectKey) || deps.runtime.isRunning()) {
-      await restoreTriggerClaims(manualRequest, rerunRequest);
-      return false;
-    }
-
+    const claim = await claimPendingTriggers(
+      { manualRequestStore: deps.manualRequestStore, rerunStore: deps.rerunStore },
+      projectKey,
+      plan.claims,
+    );
+    const manualRequest = claim.manualRequest;
     const sessionEndReason = plan.reasons.includes("session-end");
     const nightlyReason = plan.reasons.includes("nightly");
     const preActivityKey = sessionEndReason ? marker?.activityKey : undefined;
     const nightlyAt = nightlyReason ? active.dream?.nightly?.at : undefined;
     const previousError = plan.previousError ?? manualRequest?.previousError;
-    const started = deps.runtime.startLocked(ctx, {
-      projectKey,
-      projectRoot: captureProject.root,
-      config: active,
-      ...(manualRequest?.domains === undefined ? {} : { sessionDomains: manualRequest.domains }),
-      ...(previousError === undefined ? {} : { previousError }),
-      ...(manualRequest?.request === undefined ? {} : { request: manualRequest.request }),
-      mode: plan.mode,
-    });
-    if (!started.started) {
-      await restoreTriggerClaims(manualRequest, rerunRequest);
+    const startable =
+      !claim.incomplete &&
+      !isShuttingDown() &&
+      gate.holdsLease(projectKey) &&
+      !deps.runtime.isRunning();
+    const started = startable
+      ? deps.runtime.startLocked(ctx, {
+          projectKey,
+          projectRoot: captureProject.root,
+          config: active,
+          ...(manualRequest?.domains === undefined
+            ? {}
+            : { sessionDomains: manualRequest.domains }),
+          ...(previousError === undefined ? {} : { previousError }),
+          ...(manualRequest?.request === undefined ? {} : { request: manualRequest.request }),
+          mode: plan.mode,
+        })
+      : undefined;
+    if (started === undefined || !started.started) {
+      await claim.restore();
       return false;
     }
     if (manualRequest !== undefined) {
@@ -488,14 +466,12 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     deps.trackBackground(
       started.promise
         .then(async (result) => {
-          if (result.overlap === true) {
-            overlapped = true;
-            await restoreTriggerClaims(manualRequest, rerunRequest);
-            if (result.overlapReason === "lock") scheduleOverlapRetry(ctx, projectKey);
-            return;
-          }
-          if (!gate.holdsLease(projectKey)) {
-            await restoreTriggerClaims(manualRequest, rerunRequest);
+          if (result.overlap === true || !gate.holdsLease(projectKey)) {
+            overlapped = result.overlap === true;
+            await claim.restore();
+            if (result.overlap === true && result.overlapReason === "lock") {
+              scheduleOverlapRetry(ctx, projectKey);
+            }
             return;
           }
           const finishedAt = currentDate();
@@ -653,12 +629,13 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
       ...(effectiveRequest === undefined ? {} : { request: effectiveRequest }),
       mode: effectiveMode,
     });
-    let claimedManual: DreamManualRequest | undefined;
-    if (started.started) {
-      claimedManual = await deps.manualRequestStore
-        .take(captureProject.projectKey)
-        .catch(() => undefined);
-    }
+    const claim = started.started
+      ? await claimPendingTriggers(
+          { manualRequestStore: deps.manualRequestStore, rerunStore: deps.rerunStore },
+          captureProject.projectKey,
+          { manual: true, rerun: false },
+        )
+      : undefined;
     if (!started.started) {
       await deps.manualRequestStore
         .merge({
@@ -685,7 +662,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
         .then(async (result) => {
           if (result.overlap === true) {
             overlapped = true;
-            await restoreTriggerClaims(claimedManual, undefined);
+            await claim?.restore();
             if (result.overlapReason === "lock") {
               scheduleOverlapRetry(ctx, captureProject.projectKey);
             }
