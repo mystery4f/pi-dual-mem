@@ -446,7 +446,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
     }
 
     const manualRequest = plan.claims.manual
-      ? await deps.manualRequestStore.claim(projectKey).catch(() => undefined)
+      ? await deps.manualRequestStore.take(projectKey).catch(() => undefined)
       : undefined;
     const rerunRequest = plan.claims.rerun
       ? await deps.rerunStore.take(projectKey).catch(() => undefined)

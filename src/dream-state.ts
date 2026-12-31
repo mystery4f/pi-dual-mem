@@ -12,6 +12,7 @@ import type { DreamProgress, DreamProgressCounts, DreamProgressStage } from "./d
 import { renameWithRetry } from "./file-lock.js";
 import { encodeProjectKey, projectPath } from "./project-key.js";
 import { readSidecar, updateSidecar, writeSidecar } from "./project-sidecar.js";
+import { DreamTriggerRequestStore, type TriggerRequestAdapter } from "./trigger-request-store.js";
 
 export const DREAM_PROJECT_STATE_VERSION = 1 as const;
 
@@ -470,27 +471,16 @@ export function mergeManualRequest(
 }
 
 /** Coalesced manual dream requests; one outstanding request per project. */
-export class DreamManualRequestStore {
-  private dataDir: string;
+const manualRequestAdapter: TriggerRequestAdapter<DreamManualRequest> = {
+  parse: parseManualRequestValue,
+  merge: mergeManualRequest,
+  pathFor: (dataDir, projectKey) =>
+    projectPath(dataDir, ["dreams", "requests"], encodeProjectKey(projectKey)),
+};
 
+export class DreamManualRequestStore extends DreamTriggerRequestStore<DreamManualRequest> {
   constructor(dataDir: string) {
-    this.dataDir = dataDir;
-  }
-
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return projectPath(this.dataDir, ["dreams", "requests"], encodeProjectKey(projectKey));
-  }
-
-  async load(projectKey: string): Promise<DreamManualRequest | undefined> {
-    try {
-      return parseManualRequest(await readFile(this.pathFor(projectKey), "utf8"), projectKey);
-    } catch {
-      return undefined;
-    }
+    super(dataDir, manualRequestAdapter);
   }
 
   async enqueue(options: {
@@ -545,15 +535,6 @@ export class DreamManualRequestStore {
     return false;
   }
 
-  async restore(request: DreamManualRequest): Promise<DreamManualRequest> {
-    const path = this.pathFor(request.projectKey);
-    return updateSidecar(
-      path,
-      (value) => parseManualRequestValue(value, request.projectKey),
-      (current) => (current === undefined ? request : mergeManualRequest(current, request)),
-    );
-  }
-
   async merge(options: {
     readonly projectKey: string;
     readonly sessionId: string;
@@ -574,62 +555,6 @@ export class DreamManualRequestStore {
       ...(options.request === undefined ? {} : { request: options.request }),
       ...(options.mode === undefined ? {} : { mode: options.mode }),
     };
-    const path = this.pathFor(options.projectKey);
-    await updateSidecar(
-      path,
-      (value) => parseManualRequestValue(value, options.projectKey),
-      (current) => mergeManualRequest(current, incoming),
-    );
-  }
-
-  /** Atomically merge a new request into an existing one, or create it. */
-  async mergeOrEnqueue(options: {
-    readonly projectKey: string;
-    readonly sessionId: string;
-    readonly domains?: readonly string[];
-    readonly previousError?: string;
-    readonly request?: string;
-    readonly mode?: DreamRunMode;
-    readonly now?: () => Date;
-  }): Promise<DreamManualRequest> {
-    const incoming: DreamManualRequest = {
-      version: DREAM_MANUAL_REQUEST_VERSION,
-      projectKey: options.projectKey,
-      requestId: randomUUID(),
-      requestedAt: (options.now ?? (() => new Date()))().toISOString(),
-      sessionId: options.sessionId,
-      ...(options.domains === undefined ? {} : { domains: options.domains }),
-      ...(options.previousError === undefined ? {} : { previousError: options.previousError }),
-      ...(options.request === undefined ? {} : { request: options.request }),
-      ...(options.mode === undefined ? {} : { mode: options.mode }),
-    };
-    const path = this.pathFor(options.projectKey);
-    return updateSidecar(
-      path,
-      (value) => parseManualRequestValue(value, options.projectKey),
-      (current) => (current === undefined ? incoming : mergeManualRequest(current, incoming)),
-    );
-  }
-
-  /** Atomically claim the outstanding manual request for dispatch. */
-  async claim(projectKey: string): Promise<DreamManualRequest | undefined> {
-    return this.take(projectKey);
-  }
-  async take(projectKey: string): Promise<DreamManualRequest | undefined> {
-    const path = this.pathFor(projectKey);
-    const claimed = `${path}.claimed-${process.pid}-${randomUUID()}`;
-    try {
-      await renameWithRetry(path, claimed);
-    } catch {
-      return undefined;
-    }
-    try {
-      const raw = await readFile(claimed, "utf8");
-      return parseManualRequest(raw, projectKey);
-    } catch {
-      return undefined;
-    } finally {
-      await rm(claimed, { force: true }).catch(() => undefined);
-    }
+    await this.restore(incoming);
   }
 }

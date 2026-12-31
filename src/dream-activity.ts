@@ -6,13 +6,12 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 import { randomUUID } from "node:crypto";
-import { mkdir, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { type DreamRunMode, parseDreamRunMode } from "./dream-mode.js";
-import { renameWithRetry, withFileLock } from "./file-lock.js";
 import { hostScopedName, listHostScopedFiles } from "./host-file.js";
 import { encodeProjectKey } from "./project-key.js";
-import { readSidecar, readSidecarFamily, updateSidecar } from "./project-sidecar.js";
+import { readSidecarFamily, updateSidecar } from "./project-sidecar.js";
+import { DreamTriggerRequestStore, type TriggerRequestAdapter } from "./trigger-request-store.js";
 
 export const DREAM_PROJECT_ACTIVITY_VERSION = 1 as const;
 export const DREAM_RERUN_REQUEST_VERSION = 1 as const;
@@ -213,23 +212,41 @@ export interface EnqueueRerunOptions {
 }
 
 /** One coalesced rerun request per project: later triggers merge into it. */
-export class DreamRerunRequestStore {
-  private dataDir: string;
+function mergeRerunRequest(
+  current: DreamRerunRequest | undefined,
+  incoming: DreamRerunRequest,
+): DreamRerunRequest {
+  if (current === undefined) return incoming;
+  const reasons = [...new Set([...incoming.reasons, ...current.reasons])].sort();
+  const mode = mergedRerunMode(reasons, incoming.mode ?? current.mode);
+  return {
+    ...current,
+    requestedAt:
+      Date.parse(incoming.requestedAt) < Date.parse(current.requestedAt)
+        ? incoming.requestedAt
+        : current.requestedAt,
+    sessionId: incoming.sessionId,
+    reasons,
+    ...(mode === undefined ? {} : { mode }),
+    ...(incoming.scheduledFor !== undefined
+      ? { scheduledFor: incoming.scheduledFor }
+      : current.scheduledFor === undefined
+        ? {}
+        : { scheduledFor: current.scheduledFor }),
+  };
+}
 
+const rerunRequestAdapter: TriggerRequestAdapter<DreamRerunRequest> = {
+  parse: parseRerunRequest,
+  merge: mergeRerunRequest,
+  pathFor: (dataDir, projectKey) =>
+    join(dataDir, "dreams", "rerun", `${encodeProjectKey(projectKey)}.json`),
+};
+
+/** One coalesced rerun request per project: later triggers merge into it. */
+export class DreamRerunRequestStore extends DreamTriggerRequestStore<DreamRerunRequest> {
   constructor(dataDir: string) {
-    this.dataDir = dataDir;
-  }
-
-  configure(dataDir: string): void {
-    this.dataDir = dataDir;
-  }
-
-  pathFor(projectKey: string): string {
-    return join(this.dataDir, "dreams", "rerun", `${encodeProjectKey(projectKey)}.json`);
-  }
-
-  async load(projectKey: string): Promise<DreamRerunRequest | undefined> {
-    return readSidecar(this.pathFor(projectKey), (value) => parseRerunRequest(value, projectKey));
+    super(dataDir, rerunRequestAdapter);
   }
 
   async enqueue(options: EnqueueRerunOptions): Promise<DreamRerunRequest> {
@@ -258,59 +275,5 @@ export class DreamRerunRequestStore {
         };
       },
     );
-  }
-
-  async restore(request: DreamRerunRequest): Promise<void> {
-    const path = this.pathFor(request.projectKey);
-    await updateSidecar(
-      path,
-      (value) => parseRerunRequest(value, request.projectKey),
-      (current) => {
-        if (current === undefined) return request;
-        return {
-          ...current,
-          requestedAt:
-            Date.parse(request.requestedAt) < Date.parse(current.requestedAt)
-              ? request.requestedAt
-              : current.requestedAt,
-          sessionId: request.sessionId,
-          reasons: [...new Set([...request.reasons, ...current.reasons])].sort(),
-          ...(mergedRerunMode(
-            [...new Set([...request.reasons, ...current.reasons])],
-            request.mode ?? current.mode,
-          ) === undefined
-            ? {}
-            : {
-                mode: mergedRerunMode(
-                  [...new Set([...request.reasons, ...current.reasons])],
-                  request.mode ?? current.mode,
-                ),
-              }),
-          ...(request.scheduledFor !== undefined
-            ? { scheduledFor: request.scheduledFor }
-            : current.scheduledFor === undefined
-              ? {}
-              : { scheduledFor: current.scheduledFor }),
-        };
-      },
-    );
-  }
-
-  async take(projectKey: string): Promise<DreamRerunRequest | undefined> {
-    const path = this.pathFor(projectKey);
-    await mkdir(dirname(path), { recursive: true });
-    return withFileLock(`${path}.lock`, async () => {
-      const claimed = `${path}.claimed-${process.pid}-${randomUUID()}`;
-      try {
-        await renameWithRetry(path, claimed);
-      } catch {
-        return undefined;
-      }
-      try {
-        return await readSidecar(claimed, (value) => parseRerunRequest(value, projectKey));
-      } finally {
-        await rm(claimed, { force: true }).catch(() => undefined);
-      }
-    });
   }
 }
