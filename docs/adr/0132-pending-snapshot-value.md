@@ -6,7 +6,7 @@ ADR-0079 made `PendingQueue` the single read model and ADR-0097 pulled the pendi
 
 ## Decision
 
-- Add `src/pending-snapshot.ts` exporting the immutable `PendingSnapshot` value (listing rows, review items, conflicts, the loaded flag, metadata and summary) and `EMPTY_PENDING_SNAPSHOT`.
+- Add `src/pending-snapshot.ts` exporting the immutable `PendingSnapshot` value (listing rows, review items, conflicts, the loaded flag, metadata and summary) and an `emptyPendingSnapshot()` factory that gives every service its own arrays and summary.
 - Every state change is a pure transition that returns a new snapshot: `snapshotWithListing`, `snapshotWithListingError`, `snapshotWithClearedListing`, `snapshotWithPoolRead`, `snapshotWithPoolFallback`, `snapshotWithoutProject`. `pendingSummaryFromRead` moves into the same module so the summary projection has one home.
 - `PendingReviewService` keeps one `snapshot` field and replaces it with one assignment per transition; `listItems`, `meta`, `summary` and the action paths read from that field.
 - Observable behaviour is unchanged: the same reads, the same metadata, the same summary and the same rows in every branch. The `PendingReview` interface keeps `refresh(ctx): Promise<void>`.
@@ -20,7 +20,7 @@ ADR-0079 made `PendingQueue` the single read model and ADR-0097 pulled the pendi
 
 ## Consequences
 
-- One field holds the whole published view; a reader captures `this.snapshot` once and sees a consistent set.
-- The transition rules have direct unit coverage in `test/unit/pending-snapshot.test.ts`.
+- One field holds the whole published view; each read takes one snapshot value, so `listItems`, `meta` and `summary` never mix rows from one load with a summary from another (two reads separated by an await still see two snapshots, as before).
+- The transition rules have direct unit coverage in `test/unit/pending-snapshot.test.ts`, including that no transition mutates its input.
 - `PendingReviewService` loses six fields and the interleaved assignments in `loadListing` and `reconcilePool`.
 - The snapshot is the seam a future panel read model can consume without going through the service.

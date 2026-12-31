@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 import type { PendingQueueItem, PendingQueueRead } from "../../src/pending-queue.js";
 import {
-  EMPTY_PENDING_SNAPSHOT,
+  emptyPendingSnapshot,
   type PendingSnapshot,
   pendingSummaryFromRead,
   snapshotWithClearedListing,
@@ -91,7 +91,7 @@ function queueRead(
 }
 
 function loadedSnapshot(): PendingSnapshot {
-  return snapshotWithListing(EMPTY_PENDING_SNAPSHOT, {
+  return snapshotWithListing(emptyPendingSnapshot(), {
     items: [queueItem("a")],
     reviewItems: [reviewItem("a")],
     conflicts: [conflict("c1")],
@@ -99,29 +99,59 @@ function loadedSnapshot(): PendingSnapshot {
   });
 }
 
+/** Runs one transition and proves the input snapshot was not touched. */
+function transition(
+  current: PendingSnapshot,
+  next: (snapshot: PendingSnapshot) => PendingSnapshot,
+): PendingSnapshot {
+  const before = structuredClone(current);
+  const result = next(current);
+  expect(current).toEqual(before);
+  expect(result).not.toBe(current);
+  return result;
+}
+
 describe("pending snapshot transitions", () => {
   it("publishes a loaded listing with rows, review items, conflicts and metadata together", () => {
-    const previous = EMPTY_PENDING_SNAPSHOT;
-    const next = loadedSnapshot();
+    const empty = emptyPendingSnapshot();
+    const next = transition(empty, () =>
+      snapshotWithListing(empty, {
+        items: [queueItem("a")],
+        reviewItems: [reviewItem("a")],
+        conflicts: [conflict("c1")],
+        meta: { quarantine: 1 },
+      }),
+    );
     expect(next.listingItems.map((entry) => entry.id)).toEqual(["a"]);
     expect(next.reviewItems.map((entry) => entry.id)).toEqual(["a"]);
     expect(next.conflicts.map((entry) => entry.id)).toEqual(["c1"]);
     expect(next.meta).toEqual({ quarantine: 1 });
     expect(next.listingLoaded).toBe(true);
-    expect(previous.listingItems).toEqual([]);
-    expect(previous.reviewItems).toEqual([]);
-    expect(previous.conflicts).toEqual([]);
-    expect(previous.meta).toBeUndefined();
-    expect(previous.listingLoaded).toBe(false);
+    expect(empty.listingItems).toEqual([]);
+    expect(empty.reviewItems).toEqual([]);
+    expect(empty.conflicts).toEqual([]);
+    expect(empty.meta).toBeUndefined();
+    expect(empty.listingLoaded).toBe(false);
+  });
+
+  it("gives every service its own empty snapshot", () => {
+    const first = emptyPendingSnapshot();
+    const second = emptyPendingSnapshot();
+    expect(first).not.toBe(second);
+    expect(first.listingItems).not.toBe(second.listingItems);
+    expect(first.summary).not.toBe(second.summary);
+    expect(first.summary).toEqual({ total: 0, shared: 0, local: 0 });
   });
 
   it("clears rows and metadata but keeps conflicts and the summary when a listing load fails", () => {
     const current = snapshotWithPoolRead(
       loadedSnapshot(),
       queueRead([], { total: 2, shared: 1, local: 1 }),
-      queueRead([], { total: 0, shared: 0, local: 0 }),
+      () => [],
     );
-    const next = snapshotWithListingError(current, "disk unreadable");
+    const next = transition(current, (snapshot) =>
+      snapshotWithListingError(snapshot, "disk unreadable"),
+    );
     expect(next.listingItems).toEqual([]);
     expect(next.reviewItems).toEqual([]);
     expect(next.conflicts.map((entry) => entry.id)).toEqual(["c1"]);
@@ -134,9 +164,9 @@ describe("pending snapshot transitions", () => {
     const current = snapshotWithPoolRead(
       loadedSnapshot(),
       queueRead(["a"], { total: 1, shared: 1, local: 0 }),
-      queueRead([], { total: 0, shared: 0, local: 0 }),
+      () => [],
     );
-    const next = snapshotWithClearedListing(current);
+    const next = transition(current, snapshotWithClearedListing);
     expect(next.listingItems).toEqual([]);
     expect(next.reviewItems).toEqual([]);
     expect(next.conflicts).toEqual([]);
@@ -147,23 +177,31 @@ describe("pending snapshot transitions", () => {
 
   it("follows the pool read rows when the listing is loaded and projects the summary", () => {
     const current = loadedSnapshot();
-    const next = snapshotWithPoolRead(
-      current,
-      queueRead(["a", "b"], { total: 2, shared: 1, local: 1, oldestDays: 3 }),
-      queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+    let localReads = 0;
+    const next = transition(current, (snapshot) =>
+      snapshotWithPoolRead(
+        snapshot,
+        queueRead(["a", "b"], { total: 2, shared: 1, local: 1, oldestDays: 3 }),
+        () => {
+          localReads += 1;
+          return [queueItem("local-only")];
+        },
+      ),
     );
     expect(next.listingItems.map((entry) => entry.id)).toEqual(["a", "b"]);
     expect(next.summary).toEqual({ total: 2, shared: 1, local: 1, oldestDays: 3 });
     expect(next.reviewItems).toEqual(current.reviewItems);
     expect(next.conflicts).toEqual(current.conflicts);
     expect(next.meta).toEqual(current.meta);
+    expect(localReads).toBe(0);
   });
 
   it("uses the local items when the listing was never loaded", () => {
-    const next = snapshotWithPoolRead(
-      EMPTY_PENDING_SNAPSHOT,
-      queueRead(["a"], { total: 1, shared: 1, local: 0 }),
-      queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+    const current = emptyPendingSnapshot();
+    const next = transition(current, (snapshot) =>
+      snapshotWithPoolRead(snapshot, queueRead(["a"], { total: 1, shared: 1, local: 0 }), () => [
+        queueItem("local-only"),
+      ]),
     );
     expect(next.listingItems.map((entry) => entry.id)).toEqual(["local-only"]);
     expect(next.listingLoaded).toBe(false);
@@ -174,11 +212,13 @@ describe("pending snapshot transitions", () => {
     const loaded = snapshotWithPoolRead(
       loadedSnapshot(),
       queueRead(["a"], { total: 1, shared: 1, local: 0 }),
-      queueRead([], { total: 0, shared: 0, local: 0 }),
+      () => [],
     );
-    const kept = snapshotWithPoolFallback(
-      loaded,
-      queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+    const kept = transition(loaded, (snapshot) =>
+      snapshotWithPoolFallback(
+        snapshot,
+        queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+      ),
     );
     expect(kept.listingItems.map((entry) => entry.id)).toEqual(["a"]);
     expect(kept.summary).toEqual({ total: 1, shared: 0, local: 1 });
@@ -186,11 +226,13 @@ describe("pending snapshot transitions", () => {
     const empty = snapshotWithPoolRead(
       loadedSnapshot(),
       queueRead([], { total: 0, shared: 0, local: 0 }),
-      queueRead([], { total: 0, shared: 0, local: 0 }),
+      () => [],
     );
-    const refilled = snapshotWithPoolFallback(
-      empty,
-      queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+    const refilled = transition(empty, (snapshot) =>
+      snapshotWithPoolFallback(
+        snapshot,
+        queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+      ),
     );
     expect(refilled.listingItems.map((entry) => entry.id)).toEqual(["local-only"]);
   });
@@ -199,31 +241,35 @@ describe("pending snapshot transitions", () => {
     const loaded = snapshotWithPoolRead(
       loadedSnapshot(),
       queueRead(["a"], { total: 1, shared: 1, local: 0 }),
-      queueRead([], { total: 0, shared: 0, local: 0 }),
+      () => [],
     );
-    const kept = snapshotWithoutProject(
-      loaded,
-      queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+    const kept = transition(loaded, (snapshot) =>
+      snapshotWithoutProject(
+        snapshot,
+        queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+      ),
     );
     expect(kept.listingItems.map((entry) => entry.id)).toEqual(["a"]);
     expect(kept.summary).toEqual({ total: 1, shared: 0, local: 1 });
 
-    const fresh = snapshotWithoutProject(
-      EMPTY_PENDING_SNAPSHOT,
-      queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+    const fresh = transition(emptyPendingSnapshot(), (snapshot) =>
+      snapshotWithoutProject(
+        snapshot,
+        queueRead(["local-only"], { total: 1, shared: 0, local: 1 }),
+      ),
     );
     expect(fresh.listingItems.map((entry) => entry.id)).toEqual(["local-only"]);
     expect(fresh.listingLoaded).toBe(false);
   });
 
-  it("keeps the empty snapshot and summary projection free of shared mutation", () => {
-    const snapshot = loadedSnapshot();
-    expect(EMPTY_PENDING_SNAPSHOT.summary).toEqual({ total: 0, shared: 0, local: 0 });
-    expect(snapshot.summary).toEqual({ total: 0, shared: 0, local: 0 });
+  it("projects a queue read summary without keeping the read's oldest day when absent", () => {
     expect(pendingSummaryFromRead(queueRead([], { total: 0, shared: 0, local: 0 }))).toEqual({
       total: 0,
       shared: 0,
       local: 0,
     });
+    expect(
+      pendingSummaryFromRead(queueRead([], { total: 2, shared: 2, local: 0, oldestDays: 4 })),
+    ).toEqual({ total: 2, shared: 2, local: 0, oldestDays: 4 });
   });
 });

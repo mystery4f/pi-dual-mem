@@ -54,7 +54,7 @@ import {
   type ProvisionalCandidateExecutor,
 } from "./pending-reconcile.js";
 import {
-  EMPTY_PENDING_SNAPSHOT,
+  emptyPendingSnapshot,
   type PendingListing,
   type PendingSnapshot,
   pendingSummaryFromRead,
@@ -451,7 +451,7 @@ export function formatPendingReviewDetails(items: readonly PendingReviewItem[]):
 export class PendingReviewService implements PendingReview {
   private ctx: ExtensionContext | undefined;
   private projectKey: string | undefined;
-  private snapshot: PendingSnapshot = EMPTY_PENDING_SNAPSHOT;
+  private snapshot: PendingSnapshot = emptyPendingSnapshot();
 
   constructor(private readonly deps: PendingReviewDeps) {}
 
@@ -542,7 +542,7 @@ export class PendingReviewService implements PendingReview {
       this.snapshot = snapshotWithPoolRead(
         this.snapshot,
         read,
-        PendingQueue.localRead(this.deps.pendingWrites),
+        () => PendingQueue.localRead(this.deps.pendingWrites).items,
       );
     } catch {
       this.snapshot = snapshotWithPoolFallback(

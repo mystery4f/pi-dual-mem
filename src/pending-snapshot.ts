@@ -34,16 +34,17 @@ export interface PendingListing {
   readonly meta: PendingMeta | undefined;
 }
 
-const EMPTY_SUMMARY: PendingSummary = { total: 0, shared: 0, local: 0 };
-
-export const EMPTY_PENDING_SNAPSHOT: PendingSnapshot = {
-  listingItems: [],
-  reviewItems: [],
-  conflicts: [],
-  listingLoaded: false,
-  meta: undefined,
-  summary: EMPTY_SUMMARY,
-};
+/** Fresh empty snapshot: every instance owns its own arrays and summary. */
+export function emptyPendingSnapshot(): PendingSnapshot {
+  return {
+    listingItems: [],
+    reviewItems: [],
+    conflicts: [],
+    listingLoaded: false,
+    meta: undefined,
+    summary: { total: 0, shared: 0, local: 0 },
+  };
+}
 
 /** Summary projection of one queue read. */
 export function pendingSummaryFromRead(read: PendingQueueRead): PendingSummary {
@@ -110,16 +111,19 @@ export function snapshotWithoutProject(
   };
 }
 
-/** Pool read succeeded: the summary follows the read and a loaded listing follows its new rows. */
+/**
+ * Pool read succeeded: the summary follows the read and a loaded listing
+ * follows its new rows; local items are only read when the listing is unloaded.
+ */
 export function snapshotWithPoolRead(
   snapshot: PendingSnapshot,
   read: PendingQueueRead,
-  local: PendingQueueRead,
+  localItems: () => readonly PendingQueueItem[],
 ): PendingSnapshot {
   return {
     ...snapshot,
     summary: pendingSummaryFromRead(read),
-    listingItems: snapshot.listingLoaded ? read.items : local.items,
+    listingItems: snapshot.listingLoaded ? read.items : localItems(),
   };
 }
 
