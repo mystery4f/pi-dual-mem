@@ -78,7 +78,7 @@ npm registry 上有这个包时，`pi install npm:pi-dual-mem` 等价。包带�
 
 | 工具 | 用途 |
 | --- | --- |
-| `dual_mem_upsert` | 按名字新增或整条替换一条记忆。参数：`category`、`name`、`content`，可选 `description`、`scope`、`domain`。 |
+| `dual_mem_upsert` | 按名字新增或替换一条记忆。参数：`category`、`name`，可选 `content`（新建必填；更新时省略则保留原正文）、`description`、`scope`、`domain`。 |
 | `dual_mem_read` | 不带参数读注入索引；带名字读某条匹配记忆的完整正文。参数：可选 `scope`、`domain`、`name`。 |
 | `dual_mem_list_memories` | 列出条目的分类、名字、描述、时间戳、源文件和索引占用；支持 `query`、`category`、`scope`、`domain`、`sort`、`limit`、`offset`、`includeBody`。 |
 | `dual_mem_list_pending` | 只读列出待审 bundle 和提案的操作、提议内容和原因。参数：可选 `id`、`query`、`limit`、`offset`。 |
@@ -88,7 +88,7 @@ npm registry 上有这个包时，`pi install npm:pi-dual-mem` 等价。包带�
 | `dual_mem_update_domain` | 改已定义或内置共享域的描述。参数：`name`、`description`。 |
 | `dual_mem_list_domains` | 列出已定义的共享域，含激活状态、条目数和库路径。无参数。 |
 
-`dual_mem_upsert` 遵守目标库的写入策略。`confirm` 下返回待审 id，在 `/dual-mem pending` 里确认之前不会写入；`off` 下直接拒绝并说明原因。写 profile 新条目必须用名字 `user-persona`，其他新名字会被拒绝并给提示；旧的额外 profile 条目仍可改可删。
+`dual_mem_upsert` 遵守目标库的写入策略。`confirm` 下返回待审 id，在 `/dual-mem pending` 里确认之前不会写入；`off` 下直接拒绝并说明原因。更新已有条目时省略 `content` 会保留该条目的原正文；新建条目缺少 `content` 会被拒绝并给出提示。写 profile 新条目必须用名字 `user-persona`，其他新名字会被拒绝并给提示；旧的额外 profile 条目仍可改可删。
 
 ## 库与共享域
 

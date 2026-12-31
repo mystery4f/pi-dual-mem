@@ -425,6 +425,71 @@ describe("dual_mem_upsert", () => {
     expect(content).toContain("second body");
   });
 
+  it("keeps the existing body when content is omitted on an update", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    await upsert?.execute(
+      "partial-1",
+      { category: "architecture", name: "uses vitest", content: "original body" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    const result = await upsert?.execute(
+      "partial-2",
+      { category: "architecture", name: "uses vitest", description: "updated description" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBeFalsy();
+    expect(result?.details).toMatchObject({
+      ok: true,
+      action: "replaced",
+      description: "updated description",
+      content: "original body",
+    });
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir);
+    const entriesDir = join(selfDir, keys[0] ?? "", "entries");
+    const files = (await readdir(entriesDir)).filter((file) => file.endsWith(".md"));
+    expect(files).toHaveLength(1);
+    const stored = await readFile(join(entriesDir, files[0] ?? ""), "utf8");
+    expect(stored).toContain("original body");
+    expect(stored).toContain("description: updated description");
+  });
+
+  it("refuses a new entry that omits content and leaves the store untouched", async () => {
+    const { root, dataDir, fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const ctx = createFakeContext({ cwd: root });
+    const result = await upsert?.execute(
+      "partial-missing-1",
+      { category: "architecture", name: "brand new entry", description: "description only" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result?.isError).toBe(true);
+    const text = textOf(result as { content: Array<{ type: string; text?: string }> });
+    expect(text).toContain("E_INVALID");
+    expect(text).toContain("content is required when creating a new entry");
+    const selfDir = join(dataDir, "domains", "self");
+    const keys = await readdir(selfDir).catch(() => []);
+    const entries =
+      keys[0] === undefined ? [] : await readdir(join(selfDir, keys[0], "entries")).catch(() => []);
+    expect(entries.filter((file) => file.endsWith(".md"))).toEqual([]);
+  });
+
+  it("exposes content as optional in the tool schema", async () => {
+    const { fake } = await setup();
+    const upsert = fake.tools.get("dual_mem_upsert");
+    const required = (upsert?.parameters as { required?: string[] } | undefined)?.required ?? [];
+    expect(required).toContain("name");
+    expect(required).not.toContain("content");
+  });
+
   it("records a global upsert with scope global and no domain field", async () => {
     const { root, dataDir, fake } = await setup();
     const ctx = createFakeContext({ cwd: root });

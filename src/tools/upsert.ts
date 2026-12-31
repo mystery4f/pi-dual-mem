@@ -1,7 +1,8 @@
 /**
  * `dual_mem_upsert`: save a new entry or replace an existing one, addressed by
- * name. `domain` picks the library: omitted or "self" writes the current
- * project's own domain, a shared domain name writes that domain, "global"
+ * name. On an update, `content` may be omitted to keep the stored body; a new
+ * entry requires it. `domain` picks the library: omitted or "self" writes the
+ * current project's own domain, a shared domain name writes that domain, "global"
  * writes the global library. Errors are returned as `isError` results with the
  * full candidate list, so the model can retry without touching the files.
  *
@@ -15,7 +16,12 @@ import { findDocumentedDuplicate } from "../documentation-duplicates.js";
 import type { DomainLayout } from "../domain-store.js";
 import type { DomainStores, MemoryLocation } from "../domain-stores.js";
 import { type EntryRecord, PROFILE_DOCUMENT_CHAR_LIMIT } from "../entry-file.js";
-import { type EntryStore, normalizeEntryFields } from "../entry-store.js";
+import {
+  type EntryStore,
+  findEntryByName,
+  normalizeEntryFields,
+  normalizeEntryName,
+} from "../entry-store.js";
 import { describeLocation, upsertEntry } from "../entry-write.js";
 import { type PendingSections, previewInjection } from "../injection-budget.js";
 import { isProfileDocumentName, PROFILE_DOCUMENT_NAME } from "../library-descriptions.js";
@@ -72,9 +78,12 @@ type UpsertParams = {
   domain?: string;
   category: string;
   name: string;
-  content: string;
+  content?: string;
   description?: string;
 };
+
+/** Upsert parameters after an omitted `content` is resolved from the existing entry. */
+type ResolvedUpsertParams = UpsertParams & { content: string };
 
 type UpsertResult = {
   content: Array<{ type: "text"; text: string }>;
@@ -104,11 +113,13 @@ const UpsertParameters = Type.Object({
     description:
       'A short, unique name for the entry; it locates the entry file and appears in the injected index line, e.g. "rtk lint runs in two steps". State the fact, not a note-taking label such as Record, Note or Log.',
   }),
-  content: Type.String({
-    maxLength: 4000,
-    description:
-      "The entry body: a timeless, atomic, distilled fact worth carrying across sessions, up to 4,000 characters. State the reusable rule or fact itself; no calendar dates, session narration, evidence sections, provenance, transient filler or note-taking labels (logs, notes and timelines belong in llm-wiki).",
-  }),
+  content: Type.Optional(
+    Type.String({
+      maxLength: 4000,
+      description:
+        "The entry body: a timeless, atomic, distilled fact worth carrying across sessions, up to 4,000 characters. State the reusable rule or fact itself; no calendar dates, session narration, evidence sections, provenance, transient filler or note-taking labels (logs, notes and timelines belong in llm-wiki). Required when creating a new entry; omit it when updating an existing entry to keep the current body.",
+    }),
+  ),
   description: Type.Optional(
     Type.String({
       maxLength: 200,
@@ -123,7 +134,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
     name: "dual_mem_upsert",
     label: "Save memory",
     description:
-      "Save or update a long-term memory entry. Before writing, apply the new-session test: a fresh session that never saw this conversation or repository history must benefit by acting correctly or avoiding a known pitfall. Memory is not a log, note or timeline (those belong in llm-wiki or another note store), and name, description and content must state the timeless fact without calendar dates, capture, commit or issue ids, session narration, provenance or note-taking labels. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), a durable fact about the person profile (profile), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring.",
+      "Save or update a long-term memory entry. Before writing, apply the new-session test: a fresh session that never saw this conversation or repository history must benefit by acting correctly or avoiding a known pitfall. Memory is not a log, note or timeline (those belong in llm-wiki or another note store), and name, description and content must state the timeless fact without calendar dates, capture, commit or issue ids, session narration, provenance or note-taking labels. Call this when you find a valuable personal coding preference (global), a durable fact about the current project (self), a durable fact about the person profile (profile), or subject knowledge that belongs to a declared shared domain (domain). Pick the store before writing: subject knowledge never goes to global, and a repo fact never goes to a shared domain. Writes are addressed by a short name, not by substring. When updating an existing entry, content may be omitted to keep its current body; a new entry requires content.",
     parameters: UpsertParameters,
     renderShell: "self",
     renderCall(args, theme, context) {
@@ -147,7 +158,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
               : []),
           ],
           expandedDetails: [
-            `Content: ${params.content ?? "(empty)"}`,
+            `Content: ${params.content ?? "(not provided)"}`,
             ...(params.domain && params.domain !== "self" ? [`Domain: ${params.domain}`] : []),
           ],
           expanded: context.expanded,
@@ -253,20 +264,25 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           params.content,
         );
       }
+      if (location === "profile" && !isProfileDocumentName(params.name)) {
+        return failureResult(
+          location,
+          params.category,
+          `Memory refused [E_PROFILE_DOCUMENT_NAME]: The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}". Upsert scope=profile using the exact name "${PROFILE_DOCUMENT_NAME}" to update that document; any other name for scope profile is refused.`,
+          undefined,
+          params.name,
+          params.content,
+        );
+      }
+
+      const withContent = await resolveUpsertContent(resolved.value.store, location, params);
+      if (!withContent.ok) return withContent.result;
+      const fullParams = withContent.params;
+
       if (location === "profile") {
-        if (!isProfileDocumentName(params.name)) {
-          return failureResult(
-            location,
-            params.category,
-            `Memory refused [E_PROFILE_DOCUMENT_NAME]: The profile library holds ONE persona document entry named "${PROFILE_DOCUMENT_NAME}". Upsert scope=profile using the exact name "${PROFILE_DOCUMENT_NAME}" to update that document; any other name for scope profile is refused.`,
-            undefined,
-            params.name,
-            params.content,
-          );
-        }
         const styleIssues = findProfileDocumentIssues({
-          body: params.content,
-          ...(params.description === undefined ? {} : { description: params.description }),
+          body: fullParams.content,
+          ...(fullParams.description === undefined ? {} : { description: fullParams.description }),
         });
         if (styleIssues.length > 0) {
           return failureResult(
@@ -275,20 +291,20 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             `Memory refused [E_PROFILE_DOCUMENT_STYLE]: The profile persona document repeats facts or copies rule text (${formatProfileDocumentIssues(styleIssues)}). State each fact once, let each summary line only open its section, never copy rule files, and fix these issues before saving.`,
             undefined,
             params.name,
-            params.content,
+            fullParams.content,
           );
         }
       }
-      let admission = findMemoryAdmissionViolation(params);
+      let admission = findMemoryAdmissionViolation(fullParams);
       if (admission?.field === "name") {
         const normalizedName = normalizeEntryFields({
-          name: params.name,
-          description: params.description,
-          body: params.content,
+          name: fullParams.name,
+          description: fullParams.description,
+          body: fullParams.content,
         }).name;
         const state = await resolved.value.store.read();
         if (state.entries.some((entry) => entry.name === normalizedName)) {
-          admission = findMemoryAdmissionViolation(params, { existingName: true });
+          admission = findMemoryAdmissionViolation(fullParams, { existingName: true });
         }
       }
       if (admission !== undefined) {
@@ -298,16 +314,16 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           `Memory refused [E_ADMISSION]: ${describeMemoryAdmissionViolation(admission)}. ${MEMORY_ADMISSION_DIRECT_GUIDANCE}`,
           undefined,
           params.name,
-          params.content,
+          fullParams.content,
         );
       }
 
       const documented = await findDocumentedDuplicate(
         ctx.cwd,
         {
-          name: params.name,
-          ...(params.description === undefined ? {} : { description: params.description }),
-          content: params.content,
+          name: fullParams.name,
+          ...(fullParams.description === undefined ? {} : { description: fullParams.description }),
+          content: fullParams.content,
         },
         options.agentDir === undefined ? {} : { agentDir: options.agentDir },
       );
@@ -318,16 +334,16 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
           `Memory refused [E_ADMISSION]: content duplicates repository docs at ${documented.path}:${documented.line} (similarity ${documented.similarity.toFixed(2)}). Facts already documented in README, AGENTS.md, docs, user instruction files or the LLM wiki must not be repeated in memory; keep the fact in repository docs, user instruction files or the LLM wiki instead.`,
           undefined,
           params.name,
-          params.content,
+          fullParams.content,
         );
       }
 
       if (activeConfig) {
-        const overCap = await checkInjectionCap(options, location, params, ctx, activeConfig);
+        const overCap = await checkInjectionCap(options, location, fullParams, ctx, activeConfig);
         if (overCap !== undefined) return overCap;
       }
       const perform = (source: "upsert" | "confirm"): Promise<UpsertResult> =>
-        performUpsert(resolved.value.store, location, params, options, ctx, source);
+        performUpsert(resolved.value.store, location, fullParams, options, ctx, source);
       if (policy === "confirm") {
         const pending = options.pendingWrites?.add({
           scope: policyScopeFor(location),
@@ -343,7 +359,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             "The write policy is confirm, but the pending queue is unavailable. Nothing was written.",
             undefined,
             params.name,
-            params.content,
+            fullParams.content,
           );
         }
         const message = `Pending confirmation ${pending.id}: ${describeLocation(location)} memory (${params.category}). Review it in /dual-mem pending.`;
@@ -355,7 +371,7 @@ export function createUpsertTool(options: UpsertToolOptions): ToolDefinition {
             category: params.category,
             name: params.name,
             message,
-            content: params.content,
+            content: fullParams.content,
             pendingId: pending.id,
           },
         };
@@ -373,10 +389,56 @@ function cardScope(params: {
   return resolveLocation(params);
 }
 
-async function performUpsert(
+/**
+ * Resolve an omitted `content` from the existing entry so the rest of the
+ * pipeline always sees a complete body. A new entry still requires `content`.
+ */
+async function resolveUpsertContent(
   store: EntryStore,
   location: MemoryLocation,
   params: UpsertParams,
+): Promise<{ ok: true; params: ResolvedUpsertParams } | { ok: false; result: UpsertResult }> {
+  if (params.content !== undefined) {
+    return { ok: true, params: { ...params, content: params.content } };
+  }
+  const normalizedName = normalizeEntryName(params.name);
+  if (normalizedName === "") {
+    return {
+      ok: false,
+      result: failureResult(
+        location,
+        params.category,
+        "Memory refused [E_INVALID]: The entry name must not be empty.",
+        undefined,
+        params.name,
+        undefined,
+        "E_INVALID",
+      ),
+    };
+  }
+  const state = await store.read();
+  const existing = findEntryByName(state.entries, normalizedName);
+  if (existing === undefined) {
+    return {
+      ok: false,
+      result: failureResult(
+        location,
+        params.category,
+        `Memory refused [E_INVALID]: content is required when creating a new entry; no entry named "${normalizedName}" exists in ${describeLocation(location)}. Pass content with the entry body, or check the entry name for an update.`,
+        undefined,
+        params.name,
+        undefined,
+        "E_INVALID",
+      ),
+    };
+  }
+  return { ok: true, params: { ...params, content: existing.body } };
+}
+
+async function performUpsert(
+  store: EntryStore,
+  location: MemoryLocation,
+  params: ResolvedUpsertParams,
   options: UpsertToolOptions,
   ctx: ExtensionToolContext,
   source: "upsert" | "confirm",
@@ -434,7 +496,7 @@ async function performUpsert(
 async function checkInjectionCap(
   options: UpsertToolOptions,
   location: MemoryLocation,
-  params: UpsertParams,
+  params: ResolvedUpsertParams,
   ctx: ExtensionToolContext,
   config: DualMemConfig,
 ): Promise<UpsertResult | undefined> {

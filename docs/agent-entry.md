@@ -17,7 +17,7 @@ Internal entry point for agents and contributors working on this repository. Hum
 | [`docs/scope-v3.md`](scope-v3.md) | 中文 | Current v3 scope: domain memory, storage rules, acceptance lines, and delivery slices. |
 | [`docs/tools-v1.md`](tools-v1.md) | 中文 | Tool contracts for `dual_mem_*`, write behavior, cards, and entry format. |
 | [`docs/persistence-architecture.md`](persistence-architecture.md) | English | Every file and directory the plugin reads or writes. Also [`zh-CN`](persistence-architecture.zh-CN.md). |
-| [`docs/adr/`](adr/) | English | Architecture decision records, ADR-0001 through ADR-0121. |
+| [`docs/adr/`](adr/) | English | Architecture decision records, ADR-0001 through ADR-0136. |
 | [`docs/plan-multi-repo-projects.md`](plan-multi-repo-projects.md) | 中文 | Multi-remote and multi-repository project identity (ADR-0021). |
 | [`docs/eval-curation.md`](eval-curation.md) | 中文 | Deterministic curation evaluation, holdout, and replay fixtures. |
 | [`docs/eval-replay.md`](eval-replay.md) | English | Replay memory-effects evaluation, frozen snapshots, task fixtures, and report isolation. |

@@ -78,7 +78,7 @@ The extension registers nine tools:
 
 | Tool | Purpose |
 | --- | --- |
-| `dual_mem_upsert` | Add or replace an entry by name. Parameters: `category`, `name`, `content`, optional `description`, `scope`, `domain`. |
+| `dual_mem_upsert` | Add or replace an entry by name. Parameters: `category`, `name`, optional `content` (required for a new entry; omit it on an update to keep the current body), optional `description`, `scope`, `domain`. |
 | `dual_mem_read` | Read the injected index with no arguments, or the full body of one matching entry. Parameters: optional `scope`, `domain`, `name`. |
 | `dual_mem_list_memories` | List entries with category, name, description, timestamps, source file and index usage; supports `query`, `category`, `scope`, `domain`, `sort`, `limit`, `offset`, `includeBody`. |
 | `dual_mem_list_pending` | Show pending review bundles and proposals with their operations, proposed content and reason. Read-only. Parameters: optional `id`, `query`, `limit`, `offset`. |
@@ -88,7 +88,7 @@ The extension registers nine tools:
 | `dual_mem_update_domain` | Change the description of a defined or built-in shared domain. Parameters: `name`, `description`. |
 | `dual_mem_list_domains` | List defined shared domains with active status, entry count and library path. No parameters. |
 
-`dual_mem_upsert` honors the write policy of the target library. Under `confirm`, the result carries a pending id and the entry is not written until the user confirms it in `/dual-mem pending`. Under `off`, the write is refused with an explanatory error. A profile upsert must use the name `user-persona`; any other new name is refused with a teaching error, although legacy extra profile entries may still be rewritten or deleted.
+`dual_mem_upsert` honors the write policy of the target library. Under `confirm`, the result carries a pending id and the entry is not written until the user confirms it in `/dual-mem pending`. Under `off`, the write is refused with an explanatory error. When updating an existing entry, omitting `content` keeps that entry's current body; creating a new entry without `content` is refused with a teaching error. A profile upsert must use the name `user-persona`; any other new name is refused with a teaching error, although legacy extra profile entries may still be rewritten or deleted.
 
 ## Libraries and domains
 
