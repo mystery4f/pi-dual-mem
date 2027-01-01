@@ -282,6 +282,37 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     debugLogger.log(module, event, { config: configSnapshot(ensureConfig()), libraries, ...extra });
   };
 
+  const LIGHT_CHECKPOINT_CACHE_TTL_MS = 15_000;
+  const lightCheckpointCache = new Map<
+    string,
+    { readonly expiresAt: number; readonly attemptedIds: ReadonlySet<string> | undefined }
+  >();
+  // Status refreshes are frequent; re-reading the durable JSONL each time is too
+  // heavy, so cache the light checkpoint's attempted ids briefly.
+  const readLightAttemptedCaptureIds = async (
+    directory: string,
+    projectKey: string,
+  ): Promise<ReadonlySet<string> | undefined> => {
+    const key = `${directory}\n${projectKey}`;
+    const cached = lightCheckpointCache.get(key);
+    const now = Date.now();
+    if (cached !== undefined && cached.expiresAt > now) return cached.attemptedIds;
+    try {
+      const checkpoint = await readDurableDreamCheckpoint(directory, projectKey, "light");
+      const attemptedIds =
+        checkpoint?.lastAttemptCaptureIds === undefined
+          ? undefined
+          : new Set(checkpoint.lastAttemptCaptureIds);
+      lightCheckpointCache.set(key, {
+        expiresAt: now + LIGHT_CHECKPOINT_CACHE_TTL_MS,
+        attemptedIds,
+      });
+      return attemptedIds;
+    } catch {
+      lightCheckpointCache.delete(key);
+      return undefined;
+    }
+  };
   const readCaptureStatus = async (ctx: ExtensionContext) => {
     const activeConfig = ensureConfig();
     const project = await resolveCaptureProject(ctx.cwd, {
@@ -289,15 +320,24 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       aliases: activeConfig.projectAliases,
     }).catch(() => undefined);
     if (project === undefined) return undefined;
+    const attemptedIds = await readLightAttemptedCaptureIds(
+      join(activeConfig.dataDir, "dream-durable", encodeProjectKey(project.projectKey)),
+      project.projectKey,
+    );
     const [captures, provisional] = await Promise.all([
       captureStore
-        .counts(project.projectKey, activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW)
+        .counts(
+          project.projectKey,
+          activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW,
+          attemptedIds,
+        )
         .catch(() => undefined),
       reviewStore.candidateCounts(project.projectKey).catch(() => undefined),
     ]);
     if (captures === undefined || provisional === undefined) return undefined;
     return {
       active: captures.active,
+      unread: captures.unread,
       outsideWindow: captures.outsideWindow,
       refused: provisional.refused,
     };
@@ -409,6 +449,9 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
     renderPanel(ctx);
   };
   const clearDreamProgress = (ctx: ExtensionContext): void => {
+    // A finished dream run may have advanced the light checkpoint; drop the
+    // cached attempted ids before the status refresh that follows.
+    lightCheckpointCache.clear();
     currentProgress = undefined;
     progressExpanded = false;
     renderPanel(ctx);

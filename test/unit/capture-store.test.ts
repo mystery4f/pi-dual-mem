@@ -269,7 +269,48 @@ describe("capture store", () => {
     expect(snapshot.outsideWindow).toBe(3);
     expect(snapshot.records).toHaveLength(5);
     expect(snapshot.records[0]?.id).toBe("rec-000");
-    expect(await store.counts("project-key", 5)).toEqual({ active: 8, outsideWindow: 3 });
+    expect(await store.counts("project-key", 5)).toEqual({
+      active: 8,
+      outsideWindow: 3,
+      unread: 8,
+    });
+  });
+
+  it("counts unread captures as active records absent from the attempted id set", async () => {
+    const { store } = await setup();
+    const recordsDir = store.recordsDir("project-key");
+    await mkdir(recordsDir, { recursive: true });
+    for (let index = 0; index < 4; index += 1) {
+      const id = `rec-${String(index).padStart(3, "0")}`;
+      await writeFile(
+        join(recordsDir, `${id}.json`),
+        JSON.stringify({
+          v: 1,
+          id,
+          projectKey: "project-key",
+          root: "/repo",
+          cwd: "/repo",
+          sessionId: "session-1",
+          createdAt: `2026-12-17T01:00:0${index}.000Z`,
+          kind: "user",
+          text: `message ${index}`,
+        }),
+        "utf8",
+      );
+    }
+    expect(await store.counts("project-key", 10, new Set(["rec-000", "rec-002"]))).toEqual({
+      active: 4,
+      outsideWindow: 0,
+      unread: 2,
+    });
+    expect(
+      await store.counts("project-key", 10, new Set(["rec-000", "rec-001", "rec-002", "rec-003"])),
+    ).toEqual({ active: 4, outsideWindow: 0, unread: 0 });
+    expect(await store.counts("project-key", 10, new Set())).toEqual({
+      active: 4,
+      outsideWindow: 0,
+      unread: 4,
+    });
   });
 
   it("scans only active records after a read position, including when the cursor record was archived", async () => {

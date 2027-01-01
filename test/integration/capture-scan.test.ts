@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hostScopedPath } from "../../src/host-file.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
 import { seedUserConfig } from "../support/config.js";
+import { seedDreamCheckpoint } from "../support/dream-checkpoint.js";
 import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
@@ -53,7 +54,7 @@ async function setup(
   const fake = createFakePi();
   piDualMemExtension(fake.api, { agentDir, cwd: root, ...extensionOptions });
   const ctx = createFakeContext({ cwd: root, sessionId: "capture-session" });
-  return { root, dataDir, fake, ctx };
+  return { root, dataDir, agentDir, fake, ctx };
 }
 
 async function listFiles(dir: string): Promise<string[]> {
@@ -435,13 +436,65 @@ describe("capture and scan integration", () => {
     expect(component).toBeDefined();
     if (component === undefined) throw new Error("missing status widget component");
     const folded = stripAnsi(component.render(120).join("\n"));
-    expect(folded).toContain("capture 1 active");
+    expect(folded).toContain("capture 1 unread");
     expect(folded).not.toContain("0 outside");
     expect(folded).not.toContain("0 provisional");
     expect(folded).not.toContain("0 refused");
     expect(component.handleMouse?.(createMouseEvent())).toEqual({ handled: true });
     const expanded = stripAnsi(component.render(120).join("\n"));
     expect(expanded).not.toContain("capture");
+  });
+  it("shows only captures absent from the light dream checkpoint as unread", async () => {
+    const { root, dataDir, agentDir, fake, ctx } = await setup({
+      project: { key: "capture-scan-project" },
+    });
+    await emitUser(fake, ctx, "First capture");
+    await emitUser(fake, ctx, "Second capture");
+    const captured = await records(dataDir);
+    expect(captured).toHaveLength(2);
+    const attemptedId = captured[0]?.id;
+    expect(typeof attemptedId).toBe("string");
+    if (typeof attemptedId !== "string") return;
+    await seedDreamCheckpoint(dataDir, "capture-scan-project", "light", {
+      lastAttemptCaptureIds: [attemptedId],
+    });
+    const statusFake = createFakePi();
+    piDualMemExtension(statusFake.api, { agentDir, cwd: root });
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "capture-unread-session" });
+    await statusFake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionCtx,
+    );
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+    const folded = stripAnsi(component.render(120).join("\n"));
+    expect(folded).toContain("capture 1 unread");
+  });
+
+  it("hides the capture field when the light checkpoint attempted every active capture", async () => {
+    const { root, dataDir, agentDir, fake, ctx } = await setup({
+      project: { key: "capture-scan-project" },
+    });
+    await emitUser(fake, ctx, "Only capture");
+    const captured = await records(dataDir);
+    await seedDreamCheckpoint(dataDir, "capture-scan-project", "light", {
+      lastAttemptCaptureIds: captured.map((record) => String(record.id)),
+    });
+    const statusFake = createFakePi();
+    piDualMemExtension(statusFake.api, { agentDir, cwd: root });
+    const sessionCtx = createFakeContext({ cwd: root, sessionId: "capture-attempted-session" });
+    await statusFake.emit(
+      "session_start",
+      { type: "session_start", reason: "startup" },
+      sessionCtx,
+    );
+    const component = sessionCtx.testUi.widgetComponents.get("pi-dual-mem-status");
+    expect(component).toBeDefined();
+    if (component === undefined) throw new Error("missing status widget component");
+    const folded = stripAnsi(component.render(120).join("\n"));
+    expect(folded).not.toContain("capture");
   });
   it("omits provisional pending and legacy refused from status actions", async () => {
     const { root, fake, ctx } = await setup(

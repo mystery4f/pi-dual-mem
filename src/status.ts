@@ -14,7 +14,7 @@ import { formatOldestPending } from "./pending-expiry.js";
 import { type ExpandedStatus, type FoldedStatus, MUTED_COLOR } from "./ui/status-widget.js";
 
 export interface CaptureCounts {
-  readonly active: number;
+  readonly unread: number;
   readonly outsideWindow: number;
   readonly refused: number;
 }
@@ -120,7 +120,7 @@ export async function buildStatus(
 export function formatCaptureDetail(capture: CaptureCounts | undefined): string | undefined {
   if (capture === undefined) return undefined;
   const fields: string[] = [];
-  if (capture.active > 0) fields.push(`${capture.active} active`);
+  if (capture.unread > 0) fields.push(`${capture.unread} unread`);
   if (capture.outsideWindow > 0) fields.push(`${capture.outsideWindow} outside`);
   return fields.length === 0
     ? undefined

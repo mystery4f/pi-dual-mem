@@ -8,20 +8,17 @@
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { JsonObject } from "@earendil-works/pi-durable";
 import { afterEach, describe, expect, it } from "vitest";
 import { CaptureStore } from "../../src/capture-store.js";
-import { normalizeCheckpoint } from "../../src/dream-journal.js";
-import { dreamModeStorageKey } from "../../src/dream-mode.js";
 import { readDreamRunRecords } from "../../src/dream-run-records.js";
 import {
   computeSessionEndActivityKey,
   SessionEndDreamStateStore,
 } from "../../src/dream-session-end.js";
 import piDualMemExtension, { type ExtensionOptions } from "../../src/index.js";
-import { encodeProjectKey } from "../../src/project-key.js";
 import { ReviewStore } from "../../src/review-store.js";
 import { seedUserConfig } from "../support/config.js";
+import { seedDreamCheckpoint } from "../support/dream-checkpoint.js";
 import { fakeDreamRuntimeOpener } from "../support/dream-runtime.js";
 import {
   createBeforeAgentStartEvent,
@@ -144,86 +141,7 @@ async function seedLightCheckpointCursor(
   dataDir: string,
   cursor: { id: string; createdAt: string },
 ): Promise<void> {
-  const durable = await import("@earendil-works/pi-durable");
-  const jsonl = await import("@earendil-works/pi-durable/storage/jsonl/node");
-  const chord = await import("@earendil-works/chord/context");
-  const context = chord.BACKGROUND_CONTEXT;
-  type RuntimeDocShape = JsonObject & {
-    projects: Record<string, number>;
-    checkpoints: Record<string, string>;
-    journal: Record<string, string>;
-  };
-  const directory = join(dataDir, "dream-durable", encodeProjectKey(PROJECT_KEY));
-  const storage = await jsonl.openNodeJsonlStorage(directory, context);
-  const models = {
-    getProviders: () => [],
-    getProvider: () => undefined,
-    getModels: () => [],
-    getModel: () => undefined,
-    getModelsOfType: () => [],
-    getModelOfType: () => undefined,
-    getAllModels: () => [],
-    refresh: async () => ({}),
-    checkAuth: async () => undefined,
-    getAvailable: async () => [],
-    getAvailableOfType: async () => [],
-    getAllAvailable: async () => [],
-    getAuth: async () => undefined,
-    login: async () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    logout: async () => undefined,
-    stream: () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    complete: async () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    streamSimple: () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    completeSimple: async () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    streamDeferred: () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    fetchDeferred: async () => undefined,
-    cancelDeferred: async () => undefined,
-    generateImages: async () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-    classify: async () => {
-      throw new Error("models are not used while seeding a checkpoint");
-    },
-  };
-  const harness = await durable.Harness.open(
-    storage,
-    { models: models as never, registry: durable.createRegistry() },
-    context,
-  );
-  try {
-    const docToken = durable.defineDoc<RuntimeDocShape>({
-      kind: "pi-dual-mem.dream-runtime",
-      version: 1,
-      scope: "session",
-      initial: () => ({ projects: {}, checkpoints: {}, journal: {} }),
-      checkpointWhen: () => false,
-    });
-    const checkpoint = {
-      ...normalizeCheckpoint(undefined, PROJECT_KEY),
-      captureCursor: cursor,
-    };
-    await harness.commit(async (tx) => {
-      const document = await tx.doc(docToken);
-      document.checkpoints[dreamModeStorageKey(PROJECT_KEY, "light")] = JSON.stringify({
-        ...checkpoint,
-        updatedAt: "2026-12-17T00:00:00.000Z",
-      });
-    }, context);
-  } finally {
-    await harness.close(context);
-  }
+  await seedDreamCheckpoint(dataDir, PROJECT_KEY, "light", { captureCursor: cursor });
 }
 
 describe("session-end dream integration", () => {

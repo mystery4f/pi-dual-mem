@@ -32,7 +32,7 @@ const FOLDED: FoldedStatus = {
   usage: USAGE,
   domains: `${DOMAINS_HEADER} ${GREEN}3${RESET}`,
   pending: `${MUTED}pending${RESET} ${AMBER}1${RESET}`,
-  capture: `${MUTED}capture 2 active · 6 outside${RESET}`,
+  capture: `${MUTED}capture 2 unread · 6 outside${RESET}`,
 };
 const EXPANDED: ExpandedStatus = {
   usage: USAGE,
@@ -77,7 +77,7 @@ describe("StatusWidget", () => {
     expect(foldedPlain).toContain("domains 3");
     expect(foldedPlain).toContain("pending 1");
     expect(foldedPlain).not.toContain("● self");
-    expect(foldedPlain).toContain("capture 2 active · 6 outside");
+    expect(foldedPlain).toContain("capture 2 unread · 6 outside");
     expect(toggles()).toBe(0);
 
     expect(widget.handleMouse(createMouseEvent())).toEqual({ handled: true });
@@ -140,14 +140,14 @@ describe("StatusWidget", () => {
       const plain = stripAnsi(line);
       expect(plain).toContain("domains 3");
       expect(plain).toContain("pending 1");
-      expect(plain).toContain("capture 2 active · 6 outside");
+      expect(plain).toContain("capture 2 unread · 6 outside");
     }
     const medium = widget.render(68)[0] ?? "";
     expect(visibleWidth(medium)).toBe(68);
     const mediumPlain = stripAnsi(medium);
     expect(mediumPlain).not.toContain("domains");
     expect(mediumPlain).toContain("pending 1");
-    expect(mediumPlain).toContain("capture 2 active · 6 outside");
+    expect(mediumPlain).toContain("capture 2 unread · 6 outside");
     expect(mediumPlain).not.toContain("…");
 
     const narrow = widget.render(40)[0] ?? "";
