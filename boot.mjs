@@ -72,6 +72,9 @@ async function buildBundle() {
 
 export default async function piDualMemExtension(pi) {
   if (!bundleIsFresh()) await buildBundle();
-  const mod = await import(pathToFileURL(bundlePath).href);
+  // Node caches ESM modules by URL; without a changing query a /reload would
+  // import the bundle cached before the rebuild.
+  const stamp = statSync(bundlePath).mtimeMs;
+  const mod = await import(`${pathToFileURL(bundlePath).href}?v=${stamp}`);
   return mod.default(pi);
 }
