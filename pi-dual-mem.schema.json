@@ -5,15 +5,32 @@
   "description": "Config for the pi-dual-mem pi extension. The user file is <agentDir>/pi-dual-mem.json (default ~/.pi/agent/pi-dual-mem.json). A project file <project>/.pi/pi-dual-mem.json may set only \"domains.active\" and \"writePolicy\"; its values override the user file.",
   "type": "object",
   "additionalProperties": false,
+  "x-groups": [
+    { "id": "storage", "title": "Storage & limits" },
+    { "id": "domains", "title": "Domains" },
+    { "id": "curate", "title": "Curate & capture" },
+    { "id": "dream", "title": "Dream" },
+    { "id": "semantic", "title": "Semantic" },
+    { "id": "recall", "title": "Recall" },
+    { "id": "project", "title": "Debug & project" },
+    { "id": "writePolicy", "title": "Write policy" }
+  ],
   "properties": {
     "$schema": {
       "type": "string",
-      "description": "This schema, so editors validate and complete the file."
+      "description": "This schema, so editors validate and complete the file.",
+      "x-hidden": true
     },
     "dataDir": {
       "type": "string",
       "description": "Memory data directory. \"~\" and \"~/x\" expand to the home directory; defaults to <agentDir>/dual-mem.",
-      "examples": ["~/.pi/agent/dual-mem"]
+      "examples": ["~/.pi/agent/dual-mem"],
+      "x-group": "storage",
+      "x-label": "Data directory",
+      "x-control": "text",
+      "x-order": 0,
+      "x-summary": "Memory data directory.",
+      "x-validate": "nonEmpty"
     },
     "limits": {
       "type": "object",
@@ -24,25 +41,49 @@
           "type": "integer",
           "minimum": 1,
           "default": 12000,
-          "description": "Character budget for one library index injected into the prompt. Default 12000."
+          "description": "Character budget for one library index injected into the prompt. Default 12000.",
+          "x-group": "storage",
+          "x-label": "Index character limit",
+          "x-control": "number",
+          "x-order": 1,
+          "x-summary": "Character budget for one library index.",
+          "x-validate": "positiveInteger"
         },
         "injection": {
           "type": "integer",
           "minimum": 1,
           "default": 30000,
-          "description": "Character budget for all memory sections together. Default 30000."
+          "description": "Character budget for all memory sections together. Default 30000.",
+          "x-group": "storage",
+          "x-label": "Injection character limit",
+          "x-control": "number",
+          "x-order": 2,
+          "x-summary": "Character budget for all memory sections together.",
+          "x-validate": "positiveInteger"
         },
         "entryBody": {
           "type": "integer",
           "minimum": 1,
           "default": 4000,
-          "description": "Character limit for one entry body. Default 4000."
+          "description": "Character limit for one entry body. Default 4000.",
+          "x-group": "storage",
+          "x-label": "Entry body limit",
+          "x-control": "number",
+          "x-order": 3,
+          "x-summary": "Character limit for one entry body.",
+          "x-validate": "positiveInteger"
         },
         "description": {
           "type": "integer",
           "minimum": 1,
           "default": 200,
-          "description": "Character limit for one entry description. Default 200."
+          "description": "Character limit for one entry description. Default 200.",
+          "x-group": "storage",
+          "x-label": "Description limit",
+          "x-control": "number",
+          "x-order": 4,
+          "x-summary": "Character limit for one entry description.",
+          "x-validate": "positiveInteger"
         }
       }
     },
@@ -58,7 +99,14 @@
             "pattern": "^[a-z][a-z0-9-]{0,63}$",
             "not": { "enum": ["self", "global", "profile"] }
           },
-          "additionalProperties": { "type": "string", "minLength": 1 }
+          "additionalProperties": { "type": "string", "minLength": 1 },
+          "x-group": "domains",
+          "x-label": "Domain definitions",
+          "x-control": "map",
+          "x-order": 7,
+          "x-summary": "Shared domains with one-sentence descriptions.",
+          "x-key-validator": "domainName",
+          "x-value-validator": "nonEmpty"
         },
         "detectors": {
           "type": "object",
@@ -72,34 +120,72 @@
             "additionalProperties": false,
             "required": ["description"],
             "properties": {
-              "description": { "type": "string", "minLength": 1 },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "x-label": "Description",
+                "x-control": "text",
+                "x-order": 0,
+                "x-validate": "nonEmpty"
+              },
               "os": {
                 "type": "array",
                 "items": { "enum": ["linux", "macos", "windows"] },
                 "minItems": 1,
-                "uniqueItems": true
+                "uniqueItems": true,
+                "x-label": "OS",
+                "x-control": "checklist",
+                "x-order": 1,
+                "x-remove-when-empty": true
               },
               "hostname": {
                 "type": "array",
                 "items": { "type": "string", "minLength": 1 },
                 "minItems": 1,
-                "uniqueItems": true
+                "uniqueItems": true,
+                "x-label": "Hostnames",
+                "x-control": "list",
+                "x-order": 2,
+                "x-item-validator": "hostname",
+                "x-remove-when-empty": true
               }
             },
             "anyOf": [{ "required": ["os"] }, { "required": ["hostname"] }]
-          }
+          },
+          "x-group": "domains",
+          "x-label": "Domain detectors",
+          "x-control": "map",
+          "x-order": 8,
+          "x-summary": "Zero-code auto-detection rules for shared domains.",
+          "x-item-noun": "detector",
+          "x-key-validator": "domainName",
+          "x-add-template": { "description": "" }
         },
         "defaults": {
           "type": "array",
           "description": "Shared domains active in every project that does not set domains.active.",
           "items": { "type": "string" },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "x-group": "domains",
+          "x-label": "Default domains",
+          "x-title": "Default domains",
+          "x-control": "list",
+          "x-order": 5,
+          "x-summary": "Shared domains active in every project without its own list.",
+          "x-item-validator": "domainName"
         },
         "active": {
           "type": "array",
           "description": "Activation list. A project file may set only this field and replaces domains.defaults wholesale; in the user file it does the same for every project without its own list.",
           "items": { "type": "string" },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "x-group": "domains",
+          "x-label": "Active domains",
+          "x-title": "Active domains",
+          "x-control": "list",
+          "x-order": 6,
+          "x-summary": "Domains active for this project or user.",
+          "x-item-validator": "domainName"
         }
       }
     },
@@ -111,13 +197,24 @@
         "heuristics": {
           "type": "boolean",
           "default": true,
-          "description": "Enable rule-based memory curation from user turns; user settings only. Default true."
+          "description": "Enable rule-based memory curation from user turns; user settings only. Default true.",
+          "x-group": "curate",
+          "x-label": "Heuristic curation",
+          "x-control": "toggle",
+          "x-order": 9,
+          "x-summary": "Enable rule-based memory curation from user turns."
         },
         "maxPending": {
           "type": "integer",
           "minimum": 1,
           "default": 5,
-          "description": "Backlog warning threshold for pending dream candidates: when the count reaches or exceeds this value, the dream report and status warn, while dream runs still queue new proposals; user settings only. Default 5."
+          "description": "Backlog warning threshold for pending dream candidates: when the count reaches or exceeds this value, the dream report and status warn, while dream runs still queue new proposals; user settings only. Default 5.",
+          "x-group": "curate",
+          "x-label": "Max pending writes",
+          "x-control": "number",
+          "x-order": 10,
+          "x-summary": "Backlog warning threshold for pending candidates.",
+          "x-validate": "positiveInteger"
         }
       }
     },
@@ -130,7 +227,13 @@
           "type": "integer",
           "minimum": 1,
           "default": 7,
-          "description": "Days a pending review item stays live before it is read as withdrawn by the system. Expiry is derived from createdAt, never written on read, and produces no rejection feedback; user settings only. Default 7."
+          "description": "Days a pending review item stays live before it is read as withdrawn by the system. Expiry is derived from createdAt, never written on read, and produces no rejection feedback; user settings only. Default 7.",
+          "x-group": "curate",
+          "x-label": "Pending expiry (days)",
+          "x-control": "number",
+          "x-order": 11,
+          "x-summary": "Days a pending review item stays live.",
+          "x-validate": "positiveInteger"
         }
       }
     },
@@ -142,18 +245,34 @@
         "assistant": {
           "type": "boolean",
           "default": false,
-          "description": "Capture assistant reply text blocks into the project T0 buffer. Default false."
+          "description": "Capture assistant reply text blocks into the project T0 buffer. Default false.",
+          "x-group": "curate",
+          "x-label": "Capture assistant text",
+          "x-control": "toggle",
+          "x-order": 12,
+          "x-summary": "Capture assistant reply text blocks."
         },
         "thinking": {
           "type": "boolean",
           "default": false,
-          "description": "Capture assistant thinking blocks into the project T0 buffer. Default false."
+          "description": "Capture assistant thinking blocks into the project T0 buffer. Default false.",
+          "x-group": "curate",
+          "x-label": "Capture thinking text",
+          "x-control": "toggle",
+          "x-order": 13,
+          "x-summary": "Capture assistant thinking blocks."
         },
         "window": {
           "type": "integer",
           "minimum": 1,
           "default": 120,
-          "description": "Latest active T0 capture records included in one dream scan window and consumed by a dream run. Default 120."
+          "description": "Latest active T0 capture records included in one dream scan window and consumed by a dream run. Default 120.",
+          "x-group": "curate",
+          "x-label": "Capture window (messages)",
+          "x-control": "number",
+          "x-order": 14,
+          "x-summary": "Latest T0 capture records in one dream scan.",
+          "x-validate": "positiveInteger"
         },
         "toolCalls": {
           "type": "object",
@@ -163,17 +282,32 @@
             "enabled": {
               "type": "boolean",
               "default": false,
-              "description": "Master switch. When false no tool record is captured whatever paths or failures say. Default false."
+              "description": "Master switch. When false no tool record is captured whatever paths or failures say. Default false.",
+              "x-group": "curate",
+              "x-label": "Capture tool calls",
+              "x-control": "toggle",
+              "x-order": 15,
+              "x-summary": "Master switch for tool-call capture."
             },
             "paths": {
               "type": "boolean",
               "default": false,
-              "description": "Capture successful tool calls that expose an explicit path (file_path, path, notebook_path, filePath), and the path of failed calls. Default false."
+              "description": "Capture successful tool calls that expose an explicit path (file_path, path, notebook_path, filePath), and the path of failed calls. Default false.",
+              "x-group": "curate",
+              "x-label": "Capture tool call paths",
+              "x-control": "toggle",
+              "x-order": 16,
+              "x-summary": "Capture explicit paths used by tool calls."
             },
             "failures": {
               "type": "boolean",
               "default": false,
-              "description": "Capture failed tool calls, with or without a path, plus a short redacted error excerpt. Default false."
+              "description": "Capture failed tool calls, with or without a path, plus a short redacted error excerpt. Default false.",
+              "x-group": "curate",
+              "x-label": "Capture tool call failures",
+              "x-control": "toggle",
+              "x-order": 17,
+              "x-summary": "Capture failed tool calls with a short error excerpt."
             }
           }
         }
@@ -192,27 +326,65 @@
               "additionalProperties": false,
               "required": ["provider", "id"],
               "properties": {
-                "provider": { "type": "string", "minLength": 1 },
-                "id": { "type": "string", "minLength": 1 },
+                "provider": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-label": "Provider",
+                  "x-control": "text",
+                  "x-order": 0,
+                  "x-validate": "nonEmpty"
+                },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-label": "Model ID",
+                  "x-control": "text",
+                  "x-order": 1,
+                  "x-validate": "nonEmpty"
+                },
                 "thinking": {
                   "type": "string",
-                  "enum": ["minimal", "low", "medium", "high", "xhigh", "max"]
+                  "enum": ["minimal", "low", "medium", "high", "xhigh", "max"],
+                  "x-label": "Thinking",
+                  "x-control": "enum",
+                  "x-order": 2
                 }
               }
             }
           ],
           "default": null,
-          "description": "Optional model for the manual /dual-mem dream-run cycle, as { provider, id, thinking? }; optional thinking sets the provider reasoning effort (minimal, low, medium, high, xhigh, max; omit for provider default). null or absent disables dreaming with zero model calls. User settings only."
+          "description": "Optional model for the manual /dual-mem dream-run cycle, as { provider, id, thinking? }; optional thinking sets the provider reasoning effort (minimal, low, medium, high, xhigh, max; omit for provider default). null or absent disables dreaming with zero model calls. User settings only.",
+          "x-group": "dream",
+          "x-label": "Dream model",
+          "x-title": "Dream model",
+          "x-control": "object",
+          "x-order": 18,
+          "x-summary": "Optional model for dream runs; null disables dreaming.",
+          "x-item-noun": "dream"
         },
         "nightly": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": { "type": "boolean", "default": false },
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "x-group": "dream",
+              "x-label": "Nightly dream",
+              "x-control": "toggle",
+              "x-order": 19,
+              "x-summary": "Run a dream cycle nightly in local time."
+            },
             "at": {
               "type": "string",
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
-              "default": "03:00"
+              "default": "03:00",
+              "x-group": "dream",
+              "x-label": "Nightly dream time",
+              "x-control": "text",
+              "x-order": 20,
+              "x-summary": "Local time for the nightly dream.",
+              "x-validate": "time"
             }
           },
           "description": "Optional nightly dream schedule in local time; enabled defaults false and requires dream.model. The trigger runs only while a Pi session is open; a missed or overlapping window is skipped and recorded, never queued. User settings only."
@@ -221,7 +393,15 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "enabled": { "type": "boolean", "default": false }
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "x-group": "dream",
+              "x-label": "Session-end dream",
+              "x-control": "toggle",
+              "x-order": 21,
+              "x-summary": "Run a dream cycle after an agent settles."
+            }
           },
           "description": "Optional automatic dream cycle after an agent settles; enabled defaults false and requires dream.model. Runs after a debounce when project T0 conversation captures changed since the last attempt (tool records excluded), skips overlapping runs, and leaves candidates pending. User settings only."
         },
@@ -229,13 +409,25 @@
           "type": "integer",
           "minimum": 1,
           "default": 10,
-          "description": "Per-project daily model-call cap for dream runs; when the recorded model calls for the local day reach this limit the run is skipped with a report reason. User settings only; default 10."
+          "description": "Per-project daily model-call cap for dream runs; when the recorded model calls for the local day reach this limit the run is skipped with a report reason. User settings only; default 10.",
+          "x-group": "dream",
+          "x-label": "Dream daily call limit",
+          "x-control": "number",
+          "x-order": 21,
+          "x-summary": "Daily model-call cap for dream runs.",
+          "x-validate": "positiveInteger"
         },
         "candidateSummaryWindow": {
           "type": "integer",
           "minimum": 1,
           "default": 120,
-          "description": "Maximum number of most recently updated provisional dream candidates included in the dream prompt summary. Does not cap the pool. User settings only; default 120."
+          "description": "Maximum number of most recently updated provisional dream candidates included in the dream prompt summary. Does not cap the pool. User settings only; default 120.",
+          "x-group": "dream",
+          "x-label": "Candidate summary window",
+          "x-control": "number",
+          "x-order": 22,
+          "x-summary": "Provisional candidates included in the dream summary.",
+          "x-validate": "positiveInteger"
         }
       }
     },
@@ -252,13 +444,35 @@
               "additionalProperties": false,
               "required": ["command"],
               "properties": {
-                "command": { "type": "string", "minLength": 1 },
-                "args": { "type": "array", "items": { "type": "string" } }
+                "command": {
+                  "type": "string",
+                  "minLength": 1,
+                  "x-label": "Command",
+                  "x-control": "text",
+                  "x-order": 0,
+                  "x-validate": "nonEmpty"
+                },
+                "args": {
+                  "type": "array",
+                  "items": { "type": "string" },
+                  "x-label": "Args",
+                  "x-title": "Semantic provider args",
+                  "x-control": "list",
+                  "x-order": 1,
+                  "x-remove-when-empty": true
+                }
               }
             }
           ],
           "default": null,
-          "description": "Optional semantic search provider for dual_mem_list_memories, as { command, args? }; null or absent disables it with zero provider spawns and uses lexical search only. The command receives {\"texts\":[...]} on stdin and must print a JSON array of equal-length numeric vectors on stdout; execFile without a shell, 30s timeout, and failures fall back to lexical search with a warning. The query and every category-filtered candidate entry's name, description and body are sent to the command only for a query when a provider is configured; the plugin itself makes no network calls or downloads models. User settings only."
+          "description": "Optional semantic search provider for dual_mem_list_memories, as { command, args? }; null or absent disables it with zero provider spawns and uses lexical search only. The command receives {\"texts\":[...]} on stdin and must print a JSON array of equal-length numeric vectors on stdout; execFile without a shell, 30s timeout, and failures fall back to lexical search with a warning. The query and every category-filtered candidate entry's name, description and body are sent to the command only for a query when a provider is configured; the plugin itself makes no network calls or downloads models. User settings only.",
+          "x-group": "semantic",
+          "x-label": "Semantic search provider",
+          "x-title": "Semantic search provider",
+          "x-control": "object",
+          "x-order": 23,
+          "x-summary": "Optional semantic search provider; null uses lexical search.",
+          "x-item-noun": "provider"
         }
       }
     },
@@ -275,28 +489,51 @@
             "enabled": {
               "type": "boolean",
               "default": false,
-              "description": "Append a temporary recall block with pending review proposals (and confirmed memory hits when maxConfirmed is above 0) for the current user input. Default false."
+              "description": "Append a temporary recall block with pending review proposals (and confirmed memory hits when maxConfirmed is above 0) for the current user input. Default false.",
+              "x-group": "recall",
+              "x-label": "Automatic recall",
+              "x-control": "toggle",
+              "x-order": 24,
+              "x-summary": "Append a temporary recall block to each request."
             },
             "maxConfirmed": {
               "type": "integer",
               "minimum": 0,
               "maximum": 10,
               "default": 0,
-              "description": "Maximum confirmed memory entries recalled per request; default 0 surfaces pending proposals only because the resident index already carries confirmed entries. Set above 0 to opt into confirmed recall."
+              "description": "Maximum confirmed memory entries recalled per request; default 0 surfaces pending proposals only because the resident index already carries confirmed entries. Set above 0 to opt into confirmed recall.",
+              "x-group": "recall",
+              "x-label": "Recall confirmed limit",
+              "x-control": "number",
+              "x-order": 25,
+              "x-summary": "Maximum confirmed entries recalled per request.",
+              "x-validate": "positiveInteger"
             },
             "maxPending": {
               "type": "integer",
               "minimum": 0,
               "maximum": 10,
               "default": 2,
-              "description": "Maximum pending review proposals recalled per request; 0 disables the pending bucket."
+              "description": "Maximum pending review proposals recalled per request; 0 disables the pending bucket.",
+              "x-group": "recall",
+              "x-label": "Recall pending limit",
+              "x-control": "number",
+              "x-order": 26,
+              "x-summary": "Maximum pending proposals recalled per request.",
+              "x-validate": "positiveInteger"
             },
             "maxChars": {
               "type": "integer",
               "minimum": 200,
               "maximum": 4000,
               "default": 1200,
-              "description": "Character budget for the whole recall block including wrapper and warning lines."
+              "description": "Character budget for the whole recall block including wrapper and warning lines.",
+              "x-group": "recall",
+              "x-label": "Recall char budget",
+              "x-control": "number",
+              "x-order": 27,
+              "x-summary": "Character budget for the whole recall block.",
+              "x-validate": "positiveInteger"
             }
           }
         }
@@ -310,12 +547,24 @@
         "enabled": {
           "type": "boolean",
           "default": false,
-          "description": "Write structured debug lines to debug.path. Default false; when false no log file is created."
+          "description": "Write structured debug lines to debug.path. Default false; when false no log file is created.",
+          "x-group": "project",
+          "x-label": "Debug logging",
+          "x-control": "toggle",
+          "x-order": 28,
+          "x-summary": "Write structured debug lines to the log file."
         },
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "Log file path. \"~\" and \"~/x\" expand to the home directory; when unset defaults to <dataDir>/debug.log."
+          "description": "Log file path. \"~\" and \"~/x\" expand to the home directory; when unset defaults to <dataDir>/debug.log.",
+          "x-group": "project",
+          "x-label": "Debug log path",
+          "x-control": "text",
+          "x-order": 29,
+          "x-summary": "Log file path; unset uses <dataDir>/debug.log.",
+          "x-optional": true,
+          "x-validate": "nonEmpty"
         }
       }
     },
@@ -324,11 +573,61 @@
       "description": "Write policy per library: auto writes, confirm returns a pending id, off refuses writes. Canonical keys: global, domain and profile; self and project are v1.1 aliases for domain.",
       "additionalProperties": false,
       "properties": {
-        "global": { "$ref": "#/definitions/writePolicyValue" },
-        "domain": { "$ref": "#/definitions/writePolicyValue" },
-        "profile": { "$ref": "#/definitions/writePolicyValue" },
-        "self": { "$ref": "#/definitions/writePolicyValue" },
-        "project": { "$ref": "#/definitions/writePolicyValue" }
+        "global": {
+          "type": "string",
+          "enum": ["auto", "confirm", "off"],
+          "default": "auto",
+          "description": "Write policy for the global memory library.",
+          "x-group": "writePolicy",
+          "x-label": "Global write policy",
+          "x-control": "enum",
+          "x-order": 32,
+          "x-summary": "Write policy for the global memory library."
+        },
+        "domain": {
+          "type": "string",
+          "enum": ["auto", "confirm", "off"],
+          "default": "auto",
+          "description": "Write policy for shared domain libraries.",
+          "x-group": "writePolicy",
+          "x-label": "Domain write policy",
+          "x-control": "enum",
+          "x-order": 33,
+          "x-summary": "Write policy for shared domain libraries."
+        },
+        "profile": {
+          "type": "string",
+          "enum": ["auto", "confirm", "off"],
+          "default": "confirm",
+          "description": "Write policy for the person profile library.",
+          "x-group": "writePolicy",
+          "x-label": "Profile write policy",
+          "x-control": "enum",
+          "x-order": 34,
+          "x-summary": "Write policy for the person profile library."
+        },
+        "self": {
+          "type": "string",
+          "enum": ["auto", "confirm", "off"],
+          "description": "Legacy alias for the domain write policy, kept for older config files.",
+          "x-group": "writePolicy",
+          "x-label": "Legacy self policy",
+          "x-control": "enum",
+          "x-order": 35,
+          "x-summary": "Legacy alias for the domain write policy.",
+          "x-optional": true
+        },
+        "project": {
+          "type": "string",
+          "enum": ["auto", "confirm", "off"],
+          "description": "Legacy alias for the domain write policy, kept for older config files.",
+          "x-group": "writePolicy",
+          "x-label": "Legacy project policy",
+          "x-control": "enum",
+          "x-order": 36,
+          "x-summary": "Legacy alias for the domain write policy.",
+          "x-optional": true
+        }
       }
     },
     "project": {
@@ -338,12 +637,25 @@
       "properties": {
         "key": {
           "type": "string",
-          "description": "Manual project key for the self domain instead of the key derived from git remote or path."
+          "description": "Manual project key for the self domain instead of the key derived from git remote or path.",
+          "x-group": "project",
+          "x-label": "Project key",
+          "x-control": "text",
+          "x-order": 30,
+          "x-summary": "Manual project key for the self domain.",
+          "x-optional": true,
+          "x-validate": "nonEmpty"
         },
         "aliases": {
           "type": "object",
           "description": "Map a derived project key to a manual one, one hop only.",
-          "additionalProperties": { "type": "string" }
+          "additionalProperties": { "type": "string" },
+          "x-group": "project",
+          "x-label": "Project aliases",
+          "x-control": "map",
+          "x-order": 31,
+          "x-summary": "Map derived project keys to manual ones.",
+          "x-value-validator": "nonEmpty"
         }
       }
     }

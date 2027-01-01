@@ -268,4 +268,55 @@ describe("ConfigPanelModel", () => {
     model.handleInput(DOWN);
     expect(model.snapshot().page).toMatchObject({ kind: "root", cursor: 0 });
   });
+  it("preserves schema-driven detector templates, empty OS removal and old map titles", () => {
+    const definitions = makeModel();
+    focusRootField(definitions.model, "domains.definitions");
+    definitions.model.confirm();
+    definitions.model.handleInput("a");
+    expect(definitions.model.snapshot().edit?.title).toBe("New key");
+    definitions.model.cancel();
+
+    const { model, document } = makeModel();
+
+    focusRootField(model, "domains.detectors");
+    model.confirm();
+    model.handleInput("a");
+    expect(model.snapshot().edit?.title).toBe("New detector name");
+    model.handleInput("rust");
+    model.confirm();
+    expect(document.domains).toMatchObject({ detectors: { rust: { description: "" } } });
+    expect(model.snapshot().edit).toBeUndefined();
+
+    model.move(1);
+    model.confirm();
+    model.handleInput(" ");
+    expect(
+      (document.domains as { detectors: { rust: Record<string, unknown> } }).detectors.rust.os,
+    ).toEqual(["linux"]);
+    model.handleInput(" ");
+    expect(
+      (document.domains as { detectors: { rust: Record<string, unknown> } }).detectors.rust,
+    ).not.toHaveProperty("os");
+  });
+
+  it("keeps the semantic provider args page title", () => {
+    const { model } = makeModel();
+    focusRootField(model, "semantic.provider");
+    model.confirm();
+    model.move(1);
+    model.confirm();
+    expect(model.snapshot().page).toMatchObject({ kind: "list", title: "Semantic provider args" });
+  });
+
+  it("reports thrown save errors with the config prefix", async () => {
+    const { model } = makeModel({
+      save: async () => {
+        throw new Error("boom");
+      },
+    });
+    focusRootField(model, "curate.heuristics");
+    model.confirm();
+    await model.save();
+    expect(model.snapshot().status).toEqual({ text: "Could not save config: boom", tone: "error" });
+  });
 });

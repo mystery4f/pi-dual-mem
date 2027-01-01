@@ -1,5 +1,7 @@
 # ADR-0093 — Separate the config panel state machine from TUI rendering
 
+> Superseded in part by ADR-0140: the state machine and renderer now live in `@mystery4f/pi-settings`; dual-mem keeps thin display-hook adapters.
+
 ## Background
 
 `src/ui/config-panel.ts` combined two responsibilities in one class. The
@@ -68,5 +70,5 @@ theme and calling `render()` between keys.
 - State machine commands, validation and save transitions:
   `test/unit/config-panel-model.test.ts`.
 - Panel layout, key handling and close flow: `test/unit/config-panel.test.ts`.
-- Draft document mutations: `test/unit/config-document.test.ts`.
+- Draft document mutations: `test/unit/config-panel.test.ts`.
 - Catalog and schema parity: `test/unit/config-schema.test.ts`.

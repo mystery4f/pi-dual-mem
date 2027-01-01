@@ -400,6 +400,7 @@ describe("ConfigPanel", () => {
     panel.handleInput(ENTER);
     expect(render(panel)).toContain("rust");
     expect(render(panel)).toContain("❯ Description");
+    expect(render(panel)).toContain("Domain detectors / rust");
     panel.handleInput(ENTER);
     panel.handleInput("Rust projects");
     panel.handleInput(ENTER);
