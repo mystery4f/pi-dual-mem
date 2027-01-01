@@ -1,7 +1,6 @@
 # Wiki Update Log
 
 ## 2027-01-01
-- **observe**: {"relevance":"medium","slug":"obs-2027-01-01-widget-capture-unread-counts-after-light-cursor","title":"Widget unread capture counts after the light checkpoint cursor, not lastAttemptCaptureIds"}
 
 - **observe**: {"relevance":"medium","slug":"obs-2027-01-01-boot-shim-reload-needed-a-cache-busting-query-missing-esbuil","title":"Boot shim /reload needed a cache-busting query; missing esbuild needed npm install"}
 - **observe**: {"relevance":"medium","slug":"obs-2027-01-01-light-dream-turn-cap-raised-to-16-and-turn-limit-no-longer-r","title":"Light dream turn cap raised to 16 and turn_limit no longer retried"}
