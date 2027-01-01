@@ -42,6 +42,17 @@ import type { SharedDreamState } from "./shared-dream-state.js";
 
 export { DREAM_LEASE_LOST_MESSAGE };
 
+/**
+ * Report a dream failure that arrived without its own notification. `failRun`
+ * already sends `Dream failed: ...` from the same session, so a report carrying
+ * that prefix was notified once already.
+ */
+function notifyDreamFailure(ctx: ExtensionContext, error: string | undefined): void {
+  const message = error ?? "unknown error";
+  if (message.startsWith("Dream failed:")) return;
+  ctx.ui.notify(`[pi-dual-mem] Dream failed: ${message}`, "warning");
+}
+
 export interface LeaderGate {
   readonly holdsLease: (projectKey: string) => boolean;
   readonly requireLeader: (projectKey: string) => DreamCoordinator;
@@ -481,12 +492,8 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
           if (nightlyReason && nightlyAt !== undefined) {
             await applyNightlyTriggerOutcome(projectKey, nightlyAt, result, finishedAt);
           }
-          if (manualRequest !== undefined && !result.ok && result.cancelled !== true) {
-            ctx.ui.notify(
-              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-              "warning",
-            );
-          }
+          if (manualRequest !== undefined && !result.ok && result.cancelled !== true)
+            notifyDreamFailure(ctx, result.error);
         })
         .catch(() => undefined)
         .finally(() => {
@@ -668,12 +675,7 @@ export function createDreamTriggers(deps: DreamTriggerDeps): DreamTriggers {
             }
             return;
           }
-          if (!result.ok && result.cancelled !== true) {
-            ctx.ui.notify(
-              `[pi-dual-mem] Dream failed: ${result.error ?? "unknown error"}`,
-              "warning",
-            );
-          }
+          if (!result.ok && result.cancelled !== true) notifyDreamFailure(ctx, result.error);
         })
         .finally(() => {
           if (!overlapped && !isShuttingDown() && gate.holdsLease(captureProject.projectKey)) {
