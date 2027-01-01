@@ -11,7 +11,7 @@ import {
   type CaptureObserverContext,
   resolveCaptureProject,
 } from "./capture-observation.js";
-import { CaptureStore } from "./capture-store.js";
+import { type CaptureReadPosition, CaptureStore } from "./capture-store.js";
 import { ChangeLog } from "./changes.js";
 import { registerMemoryCommand } from "./commands/memory.js";
 import {
@@ -285,29 +285,25 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   const LIGHT_CHECKPOINT_CACHE_TTL_MS = 15_000;
   const lightCheckpointCache = new Map<
     string,
-    { readonly expiresAt: number; readonly attemptedIds: ReadonlySet<string> | undefined }
+    { readonly expiresAt: number; readonly cursor: CaptureReadPosition | undefined }
   >();
   // Status refreshes are frequent; re-reading the durable JSONL each time is too
-  // heavy, so cache the light checkpoint's attempted ids briefly.
-  const readLightAttemptedCaptureIds = async (
+  // heavy, so cache the light checkpoint's capture cursor briefly.
+  const readLightCaptureCursor = async (
     directory: string,
     projectKey: string,
-  ): Promise<ReadonlySet<string> | undefined> => {
+  ): Promise<CaptureReadPosition | undefined> => {
     const key = `${directory}\n${projectKey}`;
     const cached = lightCheckpointCache.get(key);
-    const now = Date.now();
-    if (cached !== undefined && cached.expiresAt > now) return cached.attemptedIds;
+    if (cached !== undefined && cached.expiresAt > Date.now()) return cached.cursor;
     try {
       const checkpoint = await readDurableDreamCheckpoint(directory, projectKey, "light");
-      const attemptedIds =
-        checkpoint?.lastAttemptCaptureIds === undefined
-          ? undefined
-          : new Set(checkpoint.lastAttemptCaptureIds);
+      const cursor = checkpoint?.captureCursor;
       lightCheckpointCache.set(key, {
-        expiresAt: now + LIGHT_CHECKPOINT_CACHE_TTL_MS,
-        attemptedIds,
+        expiresAt: Date.now() + LIGHT_CHECKPOINT_CACHE_TTL_MS,
+        cursor,
       });
-      return attemptedIds;
+      return cursor;
     } catch {
       lightCheckpointCache.delete(key);
       return undefined;
@@ -320,17 +316,13 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
       aliases: activeConfig.projectAliases,
     }).catch(() => undefined);
     if (project === undefined) return undefined;
-    const attemptedIds = await readLightAttemptedCaptureIds(
+    const cursor = await readLightCaptureCursor(
       join(activeConfig.dataDir, "dream-durable", encodeProjectKey(project.projectKey)),
       project.projectKey,
     );
     const [captures, provisional] = await Promise.all([
       captureStore
-        .counts(
-          project.projectKey,
-          activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW,
-          attemptedIds,
-        )
+        .counts(project.projectKey, activeConfig.capture?.window ?? DEFAULT_CAPTURE_WINDOW, cursor)
         .catch(() => undefined),
       reviewStore.candidateCounts(project.projectKey).catch(() => undefined),
     ]);
@@ -450,7 +442,7 @@ export default function piDualMemExtension(pi: ExtensionAPI, options: ExtensionO
   };
   const clearDreamProgress = (ctx: ExtensionContext): void => {
     // A finished dream run may have advanced the light checkpoint; drop the
-    // cached attempted ids before the status refresh that follows.
+    // cached capture cursor before the status refresh that follows.
     lightCheckpointCache.clear();
     currentProgress = undefined;
     progressExpanded = false;

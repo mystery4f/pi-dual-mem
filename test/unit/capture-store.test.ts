@@ -276,7 +276,7 @@ describe("capture store", () => {
     });
   });
 
-  it("counts unread captures as active records absent from the attempted id set", async () => {
+  it("counts unread captures after the cursor, not the last run's scanned subset", async () => {
     const { store } = await setup();
     const recordsDir = store.recordsDir("project-key");
     await mkdir(recordsDir, { recursive: true });
@@ -298,18 +298,30 @@ describe("capture store", () => {
         "utf8",
       );
     }
-    expect(await store.counts("project-key", 10, new Set(["rec-000", "rec-002"]))).toEqual({
-      active: 4,
-      outsideWindow: 0,
-      unread: 2,
-    });
-    expect(
-      await store.counts("project-key", 10, new Set(["rec-000", "rec-001", "rec-002", "rec-003"])),
-    ).toEqual({ active: 4, outsideWindow: 0, unread: 0 });
-    expect(await store.counts("project-key", 10, new Set())).toEqual({
+    expect(await store.counts("project-key", 10)).toEqual({
       active: 4,
       outsideWindow: 0,
       unread: 4,
+    });
+    expect(
+      await store.counts("project-key", 10, {
+        id: "rec-001",
+        createdAt: "2026-12-17T01:00:01.000Z",
+      }),
+    ).toEqual({ active: 4, outsideWindow: 0, unread: 2 });
+    // A cursor at the newest record keeps unread at zero even though every older
+    // record is still active and the last run scanned only rec-003.
+    expect(
+      await store.counts("project-key", 10, {
+        id: "rec-003",
+        createdAt: "2026-12-17T01:00:03.000Z",
+      }),
+    ).toEqual({ active: 4, outsideWindow: 0, unread: 0 });
+    await store.archive("project-key", ["rec-001"]);
+    expect(await store.counts("project-key", 10, { id: "rec-001" })).toEqual({
+      active: 3,
+      outsideWindow: 0,
+      unread: 2,
     });
   });
 

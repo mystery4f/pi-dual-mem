@@ -506,17 +506,18 @@ export class CaptureStore {
   async counts(
     projectKey: string,
     window: number = CAPTURE_WINDOW,
-    attemptedIds?: ReadonlySet<string>,
+    cursor?: CaptureReadPosition,
   ): Promise<{ active: number; outsideWindow: number; unread: number }> {
     const active = await this.readActive(projectKey);
     const records = active.records;
+    const unread =
+      cursor === undefined
+        ? records.length
+        : (await this.recordsAfter(projectKey, records, cursor)).length;
     return {
       active: records.length,
       outsideWindow: Math.max(0, records.length - window),
-      unread:
-        attemptedIds === undefined
-          ? records.length
-          : records.reduce((count, record) => count + (attemptedIds.has(record.id) ? 0 : 1), 0),
+      unread,
     };
   }
 

@@ -444,7 +444,7 @@ describe("capture and scan integration", () => {
     const expanded = stripAnsi(component.render(120).join("\n"));
     expect(expanded).not.toContain("capture");
   });
-  it("shows only captures absent from the light dream checkpoint as unread", async () => {
+  it("shows captures after the light checkpoint cursor as unread", async () => {
     const { root, dataDir, agentDir, fake, ctx } = await setup({
       project: { key: "capture-scan-project" },
     });
@@ -452,11 +452,15 @@ describe("capture and scan integration", () => {
     await emitUser(fake, ctx, "Second capture");
     const captured = await records(dataDir);
     expect(captured).toHaveLength(2);
-    const attemptedId = captured[0]?.id;
-    expect(typeof attemptedId).toBe("string");
-    if (typeof attemptedId !== "string") return;
+    const sorted = [...captured].sort((left, right) => {
+      const byTime = String(left.createdAt).localeCompare(String(right.createdAt));
+      return byTime !== 0 ? byTime : String(left.id).localeCompare(String(right.id));
+    });
+    const oldest = sorted[0];
+    expect(oldest).toBeDefined();
+    if (oldest === undefined) return;
     await seedDreamCheckpoint(dataDir, "capture-scan-project", "light", {
-      lastAttemptCaptureIds: [attemptedId],
+      captureCursor: { id: String(oldest.id), createdAt: String(oldest.createdAt) },
     });
     const statusFake = createFakePi();
     piDualMemExtension(statusFake.api, { agentDir, cwd: root });
@@ -473,14 +477,27 @@ describe("capture and scan integration", () => {
     expect(folded).toContain("capture 1 unread");
   });
 
-  it("hides the capture field when the light checkpoint attempted every active capture", async () => {
+  it("hides older active captures when the light checkpoint cursor is at the newest record", async () => {
     const { root, dataDir, agentDir, fake, ctx } = await setup({
       project: { key: "capture-scan-project" },
     });
-    await emitUser(fake, ctx, "Only capture");
+    await emitUser(fake, ctx, "Early capture");
+    await emitUser(fake, ctx, "Middle capture");
+    await emitUser(fake, ctx, "Newest capture");
     const captured = await records(dataDir);
+    expect(captured).toHaveLength(3);
+    const sorted = [...captured].sort((left, right) => {
+      const byTime = String(left.createdAt).localeCompare(String(right.createdAt));
+      return byTime !== 0 ? byTime : String(left.id).localeCompare(String(right.id));
+    });
+    const newest = sorted.at(-1);
+    expect(newest).toBeDefined();
+    if (newest === undefined) return;
+    // lastAttemptCaptureIds would hold only the newest record's id; the cursor
+    // must keep the two older active records read.
     await seedDreamCheckpoint(dataDir, "capture-scan-project", "light", {
-      lastAttemptCaptureIds: captured.map((record) => String(record.id)),
+      captureCursor: { id: String(newest.id), createdAt: String(newest.createdAt) },
+      lastAttemptCaptureIds: [String(newest.id)],
     });
     const statusFake = createFakePi();
     piDualMemExtension(statusFake.api, { agentDir, cwd: root });
