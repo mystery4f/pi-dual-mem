@@ -1895,7 +1895,7 @@ describe("pi-durable dream adapter", () => {
     }
   });
 
-  it("cuts off a tool loop at maxToolTurns with an actionable turn_limit error", async () => {
+  it("cuts off a tool loop at maxToolTurns with an actionable turn_limit error and no retry", async () => {
     const directory = await tempDir();
     const calls: Array<{ context: { messages?: Array<{ role: string; content: unknown }> } }> = [];
     const base = fakeModels(() => validReply);
@@ -1934,14 +1934,14 @@ describe("pi-durable dream adapter", () => {
       expect(executorError.stage).toBe("provider");
       expect(executorError.message).toContain("dream model returned no answer: turn_limit");
       expect(executorError.message).toContain("2 turns");
-      expect(executorError.message).toContain("after 3 attempts");
-      expect(calls).toHaveLength(6);
+      expect(executorError.message).not.toContain("after 3 attempts");
+      expect(calls).toHaveLength(2);
     } finally {
       await runtime.close();
     }
   });
 
-  it("applies the light 8-turn cap to the durable agent config", async () => {
+  it("applies the light 16-turn cap to the durable agent config", async () => {
     const directory = await tempDir();
     let calls = 0;
     const base = fakeModels(() => validReply);
@@ -1975,12 +1975,12 @@ describe("pi-durable dream adapter", () => {
       } catch (error) {
         caught = error;
       }
-      expect(DREAM_LIGHT_MAX_TOOL_TURNS).toBe(8);
+      expect(DREAM_LIGHT_MAX_TOOL_TURNS).toBe(16);
       expect(caught).toBeInstanceOf(DreamExecutorError);
       const error = caught as DreamExecutorError;
       expect(error.message).toContain("dream model returned no answer: turn_limit");
-      expect(error.message).toContain("8 turns");
-      expect(calls).toBeGreaterThan(0);
+      expect(error.message).toContain("16 turns");
+      expect(calls).toBe(16);
     } finally {
       await runtime.close();
     }

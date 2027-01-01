@@ -40,6 +40,9 @@ export const DREAM_STALE_DAYS = 30;
 export const DREAM_CAPTURE_PREVIEW_CHARS = 200;
 export const DREAM_REJECTION_FEEDBACK_MAX_CHARS = 1_200;
 
+const LIMITED_TURNS_RULE =
+  "- Limited turns: batch calls, stop reading once evidence suffices, never re-read the same data, call dream_finish_dream promptly.";
+
 const PROMPT_DATA_TAGS = /<(\/?)(run-header|round-request|rejection-feedback)>/gi;
 
 function escapePromptData(text: string): string {
@@ -366,7 +369,7 @@ export function buildDreamInstructions(): string {
     "- For user decisions, pass kind=user to dream_search_captures (scope=history for older records) and set limit explicitly when the window exceeds one page.",
     "- Check duplicates, stale, over-budget and contradictory entries proactively.",
     "- Stage evidence-backed proposals with dream_propose_* using one bundle name, call dream_validate_proposal once, then dream_finish_dream with the report. For report-only, state what you checked and why nothing qualified.",
-    "- Limited turns: batch calls, stop reading once evidence suffices, never re-read the same data, call dream_finish_dream promptly.",
+    LIMITED_TURNS_RULE,
     "",
     "## Admission and curation rules",
     "- Field and scope constraints (category enum, lengths, scope/domain pairing, delete-name matching, reason limits) are validated; dream_project_context reports limits.",
@@ -430,6 +433,7 @@ export function buildLightDreamInstructions(): string {
     "## Tool contract",
     'Read-only investigation tools never modify memory, config or files. Proposal tools stage bundles only; nothing applies while staging. Use dream_search_docs and dream_read_doc to check documented facts. Call dream_read_guide on demand: topic "profile-document" (persona document format).',
     "Stage evidence-backed proposals with one bundle name and summary, call dream_validate_proposal once, then call dream_finish_dream with the report.",
+    LIMITED_TURNS_RULE,
     "",
     "## Admission rules",
     "- Do not propose secrets, passwords, tokens, API keys or ephemeral task details.",

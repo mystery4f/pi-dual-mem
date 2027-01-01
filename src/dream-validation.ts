@@ -353,16 +353,19 @@ export type DreamExecutorStage = "provider" | "validation" | "context" | "timeou
 export class DreamExecutorError extends Error {
   readonly stage: DreamExecutorStage;
   readonly cost?: import("./dream-run-records.js").DreamRunCost;
+  readonly retryable: boolean;
 
   constructor(
     stage: DreamExecutorStage,
     message: string,
     cost?: import("./dream-run-records.js").DreamRunCost,
+    options?: { readonly retryable?: boolean },
   ) {
     super(message);
     this.name = "DreamExecutorError";
     this.stage = stage;
     if (cost !== undefined) this.cost = cost;
+    this.retryable = options?.retryable !== false;
   }
 }
 

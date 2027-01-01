@@ -103,6 +103,7 @@ function delayWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
 export function isRetryableDreamFailure(error: unknown): boolean {
   return (
     error instanceof DreamExecutorError &&
+    error.retryable &&
     (error.stage === "provider" || error.stage === "validation")
   );
 }
@@ -237,7 +238,12 @@ export async function runDreamTurn<ConversationHandle, SubmissionHandle>(
     const rawError = timedOut ? timeoutError() : error;
     const finalError =
       rawError instanceof DreamExecutorError && rawError.cost === undefined
-        ? new DreamExecutorError(rawError.stage, rawError.message, { ...cost })
+        ? new DreamExecutorError(
+            rawError.stage,
+            rawError.message,
+            { ...cost },
+            { retryable: rawError.retryable },
+          )
         : rawError;
     const aborted =
       !timedOut &&
@@ -401,6 +407,8 @@ async function runDreamAttempt<ConversationHandle, SubmissionHandle>(
       throw new DreamExecutorError(
         "provider",
         `dream model returned no answer: ${settled.reason}${detail}`,
+        undefined,
+        { retryable: settled.reason !== "turn_limit" },
       );
     }
   } catch (error) {

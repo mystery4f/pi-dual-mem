@@ -9,7 +9,7 @@ export type DreamRunMode = "full" | "light";
 export const DREAM_RUN_MODES: readonly DreamRunMode[] = ["full", "light"];
 
 /** Default turn cap for light session-end runs. */
-export const DREAM_LIGHT_MAX_TOOL_TURNS = 8;
+export const DREAM_LIGHT_MAX_TOOL_TURNS = 16;
 
 export function isDreamRunMode(value: unknown): value is DreamRunMode {
   return value === "full" || value === "light";
