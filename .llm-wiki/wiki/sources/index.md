@@ -108,6 +108,7 @@
 - [Observation: subagent machine local 被拒的根因是 defaultExtensions 注入，不是 worker frontmatter](obs-2026-12-30-subagent-machine-local-%E8%A2%AB%E6%8B%92%E7%9A%84%E6%A0%B9%E5%9B%A0%E6%98%AF-defaultextensions-%E6%B3%A8%E5%85%A5-%E4%B8%8D%E6%98%AF-worker.md)
 - [Observation: Boot shim /reload needed a cache-busting query; missing esbuild needed npm install](obs-2027-01-01-boot-shim-reload-needed-a-cache-busting-query-missing-esbuil.md)
 - [Observation: Light dream turn cap raised to 16 and turn_limit no longer retried](obs-2027-01-01-light-dream-turn-cap-raised-to-16-and-turn-limit-no-longer-r.md)
+- [Observation: Widget unread capture counts after the light checkpoint cursor, not lastAttemptCaptureIds](obs-2027-01-01-widget-capture-unread-counts-after-light-cursor.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [并行 worktree 改同一批文件必冲突，用专用 merge worker 收口](parallel-aihead-worktrees-need-merge-worker.md)
 - [残缺 node_modules 让 npm run check 报假 TS 错误](partial-node-modules-fake-ts-errors.md)
