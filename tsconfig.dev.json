@@ -6,5 +6,5 @@
     "sourceMap": false,
     "rootDir": "."
   },
-  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+  "include": ["boot.ts", "src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
 }
