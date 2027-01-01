@@ -106,6 +106,7 @@
 - [Observation: pi-dual-mem CI 两处环境相关测试脆弱点](obs-2026-12-30-pi-dual-mem-ci-%E4%B8%A4%E5%A4%84%E7%8E%AF%E5%A2%83%E7%9B%B8%E5%85%B3%E6%B5%8B%E8%AF%95%E8%84%86%E5%BC%B1%E7%82%B9.md)
 - [Observation: recall 集成测试 ubuntu 偶发失败已修：加 recallTimeoutMs seam](obs-2026-12-30-recall-%E9%9B%86%E6%88%90%E6%B5%8B%E8%AF%95-ubuntu-%E5%81%B6%E5%8F%91%E5%A4%B1%E8%B4%A5%E5%B7%B2%E4%BF%AE-%E5%8A%A0-recalltimeoutms-seam.md)
 - [Observation: subagent machine local 被拒的根因是 defaultExtensions 注入，不是 worker frontmatter](obs-2026-12-30-subagent-machine-local-%E8%A2%AB%E6%8B%92%E7%9A%84%E6%A0%B9%E5%9B%A0%E6%98%AF-defaultextensions-%E6%B3%A8%E5%85%A5-%E4%B8%8D%E6%98%AF-worker.md)
+- [Observation: Boot shim /reload needed a cache-busting query; missing esbuild needed npm install](obs-2027-01-01-boot-shim-reload-needed-a-cache-busting-query-missing-esbuil.md)
 - [Observation: Light dream turn cap raised to 16 and turn_limit no longer retried](obs-2027-01-01-light-dream-turn-cap-raised-to-16-and-turn-limit-no-longer-r.md)
 - [Old memory plugins background tasks are in-process, not daemons](old-memory-plugins-background-not-daemon.md)
 - [并行 worktree 改同一批文件必冲突，用专用 merge worker 收口](parallel-aihead-worktrees-need-merge-worker.md)
