@@ -26,3 +26,8 @@ ADR-0133, ADR-0135 and ADR-0138 evolved a local `boot.ts` shim that compared sou
 - A clean production install includes `@mystery4f/pi-boot` and its esbuild runtime dependency; the plugin no longer depends on root `esbuild`.
 - `test/integration/boot-cache.test.ts` verifies rebuild after a source change and reuse on an unchanged second load.
 - Panel, commands and all other user-visible behavior stay unchanged.
+
+## Addendum 2027-01-02
+
+- The shared package is maintained in `mystery4f/m4f-pi-libs` under `packages/pi-boot`; see the repository handoff at `m4f-pi-libs/docs/handoff-2027-01-02.md`.
+- `@mystery4f/pi-boot@0.1.1` has been published through GitHub Actions with npm OIDC provenance; this plugin remains pinned to `0.1.0`, and upgrading is a separate change.
