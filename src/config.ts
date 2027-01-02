@@ -1,13 +1,9 @@
-import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { loadConfigFileSync } from "@mystery4f/pi-settings";
 import { BUILT_IN_DOMAINS, type DetectedDomain, detectBuiltInDomains } from "./builtin-domains.js";
 import {
-  buildDefaultUserConfig,
-  configDefaultValue,
-  configEnumValues,
-  configField,
   DEFAULT_CANDIDATE_SUMMARY_WINDOW,
   DEFAULT_CAPTURE_ASSISTANT,
   DEFAULT_CAPTURE_THINKING,
@@ -34,7 +30,13 @@ import {
   RECALL_ITEM_LIMIT_RANGE,
   RECALL_MAX_CHARS_RANGE,
   WRITE_POLICIES,
-} from "./config-catalog.js";
+} from "./config-defaults.js";
+import {
+  buildDefaultUserConfig,
+  configDefaultValue,
+  configEnumValues,
+  configSchemaNode,
+} from "./config-schema.js";
 import { DETECTOR_OS_VALUES, type DetectorOs } from "./domain-detector.js";
 import { detectConfiguredDomains, detectFileDomains } from "./domain-detectors.js";
 import { DOMAIN_NAME_PATTERN, isValidDomainName, RESERVED_DOMAIN_NAMES } from "./domain-name.js";
@@ -442,11 +444,11 @@ function resolveDomainList(value: unknown, key: string, warnings: string[]): str
 }
 
 function resolvePositiveLimit(value: unknown, key: string, warnings: string[]): number {
-  const field = configField(key);
-  const fallback = field.defaultValue as number;
+  const node = configSchemaNode(key);
+  const fallback = configDefaultValue<number>(key);
   if (value === undefined) return fallback;
-  const min = field.min ?? 1;
-  const max = field.max;
+  const min = typeof node.minimum === "number" ? node.minimum : 1;
+  const max = typeof node.maximum === "number" ? node.maximum : undefined;
   if (
     typeof value === "number" &&
     Number.isInteger(value) &&
@@ -736,12 +738,12 @@ function resolveRecallConfig(values: Record<string, unknown>, warnings: string[]
 }
 
 function resolveBoundedInteger(value: unknown, key: string, warnings: string[]): number {
-  const field = configField(key);
-  const fallback = field.defaultValue as number;
+  const node = configSchemaNode(key);
+  const fallback = configDefaultValue<number>(key);
   if (value === undefined) return fallback;
-  const min = field.min;
-  const max = field.max;
-  if (min === undefined || max === undefined) {
+  const min = node.minimum;
+  const max = node.maximum;
+  if (typeof min !== "number" || typeof max !== "number") {
     throw new Error(`Config field ${key} has no bounds`);
   }
   if (typeof value === "number" && Number.isInteger(value) && value >= min && value <= max) {
@@ -784,7 +786,8 @@ function resolveWritePolicy(value: unknown, warnings: string[]): WritePolicyConf
     global: configDefaultValue<WritePolicy>("writePolicy.global"),
     domain: configDefaultValue<WritePolicy>("writePolicy.domain"),
     profile: configDefaultValue<WritePolicy>("writePolicy.profile"),
-    project: configDefaultValue<WritePolicy>("writePolicy.project"),
+    // Legacy alias: the schema keeps it optional (not written by defaultUserConfig), runtime falls back to "auto".
+    project: "auto",
   };
   if (value === undefined) return result;
   if (!isRecord(value)) {
@@ -1039,29 +1042,16 @@ function readConfigObject(
   label: string,
   warnings: string[],
 ): Record<string, unknown> {
-  let raw: string;
-  try {
-    raw = readFileSync(filePath, "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+  const loaded = loadConfigFileSync(filePath);
+  if (loaded.ok) return loaded.value.document as Record<string, unknown>;
+  if (loaded.error.kind === "read") {
+    warnings.push(`Could not read ${label} ${filePath} (${loaded.error.message}); using defaults.`);
+  } else if (loaded.error.kind === "parse") {
     warnings.push(
-      `Could not read ${label} ${filePath} (${error instanceof Error ? error.message : String(error)}); using defaults.`,
+      `Could not parse ${label} ${filePath} (${loaded.error.message}); using defaults.`,
     );
-    return {};
-  }
-  if (raw.trim() === "") return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    warnings.push(
-      `Could not parse ${label} ${filePath} (${error instanceof Error ? error.message : String(error)}); using defaults.`,
-    );
-    return {};
-  }
-  if (!isRecord(parsed)) {
+  } else {
     warnings.push(`${label} ${filePath} is not a JSON object; using defaults.`);
-    return {};
   }
-  return parsed;
+  return {};
 }

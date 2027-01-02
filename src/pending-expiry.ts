@@ -5,7 +5,7 @@
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { DEFAULT_PENDING_EXPIRE_DAYS } from "./config-catalog.js";
+import { DEFAULT_PENDING_EXPIRE_DAYS } from "./config-defaults.js";
 import type { ReviewItem } from "./review-store.js";
 
 export const MS_PER_DAY = 86_400_000;

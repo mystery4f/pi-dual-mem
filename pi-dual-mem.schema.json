@@ -94,6 +94,7 @@
       "properties": {
         "definitions": {
           "type": "object",
+          "default": {},
           "description": "Shared domains this user can activate anywhere: name to one-sentence description. Built-in domains ship without a description; an entry of the same name replaces the built-in definition.",
           "propertyNames": {
             "pattern": "^[a-z][a-z0-9-]{0,63}$",
@@ -110,6 +111,7 @@
         },
         "detectors": {
           "type": "object",
+          "default": {},
           "description": "Zero-code auto-detection rules for shared domains: name to { description, os, hostname }. Fields are ANDed, array entries are ORed, at least one of os/hostname is required. User-level only; a project file cannot set this key.",
           "propertyNames": {
             "pattern": "^[a-z][a-z0-9-]{0,63}$",
@@ -163,6 +165,7 @@
         },
         "defaults": {
           "type": "array",
+          "default": [],
           "description": "Shared domains active in every project that does not set domains.active.",
           "items": { "type": "string" },
           "uniqueItems": true,
@@ -176,6 +179,7 @@
         },
         "active": {
           "type": "array",
+          "default": [],
           "description": "Activation list. A project file may set only this field and replaces domains.defaults wholesale; in the user file it does the same for every project without its own list.",
           "items": { "type": "string" },
           "uniqueItems": true,
@@ -648,6 +652,7 @@
         },
         "aliases": {
           "type": "object",
+          "default": {},
           "description": "Map a derived project key to a manual one, one hop only.",
           "additionalProperties": { "type": "string" },
           "x-group": "project",

@@ -18,9 +18,18 @@ import {
   type EditorStatus,
   SettingsEditorModel,
 } from "@mystery4f/pi-settings/ui";
-import type { ConfigFieldValidator, ConfigPanelKind, ConfigPanelPage } from "../config-catalog.js";
+import { dualMemSettingsSchema } from "../config-schema.js";
+import type { ConfigFieldValidator } from "../config-validators.js";
 import type { MemoryResult } from "../store.js";
-import { dualMemSettingsSchema } from "./config-schema.js";
+export type ConfigPanelKind = "text" | "integer" | "boolean" | "enum" | "optional-enum" | "open";
+export type ConfigPanelPage =
+  | "definitions"
+  | "detectors"
+  | "defaults"
+  | "active"
+  | "aliases"
+  | "model"
+  | "semantic";
 export interface ConfigPanelKeybindings extends EditorKeybindings {}
 
 export interface ConfigPanelSaveResult extends EditorSaveResult {}

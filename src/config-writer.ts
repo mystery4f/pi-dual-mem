@@ -11,16 +11,24 @@
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
 
-import { copyFile, mkdir, readFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
+import {
+  configLockPath,
+  fillConfigFileDefaults,
+  type JsonObject,
+  loadConfigFile,
+  loadConfigDraft as loadSharedConfigDraft,
+  saveConfigFile,
+  withConfigLock,
+  writeConfigDocument as writeSharedConfigDocument,
+} from "@mystery4f/pi-settings";
 import { BUILT_IN_DOMAINS } from "./builtin-domains.js";
 import { defaultUserConfig, resolveConfig, SCHEMA_URL } from "./config.js";
 import { findUnsafeContent } from "./content-safety.js";
 import { domainNameIssue } from "./domain-name.js";
-import { errorText } from "./errors.js";
-import { atomicWrite } from "./file-lock.js";
-import { failure, type MemoryResult, withLock } from "./store.js";
+import { failure, type MemoryResult } from "./store.js";
 
+export { configLockPath, withConfigLock };
 export interface AddDomainDefinitionInput {
   readonly name: string;
   readonly description: string;
@@ -57,14 +65,6 @@ interface LoadedConfig {
 }
 
 /** Lock file serializing read-modify-write cycles on one config file. */
-export function configLockPath(configPath: string): string {
-  return `${resolve(configPath)}.lock`;
-}
-
-/** Run a config write while holding the config file's shared lock. */
-export function withConfigLock<T>(configPath: string, work: () => Promise<T>): Promise<T> {
-  return withLock(configLockPath(configPath), work);
-}
 
 /** Default sentence fragment naming the built-in libraries in a reserved-name refusal. */
 const DEFAULT_RESERVED_LIBRARIES =
@@ -350,37 +350,14 @@ export async function activateProjectDomainUnlocked(
 export async function fillConfigDefaults(
   input: FillConfigDefaultsInput,
 ): Promise<MemoryResult<FillConfigDefaultsResult>> {
-  return withConfigLock(input.configPath, () => fillConfigDefaultsUnlocked(input));
-}
-
-async function fillConfigDefaultsUnlocked(
-  input: FillConfigDefaultsInput,
-): Promise<MemoryResult<FillConfigDefaultsResult>> {
-  const configPath = input.configPath;
-  const loaded = await loadConfigDocument(configPath);
-  if (!loaded.ok) return loaded;
-  const { raw, document } = loaded.value;
-  const defaults = defaultUserConfig(dirname(configPath), input.home);
-  const hasSchema = typeof document.$schema === "string";
-  const schema = hasSchema ? (document.$schema as string) : SCHEMA_URL;
-  const next: Record<string, unknown> = { $schema: schema };
-  for (const [key, value] of Object.entries(document)) {
-    if (key !== "$schema") next[key] = value;
-  }
-  const addedKeys: string[] = [];
-  if (!hasSchema) addedKeys.push("$schema");
-  addMissingDefaults(next, defaults, "", addedKeys);
-  if (addedKeys.length === 0) {
-    return { ok: true, value: { configPath, addedKeys } };
-  }
-  const written = await writeConfigDocument(
-    configPath,
-    raw,
-    next,
-    "The config file was not changed.",
-  );
-  if (!written.ok) return written;
-  return { ok: true, value: { configPath, addedKeys, backupPath: written.value } };
+  const outcome = await fillConfigFileDefaults({
+    configPath: input.configPath,
+    defaults: defaultUserConfig(dirname(input.configPath), input.home) as JsonObject,
+    metaKey: "$schema",
+    metaValue: SCHEMA_URL,
+  });
+  if (outcome.ok) return { ok: true, value: outcome.value };
+  return failure("E_MEMORY_UNAVAILABLE", outcome.error.message);
 }
 
 /** Draft loaded for the interactive config panel; defaults and `$schema` are shown in the editor. */
@@ -406,17 +383,22 @@ export interface SaveConfigDraftResult {
  * memory so the panel can show and edit the full configuration.
  */
 export async function loadConfigDraft(configPath: string): Promise<MemoryResult<ConfigDraft>> {
-  const loaded = await loadConfigDocument(configPath);
-  if (!loaded.ok) return loaded;
-  const document = loaded.value.document;
-  const hasSchema = typeof document.$schema === "string";
-  const schema = hasSchema ? (document.$schema as string) : SCHEMA_URL;
-  const next: Record<string, unknown> = { $schema: schema };
-  for (const [key, value] of Object.entries(document)) {
-    if (key !== "$schema") next[key] = value;
+  const loaded = await loadSharedConfigDraft(configPath, {
+    defaults: defaultUserConfig(dirname(configPath)) as JsonObject,
+    metaKey: "$schema",
+    metaValue: SCHEMA_URL,
+  });
+  if (!loaded.ok) {
+    const message =
+      loaded.error.kind === "parse" || loaded.error.kind === "shape"
+        ? `${configPath} is not a JSON object (${loaded.error.message}). Nothing was written.`
+        : `${configPath} could not be read (${loaded.error.message}). Nothing was written.`;
+    return failure("E_MEMORY_UNAVAILABLE", message);
   }
-  addMissingDefaults(next, defaultUserConfig(dirname(configPath)), "", []);
-  return { ok: true, value: { configPath, document: next } };
+  return {
+    ok: true,
+    value: { configPath, document: loaded.value.document as Record<string, unknown> },
+  };
 }
 
 /**
@@ -427,82 +409,35 @@ export async function loadConfigDraft(configPath: string): Promise<MemoryResult<
 export async function saveConfigDraft(
   input: SaveConfigDraftInput,
 ): Promise<MemoryResult<SaveConfigDraftResult>> {
-  return withConfigLock(input.configPath, () => saveConfigDraftUnlocked(input));
-}
-
-async function saveConfigDraftUnlocked(
-  input: SaveConfigDraftInput,
-): Promise<MemoryResult<SaveConfigDraftResult>> {
-  const loaded = await loadConfigDocument(input.configPath);
-  if (!loaded.ok) return loaded;
-  const hasSchema = typeof input.document.$schema === "string";
-  const next: Record<string, unknown> = {
-    $schema: hasSchema ? (input.document.$schema as string) : SCHEMA_URL,
-  };
-  for (const [key, value] of Object.entries(input.document)) {
-    if (key !== "$schema") next[key] = value;
-  }
-  const resolved = resolveConfig(next);
-  if (resolved.warnings.length > 0) {
-    return failure(
-      "E_INVALID",
-      `Config validation failed:\n${resolved.warnings.map((warning) => `- ${warning}`).join("\n")}\nNothing was written.`,
-    );
-  }
-  const serialized = `${JSON.stringify(next, null, 2)}\n`;
-  if (loaded.value.raw === serialized) return { ok: true, value: { changed: false } };
-  const written = await writeConfigDocument(
-    input.configPath,
-    loaded.value.raw,
-    next,
-    "The config file was not changed.",
-  );
-  if (!written.ok) return written;
-  return {
-    ok: true,
-    value: {
-      changed: true,
-      ...(written.value === undefined ? {} : { backupPath: written.value }),
-    },
-  };
-}
-function addMissingDefaults(
-  target: Record<string, unknown>,
-  defaults: Record<string, unknown>,
-  prefix: string,
-  addedKeys: string[],
-): void {
-  for (const [key, value] of Object.entries(defaults)) {
-    const path = prefix === "" ? key : `${prefix}.${key}`;
-    if (!Object.hasOwn(target, key)) {
-      target[key] = value;
-      addedKeys.push(path);
-      continue;
-    }
-    if (isPlainObject(value) && isPlainObject(target[key])) {
-      addMissingDefaults(target[key] as Record<string, unknown>, value, path, addedKeys);
-    }
-  }
+  const outcome = await saveConfigFile({
+    configPath: input.configPath,
+    document: input.document as JsonObject,
+    metaKey: "$schema",
+    metaValue: SCHEMA_URL,
+    validate: (document) => resolveConfig(document as Record<string, unknown>).warnings,
+    refusalSuffix: "The config file was not changed.",
+  });
+  if (outcome.ok) return { ok: true, value: outcome.value };
+  if (outcome.error.kind === "validate") return failure("E_INVALID", outcome.error.message);
+  return failure("E_MEMORY_UNAVAILABLE", outcome.error.message);
 }
 
 async function loadConfigDocument(configPath: string): Promise<MemoryResult<LoadedConfig>> {
-  let raw: string | undefined;
-  try {
-    raw = await readFile(configPath, "utf8");
-  } catch {
-    raw = undefined;
-  }
-  if (raw === undefined || raw.trim() === "") {
-    return { ok: true, value: { raw, document: {} } };
-  }
-  try {
-    return { ok: true, value: { raw, document: parseObject(raw, configPath) } };
-  } catch (error) {
+  const loaded = await loadConfigFile(configPath);
+  if (!loaded.ok) {
+    if (loaded.error.kind === "read") return { ok: true, value: { raw: undefined, document: {} } };
     return failure(
       "E_MEMORY_UNAVAILABLE",
-      `${configPath} is not a JSON object (${errorText(error)}). Nothing was written.`,
+      `${configPath} is not a JSON object (${loaded.error.message}). Nothing was written.`,
     );
   }
+  return {
+    ok: true,
+    value: {
+      raw: loaded.value.raw,
+      document: loaded.value.document as Record<string, unknown>,
+    },
+  };
 }
 
 async function writeConfigDocument(
@@ -511,28 +446,12 @@ async function writeConfigDocument(
   next: Record<string, unknown>,
   refusalSuffix: string,
 ): Promise<MemoryResult<string | undefined>> {
-  let backupPath: string | undefined;
-  try {
-    await mkdir(dirname(configPath), { recursive: true });
-    if (raw !== undefined) {
-      backupPath = `${configPath}.bak`;
-      await copyFile(configPath, backupPath);
-    }
-    const serialized = `${JSON.stringify(next, null, 2)}\n`;
-    await atomicWrite(configPath, serialized);
-  } catch (error) {
-    return failure(
-      "E_MEMORY_UNAVAILABLE",
-      `Could not write ${configPath} (${errorText(error)}). ${refusalSuffix}`,
-    );
-  }
-  return { ok: true, value: backupPath };
-}
-
-function parseObject(raw: string, label: string): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(raw);
-  if (!isPlainObject(parsed)) throw new Error(`${label} holds a ${typeof parsed}, not an object`);
-  return parsed;
+  const written = await writeSharedConfigDocument(configPath, next as JsonObject, {
+    raw,
+    refusalSuffix,
+  });
+  if (!written.ok) return failure("E_MEMORY_UNAVAILABLE", written.error.message);
+  return { ok: true, value: written.value.backupPath };
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

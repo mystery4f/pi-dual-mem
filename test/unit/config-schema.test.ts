@@ -1,194 +1,22 @@
 /**
- * The shipped JSON Schema must stay in step with the config catalog, the
- * config parser and the generated defaults, including nested properties,
- * dynamic map entries, bounds, enums and defaults.
+ * The shipped JSON Schema is the single source for config defaults, runtime
+ * validation, panel annotations and the config parser; these checks guard the
+ * schema against drifting from the runtime defaults or losing editor metadata.
  *
  * @author mystery4f <40482524+mystery4f@users.noreply.github.com>
  */
-import { readFileSync } from "node:fs";
+
+import { isSettingCollection, validateSchemaDocument } from "@mystery4f/pi-settings";
 import { describe, expect, it } from "vitest";
 import { defaultUserConfig, resolveConfig } from "../../src/config.js";
 import {
-  CONFIG_FIELDS,
-  type ConfigFieldDefinition,
-  configField,
-} from "../../src/config-catalog.js";
+  buildDefaultUserConfig,
+  configSchemaNode,
+  dualMemJsonSchema,
+  dualMemSettingsSchema,
+} from "../../src/config-schema.js";
 
-interface SchemaNode {
-  type?: string | string[];
-  properties?: Record<string, SchemaNode>;
-  additionalProperties?: boolean | SchemaNode;
-  propertyNames?: { pattern?: string; not?: { enum?: string[] } };
-  items?: SchemaNode;
-  enum?: string[];
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  minItems?: number;
-  uniqueItems?: boolean;
-  pattern?: string;
-  default?: unknown;
-  required?: string[];
-  anyOf?: Array<{ required?: string[] }>;
-  oneOf?: SchemaNode[];
-  $ref?: string;
-}
-
-interface ConfigSchema extends SchemaNode {
-  properties: Record<string, SchemaNode> & {
-    writePolicy: { properties: Record<string, SchemaNode> };
-  };
-  definitions: Record<string, SchemaNode>;
-}
-
-const schema = JSON.parse(
-  readFileSync(new URL("../../pi-dual-mem.schema.json", import.meta.url), "utf8"),
-) as ConfigSchema;
-
-function resolveRef(node: SchemaNode): SchemaNode {
-  if (node.$ref === undefined) return node;
-  const name = node.$ref.replace("#/definitions/", "");
-  const resolved = schema.definitions[name];
-  if (resolved === undefined) throw new Error(`Unknown schema ref: ${node.$ref}`);
-  return resolved;
-}
-
-function objectBranch(node: SchemaNode): SchemaNode | undefined {
-  return node.oneOf?.find((item) => item.type === "object");
-}
-
-function resolveCatalogPath(path: string): SchemaNode {
-  let node: SchemaNode = schema;
-  for (const part of path.split(".")) {
-    const resolved = resolveRef(node);
-    const current = objectBranch(resolved) ?? resolved;
-    if (current.properties !== undefined && Object.hasOwn(current.properties, part)) {
-      const next = current.properties[part];
-      if (next === undefined) throw new Error(`Catalog path not in schema: ${path}`);
-      node = next;
-      continue;
-    }
-    if (
-      part === "*" &&
-      current.additionalProperties !== undefined &&
-      typeof current.additionalProperties === "object"
-    ) {
-      node = current.additionalProperties;
-      continue;
-    }
-    throw new Error(`Catalog path not in schema: ${path} (at ${part})`);
-  }
-  return resolveRef(node);
-}
-
-function expectEntryMatchesSchema(entry: ConfigFieldDefinition, rawNode: SchemaNode): void {
-  const node = resolveRef(rawNode);
-  const branch = objectBranch(node);
-  switch (entry.kind) {
-    case "string": {
-      expect(node.type).toBe("string");
-      expect(node.minLength).toBe(entry.minLength);
-      expect(node.pattern).toBe(entry.pattern);
-      break;
-    }
-    case "integer": {
-      expect(node.type).toBe("integer");
-      expect(node.minimum).toBe(entry.min);
-      expect(node.maximum).toBe(entry.max);
-      break;
-    }
-    case "boolean": {
-      expect(node.type).toBe("boolean");
-      break;
-    }
-    case "enum": {
-      expect(node.enum).toEqual(entry.enumValues);
-      if (node.type !== undefined) expect(node.type).toBe("string");
-      break;
-    }
-    case "string-list": {
-      expect(node.type).toBe("array");
-      if (entry.enumValues === undefined) expect(node.items?.type).toBe("string");
-      else expect([undefined, "string"]).toContain(node.items?.type);
-      expect(node.items?.enum).toEqual(entry.enumValues);
-      expect(node.items?.minLength).toBe(entry.itemMinLength);
-      expect(node.minItems).toBe(entry.minItems);
-      expect(node.uniqueItems === true).toBe(entry.uniqueItems === true);
-      break;
-    }
-    case "string-map": {
-      expect(node.type).toBe("object");
-      expect(node.additionalProperties).toEqual({ type: "string" });
-      expect(node.propertyNames).toBeUndefined();
-      break;
-    }
-    case "domain-definition-map": {
-      expect(node.type).toBe("object");
-      expect(node.propertyNames?.pattern).toBe(entry.keyPattern);
-      expect(node.propertyNames?.not?.enum).toEqual(entry.keyReservedNames);
-      expect(node.additionalProperties).toMatchObject({ type: "string", minLength: 1 });
-      break;
-    }
-    case "domain-detector-map": {
-      expect(node.type).toBe("object");
-      expect(node.propertyNames?.pattern).toBe(entry.keyPattern);
-      expect(node.propertyNames?.not?.enum).toEqual(entry.keyReservedNames);
-      break;
-    }
-    case "nullable-object": {
-      expect(node.oneOf).toBeDefined();
-      expect(node.oneOf?.some((item) => item.type === "null")).toBe(true);
-      expect(branch?.required).toEqual(entry.required);
-      expect(branch?.additionalProperties).toBe(false);
-      break;
-    }
-    case "object": {
-      expect(node.type).toBe("object");
-      expect(node.required).toEqual(entry.required);
-      expect(node.additionalProperties).toBe(false);
-      expect(node.anyOf?.map((item) => item.required)).toEqual(entry.anyOfRequired);
-      break;
-    }
-  }
-  if (Object.hasOwn(node, "default")) {
-    expect(entry.defaultValueFactory).toBeUndefined();
-    expect(entry.defaultValue).toEqual(node.default);
-  } else if (entry.defaultValueFactory !== undefined) {
-    expect(node.default).toBeUndefined();
-  }
-}
-
-function collectSchemaNodes(): {
-  nodes: Map<string, SchemaNode>;
-  containers: Set<string>;
-} {
-  const nodes = new Map<string, SchemaNode>();
-  const containers = new Set<string>();
-  const visit = (path: string, rawNode: SchemaNode): void => {
-    const node = resolveRef(rawNode);
-    nodes.set(path, node);
-    if (node.oneOf !== undefined) {
-      const branch = objectBranch(node);
-      if (branch?.properties !== undefined) {
-        for (const [key, child] of Object.entries(branch.properties)) {
-          visit(`${path}.${key}`, child);
-        }
-      }
-      return;
-    }
-    if (node.properties !== undefined) {
-      containers.add(path);
-      for (const [key, child] of Object.entries(node.properties)) {
-        visit(`${path}.${key}`, child);
-      }
-    }
-    if (node.additionalProperties !== undefined && typeof node.additionalProperties === "object") {
-      visit(`${path}.*`, node.additionalProperties);
-    }
-  };
-  for (const [key, node] of Object.entries(schema.properties)) visit(key, node);
-  return { nodes, containers };
-}
+const schema = dualMemJsonSchema();
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -205,13 +33,14 @@ function flattenDefaults(value: unknown, prefix: string, out: Map<string, unknow
 }
 
 describe("config schema parity", () => {
-  it("lists exactly the user config keys the plugin reads", () => {
+  it("lists exactly the top-level user config keys", () => {
     const expected = ["$schema", ...Object.keys(defaultUserConfig("/tmp/agent"))].sort();
-    expect(Object.keys(schema.properties).sort()).toEqual(expected);
+    expect(Object.keys(schema.properties ?? {}).sort()).toEqual(expected);
   });
 
   it("accepts only the writePolicy keys the parser understands", () => {
-    const keys = Object.keys(schema.properties.writePolicy.properties).sort();
+    const writePolicy = schema.properties?.writePolicy;
+    const keys = Object.keys(writePolicy?.properties ?? {}).sort();
     expect(keys).toEqual(["domain", "global", "profile", "project", "self"]);
     for (const key of keys) {
       const config = resolveConfig({ writePolicy: { [key]: "confirm" } });
@@ -225,74 +54,138 @@ describe("config schema parity", () => {
       ).toBe("confirm");
     }
   });
+
   it("removes the old durable switch from the schema and keeps defaults", () => {
-    const dream = schema.properties.dream as {
-      properties: {
+    const dream = schema.properties?.dream as {
+      properties?: {
         durable?: unknown;
-        candidateSummaryWindow: { default?: unknown };
+        candidateSummaryWindow?: { default?: unknown };
       };
     };
-    expect(dream.properties.durable).toBeUndefined();
-    const capture = schema.properties.capture as {
-      properties: {
-        window: { default?: unknown };
-        toolCalls: {
-          properties: Record<string, { default?: unknown } | undefined>;
-        };
+    expect(dream.properties?.durable).toBeUndefined();
+    const capture = schema.properties?.capture as {
+      properties?: {
+        window?: { default?: unknown };
+        toolCalls?: { properties?: Record<string, { default?: unknown } | undefined> };
       };
     };
-    expect(capture.properties.window.default).toBe(120);
-    expect(capture.properties.toolCalls.properties.enabled?.default).toBe(false);
-    expect(capture.properties.toolCalls.properties.paths?.default).toBe(false);
-    expect(capture.properties.toolCalls.properties.failures?.default).toBe(false);
-    expect(dream.properties.candidateSummaryWindow.default).toBe(120);
+    expect(capture.properties?.window?.default).toBe(120);
+    expect(capture.properties?.toolCalls?.properties?.enabled?.default).toBe(false);
+    expect(capture.properties?.toolCalls?.properties?.paths?.default).toBe(false);
+    expect(capture.properties?.toolCalls?.properties?.failures?.default).toBe(false);
+    expect(dream.properties?.candidateSummaryWindow?.default).toBe(120);
   });
+
   it("describes debug logging as off by default with an optional path", () => {
-    const debug = schema.properties.debug as {
-      properties: { enabled: { default?: unknown }; path: { type?: string } };
+    const debug = schema.properties?.debug as {
+      properties?: { enabled?: { default?: unknown }; path?: { type?: string } };
     };
-    expect(debug.properties.enabled.default).toBe(false);
-    expect(debug.properties.path.type).toBe("string");
+    expect(debug.properties?.enabled?.default).toBe(false);
+    expect(debug.properties?.path?.type).toBe("string");
   });
 
-  it("represents every nested schema property and dynamic map entry in the catalog", () => {
-    const { nodes, containers } = collectSchemaNodes();
-    const catalogByPath = new Map(CONFIG_FIELDS.map((field) => [field.path, field]));
-    for (const [path, node] of nodes) {
-      const entry = catalogByPath.get(path);
-      if (entry !== undefined) {
-        expectEntryMatchesSchema(entry, node);
-        continue;
-      }
-      expect(containers.has(path)).toBe(true);
-      expect(CONFIG_FIELDS.some((field) => field.path.startsWith(`${path}.`))).toBe(true);
-      if (Object.hasOwn(node, "default")) {
-        throw new Error(`Schema default has no catalog entry: ${path}`);
-      }
-    }
-    for (const entry of CONFIG_FIELDS) {
-      expect(() => resolveCatalogPath(entry.path)).not.toThrow();
-    }
-    expect(new Set(CONFIG_FIELDS.map((field) => field.path)).size).toBe(CONFIG_FIELDS.length);
-  });
-
-  it("generates defaultUserConfig from the catalog and covers every default key", () => {
+  it("builds defaultUserConfig from schema defaults with the dataDir override only", () => {
     const agentDir = "/tmp/agent";
     const home = "/tmp/home";
     const defaults = defaultUserConfig(agentDir, home);
+    expect(defaults).toEqual(buildDefaultUserConfig(agentDir, home));
+    expect(Object.keys(defaults)[0]).toBe("dataDir");
     const flattened = new Map<string, unknown>();
     flattenDefaults(defaults, "", flattened);
-    const catalogDefaults = CONFIG_FIELDS.filter((field) => field.defaultUserConfig === true)
-      .map((field) => field.path)
-      .sort();
-    expect([...flattened.keys()].sort()).toEqual(catalogDefaults);
-    for (const [path, value] of flattened) {
-      const entry = configField(path);
-      const expected =
-        entry.defaultValueFactory !== undefined
-          ? entry.defaultValueFactory({ agentDir, home })
-          : entry.defaultValue;
-      expect(value).toEqual(expected);
+    expect([...flattened.keys()].sort()).toEqual([
+      "capture.assistant",
+      "capture.thinking",
+      "capture.toolCalls.enabled",
+      "capture.toolCalls.failures",
+      "capture.toolCalls.paths",
+      "capture.window",
+      "curate.heuristics",
+      "curate.maxPending",
+      "dataDir",
+      "debug.enabled",
+      "domains.active",
+      "domains.defaults",
+      "domains.definitions",
+      "domains.detectors",
+      "dream.candidateSummaryWindow",
+      "dream.dailyCallLimit",
+      "dream.model",
+      "dream.nightly.at",
+      "dream.nightly.enabled",
+      "dream.sessionEnd.enabled",
+      "limits.description",
+      "limits.entryBody",
+      "limits.index",
+      "limits.injection",
+      "pending.expireDays",
+      "project.aliases",
+      "recall.auto.enabled",
+      "recall.auto.maxChars",
+      "recall.auto.maxConfirmed",
+      "recall.auto.maxPending",
+      "semantic.provider",
+      "writePolicy.domain",
+      "writePolicy.global",
+      "writePolicy.profile",
+    ]);
+    expect(flattened.get("dataDir")).toBe("/tmp/agent/dual-mem");
+    expect(flattened.get("limits.index")).toBe(12_000);
+    expect(flattened.get("writePolicy.profile")).toBe("confirm");
+  });
+
+  it("validates the generated defaults and rejects values the parser rejects", () => {
+    const defaults = buildDefaultUserConfig("/tmp/agent", "/tmp/home");
+    expect(validateSchemaDocument(schema, defaults)).toEqual([]);
+    expect(resolveConfig(defaults).warnings).toEqual([]);
+    expect(validateSchemaDocument(schema, { limits: { index: 0 } }).map((i) => i.path)).toContain(
+      "limits.index",
+    );
+    expect(
+      validateSchemaDocument(schema, { writePolicy: { global: "nope" } }).map((i) => i.path),
+    ).toContain("writePolicy.global");
+    expect(
+      validateSchemaDocument(schema, { domains: { definitions: { self: "x" } } }).map(
+        (i) => i.path,
+      ),
+    ).toContain("domains.definitions.self");
+    expect(
+      validateSchemaDocument(schema, { domains: { detectors: { x: { description: "" } } } }).map(
+        (i) => i.path,
+      ),
+    ).toContain("domains.detectors.x");
+  });
+
+  it("exposes every schema property through the parsed settings editor schema", () => {
+    const settings = dualMemSettingsSchema();
+    expect(settings.groups.map((group) => group.title)).toEqual([
+      "Storage & limits",
+      "Domains",
+      "Curate & capture",
+      "Dream",
+      "Semantic",
+      "Recall",
+      "Debug & project",
+      "Write policy",
+    ]);
+    for (const [key, node] of Object.entries(schema.properties ?? {})) {
+      if (key === "$schema") continue;
+      if (node.properties !== undefined && node["x-control"] === undefined) continue;
+      expect(() => settings.node(key)).not.toThrow();
+    }
+    for (const key of [
+      "domains.definitions",
+      "domains.detectors",
+      "domains.defaults",
+      "domains.active",
+      "dream.model",
+      "semantic.provider",
+      "project.aliases",
+    ]) {
+      expect(isSettingCollection(settings.node(key))).toBe(true);
+      expect(() => configSchemaNode(key)).not.toThrow();
+    }
+    for (const leaf of settings.leaves) {
+      expect(() => configSchemaNode(leaf.key)).not.toThrow();
     }
   });
 });
