@@ -634,10 +634,10 @@ describe("/dual-mem config panel", () => {
     expect(panel).toBeDefined();
     if (panel === undefined) return;
     const screen = (): string => panel?.render(140).join("\n") ?? "";
-    for (let step = 0; step < 60 && !screen().includes("❯ Heuristic curation"); step += 1) {
+    for (let step = 0; step < 60 && !screen().includes("▎Heuristic curation"); step += 1) {
       panel.handleInput("\x1b[B");
     }
-    expect(screen()).toContain("❯ Heuristic curation");
+    expect(screen()).toContain("▎Heuristic curation");
     panel.handleInput("\r");
     panel.handleInput("s");
     let config: Record<string, unknown> | undefined;

@@ -19,6 +19,7 @@ import {
 const fakeTheme = {
   fg: (_color: string, text: string) => text,
   bold: (text: string) => text,
+  inverse: (text: string) => `[${text.trim()}]`,
 } as unknown as Theme;
 
 const keybindings: ConfigPanelKeybindings = {
@@ -103,7 +104,7 @@ function render(panel: ConfigPanel, width = 140): string {
 
 function focus(panel: ConfigPanel, label: string): void {
   for (let step = 0; step < 60; step += 1) {
-    if (render(panel).includes(`❯ ${label}`)) return;
+    if (render(panel).includes(`▎${label}`)) return;
     panel.handleInput(DOWN);
   }
   throw new Error(`Could not focus field: ${label}`);
@@ -123,6 +124,8 @@ describe("ConfigPanel", () => {
     }
     const screen = screens.join("\n");
     expect(screen).toContain("Config");
+    expect(screen).toContain("▍ Config");
+    expect(screen).not.toMatch(/[╭╰╮╯│]/u);
     expect(screen).toContain(CONFIG_PATH);
     for (const label of [
       "Storage & limits",
@@ -200,7 +203,7 @@ describe("ConfigPanel", () => {
     expect(screen).toContain("[Dream]");
     expect(screen).toContain("Dream model");
     expect(screen).not.toContain("Data directory");
-    expect(screen).toContain("❯ Dream model");
+    expect(screen).toContain("▎Dream model");
 
     panel.handleInput("\t");
     panel.handleInput("\t");
@@ -219,13 +222,13 @@ describe("ConfigPanel", () => {
   it("keeps rendered height stable across group tabs and pads shorter tabs", () => {
     const { panel } = makeHarness();
     const baseline = panel.render(140).length;
-    expect(baseline).toBe(15);
+    expect(baseline).toBe(18);
     for (let tab = 0; tab < 9; tab += 1) {
       const lines = panel.render(140);
       expect(lines.length).toBe(baseline);
       if (tab === 5) {
-        const body = lines.slice(2, -2);
-        expect(body).toHaveLength(11);
+        const body = lines.slice(4, -2);
+        expect(body).toHaveLength(12);
         const blankRows = body.filter((line) => line.replace(/[│\s]/g, "") === "");
         expect(blankRows).toHaveLength(8);
         expect(render(panel)).toContain("Semantic search provider");
@@ -238,19 +241,19 @@ describe("ConfigPanel", () => {
   it("scrolls the All tab within the fixed content height", () => {
     const { panel } = makeHarness();
     const baseline = panel.render(140).length;
-    expect(baseline).toBe(15);
+    expect(baseline).toBe(18);
     expect(render(panel)).toContain(CONFIG_PATH);
     for (let step = 0; step < 45; step += 1) panel.handleInput(DOWN);
     const after = panel.render(140);
     expect(after).toHaveLength(baseline);
     const screen = after.join("\n");
-    expect(screen).not.toContain(CONFIG_PATH);
-    expect(screen).toContain("❯ Legacy project policy");
+    expect(screen).not.toContain("Memory data directory.");
+    expect(screen).toContain("▎Legacy project policy");
     expect(screen).toContain("Write policy");
     for (let step = 0; step < 45; step += 1) panel.handleInput("\x1b[A");
     const back = panel.render(140);
     expect(back).toHaveLength(baseline);
-    expect(back.join("\n")).toContain("❯ Data directory");
+    expect(back.join("\n")).toContain("▎Data directory");
     expect(back.join("\n")).not.toContain("Legacy project policy");
   });
 
@@ -337,7 +340,7 @@ describe("ConfigPanel", () => {
     expect(valueAt(document, "dream.model")).toBeNull();
     expect(render(panel)).toContain("disabled");
     panel.handleInput(ESC);
-    expect(render(panel)).toContain("❯ Dream model");
+    expect(render(panel)).toContain("▎Dream model");
   });
 
   it("edits domain lists and definitions, validates keys and preserves unknown keys", () => {
@@ -399,7 +402,7 @@ describe("ConfigPanel", () => {
     panel.handleInput("rust");
     panel.handleInput(ENTER);
     expect(render(panel)).toContain("rust");
-    expect(render(panel)).toContain("❯ Description");
+    expect(render(panel)).toContain("▎Description");
     expect(render(panel)).toContain("Domain detectors / rust");
     panel.handleInput(ENTER);
     panel.handleInput("Rust projects");
