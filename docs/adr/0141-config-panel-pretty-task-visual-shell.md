@@ -14,7 +14,7 @@ pi-pretty-task settings shell is the reference.
 - Restyle `SettingsEditorPanel` in `@mystery4f/pi-settings/ui` to the
   pi-pretty-task settings visual language: an unboxed accent-bar title, a
   muted config-path subtitle, inverse tab pills, `▎` row focus markers, a
-  fixed three-line detail block (divider plus summary and provenance), and a
+  fixed four-line detail block (divider, summary, provenance and spacer), and a
   space-indented key-guide / edit footer. Drop the outer border and title band.
 - Keep the root content height stable across group tabs, including the All
   tab, so switching tabs never makes the overlay jump. Nested pages keep the
@@ -57,5 +57,10 @@ consumer decisions remain valid.
 
 ## Review
 
-- Pending independent review of the dual-mem diff and the linked `m4f-pi-libs`
-  renderer change.
+- Independent review by delegate runs `fc91cff6-34ec-41a4-befd-0ed253f195ed`
+  (resumed as `4d1d40c6-142e-43d0-8268-d4c5d544c2e3`) over `m4f-pi-libs`
+  `e8b863c..7584775` and `pi-dual-mem` `9aafe78..c16d13a`: approve, no
+  blocking findings. Non-blocking notes: ADR wording called the detail block
+  three lines instead of four (fixed above); `visibleRows < 5` can exceed the
+  caller limit because the detail block needs four rows; nested pages now pad
+  to `visibleRows` by design. `npm run verify` passed.
